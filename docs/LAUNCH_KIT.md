@@ -27,10 +27,10 @@ Every figure below is verified directly against `packages/web/public/catalog.jso
 
 ## 1. Show HN (Hacker News)
 
-### Title (76 chars — under 80-char HN limit)
+### Title (72 chars — under 80-char HN limit)
 
 ```text
-Show HN: VeriCrate – SHA-256 pinned registry for Lean 4 specs and AI agent packs
+Show HN: VeriCrate – SHA-256 pinned registry for Lean 4 & AI agent packs
 ```
 
 ### URL
@@ -39,39 +39,44 @@ Show HN: VeriCrate – SHA-256 pinned registry for Lean 4 specs and AI agent pac
 https://vericrate.pages.dev
 ```
 
-### Top Comment (Post immediately after submission)
+### Top Comment (Native HN plain-text format — post immediately after submission)
 
 ```text
-Hi HN — I built VeriCrate (MIT, v0.1.1) to solve two supply-chain and verification problems I kept running into while publishing open-source Lean 4 repositories and using coding-agent skill files (`SKILL.md`, `.cursor/rules/*.mdc`, `AGENTS.md`):
+Hi HN — I built VeriCrate (MIT, v0.1.1) to solve two supply-chain and verification problems I kept running into while publishing open-source Lean 4 repositories and using coding-agent skill files (SKILL.md, .cursor/rules/*.mdc, AGENTS.md):
 
 1. Third-party AI agent skill/instruction files are usually copied from mutable repos or gists with no static security screening, no declared permission boundary, and no content hash pinning.
-2. Public Lean 4 formalizations often lack a lightweight static pre-flight check (checking proof-free `*Statement.lean` isolation, `sorry`, custom `axiom`, `native_decide`, `unsafe`, `implemented_by`, `@[extern]`, and `formalization.yaml`) or a commit-SHA-pinned verification receipt.
+2. Public Lean 4 formalizations often lack a lightweight static pre-flight check (proof-free *Statement.lean isolation, sorry, custom axioms, native_decide, unsafe, implemented_by, @[extern], formalization.yaml) or a commit-SHA-pinned verification receipt.
 
-VeriCrate puts both on one unified JSON schema (`VerifiedItem` v1), one fail-closed Python stdlib verification engine, one static site (`$0/mo` on Cloudflare Pages), and one read-only MCP discovery server:
+VeriCrate puts both on one unified JSON schema (VerifiedItem v1), one fail-closed Python stdlib verification engine, one static site ($0/mo on Cloudflare Pages), and one read-only MCP discovery server:
 
-- 3-in-1 60-second pre-flight CLI & composite GitHub Action (`kpcpark/vericrate@v0.1.1`):
-  - `vericrate check pack <dir>`: Tier 0 static safety gate (Python AST scan blocking `subprocess`/`os.system`/`eval`/`exec`/`ctypes`/`.env` access, hidden Unicode/bidi and prompt-injection scanner on `.md`/`.json`, explicit `permissions` card requiring `secrets_access: false`, and canonical `bundle_sha256`) + Tier 1 isolated `verify.py --self-test`.
-  - `vericrate check lean <repo>`: Fast static Lean 4 / Palomar pre-flight without rebuilding Mathlib.
-  - `vericrate check citations <file>`: Live `arXiv` / `CrossRef` / `DataCite` citation & scope check (pure Python stdlib HTTP restricted to those three hosts).
+- 3-in-1 60-second pre-flight CLI and composite GitHub Action (kpcpark/vericrate@v0.1.1):
+  * vericrate check pack <dir>: Tier 0 static safety gate (Python AST scan blocking subprocess/os.system/eval/exec/ctypes/.env access, hidden Unicode/bidi and prompt-injection scanner on .md/.json, explicit permissions card requiring secrets_access: false, and canonical bundle_sha256) + Tier 1 isolated verify.py --self-test.
+  * vericrate check lean <repo>: Fast static Lean 4 / Palomar pre-flight without rebuilding Mathlib.
+  * vericrate check citations <file>: Live arXiv / CrossRef / DataCite citation and scope check (pure Python stdlib HTTP restricted to those three hosts).
+
 - 5-target fail-closed remote installer (zero clone required):
-  `uvx vericrate add zero-error-financial-reconciler --target claude`
-  (also supports `cursor`, `codex`, `antigravity`, and `mcp`). It downloads the pack files from `/packs/<slug>/`, recomputes the canonical `bundle_sha256` locally, and refuses to write a single byte if any file mismatches the catalog pin.
+
+  uvx vericrate add zero-error-financial-reconciler --target claude
+
+  Also supports cursor, codex, antigravity, and mcp. It downloads the pack files from /packs/<slug>/, recomputes the canonical bundle_sha256 locally, and refuses to write a single byte if any file mismatches the catalog pin.
+
 - Live browser Tier 0 linter on the homepage (try the "Threat Sample" button to see hidden bidi/prompt-injection detection locally in the browser).
-- Read-only MCP discovery server (`npx -y @vericrate/mcp`, listed on the Official MCP Registry as `io.github.kpcpark/vericrate`).
 
-What is currently indexed (41 items total, all free & open):
-- `/registry`: 29 public MIT Lean 4 (v4.36.0) repositories (376,035 lines across 331 files, 0 sorry, standard axioms only, Zenodo DOIs, 21 with proof-free `*Statement.lean`, 7 indexed on Palomar).
-- `/library`: 12 bilingual (EN/KO) first-party packs — 6 operational SOP packs (e.g., exact-Decimal financial table reconciler, contract clause risk auditor, vendor security evidence mapper) and 6 technical verification packs (e.g., third-party skill security auditor, Lean 4 Statement.lean isolator, Palomar pre-flight).
+- Read-only MCP discovery server (npx -y @vericrate/mcp, listed on the Official MCP Registry as io.github.kpcpark/vericrate).
 
-Release hygiene: PyPI (`vericrate`), npm (`vericrate`, `@vericrate/mcp`), and the Official MCP Registry are all published via zero-secret GitHub Actions OIDC (with npm SLSA provenance).
+What is currently indexed (41 items total, all free and open):
+- /registry: 29 public MIT Lean 4 (v4.36.0) repositories (376,035 lines across 331 files, 0 sorry, standard axioms only, Zenodo DOIs, 21 with proof-free *Statement.lean, 7 indexed on Palomar).
+- /library: 12 bilingual (EN/KO) first-party packs — 6 operational SOP packs (e.g., exact-Decimal financial table reconciler, contract clause risk auditor, vendor security evidence mapper) and 6 technical verification packs (e.g., third-party skill security auditor, Lean 4 Statement.lean isolator, Palomar pre-flight).
+
+Release hygiene: PyPI (vericrate), npm (vericrate, @vericrate/mcp), and the Official MCP Registry are all published via zero-secret GitHub Actions OIDC (with npm SLSA provenance).
 
 Known limitations / open engineering questions I would appreciate feedback on:
 - Static AST and regex screening in Tier 0 catches obvious supply-chain traps (bidi spoofing, pipe-to-shell, RCE imports), but semantic prompt-injection evasion in natural language remains an open problem. What additional static heuristics or sandbox primitives would you want before trusting a community skill pack?
-- For `/registry`, the fast pre-flight intentionally avoids a full `lake build`; Tier 2 currently relies on pinned CI/external attestations. Would a lightweight Lean environment/axiom dump verifier (`#print axioms`) in CI be useful as a standard next step?
+- For /registry, the fast pre-flight intentionally avoids a full lake build; Tier 2 currently relies on pinned CI/external attestations. Would a lightweight Lean environment/axiom dump verifier (#print axioms) in CI be useful as a standard next step?
 
 Repo (MIT): https://github.com/kpcpark/vericrate
 Web & live linter: https://vericrate.pages.dev
-Machine index: https://vericrate.pages.dev/llms.txt and /catalog.json
+Machine index: https://vericrate.pages.dev/llms.txt and https://vericrate.pages.dev/catalog.json
 
 Happy to answer technical questions here or asynchronously via GitHub Issues/PRs.
 ```
@@ -88,7 +93,7 @@ VeriCrate (MIT): Fail-closed SHA-256 package manager & static Tier-0 security sc
 
 ### Body
 
-```markdown
+````markdown
 I built an open-source, zero-dependency tool called **VeriCrate** (`v0.1.1`, MIT) to screen, SHA-256 pin, and install verified `SKILL.md` agent packs into Claude Code (as well as Cursor, Codex, Antigravity, and MCP).
 
 **Why I built it:**
@@ -132,7 +137,7 @@ Most shared `SKILL.md` files and prompt packs are copied from unpinned GitHub re
 - Request or submit a pack via structured GitHub Issue: https://vericrate.pages.dev/wanted
 
 *(Independent open-source project; not affiliated with or endorsed by Anthropic or any external organization. All feedback and pack requests welcome asynchronously in the comments or via GitHub Issues.)*
-```
+````
 
 ---
 
@@ -146,7 +151,7 @@ VeriCrate (MIT): Fast static Lean 4 / Palomar pre-flight CLI & GitHub Action + c
 
 ### Body
 
-```markdown
+````markdown
 I put together a small open-source static pre-flight tool and commit-SHA-pinned catalog called **VeriCrate** (`v0.1.1`, MIT) for Lean 4 repositories.
 
 **1. Fast Static Lean 4 / Palomar Pre-Flight (no Mathlib rebuild required)**
@@ -188,59 +193,68 @@ If you use coding agents alongside Lean 4, `/library` also includes two determin
 - Source & Action (MIT): https://github.com/kpcpark/vericrate
 
 *(Independent researcher project; no affiliation with or endorsement by the Lean FRO, Mathlib, Palomar Registry, or any university. Feedback on false positives/negatives in the static Lean scanner or schema fields is very welcome asynchronously via comments or GitHub Issues.)*
-```
+````
 
 ---
 
-## 4. X (Twitter) — Thread & Single-Post Variants
+## 4. X (Twitter) — 280-Char Verified Thread & Single-Post Variants
 
-### Variant A: 4-Post Engineering Thread
+*(Every post below is strictly ≤ 280 characters counting URLs as 23 chars via `t.co`.)*
 
-**Post 1 (attach link `https://vericrate.pages.dev` to render the `1200x630` OG card):**
+### Variant A: 5-Post Engineering Thread
+
+**Post 1 (renders the `1200x630` OG card from `https://vericrate.pages.dev`):**
 ```text
-Shipped VeriCrate v0.1.1 (MIT): a SHA-256 content-pinned registry & package manager for Lean 4 formal specifications (/registry) and audit-ready AI agent packs (/library).
+Shipped VeriCrate v0.1.1 (MIT): a SHA-256 content-pinned registry & package manager for Lean 4 formal specs (/registry) and audit-ready AI agent packs (/library).
 
 Zero-clone install across Claude Code, Cursor, Codex, Antigravity & MCP:
 https://vericrate.pages.dev
 ```
 
-**Post 2 (Tier 0 Safety Gate & Fail-Closed CLI):**
+**Post 2 (Tier 0 Safety Gate):**
 ```text
-Third-party SKILL.md files and agent rules usually have zero static security screening or hash pinning.
+Shared SKILL.md files and agent rules rarely include static screening or hash pinning.
 
-VeriCrate's `vericrate check pack` runs a pure-stdlib Tier 0 gate:
-- Python AST RCE blocker (no subprocess/eval/exec/.env reads)
+vericrate check pack runs a zero-dep Tier 0 gate:
+- Python AST RCE blocker (no subprocess/eval/exec/.env)
 - Hidden Unicode/bidi & prompt-injection scan
-- Least-privilege permission card (`secrets_access: false`)
-- Deterministic `verify.py --self-test` + immutable SHA-256 pin
-
-`uvx vericrate add zero-error-financial-reconciler --target claude` verifies the exact SHA-256 before writing a single byte.
+- secrets_access: false
 ```
 
-**Post 3 (Wing 1 `/registry` + 3-in-1 GitHub Action):**
+**Post 3 (Fail-Closed Remote Install):**
 ```text
-The same engine powers `/registry` and a zero-dep 3-in-1 GitHub Action (`kpcpark/vericrate@v0.1.1`):
-- `mode: pack` — Tier 0+1 agent pack audit
-- `mode: lean` — Fast static Lean 4 / Palomar pre-flight (no Mathlib rebuild)
-- `mode: citations` — Live arXiv / CrossRef / DataCite audit
+Every /library pack ships a deterministic verify.py self-test and canonical bundle_sha256.
 
-41 items indexed today: 29 MIT Lean 4 repos (376,035 lines, 0 sorry, Zenodo DOIs) + 12 free EN/KO agent packs.
+Install remotely with zero repo clone:
+uvx vericrate add zero-error-financial-reconciler --target claude
+
+Refuses to write a single byte if any file mismatches the pin.
 ```
 
-**Post 4 (Zero-secret OIDC + MCP + Open Submissions):**
+**Post 4 (Wing 1 `/registry` & 3-in-1 GitHub Action):**
 ```text
-Built on a $0/mo static stack (Cloudflare Pages + Workers) with zero-secret OIDC releases across PyPI (`vericrate`), npm (`vericrate`, `@vericrate/mcp` w/ SLSA provenance), and the Official MCP Registry (`io.github.kpcpark/vericrate`).
+The same engine powers /registry + a 3-in-1 GitHub Action (kpcpark/vericrate@v0.1.1):
+- pack: Tier 0+1 safety audit
+- lean: static Lean 4/Palomar pre-flight
+- citations: live arXiv/CrossRef/DataCite
 
-Source (MIT), live browser linter, and structured submission templates:
+41 items live: 29 MIT Lean 4 specs (376K lines, 0 sorry) + 12 packs.
+```
+
+**Post 5 (Zero-Secret OIDC + MCP + Open Repo):**
+```text
+$0/mo static stack (Cloudflare Pages + Workers) with zero-secret OIDC releases on PyPI (vericrate), npm (@vericrate/mcp w/ SLSA provenance), and Official MCP Registry (io.github.kpcpark/vericrate).
+
+MIT repo & live browser linter:
 https://github.com/kpcpark/vericrate
 ```
 
 ### Variant B: Single Concise Post
 
 ```text
-Released VeriCrate v0.1.1 (MIT): a fail-closed SHA-256 registry, 3-in-1 CLI/GitHub Action, and read-only MCP server for Lean 4 formal specs (29 MIT repos, 376K lines, 0 sorry) and Tier-0-screened AI agent packs (12 free EN/KO packs for Claude, Cursor, Codex, Antigravity & MCP).
+VeriCrate v0.1.1 (MIT): SHA-256 pinned registry, 3-in-1 CLI/Action & read-only MCP for 29 MIT Lean 4 specs (376K lines, 0 sorry) + 12 Tier-0-screened AI packs (Claude/Cursor/Codex/Antigravity/MCP).
 
-Try `uvx vericrate add <slug> --target claude` or the browser Tier 0 linter:
+Live linter & MIT repo:
 https://vericrate.pages.dev
 https://github.com/kpcpark/vericrate
 ```
@@ -249,13 +263,12 @@ https://github.com/kpcpark/vericrate
 
 ## 5. Dev.to Technical Article Draft
 
-```markdown
+````markdown
 ---
 title: "VeriCrate v0.1.1: Fail-Closed SHA-256 Verification for AI Agent Packs and Lean 4 Formal Specs"
 published: false
 description: "How VeriCrate combines a zero-dependency static Tier 0 safety gate, deterministic verifiers, 5-target agent mounting, and commit-pinned Lean 4 receipts on a $0/month static stack."
 tags: opensource, security, mcp, ai
-canonical_url: https://vericrate.pages.dev/
 ---
 
 Coding agents increasingly rely on reusable instruction packs — Claude Code `SKILL.md` folders, Cursor `.cursor/rules/*.mdc` files, Codex `AGENTS.md` blocks, and MCP server configs. Yet most agent packs are distributed as unpinned text files with:
@@ -355,7 +368,7 @@ Public submissions are free and automated through CI. Run `vericrate init <dir>`
 ---
 
 *Maintained by Yoon-Jong Lee (`@kpcpark`) — Independent researcher; author of open-source Lean 4 verified repositories; open-source formal-economics contributor. VeriCrate is an independent clean-room open-source project and implies no affiliation with or endorsement by any university or external registry.*
-```
+````
 
 ---
 

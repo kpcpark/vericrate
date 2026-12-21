@@ -124,6 +124,7 @@ vericrate/
 ├── server.json                       # Official MCP Registry manifest (io.github.kpcpark/vericrate)
 ├── glama.json                        # Glama MCP directory ownership manifest
 ├── smithery.yaml                     # Smithery stdio MCP manifest
+├── Dockerfile                        # Zero-dependency non-root container for @vericrate/mcp
 ├── docs/
 │   ├── PHASE0_BLUEPRINT.md           # Phase 0 technical blueprint & roadmap
 │   ├── PHASE1A_DISTRIBUTION.md       # Phase 1A distribution checklist & 29-repo badge table

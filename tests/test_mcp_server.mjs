@@ -286,4 +286,8 @@ test("MCP discovery manifests (server.json, glama.json, smithery.yaml) match @ve
   assert.match(smitheryYaml, /type:\s*stdio/);
   assert.match(smitheryYaml, /@vericrate\/mcp/);
   assert.match(smitheryYaml, /--catalog-url/);
+
+  const dockerfile = fs.readFileSync(path.join(repoRoot, "Dockerfile"), "utf-8");
+  assert.match(dockerfile, /USER node/);
+  assert.match(dockerfile, /ENTRYPOINT \["node", "\/app\/packages\/mcp\/server\.mjs"\]/);
 });

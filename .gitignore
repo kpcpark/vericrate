@@ -1,0 +1,43 @@
+# Dependencies
+node_modules/
+.pnp
+.pnp.js
+
+# Build & Deploy outputs
+dist/
+build/
+.output/
+.wrangler/
+.astro/
+.svelte-kit/
+.next/
+out/
+public/generated/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
+
+# Secrets & Environment (NEVER commit)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+
+# Logs & OS
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+desktop.ini
+scratch/
+tmp/

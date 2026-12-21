@@ -1,13 +1,13 @@
 name: "VeriCrate 3-in-1 Pre-Flight Gate"
 author: "Yoon-Jong Lee (@kpcpark)"
-description: "Zero-dep 60s pre-flight gate for AI agent packs (Tier 0+1), live arXiv/DOI citations, and Lean 4/Palomar repos."
+description: "Zero-dep 3-tier gate: AI packs (Tier 0+1), live citations, Lean 4 kernel/OIDC (Tier 2), BYOK semantic audit (Tier 3)."
 branding:
   icon: "shield"
   color: "green"
 
 inputs:
   mode:
-    description: "Diagnostic mode to run: 'pack', 'citations', or 'lean'."
+    description: "Diagnostic mode: 'pack', 'citations', 'lean', 'lean-kernel', or 'semantic'."
     required: true
     default: "pack"
   target:
@@ -26,13 +26,49 @@ inputs:
     description: "Citations mode only: extract citations without making external HTTP requests ('true' or 'false')."
     required: false
     default: "false"
+  provider:
+    description: "Semantic mode only: BYOK provider ('openai', 'anthropic', or 'gemini')."
+    required: false
+    default: "openai"
+  model:
+    description: "Semantic mode only: optional model override (uses provider default when empty)."
+    required: false
+    default: ""
+  base-url:
+    description: "Semantic mode only: optional custom or OpenAI-compatible API base URL."
+    required: false
+    default: ""
+  dry-run:
+    description: "Semantic mode only: output Open Rubric v1 and prompt/input hashes without HTTP calls ('true' or 'false')."
+    required: false
+    default: "false"
+  min-score:
+    description: "Semantic mode only: minimum passing rubric score (0-100)."
+    required: false
+    default: "75"
+  receipt-out:
+    description: "Optional file path to write the JSON verification receipt (compatible with actions/attest-build-provenance)."
+    required: false
+    default: ""
+  theorems:
+    description: "Lean-kernel mode only: optional comma-separated theorem names for #print axioms."
+    required: false
+    default: ""
+  skip-lean4checker:
+    description: "Lean-kernel mode only: skip lean4checker replay ('true' or 'false')."
+    required: false
+    default: "false"
+  skip-comparator:
+    description: "Lean-kernel mode only: skip Challenge/Solution comparator ('true' or 'false')."
+    required: false
+    default: "false"
 
 outputs:
   ok:
-    description: "Whether the VeriCrate pre-flight gate passed ('true' or 'false')."
+    description: "Whether the VeriCrate verification gate passed ('true' or 'false')."
     value: ${{ steps.vericrate-run.outputs.ok }}
   tier-reached:
-    description: "Verification tier reached by this check ('0', '1', ...)."
+    description: "Verification tier reached by this check ('0', '1', '2', or '3')."
     value: ${{ steps.vericrate-run.outputs.tier-reached }}
   bundle-sha256:
     description: "Immutable 64-hex SHA-256 content digest (populated in 'pack' mode)."
@@ -40,6 +76,9 @@ outputs:
   receipt-json:
     description: "Compact single-line machine-readable JSON verification receipt."
     value: ${{ steps.vericrate-run.outputs.receipt-json }}
+  receipt-path:
+    description: "Path where the JSON verification receipt was written (when receipt-out is set)."
+    value: ${{ steps.vericrate-run.outputs.receipt-path }}
 
 runs:
   using: "composite"
@@ -53,6 +92,15 @@ runs:
         INPUT_SCOPE_TERMS: ${{ inputs.scope-terms }}
         INPUT_FAIL_ON_ERROR: ${{ inputs.fail-on-error }}
         INPUT_OFFLINE: ${{ inputs.offline }}
+        INPUT_PROVIDER: ${{ inputs.provider }}
+        INPUT_MODEL: ${{ inputs.model }}
+        INPUT_BASE_URL: ${{ inputs.base-url }}
+        INPUT_DRY_RUN: ${{ inputs.dry-run }}
+        INPUT_MIN_SCORE: ${{ inputs.min-score }}
+        INPUT_RECEIPT_OUT: ${{ inputs.receipt-out }}
+        INPUT_THEOREMS: ${{ inputs.theorems }}
+        INPUT_SKIP_LEAN4CHECKER: ${{ inputs.skip-lean4checker }}
+        INPUT_SKIP_COMPARATOR: ${{ inputs.skip-comparator }}
       run: |
         set -euo pipefail
         PYTHON_BIN=""

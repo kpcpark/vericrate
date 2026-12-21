@@ -147,6 +147,60 @@ class TestActionRunner(unittest.TestCase):
         desc = desc_line.split(":", 1)[1].strip().strip('"').strip("'")
         self.assertLess(len(desc), 125, f"action.yml description too long ({len(desc)} chars): {desc}")
 
+    def test_semantic_dry_run_and_lean_kernel_action_modes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out_file = Path(tmp) / "gh_output.txt"
+            summary_file = Path(tmp) / "gh_summary.md"
+            receipt_file = Path(tmp) / "semantic-receipt.json"
+            code, outputs, _ = run_action(
+                {
+                    "INPUT_MODE": "semantic",
+                    "INPUT_TARGET": str(ROOT / "packs" / "zero-error-financial-reconciler"),
+                    "INPUT_PROVIDER": "openai",
+                    "INPUT_DRY_RUN": "true",
+                    "INPUT_RECEIPT_OUT": str(receipt_file),
+                    "INPUT_FAIL_ON_ERROR": "true",
+                    "GITHUB_OUTPUT": str(out_file),
+                    "GITHUB_STEP_SUMMARY": str(summary_file),
+                }
+            )
+            self.assertEqual(code, 0)
+            self.assertEqual(outputs["ok"], "true")
+            self.assertEqual(outputs["tier-reached"], "0")
+            self.assertEqual(outputs["receipt-path"], str(receipt_file))
+            self.assertTrue(receipt_file.is_file())
+            sem_receipt = json.loads(receipt_file.read_text(encoding="utf-8"))
+            self.assertEqual(sem_receipt["rubric_version"], "vericrate-open-rubric/1.0")
+            self.assertEqual(len(sem_receipt["prompt_sha256"]), 64)
+            self.assertEqual(len(sem_receipt["input_sha256"]), 64)
+            self.assertIn("Tier 3 Model-Neutral BYOK Semantic Audit", summary_file.read_text(encoding="utf-8"))
+
+            # lean-kernel mode on a directory missing lakefile must fail closed cleanly and still write receipt-out
+            lean_repo = Path(tmp) / "lean-no-lake"
+            lean_repo.mkdir()
+            (lean_repo / "DemoStatement.lean").write_text(
+                "import Mathlib.Data.Nat.Basic\ndef DemoStmt : Prop := True\n",
+                encoding="utf-8",
+            )
+            lk_receipt_file = Path(tmp) / "lk-receipt.json"
+            code_lk, outputs_lk, _ = run_action(
+                {
+                    "INPUT_MODE": "lean-kernel",
+                    "INPUT_TARGET": str(lean_repo),
+                    "INPUT_RECEIPT_OUT": str(lk_receipt_file),
+                    "INPUT_FAIL_ON_ERROR": "false",
+                    "GITHUB_OUTPUT": str(out_file),
+                    "GITHUB_STEP_SUMMARY": str(summary_file),
+                }
+            )
+            self.assertEqual(code_lk, 0)
+            self.assertEqual(outputs_lk["ok"], "false")
+            self.assertEqual(outputs_lk["tier-reached"], "0")
+            self.assertTrue(lk_receipt_file.is_file())
+            lk_receipt = json.loads(lk_receipt_file.read_text(encoding="utf-8"))
+            self.assertEqual(lk_receipt["receipt_type"], "lean-kernel-tier2")
+            self.assertEqual(lk_receipt["attestation"]["compatible_action"], "actions/attest-build-provenance@v2")
+
 
 if __name__ == "__main__":
     unittest.main()

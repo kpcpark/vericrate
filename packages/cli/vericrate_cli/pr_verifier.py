@@ -1,0 +1,502 @@
+"""Pull-request submission verifier for external VeriCrate contributions.
+
+Detects modified `packs/<slug>/` directories and `registry/<slug>.json` records,
+runs Tier 0+1 `check_pack`, `VerifiedItem` v1 schema checks, global duplicate ID
+and bundle SHA-256 uniqueness audits, and writes a structured Markdown receipt
+table suitable for `$GITHUB_STEP_SUMMARY`.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from . import ENGINE_VERSION
+from .hashing import compute_record_sha256
+from .pack_checker import check_pack
+from .schema_validator import validate_verified_item
+
+
+def _escape_md(val: Any) -> str:
+    return str(val).replace("|", "\\|").replace("\r\n", " ").replace("\n", " ")
+
+
+def detect_changed_files_git(repo_root: Path, base_sha: str, head_sha: str) -> list[str]:
+    """Return POSIX relative paths added/copied/modified/renamed between base_sha and head_sha."""
+    proc = subprocess.run(
+        ["git", "diff", "--name-only", "--diff-filter=ACMR", f"{base_sha}...{head_sha}"],
+        cwd=str(repo_root),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    if proc.returncode != 0:
+        # Fallback to two-dot diff when merge-base is unavailable (e.g., shallow clone)
+        proc = subprocess.run(
+            ["git", "diff", "--name-only", "--diff-filter=ACMR", base_sha, head_sha],
+            cwd=str(repo_root),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )
+        if proc.returncode != 0:
+            raise RuntimeError(f"git diff failed ({proc.returncode}): {proc.stderr.strip()}")
+    return [line.strip().replace("\\", "/") for line in proc.stdout.splitlines() if line.strip()]
+
+
+def classify_changed_submissions(
+    repo_root: Path,
+    changed_files: list[str],
+) -> tuple[list[str], list[str], bool]:
+    """Identify changed pack slugs, changed registry slugs, and whether core schema changed."""
+    pack_slugs: set[str] = set()
+    registry_slugs: set[str] = set()
+    schema_changed = False
+
+    for raw in changed_files:
+        norm = raw.strip().replace("\\", "/").lstrip("./")
+        if not norm:
+            continue
+        if norm in (
+            "schemas/verified-item.schema.json",
+            "packages/cli/vericrate_cli/schemas/verified-item.schema.json",
+        ):
+            schema_changed = True
+            continue
+        parts = norm.split("/")
+        if len(parts) >= 2 and parts[0] == "packs":
+            slug = parts[1]
+            if (repo_root / "packs" / slug).is_dir():
+                pack_slugs.add(slug)
+        elif len(parts) == 2 and parts[0] == "registry" and parts[1].endswith(".json"):
+            slug = parts[1][:-5]
+            if (repo_root / "registry" / parts[1]).is_file():
+                registry_slugs.add(slug)
+
+    if schema_changed:
+        packs_dir = repo_root / "packs"
+        if packs_dir.is_dir():
+            for p in packs_dir.iterdir():
+                if p.is_dir():
+                    pack_slugs.add(p.name)
+        reg_dir = repo_root / "registry"
+        if reg_dir.is_dir():
+            for f in reg_dir.glob("*.json"):
+                registry_slugs.add(f.stem)
+
+    return sorted(pack_slugs), sorted(registry_slugs), schema_changed
+
+
+def _build_global_uniqueness_index(
+    repo_root: Path,
+) -> tuple[dict[str, list[str]], dict[str, list[str]]]:
+    """Scan all packs/*/vericrate.json and registry/*.json to index IDs and bundle_sha256 digests."""
+    id_locations: dict[str, list[str]] = {}
+    hash_locations: dict[str, list[str]] = {}
+
+    packs_dir = repo_root / "packs"
+    if packs_dir.is_dir():
+        for pack_dir in sorted(p for p in packs_dir.iterdir() if p.is_dir()):
+            mpath = pack_dir / "vericrate.json"
+            if not mpath.is_file():
+                continue
+            rel = f"packs/{pack_dir.name}/vericrate.json"
+            try:
+                data = json.loads(mpath.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+            if not isinstance(data, dict):
+                continue
+            item_id = data.get("id")
+            if isinstance(item_id, str) and item_id:
+                id_locations.setdefault(item_id, []).append(rel)
+            digest = data.get("bundle_sha256")
+            if isinstance(digest, str) and len(digest) == 64:
+                hash_locations.setdefault(digest.lower(), []).append(rel)
+
+    reg_dir = repo_root / "registry"
+    if reg_dir.is_dir():
+        for reg_file in sorted(reg_dir.glob("*.json")):
+            rel = f"registry/{reg_file.name}"
+            try:
+                data = json.loads(reg_file.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+            if not isinstance(data, dict):
+                continue
+            item_id = data.get("id")
+            if isinstance(item_id, str) and item_id:
+                id_locations.setdefault(item_id, []).append(rel)
+            digest = data.get("bundle_sha256")
+            if isinstance(digest, str) and len(digest) == 64:
+                hash_locations.setdefault(digest.lower(), []).append(rel)
+
+    return id_locations, hash_locations
+
+
+def verify_pr_submissions(
+    repo_root: Path,
+    changed_files: list[str],
+    *,
+    schema_path: Path | None = None,
+) -> dict[str, Any]:
+    """Verify changed /library packs and /registry records in a PR."""
+    repo_root = repo_root.resolve()
+    schema = schema_path or (repo_root / "schemas" / "verified-item.schema.json")
+    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    pack_slugs, registry_slugs, schema_changed = classify_changed_submissions(
+        repo_root, changed_files
+    )
+    id_locations, hash_locations = _build_global_uniqueness_index(repo_root)
+
+    records: list[dict[str, Any]] = []
+    global_errors: list[str] = []
+
+    # Check global ID collisions across entire repo (always Fail-Closed)
+    for item_id, locs in sorted(id_locations.items()):
+        if len(locs) > 1:
+            global_errors.append(f"Duplicate item ID {item_id!r} found in: {', '.join(locs)}")
+
+    # 1. Audit changed /library packs
+    for slug in pack_slugs:
+        pack_dir = repo_root / "packs" / slug
+        report = check_pack(pack_dir, schema_path=schema, update_hash=False, run_tests=True)
+        findings = list(report.get("findings") or [])
+        declared_id = report.get("id")
+        rel_manifest = f"packs/{slug}/vericrate.json"
+
+        if declared_id and declared_id != slug:
+            findings.append(
+                {
+                    "severity": "error",
+                    "code": "slug_directory_mismatch",
+                    "file": rel_manifest,
+                    "line": 1,
+                    "message": f"Manifest id {declared_id!r} does not match directory name {slug!r}",
+                }
+            )
+        if declared_id and len(id_locations.get(declared_id, [])) > 1:
+            findings.append(
+                {
+                    "severity": "error",
+                    "code": "duplicate_id",
+                    "file": rel_manifest,
+                    "line": 1,
+                    "message": f"Duplicate id {declared_id!r} across {id_locations[declared_id]}",
+                }
+            )
+        bundle_sha = str(report.get("bundle_sha256") or "").lower()
+        declared_pack_sha = ""
+        manifest_file = pack_dir / "vericrate.json"
+        if manifest_file.is_file():
+            try:
+                m_obj = json.loads(manifest_file.read_text(encoding="utf-8"))
+                if isinstance(m_obj, dict) and isinstance(m_obj.get("bundle_sha256"), str):
+                    declared_pack_sha = m_obj["bundle_sha256"].lower()
+            except Exception:
+                pass
+        checked_shas = {s for s in (bundle_sha, declared_pack_sha) if len(s) == 64}
+        for candidate_sha in sorted(checked_shas):
+            others = [loc for loc in hash_locations.get(candidate_sha, []) if loc != rel_manifest]
+            if others:
+                findings.append(
+                    {
+                        "severity": "error",
+                        "code": "duplicate_bundle_sha256",
+                        "file": rel_manifest,
+                        "line": 1,
+                        "message": f"bundle_sha256 {candidate_sha[:16]}... collides with {others}",
+                    }
+                )
+                break
+
+        item_ok = bool(report.get("ok")) and not any(
+            f.get("severity") == "error" for f in findings
+        )
+        records.append(
+            {
+                "wing": "library",
+                "slug": slug,
+                "path": f"packs/{slug}/",
+                "ok": item_ok,
+                "tier_reached": report.get("tier_reached", 0) if item_ok else 0,
+                "bundle_sha256": bundle_sha,
+                "checks": report.get("checks") or {},
+                "findings": findings,
+            }
+        )
+
+    # 2. Audit changed /registry JSON records
+    for slug in registry_slugs:
+        reg_file = repo_root / "registry" / f"{slug}.json"
+        rel_reg = f"registry/{slug}.json"
+        findings = []
+        bundle_sha = ""
+        tier_reached = 0
+        checks: dict[str, Any] = {
+            "schema_valid": "fail",
+            "record_hash": "fail",
+            "uniqueness": "pass",
+        }
+
+        try:
+            data = json.loads(reg_file.read_text(encoding="utf-8"))
+        except Exception as exc:
+            findings.append(
+                {
+                    "severity": "error",
+                    "code": "json_parse_error",
+                    "file": rel_reg,
+                    "line": 1,
+                    "message": f"Invalid JSON: {exc}",
+                }
+            )
+            data = None
+
+        if isinstance(data, dict):
+            schema_errs = validate_verified_item(data, schema_path=schema)
+            for err in schema_errs:
+                findings.append(
+                    {
+                        "severity": "error",
+                        "code": "schema_violation",
+                        "file": rel_reg,
+                        "line": 1,
+                        "message": err,
+                    }
+                )
+            checks["schema_valid"] = "pass" if not schema_errs else "fail"
+
+            if data.get("kind") != "registry":
+                findings.append(
+                    {
+                        "severity": "error",
+                        "code": "invalid_registry_kind",
+                        "file": rel_reg,
+                        "line": 1,
+                        "message": f"Registry file must have kind='registry', got {data.get('kind')!r}",
+                    }
+                )
+
+            declared_id = data.get("id")
+            if declared_id != slug:
+                findings.append(
+                    {
+                        "severity": "error",
+                        "code": "slug_filename_mismatch",
+                        "file": rel_reg,
+                        "line": 1,
+                        "message": f"Record id {declared_id!r} does not match filename slug {slug!r}",
+                    }
+                )
+            if isinstance(declared_id, str) and len(id_locations.get(declared_id, [])) > 1:
+                checks["uniqueness"] = "fail"
+                findings.append(
+                    {
+                        "severity": "error",
+                        "code": "duplicate_id",
+                        "file": rel_reg,
+                        "line": 1,
+                        "message": f"Duplicate id {declared_id!r} across {id_locations[declared_id]}",
+                    }
+                )
+
+            declared_sha = str(data.get("bundle_sha256") or "").lower()
+            expected_sha = compute_record_sha256(data)
+            bundle_sha = declared_sha
+            if declared_sha != expected_sha:
+                checks["record_hash"] = "fail"
+                findings.append(
+                    {
+                        "severity": "error",
+                        "code": "record_sha256_mismatch",
+                        "file": rel_reg,
+                        "line": 1,
+                        "message": (
+                            f"bundle_sha256 ({declared_sha}) does not match canonical record digest "
+                            f"({expected_sha})"
+                        ),
+                    }
+                )
+            else:
+                checks["record_hash"] = "pass"
+
+            if declared_sha and len(hash_locations.get(declared_sha, [])) > 1:
+                others = [loc for loc in hash_locations[declared_sha] if loc != rel_reg]
+                if others:
+                    checks["uniqueness"] = "fail"
+                    findings.append(
+                        {
+                            "severity": "error",
+                            "code": "duplicate_bundle_sha256",
+                            "file": rel_reg,
+                            "line": 1,
+                            "message": f"bundle_sha256 {declared_sha[:16]}... collides with {others}",
+                        }
+                    )
+
+            tier_reached = int((data.get("verification") or {}).get("tier_reached", 0))
+
+        item_ok = len(findings) == 0
+        records.append(
+            {
+                "wing": "registry",
+                "slug": slug,
+                "path": rel_reg,
+                "ok": item_ok,
+                "tier_reached": tier_reached if item_ok else 0,
+                "bundle_sha256": bundle_sha,
+                "checks": checks,
+                "findings": findings,
+            }
+        )
+
+    all_ok = len(global_errors) == 0 and all(r["ok"] for r in records)
+    return {
+        "ok": all_ok,
+        "verified_at": now_iso,
+        "engine_version": ENGINE_VERSION,
+        "schema_changed": schema_changed,
+        "checked_packs": len(pack_slugs),
+        "checked_registry": len(registry_slugs),
+        "global_errors": global_errors,
+        "records": records,
+    }
+
+
+def render_pr_summary_markdown(report: dict[str, Any]) -> str:
+    """Render structured Markdown receipt table for $GITHUB_STEP_SUMMARY / PR comment."""
+    ok = bool(report.get("ok"))
+    icon = "✅" if ok else "❌"
+    status = "PASS" if ok else "FAIL"
+    records = report.get("records") or []
+
+    lines: list[str] = [
+        f"## {icon} VeriCrate PR Submission Verification — {status}",
+        "",
+        f"- **Engine:** `{_escape_md(report.get('engine_version', ENGINE_VERSION))}`",
+        f"- **Verified At:** `{_escape_md(report.get('verified_at', ''))}`",
+        f"- **Audited Submissions:** `{report.get('checked_packs', 0)}` `/library` pack(s), "
+        f"`{report.get('checked_registry', 0)}` `/registry` record(s)",
+        "",
+    ]
+
+    if report.get("global_errors"):
+        lines.append("### Global Integrity Errors")
+        lines.append("")
+        for err in report["global_errors"]:
+            lines.append(f"- ❌ {_escape_md(err)}")
+        lines.append("")
+
+    if not records:
+        lines.append("_No `packs/<slug>/` or `registry/<slug>.json` submissions were modified in this PR._")
+        lines.append("")
+        return "\n".join(lines)
+
+    lines.extend(
+        [
+            "### Verification Receipt Table",
+            "",
+            "| Wing | Slug | Status | Tier | Pinned SHA-256 | Checks | Findings |",
+            "| :--- | :--- | :---: | :---: | :--- | :--- | :---: |",
+        ]
+    )
+    for rec in records:
+        st = "✅ PASS" if rec["ok"] else "❌ FAIL"
+        sha_short = f"`{rec['bundle_sha256'][:16]}...`" if rec.get("bundle_sha256") else "`-`"
+        checks_str = ", ".join(f"{k}={v}" for k, v in (rec.get("checks") or {}).items())
+        err_count = sum(1 for f in rec.get("findings", []) if f.get("severity") == "error")
+        lines.append(
+            f"| `/{_escape_md(rec['wing'])}` | `{_escape_md(rec['slug'])}` | {st} | "
+            f"`Tier {rec['tier_reached']}` | {sha_short} | `{_escape_md(checks_str)}` | `{err_count}` |"
+        )
+    lines.append("")
+
+    failed_findings: list[tuple[str, dict[str, Any]]] = []
+    for rec in records:
+        for f in rec.get("findings") or []:
+            failed_findings.append((rec["slug"], f))
+
+    if failed_findings:
+        lines.extend(
+            [
+                "### Findings Detail",
+                "",
+                "| Submission | Severity | Location | Code | Message |",
+                "| :--- | :---: | :--- | :--- | :--- |",
+            ]
+        )
+        for slug, f in failed_findings[:40]:
+            loc = f"{f.get('file', '.')}:{f.get('line', 1)}"
+            lines.append(
+                f"| `{_escape_md(slug)}` | `{_escape_md(str(f.get('severity', 'error')).upper())}` "
+                f"| `{_escape_md(loc)}` | `{_escape_md(f.get('code', ''))}` "
+                f"| {_escape_md(f.get('message', ''))} |"
+            )
+        lines.append("")
+
+    return "\n".join(lines)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="vericrate-pr-verifier",
+        description="Verify changed packs/ and registry/ submissions in a pull request.",
+    )
+    parser.add_argument("--repo-root", type=Path, default=Path.cwd())
+    parser.add_argument("--base-sha", default="")
+    parser.add_argument("--head-sha", default="")
+    parser.add_argument(
+        "--changed-file",
+        action="append",
+        dest="changed_files",
+        help="Explicit changed relative file path (skips git diff when provided)",
+    )
+    parser.add_argument("--summary-out", type=Path, help="Append Markdown receipt table to file")
+    parser.add_argument("--comment-out", type=Path, help="Write Markdown receipt comment to file")
+    parser.add_argument("--json", action="store_true", help="Emit JSON report to stdout")
+    args = parser.parse_args(argv)
+
+    if args.changed_files is not None:
+        changed = list(args.changed_files)
+    elif args.base_sha and args.head_sha:
+        changed = detect_changed_files_git(args.repo_root, args.base_sha, args.head_sha)
+    else:
+        changed = []
+
+    report = verify_pr_submissions(args.repo_root, changed)
+    summary_md = render_pr_summary_markdown(report)
+
+    summary_target = args.summary_out or (
+        Path(os.environ["GITHUB_STEP_SUMMARY"]) if os.environ.get("GITHUB_STEP_SUMMARY") else None
+    )
+    if summary_target is not None:
+        summary_target.parent.mkdir(parents=True, exist_ok=True)
+        with summary_target.open("a", encoding="utf-8", newline="\n") as fh:
+            fh.write(summary_md)
+
+    if args.comment_out is not None:
+        args.comment_out.parent.mkdir(parents=True, exist_ok=True)
+        args.comment_out.write_text(summary_md, encoding="utf-8")
+
+    if args.json:
+        print(json.dumps(report, indent=2, ensure_ascii=False))
+    else:
+        print(summary_md)
+
+    return 0 if report["ok"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

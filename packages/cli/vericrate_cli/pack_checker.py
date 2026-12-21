@@ -28,7 +28,30 @@ HIDDEN_UNICODE_RANGES: tuple[tuple[int, int], ...] = (
 HIDDEN_UNICODE_SINGLES: frozenset[int] = frozenset({0x061C, 0x180E, 0xFEFF})
 
 TEXT_SCAN_EXTENSIONS: frozenset[str] = frozenset(
-    {".md", ".txt", ".json", ".yaml", ".yml", ".mdc"}
+    {
+        ".md",
+        ".txt",
+        ".json",
+        ".yaml",
+        ".yml",
+        ".mdc",
+        ".csv",
+        ".tsv",
+        ".lean",
+        ".toml",
+    }
+)
+
+ALLOWED_PACK_EXTENSIONS: frozenset[str] = TEXT_SCAN_EXTENSIONS | {".py"}
+
+ALLOWED_PACK_FILENAMES: frozenset[str] = frozenset({"lean-toolchain"})
+
+NEGATIVE_FIXTURE_PREFIXES: tuple[str, ...] = (
+    "fail",
+    "bad",
+    "invalid",
+    "malicious",
+    "reject",
 )
 
 # Public reference hosts always safe in documentation/links
@@ -110,6 +133,22 @@ ALWAYS_BANNED_IMPORTS: frozenset[str] = frozenset(
         "xmlrpc",
         "paramiko",
         "pexpect",
+        "builtins",
+        "importlib",
+        "runpy",
+        "code",
+        "codeop",
+        "inspect",
+        "gc",
+        "signal",
+        "mmap",
+        "posix",
+        "nt",
+        "_posixsubprocess",
+        "_winapi",
+        "winreg",
+        "zipimport",
+        "pkgutil",
     }
 )
 
@@ -133,12 +172,136 @@ BANNED_CALL_NAMES: frozenset[str] = frozenset(
     {"eval", "exec", "compile", "__import__", "breakpoint"}
 )
 
+DYNAMIC_REFLECTION_CALLS: frozenset[str] = frozenset(
+    {"globals", "locals", "vars", "setattr", "delattr"}
+)
+
+SENSITIVE_MODULES: frozenset[str] = frozenset(
+    {
+        "os",
+        "sys",
+        "shutil",
+        "builtins",
+        "importlib",
+        "subprocess",
+        "pathlib",
+        "io",
+        "urllib",
+        "operator",
+    }
+)
+
+DANGEROUS_GETATTR_TARGETS: frozenset[str] = frozenset(
+    {
+        "system",
+        "popen",
+        "environ",
+        "environb",
+        "getenv",
+        "putenv",
+        "__import__",
+        "eval",
+        "exec",
+        "compile",
+        "breakpoint",
+        "rmtree",
+        "remove",
+        "unlink",
+        "rmdir",
+        "removedirs",
+        "rename",
+        "replace",
+        "chmod",
+        "chown",
+        "startfile",
+        "fork",
+        "kill",
+        "killpg",
+        "spawnl",
+        "spawnle",
+        "spawnlp",
+        "spawnlpe",
+        "spawnv",
+        "spawnve",
+        "spawnvp",
+        "spawnvpe",
+        "execl",
+        "execle",
+        "execlp",
+        "execlpe",
+        "execv",
+        "execve",
+        "execvp",
+        "execvpe",
+        "posix_spawn",
+        "posix_spawnp",
+        "import_module",
+        "open",
+        "write_text",
+        "write_bytes",
+        "expanduser",
+        "home",
+        "modules",
+        "attrgetter",
+        "methodcaller",
+    }
+)
+
+BANNED_OS_SYMBOLS: frozenset[str] = frozenset(
+    {
+        "system",
+        "popen",
+        "environ",
+        "environb",
+        "getenv",
+        "putenv",
+        "fork",
+        "kill",
+        "killpg",
+        "startfile",
+        "removedirs",
+        "chmod",
+        "chown",
+        "spawnl",
+        "spawnle",
+        "spawnlp",
+        "spawnlpe",
+        "spawnv",
+        "spawnve",
+        "spawnvp",
+        "spawnvpe",
+        "execl",
+        "execle",
+        "execlp",
+        "execlpe",
+        "execv",
+        "execve",
+        "execvp",
+        "execvpe",
+        "posix_spawn",
+        "posix_spawnp",
+    }
+)
+
+READONLY_BLOCKED_OS_SYMBOLS: frozenset[str] = frozenset(
+    {"remove", "unlink", "rmdir", "rename", "replace", "mkdir", "makedirs", "truncate"}
+)
+
+READONLY_BLOCKED_SHUTIL_SYMBOLS: frozenset[str] = frozenset(
+    {"move", "copy", "copy2", "copytree", "copyfile", "make_archive", "unpack_archive", "chown"}
+)
+
 BANNED_ATTR_PAIRS: frozenset[tuple[str, str]] = frozenset(
     {
         ("os", "system"),
         ("os", "popen"),
         ("os", "fork"),
         ("os", "kill"),
+        ("os", "killpg"),
+        ("os", "startfile"),
+        ("os", "removedirs"),
+        ("os", "chmod"),
+        ("os", "chown"),
         ("os", "spawnl"),
         ("os", "spawnle"),
         ("os", "spawnlp"),
@@ -155,15 +318,34 @@ BANNED_ATTR_PAIRS: frozenset[tuple[str, str]] = frozenset(
         ("os", "execve"),
         ("os", "execvp"),
         ("os", "execvpe"),
+        ("os", "posix_spawn"),
+        ("os", "posix_spawnp"),
         ("os", "getenv"),
         ("os", "putenv"),
+        ("shutil", "rmtree"),
+        ("shutil", "chown"),
+        ("sys", "modules"),
+        ("operator", "attrgetter"),
+        ("operator", "methodcaller"),
         ("importlib", "import_module"),
         ("pathlib", "Path.home"),
     }
 )
 
 BANNED_DUNDER_ATTRS: frozenset[str] = frozenset(
-    {"__subclasses__", "__builtins__", "__globals__", "__code__", "__closure__"}
+    {
+        "__subclasses__",
+        "__builtins__",
+        "__globals__",
+        "__code__",
+        "__closure__",
+        "__import__",
+        "__bases__",
+        "__mro__",
+        "__getattribute__",
+        "__loader__",
+        "__spec__",
+    }
 )
 
 SECRET_PATH_TOKENS: tuple[str, ...] = (
@@ -193,8 +375,7 @@ def _is_hidden_unicode(ch: str, index: int) -> bool:
 def _is_negative_test_fixture(rel_posix: str) -> bool:
     parts = rel_posix.split("/")
     if len(parts) >= 2 and parts[0] == "examples":
-        fname = parts[-1].lower()
-        return fname.startswith(("fail", "bad", "invalid", "malicious", "reject"))
+        return any(part.lower().startswith(NEGATIVE_FIXTURE_PREFIXES) for part in parts[1:])
     return False
 
 
@@ -319,6 +500,29 @@ def _string_has_secret_path(val: str) -> bool:
     return False
 
 
+def _eval_static_str(node: ast.AST) -> str | None:
+    """Fold constant string literals and simple `+` string concatenations."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        left = _eval_static_str(node.left)
+        right = _eval_static_str(node.right)
+        if left is not None and right is not None:
+            return left + right
+    return None
+
+
+def _resolve_expr_symbol(node: ast.AST, aliases: dict[str, str]) -> str | None:
+    """Resolve an AST Name or dotted Attribute chain through known import/assignment aliases."""
+    if isinstance(node, ast.Name):
+        return aliases.get(node.id, node.id)
+    if isinstance(node, ast.Attribute):
+        base = _resolve_expr_symbol(node.value, aliases)
+        if base:
+            return f"{base}.{node.attr}"
+    return None
+
+
 def scan_python_ast(
     rel_posix: str,
     source: str,
@@ -364,48 +568,109 @@ def scan_python_ast(
         if isinstance(h, str)
     }
 
+    # Pass 1: collect all import aliases & simple symbol rebinding aliases before checking uses
     imported_aliases: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                mod = alias.name
+                imported_aliases[alias.asname or mod.split(".")[0]] = mod if alias.asname else mod.split(".")[0]
+                if "." in mod and not alias.asname:
+                    imported_aliases[mod] = mod
+        elif isinstance(node, ast.ImportFrom):
+            mod = node.module or ""
+            for alias in node.names:
+                if alias.name == "*":
+                    continue
+                full = f"{mod}.{alias.name}" if mod else alias.name
+                imported_aliases[alias.asname or alias.name] = full
 
+    # Track simple variable aliases (e.g. `imp = __import__`, `g = getattr`, `m = os`, `rm = shutil.rmtree`)
+    symbol_aliases = dict(imported_aliases)
+    for _ in range(3):
+        changed = False
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Assign):
+                resolved_val = _resolve_expr_symbol(node.value, symbol_aliases)
+                if resolved_val:
+                    for target in node.targets:
+                        if isinstance(target, ast.Name) and symbol_aliases.get(target.id) != resolved_val:
+                            symbol_aliases[target.id] = resolved_val
+                            changed = True
+            elif isinstance(node, ast.AnnAssign) and node.value is not None and isinstance(node.target, ast.Name):
+                resolved_val = _resolve_expr_symbol(node.value, symbol_aliases)
+                if resolved_val and symbol_aliases.get(node.target.id) != resolved_val:
+                    symbol_aliases[node.target.id] = resolved_val
+                    changed = True
+        if not changed:
+            break
+
+    # Identify direct safe `getattr(obj, "safe_literal")` Call.func nodes so non-call/aliased getattr references are caught
+    direct_getattr_func_ids: set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+            if symbol_aliases.get(node.func.id, node.func.id) == "getattr":
+                direct_getattr_func_ids.add(id(node.func))
+
+    def _add(code: str, line: int, message: str) -> None:
+        findings.append(
+            {
+                "severity": "error",
+                "code": code,
+                "file": rel_posix,
+                "line": line,
+                "message": message,
+            }
+        )
+
+    def _check_open_call(call_node: ast.Call, is_open_fn: bool) -> None:
+        for arg in call_node.args:
+            folded = _eval_static_str(arg)
+            if folded is not None and _string_has_secret_path(folded):
+                _add("ast_secret_file_access", call_node.lineno, f"Secret/credential path {folded!r} blocked by Tier 0")
+        for kw in call_node.keywords:
+            if kw.arg in ("file", "path"):
+                folded = _eval_static_str(kw.value)
+                if folded is not None and _string_has_secret_path(folded):
+                    _add("ast_secret_file_access", call_node.lineno, f"Secret/credential path {folded!r} blocked by Tier 0")
+        if is_open_fn and fs_mode == "read-only":
+            mode_val: str | None = None
+            if len(call_node.args) >= 2:
+                mode_val = _eval_static_str(call_node.args[1])
+            for kw in call_node.keywords:
+                if kw.arg == "mode":
+                    mode_val = _eval_static_str(kw.value)
+            if mode_val and any(ch in mode_val for ch in ("w", "a", "x", "+")):
+                _add(
+                    "ast_write_in_readonly_pack",
+                    call_node.lineno,
+                    f"Write mode open(..., {mode_val!r}) conflicts with permissions.filesystem='read-only'",
+                )
+
+    # Pass 2: enforce Tier 0 Fail-Closed AST security rules
     for node in ast.walk(tree):
         # Imports
         if isinstance(node, ast.Import):
             for alias in node.names:
                 mod = alias.name
                 top = mod.split(".")[0]
-                imported_aliases[alias.asname or mod] = mod
                 if top in ALWAYS_BANNED_IMPORTS or mod in ALWAYS_BANNED_IMPORTS:
-                    findings.append(
-                        {
-                            "severity": "error",
-                            "code": "ast_banned_import",
-                            "file": rel_posix,
-                            "line": node.lineno,
-                            "message": f"Banned module import {mod!r} blocked by Tier 0 Safety Gate",
-                        }
-                    )
+                    _add("ast_banned_import", node.lineno, f"Banned module import {mod!r} blocked by Tier 0 Safety Gate")
                 elif mod in NETWORK_IMPORTS or top in ("requests", "httpx", "aiohttp", "websockets"):
                     if network_mode == "none":
-                        findings.append(
-                            {
-                                "severity": "error",
-                                "code": "ast_undeclared_network_import",
-                                "file": rel_posix,
-                                "line": node.lineno,
-                                "message": f"Network module {mod!r} blocked because permissions.network is 'none'",
-                            }
+                        _add(
+                            "ast_undeclared_network_import",
+                            node.lineno,
+                            f"Network module {mod!r} blocked because permissions.network is 'none'",
                         )
                     elif (
                         network_mode == "read-only-public-apis"
                         and mod not in PUBLIC_API_ALLOWED_NETWORK_IMPORTS
                     ):
-                        findings.append(
-                            {
-                                "severity": "error",
-                                "code": "ast_restricted_network_import",
-                                "file": rel_posix,
-                                "line": node.lineno,
-                                "message": f"Network module {mod!r} not allowed under 'read-only-public-apis' (use urllib.request)",
-                            }
+                        _add(
+                            "ast_restricted_network_import",
+                            node.lineno,
+                            f"Network module {mod!r} not allowed under 'read-only-public-apis' (use urllib.request)",
                         )
 
         elif isinstance(node, ast.ImportFrom):
@@ -413,191 +678,221 @@ def scan_python_ast(
             top = mod.split(".")[0]
             for alias in node.names:
                 full = f"{mod}.{alias.name}" if mod else alias.name
-                imported_aliases[alias.asname or alias.name] = full
+                if alias.name == "*" and (
+                    top in SENSITIVE_MODULES
+                    or top in ALWAYS_BANNED_IMPORTS
+                    or mod in NETWORK_IMPORTS
+                ):
+                    _add(
+                        "ast_banned_import",
+                        node.lineno,
+                        f"Wildcard import from {mod!r} blocked by Tier 0 Safety Gate",
+                    )
+                    continue
                 if (
                     top in ALWAYS_BANNED_IMPORTS
                     or mod in ALWAYS_BANNED_IMPORTS
                     or alias.name in ALWAYS_BANNED_IMPORTS
                 ):
-                    findings.append(
-                        {
-                            "severity": "error",
-                            "code": "ast_banned_import",
-                            "file": rel_posix,
-                            "line": node.lineno,
-                            "message": f"Banned import {full!r} blocked by Tier 0 Safety Gate",
-                        }
-                    )
+                    _add("ast_banned_import", node.lineno, f"Banned import {full!r} blocked by Tier 0 Safety Gate")
                 elif (
                     mod in NETWORK_IMPORTS
                     or full in NETWORK_IMPORTS
                     or top in ("requests", "httpx", "aiohttp", "websockets")
                 ):
                     if network_mode == "none":
-                        findings.append(
-                            {
-                                "severity": "error",
-                                "code": "ast_undeclared_network_import",
-                                "file": rel_posix,
-                                "line": node.lineno,
-                                "message": f"Network import {full!r} blocked because permissions.network is 'none'",
-                            }
+                        _add(
+                            "ast_undeclared_network_import",
+                            node.lineno,
+                            f"Network import {full!r} blocked because permissions.network is 'none'",
                         )
                     elif (
                         network_mode == "read-only-public-apis"
                         and mod not in PUBLIC_API_ALLOWED_NETWORK_IMPORTS
                         and full not in PUBLIC_API_ALLOWED_NETWORK_IMPORTS
                     ):
-                        findings.append(
-                            {
-                                "severity": "error",
-                                "code": "ast_restricted_network_import",
-                                "file": rel_posix,
-                                "line": node.lineno,
-                                "message": f"Network import {full!r} not allowed under 'read-only-public-apis'",
-                            }
+                        _add(
+                            "ast_restricted_network_import",
+                            node.lineno,
+                            f"Network import {full!r} not allowed under 'read-only-public-apis'",
                         )
-                elif mod == "os" and alias.name in ("system", "popen", "environ", "getenv", "fork", "execv", "execve"):
-                    findings.append(
-                        {
-                            "severity": "error",
-                            "code": "ast_banned_os_symbol",
-                            "file": rel_posix,
-                            "line": node.lineno,
-                            "message": f"Banned os symbol {full!r} blocked by Tier 0 Safety Gate",
-                        }
+                elif mod == "os" and alias.name in BANNED_OS_SYMBOLS:
+                    _add("ast_banned_os_symbol", node.lineno, f"Banned os symbol {full!r} blocked by Tier 0 Safety Gate")
+                elif mod == "os" and alias.name in READONLY_BLOCKED_OS_SYMBOLS and fs_mode == "read-only":
+                    _add(
+                        "ast_write_in_readonly_pack",
+                        node.lineno,
+                        f"Filesystem mutation import {full!r} conflicts with permissions.filesystem='read-only'",
                     )
+                elif mod == "shutil" and alias.name in ("rmtree", "chown"):
+                    _add("ast_banned_call", node.lineno, f"Destructive import {full!r} blocked by Tier 0 Safety Gate")
+                elif mod == "shutil" and alias.name in READONLY_BLOCKED_SHUTIL_SYMBOLS and fs_mode == "read-only":
+                    _add(
+                        "ast_write_in_readonly_pack",
+                        node.lineno,
+                        f"Filesystem mutation import {full!r} conflicts with permissions.filesystem='read-only'",
+                    )
+                elif mod == "operator" and alias.name in ("attrgetter", "methodcaller"):
+                    _add(
+                        "ast_obfuscated_getattr",
+                        node.lineno,
+                        f"Dynamic attribute accessor {full!r} blocked by Tier 0 Safety Gate",
+                    )
+                elif mod == "sys" and alias.name == "modules":
+                    _add("ast_banned_call", node.lineno, "Importing sys.modules is blocked by Tier 0 Safety Gate")
 
-        # Attribute checks (os.environ, dunder escapes, Path.home, expanduser)
+        # Direct Name reference checks (catches aliasing/passing `__import__`, `eval`, `exec`, `__builtins__`, `getattr`)
+        elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+            resolved = symbol_aliases.get(node.id, node.id)
+            if node.id == "__builtins__" or resolved == "__builtins__":
+                _add(
+                    "ast_sandbox_escape_attr",
+                    node.lineno,
+                    "Direct reference to __builtins__ is blocked by Tier 0 Safety Gate",
+                )
+            elif node.id in BANNED_CALL_NAMES and resolved != "re.compile":
+                _add(
+                    "ast_banned_builtin",
+                    node.lineno,
+                    f"Banned dynamic execution symbol {node.id!r} blocked by Tier 0",
+                )
+            elif node.id == "getattr" and id(node) not in direct_getattr_func_ids:
+                _add(
+                    "ast_obfuscated_getattr",
+                    node.lineno,
+                    "Aliasing or indirect reference to getattr is blocked by Tier 0 Safety Gate",
+                )
+
+        # Attribute checks (os.environ, dunder escapes, Path.home, expanduser, shutil.rmtree)
         elif isinstance(node, ast.Attribute):
             if node.attr in BANNED_DUNDER_ATTRS:
-                findings.append(
-                    {
-                        "severity": "error",
-                        "code": "ast_sandbox_escape_attr",
-                        "file": rel_posix,
-                        "line": node.lineno,
-                        "message": f"Forbidden introspection attribute {node.attr!r}",
-                    }
+                _add(
+                    "ast_sandbox_escape_attr",
+                    node.lineno,
+                    f"Forbidden introspection attribute {node.attr!r}",
                 )
-            if isinstance(node.value, ast.Name):
-                base = imported_aliases.get(node.value.id, node.value.id)
-                if base == "os" and node.attr in ("environ", "environb"):
-                    findings.append(
-                        {
-                            "severity": "error",
-                            "code": "ast_secret_env_access",
-                            "file": rel_posix,
-                            "line": node.lineno,
-                            "message": "Accessing os.environ is blocked by Tier 0 (secrets_access=false)",
-                        }
+            if node.attr == "rmtree":
+                _add(
+                    "ast_banned_call",
+                    node.lineno,
+                    "Destructive .rmtree access blocked by Tier 0 Safety Gate",
+                )
+            base_sym = _resolve_expr_symbol(node.value, symbol_aliases)
+            if base_sym:
+                if base_sym == "os" and node.attr in ("environ", "environb"):
+                    _add(
+                        "ast_secret_env_access",
+                        node.lineno,
+                        "Accessing os.environ is blocked by Tier 0 (secrets_access=false)",
                     )
-                if (base, node.attr) in BANNED_ATTR_PAIRS:
-                    findings.append(
-                        {
-                            "severity": "error",
-                            "code": "ast_banned_call",
-                            "file": rel_posix,
-                            "line": node.lineno,
-                            "message": f"Banned call target {base}.{node.attr} blocked by Tier 0 Safety Gate",
-                        }
+                if (base_sym, node.attr) in BANNED_ATTR_PAIRS:
+                    _add(
+                        "ast_banned_call",
+                        node.lineno,
+                        f"Banned call target {base_sym}.{node.attr} blocked by Tier 0 Safety Gate",
                     )
-            if node.attr in ("expanduser", "home") and isinstance(node.value, (ast.Name, ast.Attribute)):
-                findings.append(
-                    {
-                        "severity": "error",
-                        "code": "ast_home_dir_access",
-                        "file": rel_posix,
-                        "line": node.lineno,
-                        "message": f"Home-directory access via .{node.attr}() is blocked by Tier 0",
-                    }
+                if fs_mode == "read-only":
+                    if (base_sym == "os" and node.attr in READONLY_BLOCKED_OS_SYMBOLS) or (
+                        base_sym == "shutil" and node.attr in READONLY_BLOCKED_SHUTIL_SYMBOLS
+                    ):
+                        _add(
+                            "ast_write_in_readonly_pack",
+                            node.lineno,
+                            f"Filesystem mutation {base_sym}.{node.attr} conflicts with permissions.filesystem='read-only'",
+                        )
+            if node.attr in ("expanduser", "home") and isinstance(node.value, (ast.Name, ast.Attribute, ast.Call)):
+                _add(
+                    "ast_home_dir_access",
+                    node.lineno,
+                    f"Home-directory access via .{node.attr}() is blocked by Tier 0",
                 )
 
         # Call checks
         elif isinstance(node, ast.Call):
             fn = node.func
-            if isinstance(fn, ast.Name):
-                resolved = imported_aliases.get(fn.id, fn.id)
-                if fn.id in BANNED_CALL_NAMES or resolved in BANNED_CALL_NAMES:
-                    findings.append(
-                        {
-                            "severity": "error",
-                            "code": "ast_banned_builtin",
-                            "file": rel_posix,
-                            "line": node.lineno,
-                            "message": f"Banned dynamic execution call {fn.id}() blocked by Tier 0",
-                        }
-                    )
-                if fn.id == "getattr" and len(node.args) >= 2:
-                    attr_arg = node.args[1]
-                    if isinstance(attr_arg, ast.Constant) and isinstance(attr_arg.value, str):
-                        if attr_arg.value in ("system", "popen", "environ", "__import__", "eval", "exec"):
-                            findings.append(
-                                {
-                                    "severity": "error",
-                                    "code": "ast_obfuscated_getattr",
-                                    "file": rel_posix,
-                                    "line": node.lineno,
-                                    "message": f"Suspicious getattr(..., {attr_arg.value!r}) blocked",
-                                }
-                            )
-                # Inspect file opens & Path construction for secret paths or write mode
-                if fn.id in ("open", "Path"):
-                    for arg in node.args:
-                        if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
-                            if _string_has_secret_path(arg.value):
-                                findings.append(
-                                    {
-                                        "severity": "error",
-                                        "code": "ast_secret_file_access",
-                                        "file": rel_posix,
-                                        "line": node.lineno,
-                                        "message": f"Secret/credential path {arg.value!r} blocked by Tier 0",
-                                    }
-                                )
-                    if fn.id == "open" and fs_mode == "read-only":
-                        mode_val: str | None = None
-                        if len(node.args) >= 2 and isinstance(node.args[1], ast.Constant):
-                            if isinstance(node.args[1].value, str):
-                                mode_val = node.args[1].value
-                        for kw in node.keywords:
-                            if kw.arg == "mode" and isinstance(kw.value, ast.Constant) and isinstance(kw.value.value, str):
-                                mode_val = kw.value.value
-                        if mode_val and any(ch in mode_val for ch in ("w", "a", "x", "+")):
-                            findings.append(
-                                {
-                                    "severity": "error",
-                                    "code": "ast_write_in_readonly_pack",
-                                    "file": rel_posix,
-                                    "line": node.lineno,
-                                    "message": f"Write mode open(..., {mode_val!r}) conflicts with permissions.filesystem='read-only'",
-                                }
-                            )
+            resolved_fn = _resolve_expr_symbol(fn, symbol_aliases)
 
+            if resolved_fn:
+                tail = resolved_fn.split(".")[-1]
+                if (
+                    resolved_fn in BANNED_CALL_NAMES
+                    or (resolved_fn.startswith("builtins.") and tail in BANNED_CALL_NAMES)
+                ) and resolved_fn != "re.compile":
+                    # Only emit here if fn wasn't already a bare banned ast.Name (caught above)
+                    if not (isinstance(fn, ast.Name) and fn.id in BANNED_CALL_NAMES):
+                        _add(
+                            "ast_banned_builtin",
+                            node.lineno,
+                            f"Banned dynamic execution call {resolved_fn}() blocked by Tier 0",
+                        )
+                elif resolved_fn in DYNAMIC_REFLECTION_CALLS or (
+                    resolved_fn.startswith("builtins.") and tail in DYNAMIC_REFLECTION_CALLS
+                ):
+                    _add(
+                        "ast_dynamic_reflection",
+                        node.lineno,
+                        f"Dynamic reflection call {resolved_fn}() blocked by Tier 0 Safety Gate",
+                    )
+                elif resolved_fn in ("shutil.rmtree", "shutil.chown"):
+                    _add(
+                        "ast_banned_call",
+                        node.lineno,
+                        f"Destructive call {resolved_fn}() blocked by Tier 0 Safety Gate",
+                    )
+                elif resolved_fn == "getattr" or resolved_fn == "builtins.getattr":
+                    if len(node.args) < 2:
+                        _add(
+                            "ast_obfuscated_getattr",
+                            node.lineno,
+                            "Malformed getattr() call blocked by Tier 0 Safety Gate",
+                        )
+                    else:
+                        target_sym = _resolve_expr_symbol(node.args[0], symbol_aliases)
+                        target_top = target_sym.split(".")[0] if target_sym else ""
+                        attr_arg = node.args[1]
+                        if not (isinstance(attr_arg, ast.Constant) and isinstance(attr_arg.value, str)):
+                            _add(
+                                "ast_obfuscated_getattr",
+                                node.lineno,
+                                "Dynamic or computed attribute name in getattr() blocked by Tier 0 Safety Gate",
+                            )
+                        else:
+                            attr_name = attr_arg.value
+                            if (
+                                attr_name in DANGEROUS_GETATTR_TARGETS
+                                or (attr_name.startswith("__") and attr_name.endswith("__"))
+                                or target_top in SENSITIVE_MODULES
+                                or target_top in ALWAYS_BANNED_IMPORTS
+                            ):
+                                _add(
+                                    "ast_obfuscated_getattr",
+                                    node.lineno,
+                                    f"Suspicious getattr({target_sym or '...'}, {attr_name!r}) blocked by Tier 0 Safety Gate",
+                                )
+
+            if isinstance(fn, ast.Name):
+                if fn.id in ("open", "Path") or resolved_fn in ("io.open", "pathlib.Path"):
+                    _check_open_call(node, is_open_fn=(fn.id == "open" or resolved_fn == "io.open"))
             elif isinstance(fn, ast.Attribute):
-                if fn.attr in ("write_text", "write_bytes", "unlink", "rmdir") and fs_mode == "read-only":
-                    findings.append(
-                        {
-                            "severity": "error",
-                            "code": "ast_write_in_readonly_pack",
-                            "file": rel_posix,
-                            "line": node.lineno,
-                            "message": f"Filesystem mutation .{fn.attr}() conflicts with permissions.filesystem='read-only'",
-                        }
+                if resolved_fn == "io.open":
+                    _check_open_call(node, is_open_fn=True)
+                elif resolved_fn == "pathlib.Path":
+                    _check_open_call(node, is_open_fn=False)
+                if fn.attr in ("write_text", "write_bytes", "unlink", "rmdir", "symlink_to", "hardlink_to") and fs_mode == "read-only":
+                    _add(
+                        "ast_write_in_readonly_pack",
+                        node.lineno,
+                        f"Filesystem mutation .{fn.attr}() conflicts with permissions.filesystem='read-only'",
                     )
                 if fn.attr in ("open", "join", "joinpath"):
                     for arg in node.args:
-                        if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
-                            if _string_has_secret_path(arg.value):
-                                findings.append(
-                                    {
-                                        "severity": "error",
-                                        "code": "ast_secret_file_access",
-                                        "file": rel_posix,
-                                        "line": node.lineno,
-                                        "message": f"Secret/credential path {arg.value!r} blocked by Tier 0",
-                                    }
-                                )
+                        folded = _eval_static_str(arg)
+                        if folded is not None and _string_has_secret_path(folded):
+                            _add(
+                                "ast_secret_file_access",
+                                node.lineno,
+                                f"Secret/credential path {folded!r} blocked by Tier 0",
+                            )
 
         # String URL allowlist checks inside Python code when network is restricted
         elif isinstance(node, ast.Constant) and isinstance(node.value, str):
@@ -614,14 +909,10 @@ def scan_python_ast(
                     host.endswith("." + allowed) for allowed in allowed_hosts
                 ):
                     continue
-                findings.append(
-                    {
-                        "severity": "error",
-                        "code": "ast_undeclared_url",
-                        "file": rel_posix,
-                        "line": node.lineno,
-                        "message": f"Undeclared external URL host {host!r} in Python verifier",
-                    }
+                _add(
+                    "ast_undeclared_url",
+                    node.lineno,
+                    f"Undeclared external URL host {host!r} in Python verifier",
                 )
 
     return findings
@@ -788,16 +1079,29 @@ def check_pack(
             }
         )
 
-    # 5. Static security scan across all files in bundle
+    # 5. Static security scan across all files in bundle (Fail-Closed extension allowlist)
     for rel_posix in included_files:
         full_path = pack_dir / rel_posix
         suffix = full_path.suffix.lower()
-        if suffix in TEXT_SCAN_EXTENSIONS:
-            text = full_path.read_text(encoding="utf-8", errors="replace")
-            findings.extend(scan_text_file(rel_posix, text, permissions))
-        elif suffix == ".py":
+        if suffix == ".py":
             source = full_path.read_text(encoding="utf-8", errors="replace")
             findings.extend(scan_python_ast(rel_posix, source, permissions))
+        elif suffix in TEXT_SCAN_EXTENSIONS or full_path.name in ALLOWED_PACK_FILENAMES:
+            text = full_path.read_text(encoding="utf-8", errors="replace")
+            findings.extend(scan_text_file(rel_posix, text, permissions))
+        else:
+            findings.append(
+                {
+                    "severity": "error",
+                    "code": "disallowed_file_extension",
+                    "file": rel_posix,
+                    "line": 1,
+                    "message": (
+                        f"Disallowed file type {full_path.name!r} (extension {suffix or '<none>'!r}) "
+                        "blocked by Tier 0 extension allowlist"
+                    ),
+                }
+            )
 
     # 6. Immutable bundle SHA-256 pin check
     declared_sha = manifest.get("bundle_sha256")

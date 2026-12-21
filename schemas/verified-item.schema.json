@@ -193,7 +193,7 @@
             "verifier_tests": { "type": "string", "enum": ["pass", "fail", "not_applicable"] },
             "kernel_check": { "type": "string", "enum": ["pass", "fail", "not_applicable"] },
             "oidc_attested": { "type": "boolean" },
-            "semantic_audit": { "type": "string", "enum": ["pass", "pending", "not_applicable"] }
+            "semantic_audit": { "type": "string", "enum": ["pass", "fail", "pending", "not_applicable"] }
           }
         },
         "metrics": {

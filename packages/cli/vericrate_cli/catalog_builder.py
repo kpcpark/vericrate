@@ -116,6 +116,8 @@ def _render_llms_txt(
         "- `vericrate check pack <dir>` — Tier 0 Safety Gate (AST scan, hidden Unicode/bidi, prompt injection, permissions, SHA-256) + Tier 1 deterministic self-tests",
         "- `vericrate check citations <file>` — Live arXiv / CrossRef / DataCite citation & scope auditor",
         "- `vericrate check lean <repo-dir>` — Static Lean 4 / Palomar proof-free Statement.lean & axiom hygiene pre-flight",
+        "- `vericrate check lean-kernel <repo-dir>` — Tier 2 Lean 4 `lake build`, `lean4checker` / `#print axioms`, Comparator & OIDC receipt",
+        "- `vericrate check semantic <target> --provider openai|anthropic|gemini` — Tier 3 model-neutral BYOK semantic scope audit (Open Rubric v1)",
         "- `vericrate add <slug> --target claude|cursor|codex|antigravity|mcp` — Mount any verified pack into 5 agent runtimes",
         "",
         "## Wing 2: /library — Audit-Ready AI Agent Packs",

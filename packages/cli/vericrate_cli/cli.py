@@ -14,7 +14,9 @@ from .citation_checker import check_citations
 from .init_cmd import init_manifest
 from .installer import SUPPORTED_TARGETS, install_pack
 from .lean_checker import check_lean_repo
+from .lean_kernel_checker import check_lean_kernel
 from .pack_checker import check_pack
+from .semantic_checker import SUPPORTED_PROVIDERS, check_semantic, get_open_rubric
 
 
 def _print_result(data: dict[str, Any], as_json: bool, kind: str) -> None:
@@ -59,6 +61,40 @@ def _print_result(data: dict[str, Any], as_json: bool, kind: str) -> None:
         )
         for f in data.get("findings", []):
             print(f"  - [{f['severity'].upper()}] {f['file']}:{f['line']} ({f['code']}): {f['message']}")
+
+    elif kind == "check lean-kernel":
+        checks = data.get("checks", {})
+        print(f"  Repo:          {data.get('repo_dir')}")
+        print(f"  Tier Reached:  Tier {data.get('tier_reached', 0)}")
+        print(f"  Commit SHA:    {data.get('commit_sha') or '<none>'}")
+        print(f"  Toolchain:     {data.get('toolchain') or '<none>'}")
+        print(
+            f"  Checks:        static={checks.get('static_preflight')} | "
+            f"build={checks.get('lake_build')} | kernel={checks.get('kernel_check')} | "
+            f"axioms={checks.get('axiom_audit')} | comparator={checks.get('comparator_check')} | "
+            f"oidc={checks.get('oidc_attested')}"
+        )
+        for thm, axs in (data.get("axioms_by_theorem") or {}).items():
+            print(f"  * {thm}: {', '.join(axs) if axs else 'no axioms'}")
+        for f in data.get("findings", []):
+            print(f"  - [{f['severity'].upper()}] {f['file']}:{f['line']} ({f['code']}): {f['message']}")
+
+    elif kind == "check semantic":
+        print(f"  Target:        {data.get('target')} ({data.get('target_kind')})")
+        print(f"  Provider:      {data.get('provider')} / {data.get('model')}")
+        print(f"  Rubric:        {data.get('rubric_version')}")
+        print(
+            f"  Verdict:       {data.get('verdict')} | score={data.get('score')} | "
+            f"tier=Tier {data.get('tier_reached', 0)}"
+            + (" (dry-run)" if data.get("dry_run") else "")
+        )
+        print(f"  Prompt SHA256: {data.get('prompt_sha256')}")
+        print(f"  Input SHA256:  {data.get('input_sha256')}")
+        for f in data.get("findings", []):
+            print(
+                f"  - [{f['severity'].upper()}] {f['file']}:{f['line']} "
+                f"({f.get('axis', f.get('code'))}): {f['message']}"
+            )
 
     elif kind == "init":
         print(f"  Mode:          {data.get('mode')}")
@@ -115,6 +151,57 @@ def build_parser() -> argparse.ArgumentParser:
     p_lean = check_sub.add_parser("lean", help="Fast static Lean 4 / Palomar pre-flight check")
     p_lean.add_argument("repo_dir", type=Path, help="Lean 4 repository directory")
     p_lean.add_argument("--json", action="store_true", help="Emit JSON receipt to stdout")
+
+    p_lk = check_sub.add_parser(
+        "lean-kernel",
+        help="Tier 2 Lean 4 kernel build, axiom audit, Comparator, and OIDC receipt",
+    )
+    p_lk.add_argument("repo_dir", type=Path, help="Lean 4 Lake repository directory")
+    p_lk.add_argument(
+        "--theorem",
+        action="append",
+        dest="theorems",
+        help="Optional explicit theorem name for #print axioms (repeatable)",
+    )
+    p_lk.add_argument(
+        "--target",
+        action="append",
+        dest="lake_targets",
+        help="Optional explicit lake build target (repeatable)",
+    )
+    p_lk.add_argument("--skip-lean4checker", action="store_true", help="Skip lean4checker replay")
+    p_lk.add_argument("--skip-comparator", action="store_true", help="Skip Challenge/Solution comparator")
+    p_lk.add_argument("--timeout", type=int, default=600, help="Per-command timeout in seconds (default 600)")
+    p_lk.add_argument("--receipt-out", type=Path, help="Write Tier 2 JSON receipt to file (for OIDC attestation)")
+    p_lk.add_argument("--json", action="store_true", help="Emit JSON receipt to stdout")
+
+    p_sem = check_sub.add_parser(
+        "semantic",
+        help="Tier 3 model-neutral BYOK semantic scope auditor (Open Rubric v1)",
+    )
+    p_sem.add_argument("target", nargs="?", type=Path, help="Pack directory, Lean 4 repo, or file to audit")
+    p_sem.add_argument(
+        "--provider",
+        default="openai",
+        choices=list(SUPPORTED_PROVIDERS),
+        help="BYOK LLM provider (default: openai)",
+    )
+    p_sem.add_argument("--model", help="Model name override (uses provider default if omitted)")
+    p_sem.add_argument("--base-url", help="Optional custom or OpenAI-compatible API base URL")
+    p_sem.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Emit rubric, prompt_sha256, and input_sha256 without external HTTP requests",
+    )
+    p_sem.add_argument(
+        "--print-rubric",
+        action="store_true",
+        help="Print Open Rubric v1 without external HTTP requests and exit",
+    )
+    p_sem.add_argument("--min-score", type=int, default=75, help="Minimum passing score 0..100 (default 75)")
+    p_sem.add_argument("--timeout", type=int, default=60, help="HTTP request timeout in seconds (default 60)")
+    p_sem.add_argument("--receipt-out", type=Path, help="Write Tier 3 JSON receipt to file")
+    p_sem.add_argument("--json", action="store_true", help="Emit JSON receipt to stdout")
 
     # `vericrate init`
     p_init = sub.add_parser("init", help="Generate starter vericrate.json from a dir or GitHub URL")
@@ -193,6 +280,69 @@ def main(argv: list[str] | None = None) -> int:
             if args.check_kind == "lean":
                 result = check_lean_repo(args.repo_dir)
                 _print_result(result, args.json, "check lean")
+                return 0 if result["ok"] else 1
+
+            if args.check_kind == "lean-kernel":
+                result = check_lean_kernel(
+                    args.repo_dir,
+                    target_theorems=args.theorems,
+                    lake_build_targets=args.lake_targets,
+                    use_lean4checker=not args.skip_lean4checker,
+                    use_comparator=not args.skip_comparator,
+                    timeout_sec=args.timeout,
+                )
+                if args.receipt_out:
+                    args.receipt_out.parent.mkdir(parents=True, exist_ok=True)
+                    args.receipt_out.write_text(
+                        json.dumps(result, indent=2, ensure_ascii=False) + "\n",
+                        encoding="utf-8",
+                    )
+                _print_result(result, args.json, "check lean-kernel")
+                return 0 if result["ok"] else 1
+
+            if args.check_kind == "semantic":
+                if args.print_rubric:
+                    rubric = get_open_rubric()
+                    if args.target is not None:
+                        dry_res = check_semantic(
+                            args.target,
+                            provider=args.provider,
+                            model=args.model,
+                            base_url=args.base_url,
+                            dry_run=True,
+                        )
+                        rubric_out: dict[str, Any] = {
+                            "ok": dry_res["ok"],
+                            "rubric_version": rubric["rubric_version"],
+                            "rubric": rubric,
+                            "prompt_sha256": dry_res.get("prompt_sha256", ""),
+                            "input_sha256": dry_res.get("input_sha256", ""),
+                            "analyzed_files": dry_res.get("analyzed_files", []),
+                        }
+                    else:
+                        rubric_out = {"ok": True, "rubric_version": rubric["rubric_version"], "rubric": rubric}
+                    print(json.dumps(rubric_out, indent=2, ensure_ascii=False))
+                    return 0 if rubric_out["ok"] else 1
+
+                if args.target is None:
+                    parser.error("check semantic requires <target> unless --print-rubric is specified")
+
+                result = check_semantic(
+                    args.target,
+                    provider=args.provider,
+                    model=args.model,
+                    base_url=args.base_url,
+                    dry_run=args.dry_run,
+                    min_score=args.min_score,
+                    timeout_sec=args.timeout,
+                )
+                if args.receipt_out:
+                    args.receipt_out.parent.mkdir(parents=True, exist_ok=True)
+                    args.receipt_out.write_text(
+                        json.dumps(result, indent=2, ensure_ascii=False) + "\n",
+                        encoding="utf-8",
+                    )
+                _print_result(result, args.json, "check semantic")
                 return 0 if result["ok"] else 1
 
         elif args.command == "init":

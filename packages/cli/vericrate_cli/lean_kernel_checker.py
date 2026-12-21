@@ -1,0 +1,688 @@
+"""Tier 2 Lean 4 kernel & axiom verifier with OIDC provenance receipt (`vericrate check lean-kernel`).
+
+Executes a Fail-Closed machine verification pipeline:
+  1. Tier 1 static pre-flight (`check_lean_repo`) + Lake project manifest check
+  2. Real `lake build` compilation
+  3. Kernel & axiom audit via `lean4checker` and/or `#print axioms` strictly allowing
+     ONLY standard Lean 4 axioms (`propext`, `Classical.choice`, `Quot.sound`)
+  4. Comparator integration when both `Challenge.lean` and `Solution.lean` exist
+  5. Deterministic Tier 2 JSON verification receipt compatible with GitHub Actions
+     OIDC attestation (`actions/attest-build-provenance`).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import subprocess
+import tempfile
+import time
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Callable
+
+from . import ENGINE_VERSION
+from .lean_checker import IGNORED_LEAN_DIRS, check_lean_repo, strip_lean_comments_and_strings
+
+ALLOWED_STANDARD_AXIOMS: frozenset[str] = frozenset(
+    {"propext", "Classical.choice", "Quot.sound"}
+)
+
+ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+HEX40_RE = re.compile(r"^[0-9a-f]{40}$")
+
+# Matches `#print axioms` output lines from Lean 4:
+#   'Demo.main_thm' depends on axioms: [propext, Classical.choice, Quot.sound]
+#   'Demo.main_thm' does not depend on any axioms
+AXIOMS_DEPENDS_RE = re.compile(
+    r"^\s*(?:'([^']+)'|([A-Za-z0-9_.']+))\s+depends\s+on\s+axioms:\s*\[([^\]]*)\]\s*$"
+)
+AXIOMS_NONE_RE = re.compile(
+    r"^\s*(?:'([^']+)'|([A-Za-z0-9_.']+))\s+does\s+not\s+depend\s+on\s+any\s+axioms\s*$"
+)
+
+THEOREM_DECL_RE = re.compile(
+    r"^\s*(?:@\[[^\]]*\]\s*)*(?:protected\s+)?(theorem|lemma)\s+([A-Za-z_][A-Za-z0-9_.']*)\b"
+)
+PRIVATE_THEOREM_RE = re.compile(r"^\s*(?:@\[[^\]]*\]\s*)*private\s+(?:theorem|lemma)\b")
+NAMESPACE_OPEN_RE = re.compile(r"^\s*namespace\s+([A-Za-z_][A-Za-z0-9_.']*)\b")
+NAMESPACE_END_RE = re.compile(r"^\s*end(?:\s+([A-Za-z_][A-Za-z0-9_.']*))?\s*$")
+CHALLENGE_DECL_SIG_RE = re.compile(
+    r"^\s*(?:@\[[^\]]*\]\s*)*(?:protected\s+)?(?:theorem|lemma|def)\s+([A-Za-z_][A-Za-z0-9_.']*)\b([^:\n]*:[^\n:=]+)"
+)
+
+
+@dataclass(frozen=True)
+class CommandResult:
+    """Structured result from executing an external Lean/Lake verification command."""
+
+    cmd: list[str]
+    returncode: int
+    stdout: str
+    stderr: str
+    duration_ms: int = 0
+    timed_out: bool = False
+    not_found: bool = False
+
+
+CommandRunner = Callable[[list[str], Path, int], CommandResult]
+
+
+def default_command_runner(cmd: list[str], cwd: Path, timeout_sec: int) -> CommandResult:
+    """Execute a subprocess command with strict timeout and UTF-8 decoding."""
+    start = time.monotonic()
+    try:
+        proc = subprocess.run(
+            cmd,
+            cwd=str(cwd),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout_sec,
+            check=False,
+        )
+        elapsed_ms = int((time.monotonic() - start) * 1000)
+        return CommandResult(
+            cmd=list(cmd),
+            returncode=proc.returncode,
+            stdout=proc.stdout,
+            stderr=proc.stderr,
+            duration_ms=elapsed_ms,
+        )
+    except FileNotFoundError:
+        elapsed_ms = int((time.monotonic() - start) * 1000)
+        return CommandResult(
+            cmd=list(cmd),
+            returncode=127,
+            stdout="",
+            stderr=f"Command not found: {cmd[0]}",
+            duration_ms=elapsed_ms,
+            not_found=True,
+        )
+    except subprocess.TimeoutExpired as exc:
+        elapsed_ms = int((time.monotonic() - start) * 1000)
+        out = exc.stdout.decode("utf-8", errors="replace") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
+        err = exc.stderr.decode("utf-8", errors="replace") if isinstance(exc.stderr, bytes) else (exc.stderr or "")
+        return CommandResult(
+            cmd=list(cmd),
+            returncode=124,
+            stdout=out,
+            stderr=err or f"Command timed out after {timeout_sec}s",
+            duration_ms=elapsed_ms,
+            timed_out=True,
+        )
+
+
+def _record_command(name: str, res: CommandResult) -> dict[str, Any]:
+    return {
+        "name": name,
+        "cmd": list(res.cmd),
+        "returncode": res.returncode,
+        "ok": res.returncode == 0 and not res.timed_out and not res.not_found,
+        "duration_ms": res.duration_ms,
+        "timed_out": res.timed_out,
+        "not_found": res.not_found,
+        "stdout_excerpt": res.stdout.strip()[:1200],
+        "stderr_excerpt": res.stderr.strip()[:1200],
+    }
+
+
+def detect_git_commit_sha(
+    repo_dir: Path,
+    env: dict[str, str] | None = None,
+) -> str | None:
+    """Resolve 40-hex commit SHA from GitHub env or local `.git` metadata without subprocess."""
+    environ = env if env is not None else os.environ
+    gh_sha = (environ.get("GITHUB_SHA") or "").strip().lower()
+    if HEX40_RE.fullmatch(gh_sha):
+        return gh_sha
+
+    git_entry = repo_dir / ".git"
+    git_dir: Path | None = None
+    if git_entry.is_dir():
+        git_dir = git_entry
+    elif git_entry.is_file():
+        content = git_entry.read_text(encoding="utf-8", errors="replace").strip()
+        if content.startswith("gitdir:"):
+            raw_dir = content.split(":", 1)[1].strip()
+            candidate = Path(raw_dir)
+            git_dir = candidate if candidate.is_absolute() else (repo_dir / candidate).resolve()
+
+    if git_dir is None or not git_dir.is_dir():
+        return None
+
+    head_file = git_dir / "HEAD"
+    if not head_file.is_file():
+        return None
+    head_text = head_file.read_text(encoding="utf-8", errors="replace").strip()
+    if HEX40_RE.fullmatch(head_text.lower()):
+        return head_text.lower()
+    if head_text.startswith("ref:"):
+        ref_rel = head_text.split(":", 1)[1].strip()
+        ref_path = git_dir / Path(*ref_rel.split("/"))
+        if ref_path.is_file():
+            sha = ref_path.read_text(encoding="utf-8", errors="replace").strip().lower()
+            if HEX40_RE.fullmatch(sha):
+                return sha
+        packed = git_dir / "packed-refs"
+        if packed.is_file():
+            for line in packed.read_text(encoding="utf-8", errors="replace").splitlines():
+                if not line or line.startswith(("#", "^")):
+                    continue
+                parts = line.strip().split(" ", 1)
+                if len(parts) == 2 and parts[1].strip() == ref_rel and HEX40_RE.fullmatch(parts[0].lower()):
+                    return parts[0].lower()
+    return None
+
+
+def _module_name_for_lean_file(lean_file: Path, repo_dir: Path) -> str:
+    rel = lean_file.relative_to(repo_dir).with_suffix("")
+    return ".".join(rel.parts)
+
+
+def discover_lean_theorems(repo_dir: Path) -> tuple[list[str], list[tuple[str, str]]]:
+    """Discover importable Lean modules and public theorem/lemma names across a repository."""
+    modules: list[str] = []
+    theorems: list[tuple[str, str]] = []
+
+    for path in sorted(repo_dir.rglob("*.lean")):
+        rel = path.relative_to(repo_dir)
+        if any(part in IGNORED_LEAN_DIRS for part in rel.parts):
+            continue
+        if path.name == "lakefile.lean":
+            continue
+        if path.name == "Challenge.lean" or path.name.endswith("Challenge.lean"):
+            continue
+
+        mod_name = _module_name_for_lean_file(path, repo_dir)
+        modules.append(mod_name)
+        raw = path.read_text(encoding="utf-8", errors="replace")
+        cleaned = strip_lean_comments_and_strings(raw)
+
+        ns_stack: list[str] = []
+        for line in cleaned.splitlines():
+            ns_open = NAMESPACE_OPEN_RE.match(line)
+            if ns_open:
+                ns_stack.append(ns_open.group(1))
+                continue
+            ns_end = NAMESPACE_END_RE.match(line)
+            if ns_end and ns_stack:
+                closing = ns_end.group(1)
+                if closing is None or closing == ns_stack[-1]:
+                    ns_stack.pop()
+                continue
+            if PRIVATE_THEOREM_RE.match(line):
+                continue
+            m = THEOREM_DECL_RE.match(line)
+            if m:
+                raw_name = m.group(2)
+                full_name = f"{'.'.join(ns_stack)}.{raw_name}" if ns_stack else raw_name
+                theorems.append((mod_name, full_name))
+
+    return modules, theorems
+
+
+def parse_print_axioms_output(stdout: str) -> dict[str, list[str]]:
+    """Parse Lean 4 `#print axioms` output into `{theorem_name: [axiom, ...]}`."""
+    parsed: dict[str, list[str]] = {}
+    clean_out = ANSI_ESCAPE_RE.sub("", stdout)
+    for line in clean_out.splitlines():
+        m_dep = AXIOMS_DEPENDS_RE.match(line)
+        if m_dep:
+            thm = (m_dep.group(1) or m_dep.group(2)).strip()
+            raw_list = m_dep.group(3).strip()
+            axioms = [a.strip() for a in raw_list.split(",") if a.strip()] if raw_list else []
+            parsed[thm] = axioms
+            continue
+        m_none = AXIOMS_NONE_RE.match(line)
+        if m_none:
+            thm = (m_none.group(1) or m_none.group(2)).strip()
+            parsed[thm] = []
+    return parsed
+
+
+def _is_missing_lake_executable(res: CommandResult) -> bool:
+    if res.not_found:
+        return True
+    combined = (res.stderr + "\n" + res.stdout).lower()
+    return any(
+        needle in combined
+        for needle in (
+            "unknown executable",
+            "no such executable",
+            "could not find executable",
+            "command not found",
+            "is not recognized",
+        )
+    )
+
+
+def _normalize_sig(sig: str) -> str:
+    return re.sub(r"\s+", " ", sig.strip())
+
+
+def _structural_comparator_check(
+    challenge_path: Path,
+    solution_path: Path,
+    repo_dir: Path,
+) -> list[dict[str, Any]]:
+    """Fallback deterministic structural signature match between Challenge.lean and Solution.lean."""
+    findings: list[dict[str, Any]] = []
+    chal_clean = strip_lean_comments_and_strings(
+        challenge_path.read_text(encoding="utf-8", errors="replace")
+    )
+    sol_clean = strip_lean_comments_and_strings(
+        solution_path.read_text(encoding="utf-8", errors="replace")
+    )
+
+    chal_sigs: dict[str, str] = {}
+    for line in chal_clean.splitlines():
+        m = CHALLENGE_DECL_SIG_RE.match(line)
+        if m:
+            chal_sigs[m.group(1)] = _normalize_sig(m.group(2))
+
+    sol_sigs: dict[str, str] = {}
+    for line in sol_clean.splitlines():
+        m = CHALLENGE_DECL_SIG_RE.match(line)
+        if m:
+            sol_sigs[m.group(1)] = _normalize_sig(m.group(2))
+
+    sol_rel = solution_path.relative_to(repo_dir).as_posix()
+    for name, expected_sig in chal_sigs.items():
+        if name not in sol_sigs:
+            findings.append(
+                {
+                    "severity": "error",
+                    "code": "comparator_signature_mismatch",
+                    "file": sol_rel,
+                    "line": 1,
+                    "message": f"Challenge declaration {name!r} is missing from {sol_rel}",
+                }
+            )
+        elif sol_sigs[name] != expected_sig:
+            findings.append(
+                {
+                    "severity": "error",
+                    "code": "comparator_signature_mismatch",
+                    "file": sol_rel,
+                    "line": 1,
+                    "message": (
+                        f"Declaration {name!r} signature in {sol_rel} does not match Challenge specification"
+                    ),
+                }
+            )
+    return findings
+
+
+def _build_oidc_attestation(
+    *,
+    ok: bool,
+    commit_sha: str | None,
+    toolchain: str | None,
+    checks: dict[str, Any],
+    axioms_by_theorem: dict[str, list[str]],
+    env: dict[str, str],
+) -> dict[str, Any]:
+    in_gh_actions = (env.get("GITHUB_ACTIONS") or "").strip().lower() == "true"
+    oidc_token_url = bool((env.get("ACTIONS_ID_TOKEN_REQUEST_URL") or "").strip())
+    oidc_available = in_gh_actions and oidc_token_url
+    explicit_attested = (env.get("VERICRATE_OIDC_ATTESTED") or "").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+    )
+    oidc_attested = bool(ok and oidc_available and explicit_attested)
+
+    digest_payload = {
+        "ok": ok,
+        "commit_sha": commit_sha,
+        "toolchain": toolchain,
+        "checks": checks,
+        "axioms_by_theorem": axioms_by_theorem,
+    }
+    digest = hashlib.sha256(
+        json.dumps(digest_payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+
+    return {
+        "oidc_available": oidc_available,
+        "oidc_attested": oidc_attested,
+        "predicate_type": "https://vericrate.dev/attestations/lean-kernel-v1",
+        "subject_commit_sha": commit_sha,
+        "receipt_digest_sha256": digest,
+        "github_repository": env.get("GITHUB_REPOSITORY") or None,
+        "github_run_id": env.get("GITHUB_RUN_ID") or None,
+        "github_run_attempt": env.get("GITHUB_RUN_ATTEMPT") or None,
+        "github_workflow_ref": env.get("GITHUB_WORKFLOW_REF") or None,
+        "compatible_action": "actions/attest-build-provenance@v2",
+    }
+
+
+def check_lean_kernel(
+    repo_dir: Path,
+    *,
+    runner: CommandRunner | None = None,
+    target_theorems: list[str] | None = None,
+    lake_build_targets: list[str] | None = None,
+    use_lean4checker: bool = True,
+    use_comparator: bool = True,
+    timeout_sec: int = 600,
+    commit_sha: str | None = None,
+    oidc_env: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    """Run Tier 2 Lean 4 kernel compilation, axiom auditing, comparator, and OIDC receipt generation."""
+    repo_dir = repo_dir.resolve()
+    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    exec_cmd = runner or default_command_runner
+    env = dict(oidc_env) if oidc_env is not None else dict(os.environ)
+
+    resolved_sha = commit_sha or detect_git_commit_sha(repo_dir, env=env)
+
+    # 1. Static Tier 1 pre-flight
+    static_report = check_lean_repo(repo_dir)
+    toolchain = static_report.get("toolchain")
+    static_metrics = dict(static_report.get("metrics") or {})
+    findings: list[dict[str, Any]] = list(static_report.get("findings") or [])
+    commands: list[dict[str, Any]] = []
+    axioms_by_theorem: dict[str, list[str]] = {}
+    disallowed_axioms: list[dict[str, str]] = []
+
+    checks: dict[str, Any] = {
+        "static_preflight": "pass" if static_report.get("ok") else "fail",
+        "lake_build": "not_applicable",
+        "kernel_check": "fail",
+        "axiom_audit": "not_applicable",
+        "comparator_check": "not_applicable",
+        "oidc_attested": False,
+    }
+    comparator_mode = "not_applicable"
+    lean4checker_mode = "not_run"
+
+    def _finalize(ok: bool) -> dict[str, Any]:
+        attestation = _build_oidc_attestation(
+            ok=ok,
+            commit_sha=resolved_sha,
+            toolchain=toolchain,
+            checks=checks,
+            axioms_by_theorem=axioms_by_theorem,
+            env=env,
+        )
+        checks["oidc_attested"] = attestation["oidc_attested"]
+        tier_reached = 2 if ok else 0
+        metrics = dict(static_metrics)
+        metrics["theorems_audited"] = len(axioms_by_theorem)
+        metrics["disallowed_axiom_count"] = len(disallowed_axioms)
+        metrics["lean4checker_mode"] = lean4checker_mode
+        metrics["comparator_mode"] = comparator_mode
+        return {
+            "schema_version": "1.0",
+            "receipt_type": "lean-kernel-tier2",
+            "ok": ok,
+            "tier_reached": tier_reached,
+            "repo_dir": str(repo_dir),
+            "commit_sha": resolved_sha,
+            "toolchain": toolchain,
+            "verified_at": now_iso,
+            "engine_version": ENGINE_VERSION,
+            "allowed_axioms": sorted(ALLOWED_STANDARD_AXIOMS),
+            "checks": checks,
+            "axioms_by_theorem": axioms_by_theorem,
+            "disallowed_axioms": disallowed_axioms,
+            "commands": commands,
+            "metrics": metrics,
+            "attestation": attestation,
+            "findings": findings,
+        }
+
+    if not static_report.get("ok"):
+        return _finalize(False)
+
+    # Verify Lake project manifest exists
+    has_lakefile = (repo_dir / "lakefile.lean").is_file() or (repo_dir / "lakefile.toml").is_file()
+    if not has_lakefile:
+        findings.append(
+            {
+                "severity": "error",
+                "code": "missing_lakefile",
+                "file": ".",
+                "line": 1,
+                "message": "Lean 4 Lake project manifest (lakefile.lean or lakefile.toml) not found",
+            }
+        )
+        return _finalize(False)
+
+    # 2. Real `lake build`
+    build_cmd = ["lake", "build", *(lake_build_targets or [])]
+    build_res = exec_cmd(build_cmd, repo_dir, timeout_sec)
+    commands.append(_record_command("lake_build", build_res))
+
+    if build_res.not_found:
+        checks["lake_build"] = "fail"
+        findings.append(
+            {
+                "severity": "error",
+                "code": "lean_toolchain_unavailable",
+                "file": "lean-toolchain" if (repo_dir / "lean-toolchain").is_file() else ".",
+                "line": 1,
+                "message": "`lake` executable not found on PATH; cannot complete Tier 2 kernel verification",
+            }
+        )
+        return _finalize(False)
+
+    if build_res.timed_out:
+        checks["lake_build"] = "fail"
+        findings.append(
+            {
+                "severity": "error",
+                "code": "lake_build_timeout",
+                "file": ".",
+                "line": 1,
+                "message": f"`lake build` timed out after {timeout_sec}s",
+            }
+        )
+        return _finalize(False)
+
+    if build_res.returncode != 0:
+        checks["lake_build"] = "fail"
+        findings.append(
+            {
+                "severity": "error",
+                "code": "lake_build_failed",
+                "file": ".",
+                "line": 1,
+                "message": f"`lake build` failed with exit code {build_res.returncode}",
+            }
+        )
+        return _finalize(False)
+
+    checks["lake_build"] = "pass"
+
+    # 3a. Independent kernel replay via `lean4checker` (optional fallback to #print axioms if unavailable)
+    lean4checker_passed = False
+    lean4checker_failed = False
+    if use_lean4checker:
+        l4c_res = exec_cmd(["lake", "exe", "lean4checker"], repo_dir, timeout_sec)
+        if _is_missing_lake_executable(l4c_res):
+            l4c_fallback = exec_cmd(["lean4checker"], repo_dir, timeout_sec)
+            if not _is_missing_lake_executable(l4c_fallback):
+                l4c_res = l4c_fallback
+                commands.append(_record_command("lean4checker", l4c_res))
+                if l4c_res.returncode == 0 and not l4c_res.timed_out:
+                    lean4checker_passed = True
+                    lean4checker_mode = "path-lean4checker"
+                else:
+                    lean4checker_failed = True
+                    lean4checker_mode = "path-lean4checker"
+            else:
+                lean4checker_mode = "unavailable"
+        else:
+            commands.append(_record_command("lean4checker", l4c_res))
+            if l4c_res.returncode == 0 and not l4c_res.timed_out:
+                lean4checker_passed = True
+                lean4checker_mode = "lake-exe-lean4checker"
+            else:
+                lean4checker_failed = True
+                lean4checker_mode = "lake-exe-lean4checker"
+
+        if lean4checker_failed:
+            findings.append(
+                {
+                    "severity": "error",
+                    "code": "lean4checker_failed",
+                    "file": ".",
+                    "line": 1,
+                    "message": f"`lean4checker` rejected kernel replay (exit code {l4c_res.returncode})",
+                }
+            )
+
+    # 3b. `#print axioms` audit strictly permitting ONLY propext / Classical.choice / Quot.sound
+    modules, discovered = discover_lean_theorems(repo_dir)
+    theorems_to_audit = (
+        list(target_theorems)
+        if target_theorems
+        else [full_name for _, full_name in discovered]
+    )
+
+    axiom_audit_ok = False
+    if theorems_to_audit:
+        audit_lines = [f"import {mod}" for mod in modules]
+        audit_lines.extend(f"#print axioms {thm}" for thm in theorems_to_audit)
+        audit_source = "\n".join(audit_lines) + "\n"
+
+        with tempfile.TemporaryDirectory(prefix="vericrate-axioms-") as tmp_dir:
+            audit_file = Path(tmp_dir) / "VeriCrateAxiomAudit.lean"
+            audit_file.write_text(audit_source, encoding="utf-8")
+            ax_res = exec_cmd(["lake", "env", "lean", str(audit_file)], repo_dir, timeout_sec)
+            commands.append(_record_command("print_axioms", ax_res))
+
+        if ax_res.not_found or ax_res.timed_out or ax_res.returncode != 0:
+            checks["axiom_audit"] = "fail"
+            findings.append(
+                {
+                    "severity": "error",
+                    "code": "axiom_audit_failed",
+                    "file": ".",
+                    "line": 1,
+                    "message": f"`lake env lean` axiom audit failed (exit code {ax_res.returncode})",
+                }
+            )
+        else:
+            axioms_by_theorem = parse_print_axioms_output(ax_res.stdout)
+            if not axioms_by_theorem:
+                checks["axiom_audit"] = "fail"
+                findings.append(
+                    {
+                        "severity": "error",
+                        "code": "axiom_audit_unparsed",
+                        "file": ".",
+                        "line": 1,
+                        "message": "Could not parse any `#print axioms` entries from Lean output (fail-closed)",
+                    }
+                )
+            else:
+                for thm_name, used_axioms in axioms_by_theorem.items():
+                    for ax in used_axioms:
+                        if ax not in ALLOWED_STANDARD_AXIOMS:
+                            disallowed_axioms.append({"theorem": thm_name, "axiom": ax})
+                            findings.append(
+                                {
+                                    "severity": "error",
+                                    "code": "disallowed_axiom",
+                                    "file": ".",
+                                    "line": 1,
+                                    "message": (
+                                        f"Theorem {thm_name!r} depends on non-standard axiom {ax!r}; "
+                                        f"allowed axioms: {sorted(ALLOWED_STANDARD_AXIOMS)}"
+                                    ),
+                                }
+                            )
+                if not disallowed_axioms:
+                    checks["axiom_audit"] = "pass"
+                    axiom_audit_ok = True
+                else:
+                    checks["axiom_audit"] = "fail"
+    else:
+        if lean4checker_passed:
+            checks["axiom_audit"] = "not_applicable"
+        else:
+            checks["axiom_audit"] = "fail"
+            findings.append(
+                {
+                    "severity": "error",
+                    "code": "no_theorems_audited",
+                    "file": ".",
+                    "line": 1,
+                    "message": (
+                        "Neither `lean4checker` nor any public theorem `#print axioms` audit ran (fail-closed)"
+                    ),
+                }
+            )
+
+    # 4. Comparator check when Challenge.lean and Solution.lean both exist
+    challenge_rels = list(static_metrics.get("challenge_files") or [])
+    solution_rels = list(static_metrics.get("solution_files") or [])
+    if use_comparator and challenge_rels and solution_rels:
+        chal_path = repo_dir / challenge_rels[0]
+        sol_path = repo_dir / solution_rels[0]
+        chal_mod = _module_name_for_lean_file(chal_path, repo_dir)
+        sol_mod = _module_name_for_lean_file(sol_path, repo_dir)
+
+        comp_res = exec_cmd(["lake", "exe", "comparator", chal_mod, sol_mod], repo_dir, timeout_sec)
+        if _is_missing_lake_executable(comp_res):
+            comp_fallback = exec_cmd(["comparator", chal_mod, sol_mod], repo_dir, timeout_sec)
+            if not _is_missing_lake_executable(comp_fallback):
+                comp_res = comp_fallback
+                commands.append(_record_command("comparator", comp_res))
+                comparator_mode = "path-comparator"
+            else:
+                comparator_mode = "structural-fallback"
+                sig_findings = _structural_comparator_check(chal_path, sol_path, repo_dir)
+                findings.extend(sig_findings)
+                if sig_findings:
+                    checks["comparator_check"] = "fail"
+                else:
+                    checks["comparator_check"] = "pass"
+                    findings.append(
+                        {
+                            "severity": "warning",
+                            "code": "comparator_unavailable",
+                            "file": challenge_rels[0],
+                            "line": 1,
+                            "message": (
+                                "External Lean comparator binary not installed; verified theorem signatures structurally"
+                            ),
+                        }
+                    )
+        else:
+            commands.append(_record_command("comparator", comp_res))
+            comparator_mode = "lake-exe-comparator"
+
+        if comparator_mode in ("lake-exe-comparator", "path-comparator"):
+            if comp_res.returncode == 0 and not comp_res.timed_out:
+                checks["comparator_check"] = "pass"
+            else:
+                checks["comparator_check"] = "fail"
+                findings.append(
+                    {
+                        "severity": "error",
+                        "code": "comparator_failed",
+                        "file": solution_rels[0],
+                        "line": 1,
+                        "message": f"Comparator rejected Challenge/Solution equivalence (exit code {comp_res.returncode})",
+                    }
+                )
+
+    has_error = any(f["severity"] == "error" for f in findings)
+    kernel_verified = (
+        checks["lake_build"] == "pass"
+        and not lean4checker_failed
+        and (lean4checker_passed or axiom_audit_ok)
+        and checks["comparator_check"] in ("pass", "not_applicable")
+        and not has_error
+    )
+    checks["kernel_check"] = "pass" if kernel_verified else "fail"
+    return _finalize(kernel_verified)

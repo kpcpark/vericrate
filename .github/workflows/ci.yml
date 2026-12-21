@@ -139,6 +139,36 @@ jobs:
           offline: "true"
           fail-on-error: "true"
 
+      - name: Test reusable GitHub Action Tier 3 semantic mode (dry-run on pack)
+        id: action-semantic-pack
+        uses: ./
+        with:
+          mode: semantic
+          target: packs/zero-error-financial-reconciler
+          provider: openai
+          dry-run: "true"
+          receipt-out: /tmp/vericrate-semantic-pack.json
+          fail-on-error: "true"
+
+      - name: Test reusable GitHub Action Tier 3 semantic mode (dry-run on Lean fixture)
+        id: action-semantic-lean
+        uses: ./
+        with:
+          mode: semantic
+          target: /tmp/vericrate-lean-fixture
+          provider: gemini
+          dry-run: "true"
+          fail-on-error: "true"
+
+      - name: Test reusable GitHub Action Tier 2 lean-kernel mode (fail-closed without lake)
+        id: action-lean-kernel
+        uses: ./
+        with:
+          mode: lean-kernel
+          target: /tmp/vericrate-lean-fixture
+          receipt-out: /tmp/vericrate-lean-kernel.json
+          fail-on-error: "false"
+
       - name: Assert composite GitHub Action outputs
         env:
           PACK_OK: ${{ steps.action-pack.outputs.ok }}
@@ -148,9 +178,18 @@ jobs:
           LEAN_OK: ${{ steps.action-lean.outputs.ok }}
           LEAN_TIER: ${{ steps.action-lean.outputs.tier-reached }}
           CIT_OK: ${{ steps.action-citations.outputs.ok }}
+          SEM_PACK_OK: ${{ steps.action-semantic-pack.outputs.ok }}
+          SEM_PACK_RECEIPT: ${{ steps.action-semantic-pack.outputs.receipt-json }}
+          SEM_PACK_PATH: ${{ steps.action-semantic-pack.outputs.receipt-path }}
+          SEM_LEAN_OK: ${{ steps.action-semantic-lean.outputs.ok }}
+          SEM_LEAN_RECEIPT: ${{ steps.action-semantic-lean.outputs.receipt-json }}
+          LK_OK: ${{ steps.action-lean-kernel.outputs.ok }}
+          LK_TIER: ${{ steps.action-lean-kernel.outputs.tier-reached }}
+          LK_PATH: ${{ steps.action-lean-kernel.outputs.receipt-path }}
         run: |
           python - <<'PY'
           import json, os
+          from pathlib import Path
 
           assert os.environ["PACK_OK"] == "true", os.environ["PACK_OK"]
           assert os.environ["PACK_TIER"] == "1", os.environ["PACK_TIER"]
@@ -162,5 +201,23 @@ jobs:
           assert os.environ["LEAN_OK"] == "true", os.environ["LEAN_OK"]
           assert os.environ["LEAN_TIER"] == "1", os.environ["LEAN_TIER"]
           assert os.environ["CIT_OK"] == "true", os.environ["CIT_OK"]
-          print("All 3-in-1 composite GitHub Action outputs verified.")
+
+          assert os.environ["SEM_PACK_OK"] == "true", os.environ["SEM_PACK_OK"]
+          sem_pack = json.loads(os.environ["SEM_PACK_RECEIPT"])
+          assert sem_pack["rubric_version"] == "vericrate-open-rubric/1.0"
+          assert len(sem_pack["prompt_sha256"]) == 64
+          assert len(sem_pack["input_sha256"]) == 64
+          assert Path(os.environ["SEM_PACK_PATH"]).is_file()
+
+          assert os.environ["SEM_LEAN_OK"] == "true", os.environ["SEM_LEAN_OK"]
+          sem_lean = json.loads(os.environ["SEM_LEAN_RECEIPT"])
+          assert sem_lean["target_kind"] == "lean"
+          assert sem_lean["provider"] == "gemini"
+
+          assert os.environ["LK_OK"] == "false", os.environ["LK_OK"]
+          assert os.environ["LK_TIER"] == "0", os.environ["LK_TIER"]
+          lk_receipt = json.loads(Path(os.environ["LK_PATH"]).read_text(encoding="utf-8"))
+          assert lk_receipt["receipt_type"] == "lean-kernel-tier2"
+          assert lk_receipt["attestation"]["compatible_action"] == "actions/attest-build-provenance@v2"
+          print("All composite GitHub Action outputs (Tier 0/1/2/3) verified.")
           PY

@@ -1,0 +1,94 @@
+name: VeriCrate PR Submission Verification
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "packs/**"
+      - "registry/**"
+      - "schemas/verified-item.schema.json"
+
+permissions:
+  contents: read
+
+jobs:
+  verify-submissions:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout pull request head with git history for diff detection
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Verify changed /library packs and /registry submissions
+        id: pr-verify
+        env:
+          PYTHONPATH: packages/cli
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          python -m vericrate_cli.pr_verifier \
+            --repo-root . \
+            --base-sha "$BASE_SHA" \
+            --head-sha "$HEAD_SHA" \
+            --comment-out /tmp/vericrate-pr-receipt.md
+
+      - name: Post non-fatal PR receipt comment (same-repo PRs with write permission only)
+        if: always() && github.event.pull_request.head.repo.full_name == github.repository
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          COMMENT_FILE: /tmp/vericrate-pr-receipt.md
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import urllib.error
+          import urllib.request
+          from pathlib import Path
+
+          comment_path = Path(os.environ["COMMENT_FILE"])
+          if not comment_path.is_file():
+              print("No PR receipt comment file found; skipping.")
+              raise SystemExit(0)
+
+          body = comment_path.read_text(encoding="utf-8").strip()
+          if not body:
+              raise SystemExit(0)
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          pr_num = os.environ["PR_NUMBER"]
+          token = os.environ["GH_TOKEN"]
+          url = f"https://api.github.com/repos/{repo}/issues/{pr_num}/comments"
+          req = urllib.request.Request(
+              url,
+              data=json.dumps({"body": body}).encode("utf-8"),
+              headers={
+                  "Authorization": f"Bearer {token}",
+                  "Accept": "application/vnd.github+json",
+                  "Content-Type": "application/json",
+                  "User-Agent": "VeriCrate-PR-Verifier",
+              },
+              method="POST",
+          )
+          try:
+              with urllib.request.urlopen(req, timeout=15) as resp:
+                  print(f"Posted PR receipt comment (HTTP {resp.status}).")
+          except urllib.error.HTTPError as exc:
+              if exc.code in (401, 403):
+                  print(
+                      f"Skipping PR comment (HTTP {exc.code}: read-only token); "
+                      "full verification receipt is recorded in GitHub Step Summary."
+                  )
+              else:
+                  print(f"Non-fatal PR comment error (HTTP {exc.code}): {exc.reason}")
+          except Exception as exc:
+              print(f"Non-fatal PR comment error: {exc}")
+          PY

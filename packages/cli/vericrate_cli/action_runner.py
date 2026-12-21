@@ -18,9 +18,11 @@ from . import ENGINE_VERSION
 from .citation_checker import check_citations
 from .cli import _print_result
 from .lean_checker import check_lean_repo
+from .lean_kernel_checker import check_lean_kernel
 from .pack_checker import check_pack
+from .semantic_checker import check_semantic
 
-VALID_MODES = ("pack", "citations", "lean")
+VALID_MODES = ("pack", "citations", "lean", "lean-kernel", "semantic")
 
 
 def _parse_bool(raw: str | None, default: bool) -> bool:
@@ -65,6 +67,13 @@ def render_step_summary(mode: str, target: str, result: dict[str, Any], tier_rea
         lines.append(f"| **Item** | `{_escape_md_cell(id_str)}` |")
     if result.get("toolchain"):
         lines.append(f"| **Toolchain** | `{_escape_md_cell(result['toolchain'])}` |")
+    if result.get("commit_sha"):
+        lines.append(f"| **Commit SHA** | `{_escape_md_cell(result['commit_sha'])}` |")
+    if result.get("rubric_version"):
+        lines.append(f"| **Rubric** | `{_escape_md_cell(result['rubric_version'])}` |")
+    if result.get("provider"):
+        prov = f"{result['provider']} / {result.get('model') or ''}".strip(" /")
+        lines.append(f"| **BYOK Provider** | `{_escape_md_cell(prov)}` |")
     lines.append(f"| **Engine** | `{_escape_md_cell(engine)}` |")
     if verified_at:
         lines.append(f"| **Verified At** | `{_escape_md_cell(verified_at)}` |")
@@ -130,6 +139,39 @@ def render_step_summary(mode: str, target: str, result: dict[str, Any], tier_rea
                 "",
             ]
         )
+    elif mode == "lean-kernel":
+        checks = result.get("checks") or {}
+        att = result.get("attestation") or {}
+        lines.extend(
+            [
+                "### Tier 2 Lean 4 Kernel & OIDC Verification",
+                "",
+                "| Gate | Result |",
+                "| :--- | :--- |",
+                f"| Static Pre-Flight (`check lean`) | `{_escape_md_cell(checks.get('static_preflight', 'unknown'))}` |",
+                f"| `lake build` | `{_escape_md_cell(checks.get('lake_build', 'unknown'))}` |",
+                f"| Kernel Replay / Verification | `{_escape_md_cell(checks.get('kernel_check', 'unknown'))}` |",
+                f"| Standard Axioms Only (`propext`, `Classical.choice`, `Quot.sound`) | `{_escape_md_cell(checks.get('axiom_audit', 'unknown'))}` |",
+                f"| Challenge / Solution Comparator | `{_escape_md_cell(checks.get('comparator_check', 'not_applicable'))}` |",
+                f"| GitHub OIDC Provenance Ready | `{bool(att.get('oidc_available'))}` (attested=`{bool(checks.get('oidc_attested'))}`) |",
+                "",
+            ]
+        )
+    elif mode == "semantic":
+        lines.extend(
+            [
+                "### Tier 3 Model-Neutral BYOK Semantic Audit",
+                "",
+                "| Metric | Value |",
+                "| :--- | :--- |",
+                f"| Verdict | `{_escape_md_cell(result.get('verdict', 'unknown'))}` |",
+                f"| Score | `{_escape_md_cell(result.get('score'))}` |",
+                f"| Dry-Run | `{bool(result.get('dry_run'))}` |",
+                f"| Prompt SHA-256 | `{_escape_md_cell(result.get('prompt_sha256', ''))}` |",
+                f"| Input SHA-256 | `{_escape_md_cell(result.get('input_sha256', ''))}` |",
+                "",
+            ]
+        )
 
     findings = result.get("findings") or []
     if findings:
@@ -192,6 +234,16 @@ def run_action(env: dict[str, str] | None = None) -> tuple[int, dict[str, str], 
     scope_terms_raw = environ.get("INPUT_SCOPE_TERMS") or ""
     fail_on_error = _parse_bool(environ.get("INPUT_FAIL_ON_ERROR"), default=True)
     offline = _parse_bool(environ.get("INPUT_OFFLINE"), default=False)
+    provider = (environ.get("INPUT_PROVIDER") or "openai").strip().lower()
+    model = (environ.get("INPUT_MODEL") or "").strip() or None
+    base_url = (environ.get("INPUT_BASE_URL") or "").strip() or None
+    dry_run = _parse_bool(environ.get("INPUT_DRY_RUN"), default=False)
+    min_score_raw = (environ.get("INPUT_MIN_SCORE") or "75").strip()
+    min_score = int(min_score_raw) if min_score_raw.isdigit() else 75
+    receipt_out_raw = (environ.get("INPUT_RECEIPT_OUT") or "").strip()
+    theorems_raw = environ.get("INPUT_THEOREMS") or ""
+    skip_lean4checker = _parse_bool(environ.get("INPUT_SKIP_LEAN4CHECKER"), default=False)
+    skip_comparator = _parse_bool(environ.get("INPUT_SKIP_COMPARATOR"), default=False)
 
     if mode not in VALID_MODES:
         result: dict[str, Any] = {
@@ -205,8 +257,27 @@ def run_action(env: dict[str, str] | None = None) -> tuple[int, dict[str, str], 
     elif mode == "citations":
         terms = [t.strip() for t in scope_terms_raw.split(",") if t.strip()]
         result = check_citations(Path(target), scope_terms=terms, offline=offline)
-    else:
+    elif mode == "lean":
         result = check_lean_repo(Path(target))
+    elif mode == "lean-kernel":
+        theorems = [t.strip() for t in theorems_raw.split(",") if t.strip()] or None
+        result = check_lean_kernel(
+            Path(target),
+            target_theorems=theorems,
+            use_lean4checker=not skip_lean4checker,
+            use_comparator=not skip_comparator,
+            oidc_env=environ,
+        )
+    else:
+        result = check_semantic(
+            Path(target),
+            provider=provider,
+            model=model,
+            base_url=base_url,
+            dry_run=dry_run,
+            min_score=min_score,
+            env=environ,
+        )
 
     ok = bool(result.get("ok"))
     if "tier_reached" in result and isinstance(result["tier_reached"], int):
@@ -217,11 +288,19 @@ def run_action(env: dict[str, str] | None = None) -> tuple[int, dict[str, str], 
     bundle_sha256 = str(result.get("bundle_sha256") or "")
     receipt_json = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
 
+    written_receipt_path = ""
+    if receipt_out_raw:
+        out_path = Path(receipt_out_raw)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        written_receipt_path = str(out_path)
+
     outputs = {
         "ok": "true" if ok else "false",
         "tier-reached": str(tier_reached),
         "bundle-sha256": bundle_sha256,
         "receipt-json": receipt_json,
+        "receipt-path": written_receipt_path,
     }
 
     summary_md = render_step_summary(mode, target, result, tier_reached)

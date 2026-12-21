@@ -5,6 +5,7 @@ from __future__ import annotations
 import functools
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import threading
@@ -166,15 +167,76 @@ class TestInitInstallerAndCatalog(unittest.TestCase):
 
             self.assertTrue((dest / ".claude" / "skills" / "demo-safety-pack" / "SKILL.md").is_file())
             self.assertTrue((dest / ".cursor" / "rules" / "demo-safety-pack.mdc").is_file())
+            self.assertTrue((dest / ".cursor" / "rules" / "demo-safety-pack" / "vericrate.json").is_file())
+            self.assertTrue((dest / ".cursor" / "rules" / "demo-safety-pack" / "verify.py").is_file())
+            self.assertFalse((dest / ".cursor" / "rules" / "demo-safety-pack-verify.py").exists())
             self.assertTrue((dest / ".codex" / "skills" / "demo-safety-pack" / "SKILL.md").is_file())
             self.assertTrue((dest / "AGENTS.md").is_file())
             self.assertTrue((dest / ".agents" / "skills" / "demo-safety-pack" / "SKILL.md").is_file())
             self.assertTrue((dest / ".vericrate" / "mcp-config.json").is_file())
 
+            cursor_mdc = (dest / ".cursor" / "rules" / "demo-safety-pack.mdc").read_text(encoding="utf-8")
+            self.assertIn("python .cursor/rules/demo-safety-pack/verify.py --self-test", cursor_mdc)
+
             # Re-running codex install must update managed block idempotently (no duplication)
             install_pack("demo-safety-pack", "codex", dest_dir=dest, source_root=src_root)
             agents_text = (dest / "AGENTS.md").read_text(encoding="utf-8")
             self.assertEqual(agents_text.count("<!-- vericrate:start:demo-safety-pack -->"), 1)
+
+    def test_add_all_five_targets_and_execute_installed_verifiers(self) -> None:
+        slug = "zero-error-financial-reconciler"
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "real-user-workspace"
+            dest.mkdir()
+
+            for target in SUPPORTED_TARGETS:
+                res = install_pack(
+                    slug,
+                    target,
+                    dest_dir=dest,
+                    source_root=ROOT / "packs",
+                )
+                self.assertTrue(res["ok"], res)
+                self.assertEqual(res["source"], "local")
+
+            # Verify MCP target config
+            mcp_cfg = json.loads((dest / ".vericrate" / "mcp-config.json").read_text(encoding="utf-8"))
+            self.assertEqual(mcp_cfg["item"]["id"], slug)
+            self.assertIn("vericrate", mcp_cfg["mcpServers"])
+
+            # Verify Cursor .mdc contract + co-located assets directory & guidance
+            cursor_mdc_path = dest / ".cursor" / "rules" / f"{slug}.mdc"
+            self.assertTrue(cursor_mdc_path.is_file())
+            cursor_mdc_text = cursor_mdc_path.read_text(encoding="utf-8")
+            self.assertIn(f".cursor/rules/{slug}/verify.py --self-test", cursor_mdc_text)
+            self.assertTrue((dest / ".cursor" / "rules" / slug / "vericrate.json").is_file())
+            self.assertTrue((dest / ".cursor" / "rules" / slug / "examples" / "pass_ledger.json").is_file())
+            self.assertTrue((dest / ".cursor" / "rules" / slug / "examples" / "fail_ledger.json").is_file())
+
+            # Execute installed verify.py --self-test across all 4 filesystem-mounted targets
+            verifier_paths = {
+                "claude": dest / ".claude" / "skills" / slug / "verify.py",
+                "cursor": dest / ".cursor" / "rules" / slug / "verify.py",
+                "codex": dest / ".codex" / "skills" / slug / "verify.py",
+                "antigravity": dest / ".agents" / "skills" / slug / "verify.py",
+            }
+            for target_name, verify_py in verifier_paths.items():
+                with self.subTest(target=target_name):
+                    self.assertTrue(verify_py.is_file(), f"Missing verifier for {target_name}: {verify_py}")
+                    proc = subprocess.run(
+                        [sys.executable, "-I", str(verify_py), "--self-test"],
+                        cwd=str(dest),
+                        capture_output=True,
+                        text=True,
+                        encoding="utf-8",
+                        timeout=20,
+                        check=False,
+                    )
+                    self.assertEqual(proc.returncode, 0, f"{target_name} failed: {proc.stderr} {proc.stdout}")
+                    payload = json.loads(proc.stdout.strip())
+                    self.assertTrue(payload["ok"], payload)
+                    self.assertEqual(payload["passed"], 2)
+                    self.assertEqual(payload["failed"], 0)
 
     def test_add_refuses_gated_pack_without_token(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -260,6 +322,11 @@ class TestInitInstallerAndCatalog(unittest.TestCase):
                     (dest / ".claude" / "skills" / "remote-free-pack" / "examples" / "pass_case.json").is_file()
                 )
                 self.assertTrue((dest / ".cursor" / "rules" / "remote-free-pack.mdc").is_file())
+                self.assertTrue((dest / ".cursor" / "rules" / "remote-free-pack" / "vericrate.json").is_file())
+                self.assertTrue((dest / ".cursor" / "rules" / "remote-free-pack" / "verify.py").is_file())
+                self.assertTrue(
+                    (dest / ".cursor" / "rules" / "remote-free-pack" / "examples" / "pass_case.json").is_file()
+                )
                 self.assertTrue((dest / ".codex" / "skills" / "remote-free-pack" / "verify.py").is_file())
                 self.assertTrue((dest / "AGENTS.md").is_file())
                 self.assertTrue((dest / ".agents" / "skills" / "remote-free-pack" / "SKILL.md").is_file())
@@ -411,6 +478,12 @@ class TestInitInstallerAndCatalog(unittest.TestCase):
                 )
                 self.assertTrue(
                     (dest / ".cursor" / "rules" / "enterprise-gated-pack.mdc").is_file()
+                )
+                self.assertTrue(
+                    (dest / ".cursor" / "rules" / "enterprise-gated-pack" / "verify.py").is_file()
+                )
+                self.assertTrue(
+                    (dest / ".cursor" / "rules" / "enterprise-gated-pack" / "examples" / "pass_case.json").is_file()
                 )
                 self.assertTrue(
                     (dest / ".codex" / "skills" / "enterprise-gated-pack" / "examples" / "pass_case.json").is_file()

@@ -370,19 +370,38 @@ def _download_gated_pack(
     return manifest
 
 
-def _render_cursor_mdc(manifest: dict[str, Any], skill_body: str) -> str:
+def _render_cursor_mdc(
+    manifest: dict[str, Any],
+    skill_body: str,
+    *,
+    has_verifier: bool = True,
+    has_examples: bool = False,
+) -> str:
+    slug = manifest["id"]
     desc = manifest["summary"].replace('"', "'")
     header = (
         "---\n"
         f'description: "{desc}"\n'
         "globs: []\n"
         "alwaysApply: false\n"
-        f'vericrate_id: "{manifest["id"]}"\n'
+        f'vericrate_id: "{slug}"\n'
         f'vericrate_version: "{manifest["version"]}"\n'
         f'vericrate_sha256: "{manifest["bundle_sha256"]}"\n'
         "---\n\n"
     )
-    return header + skill_body.strip() + "\n"
+    asset_lines = [
+        f"<!-- VeriCrate pinned bundle_sha256: {manifest['bundle_sha256']} (v{manifest['version']}) -->",
+        f"> **VeriCrate Cursor Assets Directory:** `.cursor/rules/{slug}/` (`vericrate.json`"
+        + (", `verify.py`" if has_verifier else "")
+        + (", `examples/`" if has_examples else "")
+        + ")",
+    ]
+    if has_verifier:
+        asset_lines.append(
+            f"> **Run deterministic verifier:** `python .cursor/rules/{slug}/verify.py --self-test`"
+        )
+    assets_note = "\n".join(asset_lines) + "\n\n"
+    return header + assets_note + skill_body.strip() + "\n"
 
 
 def _render_antigravity_skill(manifest: dict[str, Any], skill_body: str) -> str:
@@ -645,17 +664,19 @@ def install_pack(
 
         elif target == "cursor":
             rules_dir = dest / ".cursor" / "rules"
+            assets_dir = rules_dir / slug
             mdc_dst = rules_dir / f"{slug}.mdc"
-            mdc_content = _render_cursor_mdc(manifest, skill_body)
+            mdc_content = _render_cursor_mdc(
+                manifest,
+                skill_body,
+                has_verifier=(pack_dir / "verify.py").is_file(),
+                has_examples=(pack_dir / "examples").is_dir(),
+            )
             if not dry_run:
                 rules_dir.mkdir(parents=True, exist_ok=True)
                 mdc_dst.write_text(mdc_content, encoding="utf-8")
                 written_files.append(str(mdc_dst))
-                verify_src = pack_dir / "verify.py"
-                if verify_src.is_file():
-                    verify_dst = rules_dir / f"{slug}-verify.py"
-                    shutil.copy2(verify_src, verify_dst)
-                    written_files.append(str(verify_dst))
+                written_files.extend(_copy_pack_assets(pack_dir, assets_dir))
             else:
                 written_files.append(str(mdc_dst))
 

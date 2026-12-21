@@ -1,0 +1,17 @@
+{
+  "name": "vericrate",
+  "version": "0.1.0",
+  "description": "VeriCrate 3-in-1 pre-flight diagnostics, 5-target AI pack installer, and catalog builder.",
+  "type": "module",
+  "license": "MIT",
+  "bin": {
+    "vericrate": "./bin/vericrate.mjs"
+  },
+  "files": [
+    "bin/",
+    "vericrate_cli/"
+  ],
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

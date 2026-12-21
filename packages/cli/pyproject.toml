@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vericrate-cli"
+version = "0.1.0"
+description = "VeriCrate 3-in-1 pre-flight diagnostics, 5-target agent pack installer, and static catalog builder."
+readme = "../../README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "Yoon-Jong Lee" }]
+dependencies = []
+
+[project.scripts]
+vericrate = "vericrate_cli.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["vericrate_cli*"]

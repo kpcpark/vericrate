@@ -1,0 +1,371 @@
+"""Deterministic static catalog, SVG badge, llms.txt, and sitemap builder (`vericrate build-catalog`)."""
+
+from __future__ import annotations
+
+import html
+import json
+import shutil
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from . import ENGINE_VERSION
+from .pack_checker import check_pack
+from .schema_validator import validate_verified_item
+
+TIER_COLORS: dict[int, str] = {
+    0: "#d97706",  # Amber — Tier 0 Safety Gate
+    1: "#0284c7",  # Sky — Tier 1 Mechanical Check
+    2: "#059669",  # Emerald — Tier 2 Kernel / OIDC Attested
+    3: "#4f46e5",  # Indigo — Tier 3 Semantic Scope Audited
+}
+
+TIER_LABELS: dict[int, str] = {
+    0: "Tier 0 Safety",
+    1: "Tier 1 Verified",
+    2: "Tier 2 Kernel",
+    3: "Tier 3 Audited",
+}
+
+
+def render_badge_svg(item: dict[str, Any]) -> str:
+    """Render a deterministic flat SVG verification badge pinned to short digest."""
+    tier = int(item["verification"]["tier_reached"])
+    color = TIER_COLORS.get(tier, "#475569")
+    left_text = "VeriCrate"
+    repo = item.get("repository") or {}
+    pin = (repo.get("commit_sha") or item["bundle_sha256"])[:8]
+    right_text = f"{TIER_LABELS.get(tier, f'Tier {tier}')} · {pin}"
+
+    left_width = 74
+    right_width = max(124, len(right_text) * 6 + 22)
+    total_width = left_width + right_width
+    left_x = left_width // 2
+    right_x = left_width + right_width // 2
+    title = html.escape(f"{left_text}: {right_text} ({item['id']} v{item['version']})")
+
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{total_width}" height="20" role="img" aria-label="{title}">'
+        f"<title>{title}</title>"
+        '<linearGradient id="vc-grad" x2="0" y2="100%">'
+        '<stop offset="0" stop-color="#fff" stop-opacity=".12"/>'
+        '<stop offset="1" stop-opacity=".12"/>'
+        "</linearGradient>"
+        '<clipPath id="vc-clip">'
+        f'<rect width="{total_width}" height="20" rx="3" fill="#fff"/>'
+        "</clipPath>"
+        '<g clip-path="url(#vc-clip)">'
+        f'<rect width="{left_width}" height="20" fill="#0f172a"/>'
+        f'<rect x="{left_width}" width="{right_width}" height="20" fill="{color}"/>'
+        f'<rect width="{total_width}" height="20" fill="url(#vc-grad)"/>'
+        "</g>"
+        '<g fill="#fff" text-anchor="middle" font-family="Verdana,Geneva,DejaVu Sans,sans-serif" '
+        'text-rendering="geometricPrecision" font-size="11">'
+        f'<text x="{left_x}" y="14" fill="#010101" fill-opacity=".3">{html.escape(left_text)}</text>'
+        f'<text x="{left_x}" y="13">{html.escape(left_text)}</text>'
+        f'<text x="{right_x}" y="14" fill="#010101" fill-opacity=".3">{html.escape(right_text)}</text>'
+        f'<text x="{right_x}" y="13">{html.escape(right_text)}</text>'
+        "</g>"
+        "</svg>\n"
+    )
+
+
+def _install_snippets_for_item(item: dict[str, Any]) -> dict[str, str]:
+    slug = item["id"]
+    if item["kind"] == "registry":
+        repo_url = (item.get("repository") or {}).get("url", f"https://github.com/kpcpark/{slug}")
+        return {
+            "lean4": f"git clone {repo_url}.git && cd {slug} && vericrate check lean .",
+            "mcp": f"vericrate add {slug} --target mcp",
+        }
+    return {
+        "claude": f"vericrate add {slug} --target claude",
+        "cursor": f"vericrate add {slug} --target cursor",
+        "codex": f"vericrate add {slug} --target codex",
+        "antigravity": f"vericrate add {slug} --target antigravity",
+        "mcp": f"vericrate add {slug} --target mcp",
+    }
+
+
+def _render_llms_txt(
+    items: list[dict[str, Any]],
+    base_url: str,
+    generated_at: str,
+) -> str:
+    reg_items = [i for i in items if i["kind"] == "registry"]
+    pack_items = [i for i in items if i["kind"] == "pack"]
+
+    lines: list[str] = [
+        "# VeriCrate",
+        "",
+        "> The verified registry and package manager for formal specifications and audit-ready AI agent packs.",
+        "",
+        f"- Canonical URL: {base_url}",
+        f"- Machine Catalog JSON: {base_url}/catalog.json",
+        f"- Discovery Metadata: {base_url}/.well-known/vericrate.json",
+        f"- Generated At: {generated_at}",
+        f"- Engine: {ENGINE_VERSION}",
+        f"- Total Verified Items: {len(items)} ({len(reg_items)} /registry formal specs + {len(pack_items)} /library AI agent packs)",
+        "",
+        "## 3-in-1 Pre-Flight Diagnostic CLI",
+        "",
+        "- `vericrate check pack <dir>` — Tier 0 Safety Gate (AST scan, hidden Unicode/bidi, prompt injection, permissions, SHA-256) + Tier 1 deterministic self-tests",
+        "- `vericrate check citations <file>` — Live arXiv / CrossRef / DataCite citation & scope auditor",
+        "- `vericrate check lean <repo-dir>` — Static Lean 4 / Palomar proof-free Statement.lean & axiom hygiene pre-flight",
+        "- `vericrate add <slug> --target claude|cursor|codex|antigravity|mcp` — Mount any verified pack into 5 agent runtimes",
+        "",
+        "## Wing 2: /library — Audit-Ready AI Agent Packs",
+        "",
+    ]
+
+    for item in pack_items:
+        perms = item["permissions"]
+        langs = ",".join(item["languages"])
+        lines.append(
+            f"- [{item['title']}]({base_url}/library/{item['id']}): "
+            f"`{item['id']}` (track={item['track']}, tier={item['verification']['tier_reached']}, "
+            f"lang={langs}, net={perms['network']}, shell={perms['shell']}, fs={perms['filesystem']}, "
+            f"secrets={perms['secrets_access']}) — {item['summary']} "
+            f"| Install: `{item['public_spec']['install_command']}`"
+        )
+
+    lines.extend(["", "## Wing 1: /registry — Verified Formal Specifications", ""])
+    for item in reg_items:
+        repo = item.get("repository") or {}
+        pin = (repo.get("commit_sha") or item["bundle_sha256"])[:10]
+        ext = item.get("external_refs") or {}
+        doi_str = f", doi={ext['zenodo_version_doi']}" if ext.get("zenodo_version_doi") else ""
+        lines.append(
+            f"- [{item['title']}]({base_url}/registry/{item['id']}): "
+            f"`{item['id']}` (tier={item['verification']['tier_reached']}, pin={pin}{doi_str}) "
+            f"— {item['summary']}"
+        )
+
+    lines.append("")
+    return "\n".join(lines)
+
+
+def _render_sitemap_xml(items: list[dict[str, Any]], base_url: str, generated_at: str) -> str:
+    lastmod = generated_at[:10]
+    urls = [
+        f"{base_url}/",
+        f"{base_url}/registry",
+        f"{base_url}/library",
+        f"{base_url}/wanted",
+        f"{base_url}/submit",
+    ]
+    for item in items:
+        wing = "registry" if item["kind"] == "registry" else "library"
+        urls.append(f"{base_url}/{wing}/{item['id']}")
+
+    entries = "\n".join(
+        f"  <url><loc>{html.escape(u)}</loc><lastmod>{lastmod}</lastmod></url>" for u in urls
+    )
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+        f"{entries}\n"
+        "</urlset>\n"
+    )
+
+
+def build_catalog(
+    repo_root: Path,
+    *,
+    out_dir: Path | None = None,
+    base_url: str = "https://vericrate.pages.dev",
+    schema_path: Path | None = None,
+) -> dict[str, Any]:
+    """Validate all registry/ and packs/ items and generate deterministic static artifacts."""
+    repo_root = repo_root.resolve()
+    out_root = (out_dir or (repo_root / "packages" / "web" / "public")).resolve()
+    base_url = base_url.rstrip("/")
+    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    registry_dir = repo_root / "registry"
+    packs_dir = repo_root / "packs"
+    schema = schema_path or (repo_root / "schemas" / "verified-item.schema.json")
+
+    errors: list[dict[str, Any]] = []
+    catalog_items: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+
+    # 1. Load & validate /registry JSON files
+    if registry_dir.is_dir():
+        for reg_file in sorted(registry_dir.glob("*.json")):
+            try:
+                record = json.loads(reg_file.read_text(encoding="utf-8"))
+            except Exception as exc:
+                errors.append({"file": str(reg_file), "error": f"JSON parse error: {exc}"})
+                continue
+            schema_errs = validate_verified_item(record, schema_path=schema)
+            if schema_errs:
+                errors.append({"file": str(reg_file), "errors": schema_errs})
+                continue
+            item_id = record["id"]
+            if item_id in seen_ids:
+                errors.append({"file": str(reg_file), "error": f"Duplicate id {item_id!r}"})
+                continue
+            seen_ids.add(item_id)
+
+            record["verification"]["receipt_path"] = f"/receipts/{item_id}.json"
+            record["verification"]["badge_path"] = f"/badge/{item_id}.svg"
+            enriched = dict(record)
+            enriched["install_snippets"] = _install_snippets_for_item(record)
+            catalog_items.append(enriched)
+
+    # 2. Validate & run Tier 0+1 checks on all /library packs
+    pack_sources: dict[str, Path] = {}
+    if packs_dir.is_dir():
+        for pack_dir in sorted(p for p in packs_dir.iterdir() if p.is_dir()):
+            report = check_pack(pack_dir, schema_path=schema, update_hash=False, run_tests=True)
+            if not report["ok"]:
+                errors.append(
+                    {
+                        "pack": pack_dir.name,
+                        "findings": report.get("findings", []),
+                        "checks": report.get("checks", {}),
+                    }
+                )
+                continue
+            manifest = json.loads((pack_dir / "vericrate.json").read_text(encoding="utf-8"))
+            item_id = manifest["id"]
+            if item_id in seen_ids:
+                errors.append({"pack": pack_dir.name, "error": f"Duplicate id {item_id!r}"})
+                continue
+            seen_ids.add(item_id)
+            pack_sources[item_id] = pack_dir
+
+            manifest["verification"]["receipt_path"] = f"/receipts/{item_id}.json"
+            manifest["verification"]["badge_path"] = f"/badge/{item_id}.svg"
+            enriched = dict(manifest)
+            enriched["install_snippets"] = _install_snippets_for_item(manifest)
+
+            # Respect Public Spec / Gated Payload separation strictly
+            if not manifest["payload"]["gated"]:
+                entry_path = pack_dir / manifest["payload"]["entrypoint"]
+                if entry_path.is_file():
+                    enriched["public_preview"] = {
+                        "skill_markdown": entry_path.read_text(encoding="utf-8"),
+                        "has_verifier": (pack_dir / "verify.py").is_file(),
+                    }
+            catalog_items.append(enriched)
+
+    if errors:
+        return {
+            "ok": False,
+            "generated_at": now_iso,
+            "engine_version": ENGINE_VERSION,
+            "errors": errors,
+        }
+
+    # Deterministic ordering: packs first (Track A then Track B), then registry alphabetically
+    track_order = {"enterprise-sop": 0, "technical-verification": 1, "formal-spec": 2}
+    catalog_items.sort(key=lambda i: (track_order.get(i["track"], 9), i["id"]))
+
+    # Prepare output directories
+    badge_dir = out_root / "badge"
+    receipts_dir = out_root / "receipts"
+    well_known_dir = out_root / ".well-known"
+    public_packs_dir = out_root / "packs"
+    for d in (out_root, badge_dir, receipts_dir, well_known_dir, public_packs_dir):
+        d.mkdir(parents=True, exist_ok=True)
+
+    # Write per-item SVG badges, Verification Receipts, and free public pack assets
+    for item in catalog_items:
+        slug = item["id"]
+        (badge_dir / f"{slug}.svg").write_text(render_badge_svg(item), encoding="utf-8")
+
+        receipt = {
+            "schema_version": "1.0",
+            "id": slug,
+            "kind": item["kind"],
+            "track": item["track"],
+            "version": item["version"],
+            "title": item["title"],
+            "bundle_sha256": item["bundle_sha256"],
+            "commit_sha": (item.get("repository") or {}).get("commit_sha"),
+            "repository_url": (item.get("repository") or {}).get("url"),
+            "permissions": item["permissions"],
+            "verification": item["verification"],
+            "external_refs": item.get("external_refs"),
+            "badge_url": f"{base_url}/badge/{slug}.svg",
+        }
+        (receipts_dir / f"{slug}.json").write_text(
+            json.dumps(receipt, indent=2, ensure_ascii=False) + "\n",
+            encoding="utf-8",
+        )
+
+        # Export non-gated free packs so static download & remote inspection work cleanly
+        if slug in pack_sources and not item["payload"]["gated"]:
+            src = pack_sources[slug]
+            dst = public_packs_dir / slug
+            if dst.exists():
+                shutil.rmtree(dst)
+            dst.mkdir(parents=True, exist_ok=True)
+            for fname in ("vericrate.json", "SKILL.md", "verify.py"):
+                if (src / fname).is_file():
+                    shutil.copy2(src / fname, dst / fname)
+
+    counts = {
+        "total": len(catalog_items),
+        "registry": sum(1 for i in catalog_items if i["kind"] == "registry"),
+        "library": sum(1 for i in catalog_items if i["kind"] == "pack"),
+        "formal_spec": sum(1 for i in catalog_items if i["track"] == "formal-spec"),
+        "enterprise_sop": sum(1 for i in catalog_items if i["track"] == "enterprise-sop"),
+        "technical_verification": sum(
+            1 for i in catalog_items if i["track"] == "technical-verification"
+        ),
+    }
+
+    catalog_doc = {
+        "schema_version": "1.0",
+        "generated_at": now_iso,
+        "engine_version": ENGINE_VERSION,
+        "base_url": base_url,
+        "counts": counts,
+        "items": catalog_items,
+    }
+    (out_root / "catalog.json").write_text(
+        json.dumps(catalog_doc, indent=2, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
+
+    (out_root / "llms.txt").write_text(
+        _render_llms_txt(catalog_items, base_url, now_iso),
+        encoding="utf-8",
+    )
+
+    (out_root / "sitemap.xml").write_text(
+        _render_sitemap_xml(catalog_items, base_url, now_iso),
+        encoding="utf-8",
+    )
+
+    well_known = {
+        "name": "VeriCrate",
+        "version": "1.0",
+        "engine_version": ENGINE_VERSION,
+        "generated_at": now_iso,
+        "base_url": base_url,
+        "endpoints": {
+            "catalog": f"{base_url}/catalog.json",
+            "llms_txt": f"{base_url}/llms.txt",
+            "sitemap": f"{base_url}/sitemap.xml",
+            "badge_template": f"{base_url}/badge/{{slug}}.svg",
+            "receipt_template": f"{base_url}/receipts/{{slug}}.json",
+        },
+        "supported_targets": ["claude", "cursor", "codex", "antigravity", "mcp", "lean4"],
+        "counts": counts,
+    }
+    (well_known_dir / "vericrate.json").write_text(
+        json.dumps(well_known, indent=2, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
+
+    return {
+        "ok": True,
+        "generated_at": now_iso,
+        "engine_version": ENGINE_VERSION,
+        "out_dir": str(out_root),
+        "counts": counts,
+    }

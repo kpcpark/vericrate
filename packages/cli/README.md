@@ -1,6 +1,6 @@
-# `vericrate` — 3-in-1 Pre-Flight Diagnostics & 5-Target Agent Pack CLI
+# `vericrate` — 3-Tier Pre-Flight, Kernel & Semantic Verification CLI
 
-Zero-dependency Python 3.11+ CLI (with optional Node.js `npx` shim) for **VeriCrate** — the verified registry and package manager for formal specifications (`/registry`) and audit-ready AI agent packs (`/library`).
+Zero-dependency Python 3.11+ CLI (with optional Node.js `npx` shim) for **VeriCrate** — the 100% free, open-source verified registry and package manager for formal specifications (`/registry`) and audit-ready AI agent packs (`/library`).
 
 ## Install
 
@@ -14,17 +14,23 @@ uvx vericrate --version
 npx vericrate --version
 ```
 
-## 3-in-1 60-Second Pre-Flight Commands
+## Transparent 3-Tier Verification Commands
 
 ```bash
-# 1. AI Agent Pack Tier 0 Safety Gate (AST + hidden Unicode/bidi + prompt injection + SHA-256) + Tier 1 self-test
+# Tier 0+1 — AI Pack Safety Gate (AST + extension allowlist + hidden Unicode/bidi + SHA-256) + isolated self-test
 vericrate check pack ./my-pack --json
 
-# 2. Live arXiv / CrossRef / DataCite Citation & Scope Auditor
+# Tier 1 — Live arXiv / CrossRef / DataCite Citation & Scope Auditor
 vericrate check citations ./research-brief.md --scope-terms formal,verification --json
 
-# 3. Fast Static Lean 4 / Palomar Pre-Flight (no Mathlib rebuild required)
+# Tier 1 — Fast Static Lean 4 / Palomar Pre-Flight (no Mathlib rebuild required)
 vericrate check lean ./my-lean4-repo --json
+
+# Tier 2 — Lean 4 Kernel Build, #print axioms (standard axioms only), Comparator & OIDC Receipt
+vericrate check lean-kernel ./my-lean4-repo --receipt-out tier2-receipt.json --json
+
+# Tier 3 — Model-Neutral BYOK Semantic Scope Auditor (Open Rubric v1; openai | anthropic | gemini)
+vericrate check semantic ./my-pack --provider openai --dry-run --json
 ```
 
 ## Write Once, Mount Everywhere (`vericrate add`)
@@ -33,21 +39,18 @@ Works anywhere outside the VeriCrate repository (downloads remote assets from `h
 
 ```bash
 uvx vericrate add zero-error-financial-reconciler --target claude
-vericrate add zero-error-financial-reconciler --target cursor
-vericrate add zero-error-financial-reconciler --target codex
-vericrate add zero-error-financial-reconciler --target antigravity
-vericrate add zero-error-financial-reconciler --target mcp
-
-# Gated/paid packs via non-custodial License Gate:
-vericrate add <gated-slug> --target claude --license-token vc1.<payload>.<sig>
+uvx vericrate add zero-error-financial-reconciler --target cursor
+uvx vericrate add zero-error-financial-reconciler --target codex
+uvx vericrate add zero-error-financial-reconciler --target antigravity
+uvx vericrate add zero-error-financial-reconciler --target mcp
 ```
 
 ## 1-Step GitHub Action
 
 ```yaml
-- uses: kpcpark/vericrate@v0.1.1
+- uses: kpcpark/vericrate@v0.2.0
   with:
-    mode: pack # pack | citations | lean
+    mode: pack # pack | citations | lean | lean-kernel | semantic
     target: ./packs/zero-error-financial-reconciler
 ```
 

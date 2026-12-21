@@ -183,7 +183,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: kpcpark/vericrate@v0.1.1
+      - uses: kpcpark/vericrate@v0.2.0
         with:
           mode: lean-kernel
           target: ${target}
@@ -203,7 +203,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: kpcpark/vericrate@v0.1.1
+      - uses: kpcpark/vericrate@v0.2.0
         with:
           mode: semantic
           target: ${target}
@@ -228,7 +228,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: kpcpark/vericrate@v0.1.1
+      - uses: kpcpark/vericrate@v0.2.0
         with:
           mode: ${state.diagMode}
           target: ${target}${extraWith}`;

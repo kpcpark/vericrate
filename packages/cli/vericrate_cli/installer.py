@@ -643,7 +643,12 @@ def install_pack(
                 "Use --target mcp to configure MCP discovery or clone its repository URL."
             )
 
-        skill_path = pack_dir / manifest["payload"]["entrypoint"]
+        payload_files = manifest.get("payload", {}).get("files")
+        if isinstance(payload_files, list):
+            for decl_entry in payload_files:
+                _resolve_staging_path(pack_dir, str(decl_entry))
+
+        skill_path = _resolve_staging_path(pack_dir, str(manifest["payload"]["entrypoint"]))
         if not skill_path.is_file():
             raise FileNotFoundError(f"Pack entrypoint not found: {skill_path}")
         raw_skill = skill_path.read_text(encoding="utf-8")

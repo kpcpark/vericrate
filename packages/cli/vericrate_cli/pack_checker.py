@@ -878,12 +878,25 @@ def scan_python_ast(
                     _check_open_call(node, is_open_fn=True)
                 elif resolved_fn == "pathlib.Path":
                     _check_open_call(node, is_open_fn=False)
-                if fn.attr in ("write_text", "write_bytes", "unlink", "rmdir", "symlink_to", "hardlink_to") and fs_mode == "read-only":
+                if fn.attr in ("write_text", "write_bytes", "unlink", "rmdir", "symlink_to", "hardlink_to", "mkdir", "touch", "rename") and fs_mode == "read-only":
                     _add(
                         "ast_write_in_readonly_pack",
                         node.lineno,
                         f"Filesystem mutation .{fn.attr}() conflicts with permissions.filesystem='read-only'",
                     )
+                if fn.attr == "open" and resolved_fn != "io.open" and fs_mode == "read-only":
+                    mode_val: str | None = None
+                    if len(node.args) >= 1:
+                        mode_val = _eval_static_str(node.args[0])
+                    for kw in node.keywords:
+                        if kw.arg == "mode":
+                            mode_val = _eval_static_str(kw.value)
+                    if mode_val and any(ch in mode_val for ch in ("w", "a", "x", "+")):
+                        _add(
+                            "ast_write_in_readonly_pack",
+                            node.lineno,
+                            f"Write mode .open({mode_val!r}) conflicts with permissions.filesystem='read-only'",
+                        )
                 if fn.attr in ("open", "join", "joinpath"):
                     for arg in node.args:
                         folded = _eval_static_str(arg)
@@ -893,6 +906,16 @@ def scan_python_ast(
                                 node.lineno,
                                 f"Secret/credential path {folded!r} blocked by Tier 0",
                             )
+
+        # Path join via `/` operator (e.g. Path(".") / ".env" or base / ".ssh" / "id_rsa")
+        elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+            folded_right = _eval_static_str(node.right)
+            if folded_right is not None and _string_has_secret_path(folded_right):
+                _add(
+                    "ast_secret_file_access",
+                    node.lineno,
+                    f"Secret/credential path component {folded_right!r} via '/' blocked by Tier 0",
+                )
 
         # String URL allowlist checks inside Python code when network is restricted
         elif isinstance(node, ast.Constant) and isinstance(node.value, str):
@@ -1033,8 +1056,29 @@ def check_pack(
             ],
         }
 
-    # 1. Compute canonical bundle SHA-256
-    computed_sha256, included_files = compute_bundle_sha256(pack_dir)
+    # 1. Compute canonical bundle SHA-256 (fail-closed on binary/non-UTF-8 in text extensions)
+    try:
+        computed_sha256, included_files = compute_bundle_sha256(pack_dir)
+    except UnicodeDecodeError as exc:
+        return {
+            "ok": False,
+            "id": manifest.get("id"),
+            "version": manifest.get("version"),
+            "pack_dir": str(pack_dir),
+            "verified_at": now_iso,
+            "engine_version": ENGINE_VERSION,
+            "tier_reached": 0,
+            "checks": {"schema_valid": "fail", "safety_gate": "fail", "verifier_tests": "fail"},
+            "findings": [
+                {
+                    "severity": "error",
+                    "code": "binary_or_invalid_utf8",
+                    "file": ".",
+                    "line": 1,
+                    "message": f"Binary or invalid UTF-8 content found in text/script file: {exc}",
+                }
+            ],
+        }
     if update_hash and manifest_path.suffix == ".json":
         manifest["bundle_sha256"] = computed_sha256
 
@@ -1065,29 +1109,126 @@ def check_pack(
             }
         )
 
-    # 4. Entrypoint & SKILL.md presence
+    # 4. Entrypoint, payload.files path-traversal check & SKILL.md presence
+    def _is_unsafe_rel_path(rel_val: str) -> bool:
+        if not rel_val.strip() or "\\" in rel_val or "\x00" in rel_val or rel_val.startswith("/"):
+            return True
+        parts = rel_val.split("/")
+        return any(part in ("", ".", "..") or ":" in part for part in parts)
+
     payload = manifest.get("payload") if isinstance(manifest.get("payload"), dict) else {}
     entrypoint = payload.get("entrypoint")
-    if isinstance(entrypoint, str) and not (pack_dir / entrypoint).is_file():
-        findings.append(
-            {
-                "severity": "error",
-                "code": "missing_entrypoint",
-                "file": entrypoint,
-                "line": 1,
-                "message": f"Declared payload.entrypoint {entrypoint!r} does not exist",
-            }
-        )
+    if isinstance(entrypoint, str):
+        if _is_unsafe_rel_path(entrypoint):
+            findings.append(
+                {
+                    "severity": "error",
+                    "code": "path_traversal",
+                    "file": manifest_path.name,
+                    "line": 1,
+                    "message": f"Unsafe payload.entrypoint path rejected: {entrypoint!r}",
+                }
+            )
+        else:
+            ep_resolved = (pack_dir / entrypoint).resolve()
+            try:
+                ep_resolved.relative_to(pack_dir)
+            except ValueError:
+                findings.append(
+                    {
+                        "severity": "error",
+                        "code": "path_traversal",
+                        "file": manifest_path.name,
+                        "line": 1,
+                        "message": f"payload.entrypoint escapes pack directory: {entrypoint!r}",
+                    }
+                )
+            else:
+                if not ep_resolved.is_file():
+                    findings.append(
+                        {
+                            "severity": "error",
+                            "code": "missing_entrypoint",
+                            "file": entrypoint,
+                            "line": 1,
+                            "message": f"Declared payload.entrypoint {entrypoint!r} does not exist",
+                        }
+                    )
+
+    declared_files = payload.get("files")
+    if isinstance(declared_files, list):
+        for decl_entry in declared_files:
+            if not isinstance(decl_entry, str) or _is_unsafe_rel_path(decl_entry):
+                findings.append(
+                    {
+                        "severity": "error",
+                        "code": "path_traversal",
+                        "file": manifest_path.name,
+                        "line": 1,
+                        "message": f"Unsafe payload.files entry rejected: {decl_entry!r}",
+                    }
+                )
+            else:
+                decl_resolved = (pack_dir / decl_entry).resolve()
+                try:
+                    decl_resolved.relative_to(pack_dir)
+                except ValueError:
+                    findings.append(
+                        {
+                            "severity": "error",
+                            "code": "path_traversal",
+                            "file": manifest_path.name,
+                            "line": 1,
+                            "message": f"payload.files entry escapes pack directory: {decl_entry!r}",
+                        }
+                    )
 
     # 5. Static security scan across all files in bundle (Fail-Closed extension allowlist)
     for rel_posix in included_files:
         full_path = pack_dir / rel_posix
+        try:
+            full_path.resolve().relative_to(pack_dir)
+        except ValueError:
+            findings.append(
+                {
+                    "severity": "error",
+                    "code": "path_traversal",
+                    "file": rel_posix,
+                    "line": 1,
+                    "message": f"Bundle file {rel_posix!r} resolves outside pack directory (symlink escape)",
+                }
+            )
+            continue
         suffix = full_path.suffix.lower()
         if suffix == ".py":
-            source = full_path.read_text(encoding="utf-8", errors="replace")
+            raw_bytes = full_path.read_bytes()
+            if b"\x00" in raw_bytes:
+                findings.append(
+                    {
+                        "severity": "error",
+                        "code": "binary_or_invalid_utf8",
+                        "file": rel_posix,
+                        "line": 1,
+                        "message": f"Binary NUL byte detected in Python file {rel_posix!r}",
+                    }
+                )
+                continue
+            source = raw_bytes.decode("utf-8", errors="replace")
             findings.extend(scan_python_ast(rel_posix, source, permissions))
         elif suffix in TEXT_SCAN_EXTENSIONS or full_path.name in ALLOWED_PACK_FILENAMES:
-            text = full_path.read_text(encoding="utf-8", errors="replace")
+            raw_bytes = full_path.read_bytes()
+            if b"\x00" in raw_bytes:
+                findings.append(
+                    {
+                        "severity": "error",
+                        "code": "binary_or_invalid_utf8",
+                        "file": rel_posix,
+                        "line": 1,
+                        "message": f"Binary NUL byte detected in text file {rel_posix!r}",
+                    }
+                )
+                continue
+            text = raw_bytes.decode("utf-8", errors="replace")
             findings.extend(scan_text_file(rel_posix, text, permissions))
         else:
             findings.append(
@@ -1124,8 +1265,8 @@ def check_pack(
     ]
     safety_gate_status = "pass" if len(safety_errors) == 0 else "fail"
 
-    # 7. Tier 1 isolated self-test (ONLY if Tier 0 Safety Gate passed! Never execute unsafe scripts!)
-    if run_tests and safety_gate_status == "pass":
+    # 7. Tier 1 isolated self-test (ONLY if Tier 0 Safety & Schema Gate passed! Never execute unsafe scripts!)
+    if run_tests and schema_valid and safety_gate_status == "pass":
         verifier_report = run_verifier_self_test(pack_dir)
     elif not run_tests:
         verifier_report = {"status": "not_applicable", "ok": True, "message": "Skipped (--no-tests)"}
@@ -1133,7 +1274,7 @@ def check_pack(
         verifier_report = {
             "status": "fail",
             "ok": False,
-            "message": "Skipped execution because Tier 0 Safety Gate failed (fail-closed)",
+            "message": "Skipped execution because Tier 0 Safety & Schema Gate failed (fail-closed)",
         }
 
     if verifier_report["status"] == "fail":

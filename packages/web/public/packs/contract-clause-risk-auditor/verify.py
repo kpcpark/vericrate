@@ -208,7 +208,7 @@ TOXIC_RULES: tuple[dict[str, Any], ...] = (
             r"(?:"
             r"\bunilateral(?:ly)?\s+(?:and\s+)?immediate(?:ly)?\s+terminat(?:e|ion)\b|"
             r"\bterminate\s+(?:this\s+agreement|the\s+services?|customer'?s\s+access)\s+(?:and\s+suspend\s+\w+\s+)?(?:immediately\s+)?(?:at\s+any\s+time\s+)?(?:for\s+any\s+reason(?:\s+or\s+no\s+reason)?|without\s+cause|for\s+convenience|in\s+its\s+sole\s+discretion)\s*,?\s*(?:and\s+)?(?:immediately|without\s+(?:prior\s+|advance\s+)?(?:written\s+)?notice)\b|"
-            r"\bterminate\s+(?:this\s+agreement|the\s+services?)\s+(?:and\s+suspend\s+[\w\s]{0,25})?(?:immediately\s+)?without\s+(?:prior\s+|advance\s+)?(?:written\s+)?notice\b|"
+            r"\bterminate\s+(?:this\s+agreement|the\s+services?)\s+(?:and\s+suspend\s+[\w\s]{0,25})?(?:immediately\s+)?without\s+(?:cause\s+or\s+)?(?:prior\s+|advance\s+)?(?:written\s+)?notice\b|"
             r"\bimmediately\s+terminate\s+(?:this\s+agreement|the\s+services?)\s+(?:at\s+any\s+time\s+)?(?:without\s+(?:cause|notice|prior\s+notice)|for\s+any\s+reason|in\s+its\s+sole\s+discretion)\b|"
             r"\bunilaterally\s+terminate\s+(?:this\s+agreement|the\s+services?).{0,60}(?:immediately|without\s+(?:prior\s+|advance\s+)?(?:written\s+)?notice|without\s+cause)\b|"
             r"(?:사전\s*(?:서면\s*)?통지(?:나\s*최고)?|별도의?\s*(?:사전\s*)?통지)\s*없이\s*(?:언제든지\s*)?(?:즉시\s*)?(?:일방적(?:으로)?\s*)?(?:본\s*계약을\s*)?해지|"
@@ -272,7 +272,7 @@ TOXIC_RULES: tuple[dict[str, Any], ...] = (
         "toxic_re": re.compile(
             r"(?:"
             r"\b(?:irrevocably\s+)?(?:assigns?|transfers?|conveys?)\s+(?:and\s+(?:transfers?|conveys?)\s+)?(?:to\s+(?:provider|vendor|company|client|customer)\s+)?(?:all\s+(?:right,?\s*title,?\s*(?:and\s+)?interest\s+in\s+(?:and\s+to\s+)?)?)?(?:all\s+|any\s+)?(?:pre[\-\s]?existing|background|prior)\s+(?:intellectual\s+property|ip\b|technology|tools?|materials?|inventions?)\b|"
-            r"\b(?:pre[\-\s]?existing|background)\s+(?:intellectual\s+property|ip\b|technology|materials?)\s+(?:shall\s+(?:be\s+)?(?:assigned|transferred|vest\s+in|become\s+the\s+(?:sole\s+|exclusive\s+)?property\s+of))\b|"
+            r"\b(?:pre[\-\s]?existing|background)\s+(?:intellectual\s+property|ip\b|technology|materials?)\s+(?:of\s+(?:customer|client|contractor)\s+)?(?:shall\s+(?:be\s+)?(?:assigned|transferred|vest\s+in|become\s+the\s+(?:sole\s+|exclusive\s+)?property\s+of)|(?:is|are)\s+(?:hereby\s+)?(?:assigned|transferred))\b|"
             r"\b(?:all|any)\s+(?:customer|client|contractor)\s+(?:pre[\-\s]?existing|background)\s+(?:ip\b|intellectual\s+property).{0,50}(?:assigned|transferred|owned\s+exclusively\s+by)\b|"
             r"(?:사전\s*(?:에\s*)?보유|기존\s*(?:에\s*)?보유|기\s*보유|종전\s*보유|배경)\s*(?:하던\s*|한\s*)?(?:지식\s*재산권|지적\s*재산권|기술|저작물|IP).{0,100}(?:양도|이전|단독\s*귀속|귀속시킨다|전부\s*(?:양도|이전|귀속))|"
             r"본\s*계약\s*(?:체결\s*)?(?:이전|전)에\s*(?:보유|개발|창작)(?:한|하던)\s*(?:지식\s*재산권|지적\s*재산권|기술|저작물|IP).{0,100}(?:양도|이전|단독\s*귀속|귀속시킨다)"
@@ -300,7 +300,7 @@ TOXIC_RULES: tuple[dict[str, Any], ...] = (
         ),
         "toxic_re": re.compile(
             r"(?:"
-            r"\bunilateral(?:ly)?\s+(?:modify|amend|change|alter|revise)\s+(?:this\s+agreement|the\s+contract|any\s+terms?(?:\s+of\s+this\s+agreement)?|these\s+terms?)\b|"
+            r"\bunilateral(?:ly)?\s+(?:modify|amend|change|alter|revise)\s+(?:this\s+agreement|the\s+contract|(?:pricing|fees)\s+and\s+terms?|any\s+terms?(?:\s+of\s+this\s+agreement)?|these\s+terms?)\b|"
             r"\b(?:modify|amend|change|alter|revise)\s+(?:this\s+agreement|any\s+terms?(?:\s+of\s+this\s+agreement)?|the\s+terms?(?:\s+and\s+conditions?)?)\s+(?:at\s+any\s+time\s+)?(?:in\s+its\s+sole\s+discretion|without\s+(?:prior\s+)?(?:written\s+)?(?:consent|agreement|notice)|unilaterally)\b|"
             r"\breserves?\s+the\s+right\s+to\s+(?:unilaterally\s+)?(?:modify|amend|change|alter)\s+(?:this\s+agreement|these\s+terms?|any\s+terms?).{0,60}(?:without\s+(?:[\w'’]+\s+){0,2}(?:prior\s+)?(?:written\s+)?(?:consent|agreement|notice)|at\s+any\s+time|sole\s+discretion)\b|"
             r"일방적(?:으로)?\s*(?:본\s*)?(?:계약(?:의)?\s*(?:조건|내용|조항)|약관)(?:을|를)?\s*(?:변경|수정|개정)|"

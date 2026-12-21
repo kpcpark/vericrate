@@ -180,7 +180,7 @@ export const CLEAN_MANIFEST_SAMPLE = JSON.stringify(
     verification: {
       tier_reached: 1,
       verified_at: "2026-12-22T00:00:00Z",
-      engine_version: "vericrate-cli/0.1.1",
+      engine_version: "vericrate-cli/0.2.0",
       checks: { safety_gate: "pass", schema_valid: "pass" },
     },
     public_spec: {

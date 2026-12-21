@@ -1,0 +1,54 @@
+{
+  "schema_version": "1.0",
+  "id": "unbounded-fanin-m2",
+  "kind": "registry",
+  "track": "formal-spec",
+  "version": "1.1.0",
+  "title": "Exact Unbounded Fan-In Arithmetic Complexity C_inf(M_2) = 7 over Fields of Characteristic != 2",
+  "bundle_sha256": "58ce90f8431d9f0d7f650147f0c9914db88753a9efd15a55159d41de315daa22",
+  "commit_sha": "a41c134df18ca6358981ca8960479729014aa290",
+  "repository_url": "https://github.com/kpcpark/unbounded-fanin-m2",
+  "permissions": {
+    "network": "none",
+    "shell": "none",
+    "filesystem": "read-only",
+    "secrets_access": false
+  },
+  "verification": {
+    "tier_reached": 1,
+    "verified_at": "2026-11-30T00:00:00Z",
+    "engine_version": "vericrate-cli/0.1.0",
+    "toolchain": "leanprover/lean4:v4.36.0",
+    "checks": {
+      "safety_gate": "not_applicable",
+      "schema_valid": "pass",
+      "citation_audit": "pass",
+      "verifier_tests": "not_applicable",
+      "kernel_check": "pass",
+      "oidc_attested": false,
+      "semantic_audit": "not_applicable"
+    },
+    "metrics": {
+      "lean_files": 8,
+      "lean_lines": 14422,
+      "sorry_count": 0,
+      "custom_axioms": 0,
+      "native_decide_count": 0,
+      "standard_axioms_only": true,
+      "leanchecker_ci": false,
+      "review_guide": false,
+      "topic": "Algebraic complexity",
+      "catalog_index": 2
+    },
+    "receipt_path": "/receipts/unbounded-fanin-m2.json",
+    "badge_path": "/badge/unbounded-fanin-m2.svg"
+  },
+  "external_refs": {
+    "zenodo_concept_doi": "10.5281/zenodo.24625928",
+    "zenodo_version_doi": "10.5281/zenodo.24657434",
+    "arxiv_ids": [
+      "2611.23622"
+    ]
+  },
+  "badge_url": "https://vericrate.pages.dev/badge/unbounded-fanin-m2.svg"
+}

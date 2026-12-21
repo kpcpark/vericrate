@@ -1,0 +1,80 @@
+{
+  "schema_version": "1.0",
+  "id": "external-oss-pr-guardian",
+  "kind": "pack",
+  "track": "technical-verification",
+  "title": "External OSS PR Discipline & Claim-Scope Guardian",
+  "summary": "Enforces disciplined external open-source PRs with strict Local-vs-CI verification labeling, Claim-Scope Fidelity, citation anchors, and stacked-PR diff hygiene.",
+  "languages": [
+    "en",
+    "ko"
+  ],
+  "version": "1.0.0",
+  "author": {
+    "name": "Yoon-Jong Lee",
+    "handle": "kpcpark",
+    "orcid": "0009-0003-8085-8815",
+    "url": "https://github.com/kpcpark"
+  },
+  "license": "MIT",
+  "bundle_sha256": "a7a77d34ba1ac0c32995aebac82bce7d393f9c1b75dc04fdbc768c813c425511",
+  "pricing": {
+    "mode": "free",
+    "price_usd": 0
+  },
+  "permissions": {
+    "network": "none",
+    "shell": "sandboxed-verifier-only",
+    "filesystem": "read-only",
+    "secrets_access": false
+  },
+  "targets": [
+    "claude",
+    "cursor",
+    "codex",
+    "antigravity",
+    "mcp"
+  ],
+  "verification": {
+    "tier_reached": 1,
+    "verified_at": "2026-12-21T15:52:02Z",
+    "engine_version": "vericrate-cli/0.1.0",
+    "checks": {
+      "safety_gate": "pass",
+      "schema_valid": "pass",
+      "verifier_tests": "pass"
+    },
+    "metrics": {
+      "test_passed": 2,
+      "test_failed": 0,
+      "bundle_files": 5
+    }
+  },
+  "public_spec": {
+    "problem": "AI-assisted external PRs routinely erode maintainer trust by claiming 'CI passed' when only local checks ran, over-claiming theorem/test scope, or bundling unrelated files into one diff.",
+    "failure_modes_prevented": [
+      "Conflating local check results with remote CI runs in PR descriptions",
+      "Unscoped diff sprawl touching unrelated files or exceeding stacked-PR file budgets",
+      "Overstated claims in PR prose unsupported by the declared changed symbols and test commands"
+    ],
+    "sample_interface": "Input: PR audit JSON with changed_files[], allowed_prefixes[], verification_log[], pr_description, claims[]\nVerifier: python verify.py pr_audit.json\nOutput: {\"ok\": true, \"files_checked\": 2, \"claims_checked\": 1}",
+    "install_command": "vericrate add external-oss-pr-guardian --target claude"
+  },
+  "payload": {
+    "gated": false,
+    "entrypoint": "SKILL.md",
+    "files": [
+      "SKILL.md",
+      "verify.py",
+      "examples/pass_pr.json",
+      "examples/fail_pr.json"
+    ]
+  },
+  "tags": [
+    "oss-pr",
+    "code-review",
+    "claim-scope",
+    "ci-hygiene",
+    "bilingual"
+  ]
+}

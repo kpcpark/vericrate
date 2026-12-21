@@ -1,0 +1,59 @@
+{
+  "schema_version": "1.0",
+  "id": "audited-multitask-contracts",
+  "kind": "registry",
+  "track": "formal-spec",
+  "version": "1.0.0",
+  "title": "Audited Multitask Contracts under Verification Bottlenecks: Phase Transitions, Adaptivity Separations, and Complexity Dichotomies",
+  "bundle_sha256": "f665e6a8ee7f99919c6c2fd532ec06ae713c3c60c44410901c6830175a69ee75",
+  "commit_sha": "ef202c83e8c3b8ae47ccab0d2db520b0bd482321",
+  "repository_url": "https://github.com/kpcpark/audited-multitask-contracts",
+  "permissions": {
+    "network": "none",
+    "shell": "none",
+    "filesystem": "read-only",
+    "secrets_access": false
+  },
+  "verification": {
+    "tier_reached": 2,
+    "verified_at": "2026-12-10T00:00:00Z",
+    "engine_version": "vericrate-cli/0.1.0",
+    "toolchain": "leanprover/lean4:v4.36.0",
+    "checks": {
+      "safety_gate": "not_applicable",
+      "schema_valid": "pass",
+      "citation_audit": "pass",
+      "verifier_tests": "not_applicable",
+      "kernel_check": "pass",
+      "oidc_attested": true,
+      "semantic_audit": "not_applicable"
+    },
+    "metrics": {
+      "lean_files": 13,
+      "lean_lines": 12039,
+      "sorry_count": 0,
+      "custom_axioms": 0,
+      "native_decide_count": 0,
+      "standard_axioms_only": true,
+      "leanchecker_ci": true,
+      "review_guide": true,
+      "topic": "Algorithmic game theory / contract theory & costly verification",
+      "statement_lines": 789,
+      "catalog_index": 17
+    },
+    "receipt_path": "/receipts/audited-multitask-contracts.json",
+    "badge_path": "/badge/audited-multitask-contracts.svg"
+  },
+  "external_refs": {
+    "zenodo_concept_doi": "10.5281/zenodo.25028336",
+    "zenodo_version_doi": "10.5281/zenodo.25028337",
+    "arxiv_ids": [
+      "2612.06008v1",
+      "2603.17212v2",
+      "2109.14260v2"
+    ],
+    "palomar_id": "PALOMAR-2026-12-14-000052",
+    "palomar_url": "https://palomar-registry.org/entry.html?id=PALOMAR-2026-12-14-000052"
+  },
+  "badge_url": "https://vericrate.pages.dev/badge/audited-multitask-contracts.svg"
+}

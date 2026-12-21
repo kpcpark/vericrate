@@ -1,0 +1,55 @@
+{
+  "schema_version": "1.0",
+  "id": "preorder-filter-polytopes",
+  "kind": "registry",
+  "track": "formal-spec",
+  "version": "1.0.0",
+  "title": "Disproving Magic Positivity and Polymatroid Real-Rootedness Conjectures on Preorder-Filter Polytopes: Sharp Dimensional Thresholds, Rank-...",
+  "bundle_sha256": "f974927fef852765dd2090fe58a207578b4615716d84186c4abc9b198a0bb682",
+  "commit_sha": "e3a19db5af4649218b94200f713fac2cffa063ef",
+  "repository_url": "https://github.com/kpcpark/preorder-filter-polytopes",
+  "permissions": {
+    "network": "none",
+    "shell": "none",
+    "filesystem": "read-only",
+    "secrets_access": false
+  },
+  "verification": {
+    "tier_reached": 2,
+    "verified_at": "2026-12-14T00:00:00Z",
+    "engine_version": "vericrate-cli/0.1.0",
+    "toolchain": "leanprover/lean4:v4.36.0",
+    "checks": {
+      "safety_gate": "not_applicable",
+      "schema_valid": "pass",
+      "citation_audit": "pass",
+      "verifier_tests": "not_applicable",
+      "kernel_check": "pass",
+      "oidc_attested": true,
+      "semantic_audit": "not_applicable"
+    },
+    "metrics": {
+      "lean_files": 14,
+      "lean_lines": 16748,
+      "sorry_count": 0,
+      "custom_axioms": 0,
+      "native_decide_count": 0,
+      "standard_axioms_only": true,
+      "leanchecker_ci": true,
+      "review_guide": true,
+      "topic": "Ehrhart theory / polytope combinatorics & matroid theory",
+      "statement_lines": 576,
+      "catalog_index": 22
+    },
+    "receipt_path": "/receipts/preorder-filter-polytopes.json",
+    "badge_path": "/badge/preorder-filter-polytopes.svg"
+  },
+  "external_refs": {
+    "zenodo_concept_doi": "10.5281/zenodo.25173028",
+    "zenodo_version_doi": "10.5281/zenodo.25173029",
+    "arxiv_ids": [
+      "2612.13314v1"
+    ]
+  },
+  "badge_url": "https://vericrate.pages.dev/badge/preorder-filter-polytopes.svg"
+}

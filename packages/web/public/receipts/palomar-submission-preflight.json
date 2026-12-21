@@ -1,0 +1,36 @@
+{
+  "schema_version": "1.0",
+  "id": "palomar-submission-preflight",
+  "kind": "pack",
+  "track": "technical-verification",
+  "version": "1.0.0",
+  "title": "Palomar Registry Submission Pre-Flight Auditor",
+  "bundle_sha256": "c9f71bdceaf23805e4344673db9a83d9fc4946c953479c22391018ac5fa0875b",
+  "commit_sha": null,
+  "repository_url": null,
+  "permissions": {
+    "network": "none",
+    "shell": "sandboxed-verifier-only",
+    "filesystem": "read-only",
+    "secrets_access": false
+  },
+  "verification": {
+    "tier_reached": 1,
+    "verified_at": "2026-12-21T15:52:03Z",
+    "engine_version": "vericrate-cli/0.1.0",
+    "checks": {
+      "safety_gate": "pass",
+      "schema_valid": "pass",
+      "verifier_tests": "pass"
+    },
+    "metrics": {
+      "test_passed": 2,
+      "test_failed": 0,
+      "bundle_files": 5
+    },
+    "receipt_path": "/receipts/palomar-submission-preflight.json",
+    "badge_path": "/badge/palomar-submission-preflight.svg"
+  },
+  "external_refs": null,
+  "badge_url": "https://vericrate.pages.dev/badge/palomar-submission-preflight.svg"
+}

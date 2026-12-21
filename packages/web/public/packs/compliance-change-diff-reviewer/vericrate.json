@@ -1,0 +1,80 @@
+{
+  "schema_version": "1.0",
+  "id": "compliance-change-diff-reviewer",
+  "kind": "pack",
+  "track": "enterprise-sop",
+  "title": "Compliance & SOP Change Diff Impact Reviewer",
+  "summary": "Audits regulatory and internal SOP revisions by requiring explicit before/after obligation diffs, affected control mappings, effective dates, and sign-off matrices.",
+  "languages": [
+    "en",
+    "ko"
+  ],
+  "version": "1.0.0",
+  "author": {
+    "name": "Yoon-Jong Lee",
+    "handle": "kpcpark",
+    "orcid": "0009-0003-8085-8815",
+    "url": "https://github.com/kpcpark"
+  },
+  "license": "MIT",
+  "bundle_sha256": "ada9383ddb75ca0ff80275620073486133cf0891339627fbeaac7cc4d59ca845",
+  "pricing": {
+    "mode": "free",
+    "price_usd": 0
+  },
+  "permissions": {
+    "network": "none",
+    "shell": "sandboxed-verifier-only",
+    "filesystem": "read-only",
+    "secrets_access": false
+  },
+  "targets": [
+    "claude",
+    "cursor",
+    "codex",
+    "antigravity",
+    "mcp"
+  ],
+  "verification": {
+    "tier_reached": 1,
+    "verified_at": "2026-12-21T15:52:02Z",
+    "engine_version": "vericrate-cli/0.1.0",
+    "checks": {
+      "safety_gate": "pass",
+      "schema_valid": "pass",
+      "verifier_tests": "pass"
+    },
+    "metrics": {
+      "test_passed": 2,
+      "test_failed": 0,
+      "bundle_files": 5
+    }
+  },
+  "public_spec": {
+    "problem": "Policy and regulatory revision summaries often describe high-level themes while missing concrete before/after obligation deltas, impacted controls, and required approvers.",
+    "failure_modes_prevented": [
+      "Vague policy summaries lacking exact before/after obligation text diffs",
+      "Strictening regulatory requirements merged without named control owners or remediation dates",
+      "Incomplete sign-off matrices missing approval coverage for high-impact changes"
+    ],
+    "sample_interface": "Input: revision diff JSON with baseline_version, target_version, changes[], and signoff_matrix[]\nVerifier: python verify.py diff.json\nOutput: {\"ok\": true, \"changes_checked\": 2, \"strictened_count\": 1}",
+    "install_command": "vericrate add compliance-change-diff-reviewer --target claude"
+  },
+  "payload": {
+    "gated": false,
+    "entrypoint": "SKILL.md",
+    "files": [
+      "SKILL.md",
+      "verify.py",
+      "examples/pass_diff.json",
+      "examples/fail_diff.json"
+    ]
+  },
+  "tags": [
+    "enterprise-sop",
+    "compliance",
+    "policy-diff",
+    "governance",
+    "bilingual"
+  ]
+}

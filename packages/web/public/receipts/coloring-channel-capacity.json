@@ -1,0 +1,55 @@
+{
+  "schema_version": "1.0",
+  "id": "coloring-channel-capacity",
+  "kind": "registry",
+  "track": "formal-spec",
+  "version": "1.0.0",
+  "title": "Extremal Capacity of Coloring Channels: Full Resolution of the t = 4 Sunflower Conjecture, Fixed-c Asymptotic Optimality via Coloring-Tel...",
+  "bundle_sha256": "93b6d250a3821f6af4b4fc82aa8591648d97d09da5eec843a226dfb0efec630b",
+  "commit_sha": "0bd40f3b186ea9a621293bd1dec3c661cc7c9d98",
+  "repository_url": "https://github.com/kpcpark/coloring-channel-capacity",
+  "permissions": {
+    "network": "none",
+    "shell": "none",
+    "filesystem": "read-only",
+    "secrets_access": false
+  },
+  "verification": {
+    "tier_reached": 2,
+    "verified_at": "2026-12-20T00:00:00Z",
+    "engine_version": "vericrate-cli/0.1.0",
+    "toolchain": "leanprover/lean4:v4.36.0",
+    "checks": {
+      "safety_gate": "not_applicable",
+      "schema_valid": "pass",
+      "citation_audit": "pass",
+      "verifier_tests": "not_applicable",
+      "kernel_check": "pass",
+      "oidc_attested": true,
+      "semantic_audit": "not_applicable"
+    },
+    "metrics": {
+      "lean_files": 11,
+      "lean_lines": 11918,
+      "sorry_count": 0,
+      "custom_axioms": 0,
+      "native_decide_count": 0,
+      "standard_axioms_only": true,
+      "leanchecker_ci": true,
+      "review_guide": true,
+      "topic": "Information theory & combinatorics / coloring-channel capacity, trace monoids, uniform sunflowers, Shearer local lemma & Handelman certificates",
+      "statement_lines": 505,
+      "catalog_index": 28
+    },
+    "receipt_path": "/receipts/coloring-channel-capacity.json",
+    "badge_path": "/badge/coloring-channel-capacity.svg"
+  },
+  "external_refs": {
+    "zenodo_concept_doi": "10.5281/zenodo.25445470",
+    "zenodo_version_doi": "10.5281/zenodo.25445471",
+    "arxiv_ids": [
+      "2612.27023v1"
+    ]
+  },
+  "badge_url": "https://vericrate.pages.dev/badge/coloring-channel-capacity.svg"
+}

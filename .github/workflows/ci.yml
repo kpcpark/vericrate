@@ -1,0 +1,85 @@
+name: VeriCrate CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: packages/web/package-lock.json
+
+      - name: Run CLI unit & integration tests
+        env:
+          PYTHONPATH: packages/cli
+        run: python -m unittest discover -s tests -v
+
+      - name: Validate every /registry record against VerifiedItem v1 schema
+        env:
+          PYTHONPATH: packages/cli
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          from vericrate_cli.schema_validator import validate_verified_item
+
+          reg_files = sorted(Path("registry").glob("*.json"))
+          assert len(reg_files) >= 1, "No registry files found"
+          for rf in reg_files:
+              data = json.loads(rf.read_text(encoding="utf-8"))
+              errs = validate_verified_item(data)
+              assert not errs, f"{rf.name}: {errs}"
+          print(f"Validated {len(reg_files)} /registry records successfully.")
+          PY
+
+      - name: Run Tier 0 Safety Gate + Tier 1 tests on all /library packs
+        env:
+          PYTHONPATH: packages/cli
+        run: |
+          for pack_dir in packs/*/; do
+            echo "Checking $pack_dir"
+            python -m vericrate_cli check pack "$pack_dir"
+          done
+
+      - name: Rebuild static catalog, badges, receipts, and llms.txt
+        env:
+          PYTHONPATH: packages/cli
+        run: python -m vericrate_cli build-catalog --root . --out packages/web/public
+
+      - name: Run MCP discovery server stdio & boundary tests
+        run: node --test tests/test_mcp_server.mjs
+
+      - name: Install and build Cloudflare Pages static app (packages/web)
+        working-directory: packages/web
+        run: |
+          npm ci
+          npm run build
+
+      - name: Verify required static endpoints exist in dist/
+        run: |
+          test -f packages/web/dist/index.html
+          test -f packages/web/dist/catalog.json
+          test -f packages/web/dist/llms.txt
+          test -f packages/web/dist/sitemap.xml
+          test -f packages/web/dist/.well-known/vericrate.json
+          test -f packages/web/dist/_redirects
+          test -f packages/web/dist/_headers

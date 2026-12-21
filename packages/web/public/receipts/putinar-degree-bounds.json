@@ -1,0 +1,57 @@
+{
+  "schema_version": "1.0",
+  "id": "putinar-degree-bounds",
+  "kind": "registry",
+  "track": "formal-spec",
+  "version": "1.0.0",
+  "title": "Quantitative Degree Bounds and Exact Moment-SOS Relaxations in Putinar's Positivstellensatz",
+  "bundle_sha256": "3495b5c15aa45e8ca1f2e02bf3a0c71307e1d1930ec0705f09d2a5fa3235dc07",
+  "commit_sha": "79cf623162fdf42aae6e5261461080b8c25de82e",
+  "repository_url": "https://github.com/kpcpark/putinar-degree-bounds",
+  "permissions": {
+    "network": "none",
+    "shell": "none",
+    "filesystem": "read-only",
+    "secrets_access": false
+  },
+  "verification": {
+    "tier_reached": 2,
+    "verified_at": "2026-12-10T00:00:00Z",
+    "engine_version": "vericrate-cli/0.1.0",
+    "toolchain": "leanprover/lean4:v4.36.0",
+    "checks": {
+      "safety_gate": "not_applicable",
+      "schema_valid": "pass",
+      "citation_audit": "pass",
+      "verifier_tests": "not_applicable",
+      "kernel_check": "pass",
+      "oidc_attested": true,
+      "semantic_audit": "not_applicable"
+    },
+    "metrics": {
+      "lean_files": 13,
+      "lean_lines": 11093,
+      "sorry_count": 0,
+      "custom_axioms": 0,
+      "native_decide_count": 0,
+      "standard_axioms_only": true,
+      "leanchecker_ci": true,
+      "review_guide": true,
+      "topic": "Polynomial optimization / real algebraic geometry & moment-SOS hierarchy",
+      "statement_lines": 509,
+      "catalog_index": 18
+    },
+    "receipt_path": "/receipts/putinar-degree-bounds.json",
+    "badge_path": "/badge/putinar-degree-bounds.svg"
+  },
+  "external_refs": {
+    "zenodo_concept_doi": "10.5281/zenodo.25052676",
+    "zenodo_version_doi": "10.5281/zenodo.25052677",
+    "arxiv_ids": [
+      "2612.07255v1"
+    ],
+    "palomar_id": "PALOMAR-2026-12-18-000002",
+    "palomar_url": "https://palomar-registry.org/entry.html?id=PALOMAR-2026-12-18-000002"
+  },
+  "badge_url": "https://vericrate.pages.dev/badge/putinar-degree-bounds.svg"
+}

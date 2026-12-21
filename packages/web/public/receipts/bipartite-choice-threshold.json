@@ -1,0 +1,55 @@
+{
+  "schema_version": "1.0",
+  "id": "bipartite-choice-threshold",
+  "kind": "registry",
+  "track": "formal-spec",
+  "version": "1.0.0",
+  "title": "Resolution of the Deficit-2 Choice-Number Threshold Conjecture (Γ₂ = (1 − e⁻¹)²), Exact Ω_T = (11/16)(1 − e⁻¹) and Global Type T Sharp Ad...",
+  "bundle_sha256": "8bdc41e6d6f07486f96696d5834ce0e3928ef9cb1dad8f1e008061f82905b659",
+  "commit_sha": "b9f1a6c6117eb2aa4eee74e20d4cdba672a55579",
+  "repository_url": "https://github.com/kpcpark/bipartite-choice-threshold",
+  "permissions": {
+    "network": "none",
+    "shell": "none",
+    "filesystem": "read-only",
+    "secrets_access": false
+  },
+  "verification": {
+    "tier_reached": 2,
+    "verified_at": "2026-12-05T00:00:00Z",
+    "engine_version": "vericrate-cli/0.1.0",
+    "toolchain": "leanprover/lean4:v4.36.0",
+    "checks": {
+      "safety_gate": "not_applicable",
+      "schema_valid": "pass",
+      "citation_audit": "pass",
+      "verifier_tests": "not_applicable",
+      "kernel_check": "pass",
+      "oidc_attested": true,
+      "semantic_audit": "not_applicable"
+    },
+    "metrics": {
+      "lean_files": 22,
+      "lean_lines": 14789,
+      "sorry_count": 0,
+      "custom_axioms": 0,
+      "native_decide_count": 0,
+      "standard_axioms_only": true,
+      "leanchecker_ci": true,
+      "review_guide": true,
+      "topic": "Extremal & probabilistic combinatorics",
+      "statement_lines": 345,
+      "catalog_index": 10
+    },
+    "receipt_path": "/receipts/bipartite-choice-threshold.json",
+    "badge_path": "/badge/bipartite-choice-threshold.svg"
+  },
+  "external_refs": {
+    "zenodo_concept_doi": "10.5281/zenodo.24837338",
+    "zenodo_version_doi": "10.5281/zenodo.24837339",
+    "arxiv_ids": [
+      "2612.00371"
+    ]
+  },
+  "badge_url": "https://vericrate.pages.dev/badge/bipartite-choice-threshold.svg"
+}

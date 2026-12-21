@@ -1,0 +1,57 @@
+{
+  "schema_version": "1.0",
+  "id": "audited-delegated-play",
+  "kind": "registry",
+  "track": "formal-spec",
+  "version": "1.0.0",
+  "title": "Audited and Proof-Carrying Delegated Play: Partial-Verification Trilemma Phase Diagrams, Budget-Capped Frictional Persuasion, and Recipro...",
+  "bundle_sha256": "54541800511bcfdb65fad3a2d33b3c3a6696c26a9fe0439b2353611273ae6d27",
+  "commit_sha": "57f50846f4a4c0c9f9c4aa51f6a932d4bde7b675",
+  "repository_url": "https://github.com/kpcpark/audited-delegated-play",
+  "permissions": {
+    "network": "none",
+    "shell": "none",
+    "filesystem": "read-only",
+    "secrets_access": false
+  },
+  "verification": {
+    "tier_reached": 2,
+    "verified_at": "2026-12-21T00:00:00Z",
+    "engine_version": "vericrate-cli/0.1.0",
+    "toolchain": "leanprover/lean4:v4.36.0",
+    "checks": {
+      "safety_gate": "not_applicable",
+      "schema_valid": "pass",
+      "citation_audit": "pass",
+      "verifier_tests": "not_applicable",
+      "kernel_check": "pass",
+      "oidc_attested": true,
+      "semantic_audit": "not_applicable"
+    },
+    "metrics": {
+      "lean_files": 12,
+      "lean_lines": 7616,
+      "sorry_count": 0,
+      "custom_axioms": 0,
+      "native_decide_count": 0,
+      "standard_axioms_only": true,
+      "leanchecker_ci": true,
+      "review_guide": true,
+      "topic": "Algorithmic game theory / delegated play, payment commitments, Bayesian persuasion & proof-carrying contracts",
+      "statement_lines": 865,
+      "catalog_index": 29
+    },
+    "receipt_path": "/receipts/audited-delegated-play.json",
+    "badge_path": "/badge/audited-delegated-play.svg"
+  },
+  "external_refs": {
+    "zenodo_concept_doi": "10.5281/zenodo.25472897",
+    "zenodo_version_doi": "10.5281/zenodo.25472898",
+    "arxiv_ids": [
+      "2607.14357v1",
+      "2610.05588v1",
+      "2610.28484v1"
+    ]
+  },
+  "badge_url": "https://vericrate.pages.dev/badge/audited-delegated-play.svg"
+}

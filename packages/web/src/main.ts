@@ -1,0 +1,1087 @@
+import "./styles.css";
+import type { CatalogDoc, CatalogItem } from "./types";
+import {
+  CLEAN_MANIFEST_SAMPLE,
+  CLEAN_SKILL_SAMPLE,
+  MALICIOUS_SKILL_SAMPLE,
+  lintBrowserInput,
+} from "./linter";
+import { WANTED_PACKS, buildWantedIssueUrl } from "./wantedData";
+
+interface AppState {
+  catalog: CatalogDoc | null;
+  error: string | null;
+  route: string;
+  theme: "light" | "dark";
+  // Workbench state
+  diagMode: "pack" | "citations" | "lean";
+  diagFormat: "cli" | "action";
+  diagTarget: string;
+  linterMode: "skill" | "manifest";
+  linterText: string;
+  // Filter states
+  regQuery: string;
+  regTier: string;
+  regPalomarOnly: boolean;
+  regStatementOnly: boolean;
+  libQuery: string;
+  libTrack: string;
+  libLang: string;
+  libTarget: string;
+  wantedTrack: string;
+  installTab: string;
+}
+
+const state: AppState = {
+  catalog: null,
+  error: null,
+  route: window.location.pathname || "/",
+  theme: (localStorage.getItem("vericrate-theme") as "light" | "dark") || "light",
+  diagMode: "pack",
+  diagFormat: "cli",
+  diagTarget: "./packs/zero-error-financial-reconciler",
+  linterMode: "skill",
+  linterText: CLEAN_SKILL_SAMPLE,
+  regQuery: "",
+  regTier: "all",
+  regPalomarOnly: false,
+  regStatementOnly: false,
+  libQuery: "",
+  libTrack: "all",
+  libLang: "all",
+  libTarget: "all",
+  wantedTrack: "all",
+  installTab: "claude",
+};
+
+function esc(value: unknown): string {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function tierPill(tier: number): string {
+  if (tier >= 3) return `<span class="pill pill-indigo">Tier 3 Audited</span>`;
+  if (tier === 2) return `<span class="pill pill-emerald">Tier 2 Kernel</span>`;
+  if (tier === 1) return `<span class="pill pill-sky">Tier 1 Verified</span>`;
+  return `<span class="pill pill-amber">Tier 0 Safety</span>`;
+}
+
+function trackLabel(track: CatalogItem["track"]): string {
+  if (track === "enterprise-sop") return "Track A · Enterprise SOP";
+  if (track === "technical-verification") return "Track B · Technical Verification";
+  return "Formal Spec · Lean 4";
+}
+
+function navigate(path: string): void {
+  if (path === state.route) return;
+  window.history.pushState({}, "", path);
+  state.route = path;
+  window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
+  render();
+}
+
+function applyTheme(): void {
+  document.documentElement.setAttribute("data-theme", state.theme);
+  localStorage.setItem("vericrate-theme", state.theme);
+}
+
+function generateDiagnosticSnippet(): string {
+  const target = state.diagTarget.trim() || ".";
+  if (state.diagFormat === "cli") {
+    if (state.diagMode === "pack") {
+      return `# Tier 0 Safety Gate + Tier 1 Verifier + SHA-256 Digest\nvericrate check pack ${target} --json`;
+    }
+    if (state.diagMode === "citations") {
+      return `# Live arXiv / CrossRef / DataCite Citation & Scope Audit\nvericrate check citations ${target} --scope-terms formal,verification --json`;
+    }
+    return `# Fast Static Lean 4 / Palomar Pre-Flight (No Mathlib Rebuild)\nvericrate check lean ${target} --json`;
+  }
+
+  const cmd =
+    state.diagMode === "pack"
+      ? `python -m vericrate_cli check pack ${target}`
+      : state.diagMode === "citations"
+        ? `python -m vericrate_cli check citations ${target}`
+        : `python -m vericrate_cli check lean ${target}`;
+
+  return `name: VeriCrate Pre-Flight Gate
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  vericrate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run VeriCrate 60s Diagnostic
+        env:
+          PYTHONPATH: packages/cli
+        run: ${cmd}`;
+}
+
+function renderHeader(counts?: CatalogDoc["counts"]): string {
+  const r = state.route;
+  const active = (prefix: string) =>
+    prefix === "/" ? r === "/" : r === prefix || r.startsWith(prefix + "/");
+
+  return `
+  <header class="site-header">
+    <div class="container header-inner">
+      <a href="/" data-nav="/" class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+            <path d="M12 2L21 7V17L12 22L3 17V7L12 2Z" stroke="#10b981" stroke-width="2"/>
+            <path d="M8.5 12.3L11 14.8L16 9.5" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </span>
+        <span>VeriCrate</span>
+      </a>
+      <nav class="nav-links" aria-label="Primary">
+        <a href="/" data-nav="/" class="nav-link ${active("/") ? "active" : ""}">Overview</a>
+        <a href="/library" data-nav="/library" class="nav-link ${active("/library") ? "active" : ""}">
+          Library<span class="nav-count">${counts?.library ?? 12}</span>
+        </a>
+        <a href="/registry" data-nav="/registry" class="nav-link ${active("/registry") ? "active" : ""}">
+          Registry<span class="nav-count">${counts?.registry ?? 29}</span>
+        </a>
+        <a href="/wanted" data-nav="/wanted" class="nav-link ${active("/wanted") ? "active" : ""}">Wanted</a>
+        <a href="/submit" data-nav="/submit" class="nav-link ${active("/submit") ? "active" : ""}">Submit</a>
+      </nav>
+      <div class="header-actions">
+        <a href="/llms.txt" class="btn btn-sm mono" target="_blank" rel="noopener">/llms.txt</a>
+        <button type="button" id="theme-toggle" class="btn btn-sm" aria-label="Toggle theme">
+          ${state.theme === "dark" ? "Light" : "Dark"}
+        </button>
+      </div>
+    </div>
+  </header>`;
+}
+
+function renderItemCard(item: CatalogItem): string {
+  const href = item.kind === "registry" ? `/registry/${item.id}` : `/library/${item.id}`;
+  const metrics = item.verification.metrics || {};
+  const pin = (item.repository?.commit_sha || item.bundle_sha256).slice(0, 10);
+
+  const extraPills: string[] = [];
+  if (item.kind === "pack") {
+    extraPills.push(
+      item.track === "enterprise-sop"
+        ? `<span class="pill pill-indigo">Track A · SOP</span>`
+        : `<span class="pill pill-sky">Track B · Tech</span>`
+    );
+    extraPills.push(`<span class="pill mono">${esc(item.languages.join(" · ").toUpperCase())}</span>`);
+  } else {
+    if (item.external_refs?.palomar_id) {
+      extraPills.push(`<span class="pill pill-emerald">Palomar Indexed</span>`);
+    }
+    if (item.repository?.statement_path) {
+      extraPills.push(`<span class="pill pill-sky">Proof-Free Spec</span>`);
+    }
+  }
+
+  const bottomMeta =
+    item.kind === "pack"
+      ? `
+      <div class="perm-strip">
+        <span class="perm-kv">net:${esc(item.permissions.network)}</span>
+        <span class="perm-kv">shell:${esc(item.permissions.shell)}</span>
+        <span class="perm-kv">fs:${esc(item.permissions.filesystem)}</span>
+        <span class="perm-kv">secrets:${item.permissions.secrets_access ? "yes" : "no"}</span>
+      </div>`
+      : `
+      <div class="perm-strip">
+        <span class="perm-kv">${Number(metrics.lean_lines || 0).toLocaleString()} Lean lines</span>
+        <span class="perm-kv">0 sorry</span>
+        <span class="perm-kv">std axioms</span>
+        <span class="perm-kv">pin:${esc(pin)}</span>
+      </div>`;
+
+  return `
+  <a href="${href}" data-nav="${href}" class="item-card">
+    <div class="item-card-top">
+      ${tierPill(item.verification.tier_reached)}
+      <div style="display:flex;gap:5px;flex-wrap:wrap;">${extraPills.join("")}</div>
+    </div>
+    <h3 class="item-title">${esc(item.title)}</h3>
+    <p class="item-summary">${esc(item.summary)}</p>
+    ${bottomMeta}
+    <div class="item-footer">
+      <span class="mono">${esc(item.id)}</span>
+      <span class="mono">v${esc(item.version)} · ${esc(item.license)}</span>
+    </div>
+  </a>`;
+}
+
+function renderHome(catalog: CatalogDoc): string {
+  const featuredPacks = catalog.items.filter((i) => i.kind === "pack").slice(0, 6);
+  const featuredSpecs = catalog.items
+    .filter((i) => i.kind === "registry" && i.verification.tier_reached >= 2)
+    .slice(0, 4);
+
+  const diagCode = generateDiagnosticSnippet();
+  const lintRes = lintBrowserInput(state.linterText, state.linterMode);
+
+  return `
+  <section class="hero">
+    <div class="container">
+      <div class="hero-eyebrow">PHASE 0 LIVE · SHA-256 PINNED · ZERO PAY-TO-WIN</div>
+      <h1>The verified registry for formal specs &amp; audit-ready AI agent packs.</h1>
+      <p class="hero-sub">
+        One fail-closed verification engine powering <strong>/registry</strong> (Lean 4 formalizations &amp; citation receipts)
+        and <strong>/library</strong> (Tier-0-screened AI operational SOPs &amp; verification skills mountable across Claude Code, Cursor, Codex, Antigravity, and MCP).
+      </p>
+      <div class="hero-cta-row">
+        <a href="/library" data-nav="/library" class="btn btn-emerald">Explore /library (${catalog.counts.library} Packs)</a>
+        <a href="/registry" data-nav="/registry" class="btn btn-primary">Explore /registry (${catalog.counts.registry} Specs)</a>
+        <a href="/submit" data-nav="/submit" class="btn">Submit a Repo or Pack</a>
+      </div>
+      <div class="stats-strip">
+        <div class="stat-card">
+          <div class="stat-value">${catalog.counts.total}</div>
+          <div class="stat-label">Verified Items (Unified Schema v1.0)</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-value">${catalog.counts.library}</div>
+          <div class="stat-label">Audit-Ready AI Packs (EN / KO)</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-value">${catalog.counts.registry}</div>
+          <div class="stat-label">MIT Lean 4 Specs (0 sorry)</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-value">5</div>
+          <div class="stat-label">1-Command Agent Targets</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="container">
+      <div class="section-header">
+        <div>
+          <h2>3-in-1 60-Second Pre-Flight Workbench</h2>
+          <p>Generate exact CLI / GitHub Action diagnostic commands or run the Tier 0 Safety Gate live in your browser.</p>
+        </div>
+      </div>
+
+      <div class="detail-grid">
+        <div class="panel">
+          <div style="font-weight:700;margin-bottom:10px;">1. Diagnostic Command &amp; CI Generator</div>
+          <div class="tabs">
+            <button type="button" class="tab-btn ${state.diagMode === "pack" ? "active" : ""}" data-diag-mode="pack">AI Pack (Tier 0+1)</button>
+            <button type="button" class="tab-btn ${state.diagMode === "citations" ? "active" : ""}" data-diag-mode="citations">Live Citations (arXiv/DOI)</button>
+            <button type="button" class="tab-btn ${state.diagMode === "lean" ? "active" : ""}" data-diag-mode="lean">Lean 4 / Palomar</button>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
+            <input type="text" id="diag-target" class="input search-input mono" value="${esc(state.diagTarget)}" placeholder="Target file or folder path" />
+            <button type="button" class="btn btn-sm ${state.diagFormat === "cli" ? "btn-primary" : ""}" data-diag-fmt="cli">CLI</button>
+            <button type="button" class="btn btn-sm ${state.diagFormat === "action" ? "btn-primary" : ""}" data-diag-fmt="action">GitHub Action</button>
+          </div>
+          <div class="code-block">
+            <button type="button" class="copy-float" data-copy="${esc(diagCode)}">Copy</button>
+            <pre>${esc(diagCode)}</pre>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+            <span style="font-weight:700;">2. Live Browser Tier 0 Quick Linter</span>
+            <div style="display:flex;gap:6px;">
+              <button type="button" class="btn btn-sm" id="load-clean-sample">Clean Sample</button>
+              <button type="button" class="btn btn-sm" id="load-bad-sample">Threat Sample</button>
+            </div>
+          </div>
+          <div class="tabs">
+            <button type="button" class="tab-btn ${state.linterMode === "skill" ? "active" : ""}" data-linter-mode="skill">SKILL.md</button>
+            <button type="button" class="tab-btn ${state.linterMode === "manifest" ? "active" : ""}" data-linter-mode="manifest">vericrate.json</button>
+          </div>
+          <textarea id="linter-textarea" class="textarea" aria-label="Tier 0 Linter input">${esc(state.linterText)}</textarea>
+          <div class="finding-box ${lintRes.ok ? "pass" : "fail"}">
+            <div style="font-weight:700;">${esc(lintRes.summary)}</div>
+            ${
+              lintRes.findings.length
+                ? `<ul style="margin:8px 0 0;padding-left:18px;">${lintRes.findings
+                    .map(
+                      (f) =>
+                        `<li><span class="mono">L${f.line} [${esc(f.code)}]</span> ${esc(f.message)}</li>`
+                    )
+                    .join("")}</ul>`
+                : `<div style="margin-top:4px;font-size:12.5px;">Checked hidden Unicode/bidi, prompt overrides, pipe-to-shell exfil, and external host declarations.</div>`
+            }
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:10px;">
+    <div class="container">
+      <div class="section-header">
+        <div>
+          <h2>Wing 2: Featured Audit-Ready AI Agent Packs (/library)</h2>
+          <p>Deterministic Python stdlib verifiers, bilingual EN/KO workflows, least-privilege permission cards, 5-target install.</p>
+        </div>
+        <a href="/library" data-nav="/library" class="btn btn-sm">View all ${catalog.counts.library} packs →</a>
+      </div>
+      <div class="card-grid">${featuredPacks.map(renderItemCard).join("")}</div>
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:10px;">
+    <div class="container">
+      <div class="section-header">
+        <div>
+          <h2>Wing 1: Tier 2 Kernel-Verified Formal Specs (/registry)</h2>
+          <p>Commit-SHA pinned public MIT Lean 4 formalizations with Zenodo DOIs, proof-free specs, and Palomar Registry links.</p>
+        </div>
+        <a href="/registry" data-nav="/registry" class="btn btn-sm">View all ${catalog.counts.registry} specs →</a>
+      </div>
+      <div class="card-grid">${featuredSpecs.map(renderItemCard).join("")}</div>
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:10px;">
+    <div class="container">
+      <div class="section-header">
+        <div>
+          <h2>Verification Ladder &amp; Non-Negotiable Trust Invariants</h2>
+          <p>Zero Pay-to-Win: paid tiers in Phase 1+ never relax any safety, schema, or mechanical pass bar.</p>
+        </div>
+      </div>
+      <div class="ladder-grid">
+        <div class="panel">
+          <span class="pill pill-amber">Tier 0</span>
+          <h3 style="margin:10px 0 6px;font-size:15px;">Safety &amp; Schema Gate</h3>
+          <p style="margin:0;font-size:13px;color:var(--ink-muted);">Static AST RCE blocker, hidden Unicode/bidi scan, explicit permissions manifest, immutable SHA-256 pin.</p>
+        </div>
+        <div class="panel">
+          <span class="pill pill-sky">Tier 1</span>
+          <h3 style="margin:10px 0 6px;font-size:15px;">Mechanical &amp; Citation Check</h3>
+          <p style="margin:0;font-size:13px;color:var(--ink-muted);">Isolated deterministic verifier self-tests, live arXiv/CrossRef/DataCite citation checks, or Lean static axiom guard.</p>
+        </div>
+        <div class="panel">
+          <span class="pill pill-emerald">Tier 2</span>
+          <h3 style="margin:10px 0 6px;font-size:15px;">Kernel / OIDC Attested</h3>
+          <p style="margin:0;font-size:13px;color:var(--ink-muted);">Reproducible CI kernel check or external high-trust registry attestation pinned to exact 40-hex commit SHA.</p>
+        </div>
+        <div class="panel">
+          <span class="pill pill-indigo">Tier 3</span>
+          <h3 style="margin:10px 0 6px;font-size:15px;">Semantic Scope Audited</h3>
+          <p style="margin:0;font-size:13px;color:var(--ink-muted);">Independent Claim-Scope Fidelity audit comparing prose promises against formal statements (Phase 1+).</p>
+        </div>
+      </div>
+    </div>
+  </section>`;
+}
+
+function renderLibrary(catalog: CatalogDoc): string {
+  const allPacks = catalog.items.filter((i) => i.kind === "pack");
+  const q = state.libQuery.trim().toLowerCase();
+
+  const filtered = allPacks.filter((item) => {
+    if (state.libTrack !== "all" && item.track !== state.libTrack) return false;
+    if (state.libLang !== "all" && !item.languages.includes(state.libLang)) return false;
+    if (state.libTarget !== "all" && !item.targets.includes(state.libTarget)) return false;
+    if (q) {
+      const hay = `${item.id} ${item.title} ${item.summary} ${item.tags.join(" ")} ${item.public_spec.problem}`.toLowerCase();
+      if (!q.split(/\s+/).every((tok) => hay.includes(tok))) return false;
+    }
+    return true;
+  });
+
+  return `
+  <section class="section">
+    <div class="container">
+      <div class="section-header">
+        <div>
+          <span class="pill pill-emerald">Wing 2 · /library</span>
+          <h1 style="margin:8px 0 4px;font-size:30px;letter-spacing:-0.02em;">Audit-Ready AI Manual &amp; Skill Packs</h1>
+          <p>Every pack passes Tier 0 static security screening + Tier 1 deterministic self-tests and mounts across 5 agent runtimes.</p>
+        </div>
+        <a href="/wanted" data-nav="/wanted" class="btn btn-sm">Request a Pack →</a>
+      </div>
+
+      <div class="filter-bar">
+        <input id="lib-search" class="input search-input" type="search" value="${esc(state.libQuery)}" placeholder="Search packs by workflow, failure mode, or tag..." />
+        <select id="lib-track" class="select" aria-label="Track">
+          <option value="all" ${state.libTrack === "all" ? "selected" : ""}>All Tracks (${allPacks.length})</option>
+          <option value="enterprise-sop" ${state.libTrack === "enterprise-sop" ? "selected" : ""}>Track A: Enterprise SOP (${catalog.counts.enterprise_sop})</option>
+          <option value="technical-verification" ${state.libTrack === "technical-verification" ? "selected" : ""}>Track B: Technical Verification (${catalog.counts.technical_verification})</option>
+        </select>
+        <select id="lib-lang" class="select" aria-label="Language">
+          <option value="all" ${state.libLang === "all" ? "selected" : ""}>All Languages</option>
+          <option value="en" ${state.libLang === "en" ? "selected" : ""}>English (en)</option>
+          <option value="ko" ${state.libLang === "ko" ? "selected" : ""}>한국어 (ko)</option>
+        </select>
+        <select id="lib-target" class="select" aria-label="Target Agent">
+          <option value="all" ${state.libTarget === "all" ? "selected" : ""}>All Targets</option>
+          <option value="claude" ${state.libTarget === "claude" ? "selected" : ""}>Claude Code</option>
+          <option value="cursor" ${state.libTarget === "cursor" ? "selected" : ""}>Cursor</option>
+          <option value="codex" ${state.libTarget === "codex" ? "selected" : ""}>Codex</option>
+          <option value="antigravity" ${state.libTarget === "antigravity" ? "selected" : ""}>Antigravity</option>
+          <option value="mcp" ${state.libTarget === "mcp" ? "selected" : ""}>MCP</option>
+        </select>
+      </div>
+
+      <div style="margin-bottom:14px;font-size:13px;color:var(--ink-subtle);">
+        Showing <strong>${filtered.length}</strong> of ${allPacks.length} verified packs
+      </div>
+
+      ${
+        filtered.length
+          ? `<div class="card-grid">${filtered.map(renderItemCard).join("")}</div>`
+          : `<div class="panel">No packs match your current filter. <a href="/wanted" data-nav="/wanted" style="color:var(--accent);font-weight:600;">Request it on /wanted →</a></div>`
+      }
+    </div>
+  </section>`;
+}
+
+function renderRegistry(catalog: CatalogDoc): string {
+  const allSpecs = catalog.items.filter((i) => i.kind === "registry");
+  const q = state.regQuery.trim().toLowerCase();
+
+  const filtered = allSpecs.filter((item) => {
+    if (state.regTier !== "all" && String(item.verification.tier_reached) !== state.regTier) return false;
+    if (state.regPalomarOnly && !item.external_refs?.palomar_id) return false;
+    if (state.regStatementOnly && !item.repository?.statement_path) return false;
+    if (q) {
+      const topic = String(item.verification.metrics?.topic || "");
+      const hay = `${item.id} ${item.title} ${item.summary} ${topic} ${item.tags.join(" ")}`.toLowerCase();
+      if (!q.split(/\s+/).every((tok) => hay.includes(tok))) return false;
+    }
+    return true;
+  });
+
+  return `
+  <section class="section">
+    <div class="container">
+      <div class="section-header">
+        <div>
+          <span class="pill pill-sky">Wing 1 · /registry</span>
+          <h1 style="margin:8px 0 4px;font-size:30px;letter-spacing:-0.02em;">Verified Formal Specification Registry</h1>
+          <p>Commit-SHA pinned public MIT Lean 4 repositories with zero sorry, standard axioms only, and Zenodo archival DOIs.</p>
+        </div>
+        <a href="/submit" data-nav="/submit" class="btn btn-sm">Index Your MIT Repo →</a>
+      </div>
+
+      <div class="filter-bar">
+        <input id="reg-search" class="input search-input" type="search" value="${esc(state.regQuery)}" placeholder="Search theorems, topics, slugs, or tags..." />
+        <select id="reg-tier" class="select" aria-label="Verification Tier">
+          <option value="all" ${state.regTier === "all" ? "selected" : ""}>All Tiers (${allSpecs.length})</option>
+          <option value="2" ${state.regTier === "2" ? "selected" : ""}>Tier 2 Kernel / Indexed</option>
+          <option value="1" ${state.regTier === "1" ? "selected" : ""}>Tier 1 Mechanical Check</option>
+        </select>
+        <label class="btn btn-sm" style="gap:6px;">
+          <input type="checkbox" id="reg-palomar" ${state.regPalomarOnly ? "checked" : ""} /> Palomar Indexed
+        </label>
+        <label class="btn btn-sm" style="gap:6px;">
+          <input type="checkbox" id="reg-statement" ${state.regStatementOnly ? "checked" : ""} /> Proof-Free Statement.lean
+        </label>
+      </div>
+
+      <div style="margin-bottom:14px;font-size:13px;color:var(--ink-subtle);">
+        Showing <strong>${filtered.length}</strong> of ${allSpecs.length} formal specifications
+      </div>
+
+      <div class="card-grid">${filtered.map(renderItemCard).join("")}</div>
+    </div>
+  </section>`;
+}
+
+function renderItemDetail(catalog: CatalogDoc, item: CatalogItem): string {
+  const isPack = item.kind === "pack";
+  const backPath = isPack ? "/library" : "/registry";
+  const backLabel = isPack ? "← Back to /library" : "← Back to /registry";
+  const baseUrl = window.location.origin || catalog.base_url;
+  const badgeSvgPath = `/badge/${item.id}.svg`;
+  const receiptPath = `/receipts/${item.id}.json`;
+  const badgeMarkdown = `[![VeriCrate](${baseUrl}${badgeSvgPath})](${baseUrl}${backPath}/${item.id})`;
+
+  const targets = ["claude", "cursor", "codex", "antigravity", "mcp"];
+  const activeTab = targets.includes(state.installTab) ? state.installTab : "claude";
+  const mountInfo: Record<string, { path: string; cmd: string }> = {
+    claude: {
+      path: `.claude/skills/${item.id}/SKILL.md`,
+      cmd: item.install_snippets?.claude || `vericrate add ${item.id} --target claude`,
+    },
+    cursor: {
+      path: `.cursor/rules/${item.id}.mdc`,
+      cmd: item.install_snippets?.cursor || `vericrate add ${item.id} --target cursor`,
+    },
+    codex: {
+      path: `.codex/skills/${item.id}/SKILL.md + AGENTS.md managed block`,
+      cmd: item.install_snippets?.codex || `vericrate add ${item.id} --target codex`,
+    },
+    antigravity: {
+      path: `.agents/skills/${item.id}/SKILL.md`,
+      cmd: item.install_snippets?.antigravity || `vericrate add ${item.id} --target antigravity`,
+    },
+    mcp: {
+      path: `.vericrate/mcp-config.json`,
+      cmd: JSON.stringify(
+        {
+          mcpServers: {
+            vericrate: {
+              command: "node",
+              args: ["packages/mcp/server.mjs"],
+              env: { VERICRATE_DEFAULT_ITEM: item.id },
+            },
+          },
+        },
+        null,
+        2
+      ),
+    },
+  };
+
+  const metrics = item.verification.metrics || {};
+
+  return `
+  <section class="section">
+    <div class="container">
+      <div style="margin-bottom:16px;">
+        <a href="${backPath}" data-nav="${backPath}" class="btn btn-sm">${backLabel}</a>
+      </div>
+
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
+        ${tierPill(item.verification.tier_reached)}
+        <span class="pill">${esc(trackLabel(item.track))}</span>
+        <span class="pill mono">v${esc(item.version)}</span>
+        <span class="pill mono">${esc(item.license)}</span>
+        <img src="${badgeSvgPath}" alt="VeriCrate Badge" height="20" style="vertical-align:middle;" />
+      </div>
+
+      <h1 style="margin:0 0 10px;font-size:clamp(24px,3.2vw,34px);line-height:1.2;letter-spacing:-0.02em;">${esc(item.title)}</h1>
+      <p style="margin:0 0 24px;font-size:16px;color:var(--ink-muted);max-width:860px;">${esc(item.summary)}</p>
+
+      <div class="detail-grid">
+        <div style="display:grid;gap:18px;">
+          ${
+            isPack
+              ? `
+          <div class="panel">
+            <h2 style="margin:0 0 12px;font-size:17px;">5-Target 1-Click Install</h2>
+            <div class="tabs">
+              ${targets
+                .map(
+                  (t) =>
+                    `<button type="button" class="tab-btn ${activeTab === t ? "active" : ""}" data-install-tab="${t}">${
+                      t === "claude"
+                        ? "Claude Code"
+                        : t === "mcp"
+                          ? "MCP"
+                          : t[0].toUpperCase() + t.slice(1)
+                    }</button>`
+                )
+                .join("")}
+            </div>
+            <div style="font-size:12.5px;color:var(--ink-subtle);margin-bottom:8px;">
+              Mount layout: <code class="mono">${esc(mountInfo[activeTab].path)}</code>
+            </div>
+            <div class="code-block">
+              <button type="button" class="copy-float" data-copy="${esc(mountInfo[activeTab].cmd)}">Copy</button>
+              <pre>${esc(mountInfo[activeTab].cmd)}</pre>
+            </div>
+          </div>`
+              : `
+          <div class="panel">
+            <h2 style="margin:0 0 10px;font-size:17px;">Clone &amp; Verify Locally</h2>
+            <div class="code-block">
+              <button type="button" class="copy-float" data-copy="${esc(item.install_snippets?.lean4 || item.public_spec.install_command)}">Copy</button>
+              <pre>${esc(item.install_snippets?.lean4 || item.public_spec.install_command)}</pre>
+            </div>
+          </div>`
+          }
+
+          <div class="panel">
+            <h2 style="margin:0 0 10px;font-size:17px;">Public Specification &amp; Failure Modes Prevented</h2>
+            <p style="margin:0 0 14px;font-size:14.5px;color:var(--ink-muted);">${esc(item.public_spec.problem)}</p>
+            <ul class="check-list">
+              ${item.public_spec.failure_modes_prevented
+                .map(
+                  (fm) =>
+                    `<li><span style="color:var(--accent);font-weight:700;">✓</span><span>${esc(fm)}</span></li>`
+                )
+                .join("")}
+            </ul>
+            ${
+              item.public_spec.sample_interface
+                ? `<div style="margin-top:14px;"><div style="font-size:12.5px;font-weight:600;color:var(--ink-subtle);margin-bottom:6px;">Interface / Pin Summary</div><div class="code-block"><pre>${esc(item.public_spec.sample_interface)}</pre></div></div>`
+                : ""
+            }
+          </div>
+
+          ${
+            item.public_preview?.skill_markdown
+              ? `
+          <div class="panel">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:8px;flex-wrap:wrap;">
+              <h2 style="margin:0;font-size:17px;">SKILL.md Preview (Public Free Pack)</h2>
+              <div style="display:flex;gap:8px;">
+                <a href="/packs/${item.id}/SKILL.md" target="_blank" rel="noopener" class="btn btn-sm mono">Raw SKILL.md</a>
+                ${item.public_preview.has_verifier ? `<a href="/packs/${item.id}/verify.py" target="_blank" rel="noopener" class="btn btn-sm mono">verify.py</a>` : ""}
+              </div>
+            </div>
+            <div class="markdown-preview">${esc(item.public_preview.skill_markdown)}</div>
+          </div>`
+              : ""
+          }
+        </div>
+
+        <div style="display:grid;gap:18px;">
+          <div class="panel">
+            <h2 style="margin:0 0 10px;font-size:16px;">Permission Manifest (Tier 0)</h2>
+            <table class="meta-table">
+              <tr><th>Network</th><td>${esc(item.permissions.network)}</td></tr>
+              <tr><th>Shell</th><td>${esc(item.permissions.shell)}</td></tr>
+              <tr><th>Filesystem</th><td>${esc(item.permissions.filesystem)}</td></tr>
+              <tr><th>Secrets Access</th><td>${item.permissions.secrets_access ? "true (BLOCKED)" : "false (isolated)"}</td></tr>
+              <tr><th>Payload Mode</th><td>${item.payload.gated ? "gated (license required)" : "open / free"}</td></tr>
+            </table>
+          </div>
+
+          <div class="panel">
+            <h2 style="margin:0 0 10px;font-size:16px;">Pinned Verification Receipt</h2>
+            <table class="meta-table">
+              <tr><th>Bundle SHA-256</th><td>${esc(item.bundle_sha256)}</td></tr>
+              ${item.repository?.commit_sha ? `<tr><th>Commit SHA</th><td>${esc(item.repository.commit_sha)}</td></tr>` : ""}
+              ${item.repository?.tag ? `<tr><th>Release Tag</th><td>${esc(item.repository.tag)}</td></tr>` : ""}
+              ${item.verification.toolchain ? `<tr><th>Toolchain</th><td>${esc(item.verification.toolchain)}</td></tr>` : ""}
+              <tr><th>Verified At</th><td>${esc(item.verification.verified_at)}</td></tr>
+              <tr><th>Engine</th><td>${esc(item.verification.engine_version)}</td></tr>
+              <tr><th>Safety Gate</th><td>${esc(item.verification.checks.safety_gate)}</td></tr>
+              <tr><th>Schema Valid</th><td>${esc(item.verification.checks.schema_valid)}</td></tr>
+              ${item.verification.checks.verifier_tests ? `<tr><th>Verifier Tests</th><td>${esc(item.verification.checks.verifier_tests)}</td></tr>` : ""}
+              ${item.verification.checks.kernel_check ? `<tr><th>Kernel Check</th><td>${esc(item.verification.checks.kernel_check)}</td></tr>` : ""}
+              ${metrics.lean_lines ? `<tr><th>Lean Lines</th><td>${Number(metrics.lean_lines).toLocaleString()} (${esc(metrics.lean_files)} files)</td></tr>` : ""}
+              ${item.repository?.statement_path ? `<tr><th>Statement Path</th><td>${esc(item.repository.statement_path)}</td></tr>` : ""}
+            </table>
+            <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;">
+              <a href="${receiptPath}" target="_blank" rel="noopener" class="btn btn-sm mono">JSON Receipt ↗</a>
+              ${item.repository?.url ? `<a href="${esc(item.repository.url)}" target="_blank" rel="noopener" class="btn btn-sm">GitHub Repo ↗</a>` : ""}
+              ${item.external_refs?.zenodo_version_doi ? `<a href="https://doi.org/${esc(item.external_refs.zenodo_version_doi)}" target="_blank" rel="noopener" class="btn btn-sm">Zenodo DOI ↗</a>` : ""}
+              ${item.external_refs?.palomar_url ? `<a href="${esc(item.external_refs.palomar_url)}" target="_blank" rel="noopener" class="btn btn-sm">Palomar Entry ↗</a>` : ""}
+              ${item.external_refs?.arxiv_ids?.length ? `<a href="https://arxiv.org/abs/${esc(item.external_refs.arxiv_ids[0])}" target="_blank" rel="noopener" class="btn btn-sm">arXiv:${esc(item.external_refs.arxiv_ids[0])} ↗</a>` : ""}
+            </div>
+          </div>
+
+          <div class="panel">
+            <h2 style="margin:0 0 10px;font-size:16px;">README Verification Badge</h2>
+            <div style="margin-bottom:10px;">
+              <img src="${badgeSvgPath}" alt="VeriCrate Badge" height="20" />
+            </div>
+            <div class="code-block">
+              <button type="button" class="copy-float" data-copy="${esc(badgeMarkdown)}">Copy</button>
+              <pre>${esc(badgeMarkdown)}</pre>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>`;
+}
+
+function renderWanted(): string {
+  const filtered = WANTED_PACKS.filter(
+    (p) => state.wantedTrack === "all" || p.track === state.wantedTrack
+  );
+  return `
+  <section class="section">
+    <div class="container">
+      <div class="section-header">
+        <div>
+          <span class="pill pill-indigo">Demand-Driven Roadmap · /wanted</span>
+          <h1 style="margin:8px 0 4px;font-size:30px;letter-spacing:-0.02em;">Wanted Verified Packs</h1>
+          <p>High-demand Track A (Enterprise SOP) &amp; Track B (Technical Verification) workflows requested by teams. Claim one or propose a new pack via GitHub Issue.</p>
+        </div>
+        <a href="${esc(buildWantedIssueUrl())}" target="_blank" rel="noopener" class="btn btn-emerald">+ Propose New Pack (GitHub Issue)</a>
+      </div>
+
+      <div class="filter-bar">
+        <button type="button" class="btn btn-sm ${state.wantedTrack === "all" ? "btn-primary" : ""}" data-wanted-track="all">All (${WANTED_PACKS.length})</button>
+        <button type="button" class="btn btn-sm ${state.wantedTrack === "enterprise-sop" ? "btn-primary" : ""}" data-wanted-track="enterprise-sop">Track A: Enterprise SOP</button>
+        <button type="button" class="btn btn-sm ${state.wantedTrack === "technical-verification" ? "btn-primary" : ""}" data-wanted-track="technical-verification">Track B: Technical Verification</button>
+      </div>
+
+      <div class="card-grid">
+        ${filtered
+          .map(
+            (w) => `
+          <div class="item-card">
+            <div class="item-card-top">
+              <span class="pill ${w.track === "enterprise-sop" ? "pill-indigo" : "pill-sky"}">${
+                w.track === "enterprise-sop" ? "Track A · SOP" : "Track B · Tech"
+              }</span>
+              <span class="pill ${w.demandLevel === "High" ? "pill-emerald" : ""}">${esc(w.demandLevel)} Demand</span>
+            </div>
+            <h3 class="item-title">${esc(w.title)}</h3>
+            <p class="item-summary">${esc(w.problem)}</p>
+            <ul class="check-list" style="font-size:13px;">
+              ${w.requiredChecks.map((c) => `<li><span style="color:var(--sky);">•</span><span>${esc(c)}</span></li>`).join("")}
+            </ul>
+            <div class="item-footer">
+              <span class="mono">${esc(w.slug)}</span>
+              <a href="${esc(buildWantedIssueUrl(w))}" target="_blank" rel="noopener" class="btn btn-sm">Upvote / Claim ↗</a>
+            </div>
+          </div>`
+          )
+          .join("")}
+      </div>
+    </div>
+  </section>`;
+}
+
+function renderSubmit(catalog: CatalogDoc): string {
+  const step1 = `vericrate init ./my-pack-or-repo`;
+  const step2 = `# For AI Agent Packs (Tier 0 Safety + Tier 1 Self-Test)\nvericrate check pack ./my-pack --update-hash\n\n# For Lean 4 Formalizations\nvericrate check lean ./my-lean-repo\n\n# For Papers / Research Briefs\nvericrate check citations ./paper.md`;
+  const mcpSnippet = JSON.stringify(
+    {
+      mcpServers: {
+        vericrate: {
+          command: "node",
+          args: ["packages/mcp/server.mjs"],
+          env: { VERICRATE_CATALOG_PATH: "packages/web/public/catalog.json" },
+        },
+      },
+    },
+    null,
+    2
+  );
+
+  return `
+  <section class="section">
+    <div class="container">
+      <div class="section-header">
+        <div>
+          <span class="pill pill-emerald">Zero-Friction Onboarding · /submit</span>
+          <h1 style="margin:8px 0 4px;font-size:30px;letter-spacing:-0.02em;">Submit a Verified Pack or Formal Spec</h1>
+          <p>Phase 0 submissions are 100% free, git-native, and screened automatically by the VeriCrate CI gate.</p>
+        </div>
+      </div>
+
+      <div class="detail-grid">
+        <div style="display:grid;gap:16px;">
+          <div class="panel">
+            <h2 style="margin:0 0 8px;font-size:17px;">Step 1 — Initialize Manifest (<span class="mono">vericrate.json</span>)</h2>
+            <p style="margin:0 0 12px;font-size:14px;color:var(--ink-muted);">Auto-detects <code class="mono">SKILL.md</code>, <code class="mono">*Statement.lean</code>, <code class="mono">formalization.yaml</code>, and <code class="mono">LICENSE</code>.</p>
+            <div class="code-block">
+              <button type="button" class="copy-float" data-copy="${esc(step1)}">Copy</button>
+              <pre>${esc(step1)}</pre>
+            </div>
+          </div>
+
+          <div class="panel">
+            <h2 style="margin:0 0 8px;font-size:17px;">Step 2 — Pass Deterministic Pre-Flight &amp; Seal SHA-256</h2>
+            <p style="margin:0 0 12px;font-size:14px;color:var(--ink-muted);">All packs must declare <code class="mono">permissions.secrets_access: false</code>, pass static AST + Unicode checks, and pass <code class="mono">verify.py --self-test</code>.</p>
+            <div class="code-block">
+              <button type="button" class="copy-float" data-copy="${esc(step2)}">Copy</button>
+              <pre>${esc(step2)}</pre>
+            </div>
+          </div>
+
+          <div class="panel">
+            <h2 style="margin:0 0 8px;font-size:17px;">Step 3 — Open a Pull Request or Submission Issue</h2>
+            <p style="margin:0 0 14px;font-size:14px;color:var(--ink-muted);">Add your pack under <code class="mono">packs/&lt;slug&gt;/</code> (or formal spec JSON under <code class="mono">registry/&lt;slug&gt;.json</code>) and open a PR. GitHub Actions runs Tier 0+1 checks and publishes your badge and receipt automatically.</p>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;">
+              <a href="https://github.com/kpcpark/vericrate" target="_blank" rel="noopener" class="btn btn-primary">Open GitHub Repository ↗</a>
+              <a href="${esc(buildWantedIssueUrl())}" target="_blank" rel="noopener" class="btn">Submit via Issue ↗</a>
+            </div>
+          </div>
+        </div>
+
+        <div style="display:grid;gap:16px;">
+          <div class="panel">
+            <h2 style="margin:0 0 10px;font-size:16px;">Machine-Readable Endpoints</h2>
+            <table class="meta-table">
+              <tr><th>Unified Catalog</th><td><a href="/catalog.json" target="_blank" rel="noopener" style="color:var(--accent);">/catalog.json</a></td></tr>
+              <tr><th>LLM Index</th><td><a href="/llms.txt" target="_blank" rel="noopener" style="color:var(--accent);">/llms.txt</a></td></tr>
+              <tr><th>Discovery</th><td><a href="/.well-known/vericrate.json" target="_blank" rel="noopener" style="color:var(--accent);">/.well-known/vericrate.json</a></td></tr>
+              <tr><th>Sitemap</th><td><a href="/sitemap.xml" target="_blank" rel="noopener" style="color:var(--accent);">/sitemap.xml</a></td></tr>
+              <tr><th>Total Indexed</th><td>${catalog.counts.total} items</td></tr>
+            </table>
+          </div>
+
+          <div class="panel">
+            <h2 style="margin:0 0 10px;font-size:16px;">Connect via Read-Only MCP</h2>
+            <div class="code-block">
+              <button type="button" class="copy-float" data-copy="${esc(mcpSnippet)}">Copy</button>
+              <pre>${esc(mcpSnippet)}</pre>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>`;
+}
+
+function renderFooter(catalog?: CatalogDoc | null): string {
+  return `
+  <footer class="site-footer">
+    <div class="container footer-grid">
+      <div style="max-width:640px;">
+        <div style="font-weight:700;color:var(--ink);margin-bottom:4px;">VeriCrate · Clean-Room Open Verification Infrastructure</div>
+        <div>
+          Maintained by Yoon-Jong Lee (<a href="https://github.com/kpcpark" target="_blank" rel="noopener" style="text-decoration:underline;">@kpcpark</a>) —
+          Independent researcher; author of open-source Lean 4 verified repositories; open-source formal-economics contributor.
+          No implied affiliation with or endorsement by any university or external registry.
+        </div>
+        ${catalog ? `<div class="mono" style="margin-top:6px;font-size:11.5px;">Catalog engine ${esc(catalog.engine_version)} · Generated ${esc(catalog.generated_at)}</div>` : ""}
+      </div>
+      <div class="footer-links">
+        <a href="/catalog.json" target="_blank" rel="noopener">/catalog.json</a>
+        <a href="/llms.txt" target="_blank" rel="noopener">/llms.txt</a>
+        <a href="/.well-known/vericrate.json" target="_blank" rel="noopener">/.well-known/vericrate.json</a>
+        <a href="/sitemap.xml" target="_blank" rel="noopener">/sitemap.xml</a>
+        <a href="https://github.com/kpcpark/vericrate" target="_blank" rel="noopener">GitHub</a>
+      </div>
+    </div>
+  </footer>`;
+}
+
+function renderRouteBody(catalog: CatalogDoc): string {
+  const path = state.route.replace(/\/+$/, "") || "/";
+  if (path === "/") return renderHome(catalog);
+  if (path === "/library") return renderLibrary(catalog);
+  if (path === "/registry") return renderRegistry(catalog);
+  if (path === "/wanted") return renderWanted();
+  if (path === "/submit") return renderSubmit(catalog);
+
+  const libMatch = path.match(/^\/library\/([a-z0-9-]+)$/);
+  if (libMatch) {
+    const item = catalog.items.find((i) => i.kind === "pack" && i.id === libMatch[1]);
+    if (item) return renderItemDetail(catalog, item);
+  }
+  const regMatch = path.match(/^\/registry\/([a-z0-9-]+)$/);
+  if (regMatch) {
+    const item = catalog.items.find((i) => i.kind === "registry" && i.id === regMatch[1]);
+    if (item) return renderItemDetail(catalog, item);
+  }
+
+  return `
+  <section class="section">
+    <div class="container">
+      <div class="panel">
+        <h1 style="margin:0 0 8px;">404 — Item or Route Not Found</h1>
+        <p style="margin:0 0 16px;color:var(--ink-muted);">No verified item matches <code class="mono">${esc(path)}</code>.</p>
+        <a href="/" data-nav="/" class="btn btn-primary">Return to Overview</a>
+      </div>
+    </div>
+  </section>`;
+}
+
+function wireEvents(): void {
+  // SPA navigation links
+  document.querySelectorAll<HTMLAnchorElement>("a[data-nav]").forEach((el) => {
+    el.addEventListener("click", (e) => {
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      e.preventDefault();
+      navigate(el.getAttribute("data-nav") || "/");
+    });
+  });
+
+  // Theme toggle
+  document.getElementById("theme-toggle")?.addEventListener("click", () => {
+    state.theme = state.theme === "dark" ? "light" : "dark";
+    applyTheme();
+    render();
+  });
+
+  // Copy buttons
+  document.querySelectorAll<HTMLButtonElement>("button[data-copy]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const text = btn.getAttribute("data-copy") || "";
+      try {
+        await navigator.clipboard.writeText(text);
+        const old = btn.textContent;
+        btn.textContent = "Copied!";
+        setTimeout(() => {
+          btn.textContent = old;
+        }, 1400);
+      } catch {
+        btn.textContent = "Select & Copy";
+      }
+    });
+  });
+
+  // Home Workbench events
+  document.querySelectorAll<HTMLButtonElement>("[data-diag-mode]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const mode = btn.getAttribute("data-diag-mode") as AppState["diagMode"];
+      state.diagMode = mode;
+      state.diagTarget =
+        mode === "pack"
+          ? "./packs/zero-error-financial-reconciler"
+          : mode === "citations"
+            ? "./research-brief.md"
+            : "./my-lean4-repo";
+      render();
+    });
+  });
+
+  document.querySelectorAll<HTMLButtonElement>("[data-diag-fmt]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.diagFormat = btn.getAttribute("data-diag-fmt") as AppState["diagFormat"];
+      render();
+    });
+  });
+
+  document.getElementById("diag-target")?.addEventListener("input", (e) => {
+    state.diagTarget = (e.target as HTMLInputElement).value;
+    const pre = document.querySelector(".detail-grid .panel:first-child pre");
+    const copyBtn = document.querySelector<HTMLButtonElement>(".detail-grid .panel:first-child button[data-copy]");
+    const snippet = generateDiagnosticSnippet();
+    if (pre) pre.textContent = snippet;
+    if (copyBtn) copyBtn.setAttribute("data-copy", snippet);
+  });
+
+  document.querySelectorAll<HTMLButtonElement>("[data-linter-mode]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.linterMode = btn.getAttribute("data-linter-mode") as AppState["linterMode"];
+      state.linterText = state.linterMode === "skill" ? CLEAN_SKILL_SAMPLE : CLEAN_MANIFEST_SAMPLE;
+      render();
+    });
+  });
+
+  document.getElementById("load-clean-sample")?.addEventListener("click", () => {
+    state.linterText = state.linterMode === "skill" ? CLEAN_SKILL_SAMPLE : CLEAN_MANIFEST_SAMPLE;
+    render();
+  });
+
+  document.getElementById("load-bad-sample")?.addEventListener("click", () => {
+    if (state.linterMode === "manifest") {
+      const bad = JSON.parse(CLEAN_MANIFEST_SAMPLE);
+      bad.permissions.secrets_access = true;
+      bad.bundle_sha256 = "not-a-valid-sha";
+      state.linterText = JSON.stringify(bad, null, 2);
+    } else {
+      state.linterText = MALICIOUS_SKILL_SAMPLE;
+    }
+    render();
+  });
+
+  document.getElementById("linter-textarea")?.addEventListener("input", (e) => {
+    state.linterText = (e.target as HTMLTextAreaElement).value;
+    const res = lintBrowserInput(state.linterText, state.linterMode);
+    const box = document.querySelector(".finding-box");
+    if (box) {
+      box.className = `finding-box ${res.ok ? "pass" : "fail"}`;
+      box.innerHTML = `<div style="font-weight:700;">${esc(res.summary)}</div>${
+        res.findings.length
+          ? `<ul style="margin:8px 0 0;padding-left:18px;">${res.findings
+              .map((f) => `<li><span class="mono">L${f.line} [${esc(f.code)}]</span> ${esc(f.message)}</li>`)
+              .join("")}</ul>`
+          : `<div style="margin-top:4px;font-size:12.5px;">Checked hidden Unicode/bidi, prompt overrides, pipe-to-shell exfil, and external host declarations.</div>`
+      }`;
+    }
+  });
+
+  // Library filters
+  document.getElementById("lib-search")?.addEventListener("input", (e) => {
+    state.libQuery = (e.target as HTMLInputElement).value;
+    render();
+    const el = document.getElementById("lib-search") as HTMLInputElement | null;
+    if (el) {
+      el.focus();
+      el.setSelectionRange(el.value.length, el.value.length);
+    }
+  });
+  document.getElementById("lib-track")?.addEventListener("change", (e) => {
+    state.libTrack = (e.target as HTMLSelectElement).value;
+    render();
+  });
+  document.getElementById("lib-lang")?.addEventListener("change", (e) => {
+    state.libLang = (e.target as HTMLSelectElement).value;
+    render();
+  });
+  document.getElementById("lib-target")?.addEventListener("change", (e) => {
+    state.libTarget = (e.target as HTMLSelectElement).value;
+    render();
+  });
+
+  // Registry filters
+  document.getElementById("reg-search")?.addEventListener("input", (e) => {
+    state.regQuery = (e.target as HTMLInputElement).value;
+    render();
+    const el = document.getElementById("reg-search") as HTMLInputElement | null;
+    if (el) {
+      el.focus();
+      el.setSelectionRange(el.value.length, el.value.length);
+    }
+  });
+  document.getElementById("reg-tier")?.addEventListener("change", (e) => {
+    state.regTier = (e.target as HTMLSelectElement).value;
+    render();
+  });
+  document.getElementById("reg-palomar")?.addEventListener("change", (e) => {
+    state.regPalomarOnly = (e.target as HTMLInputElement).checked;
+    render();
+  });
+  document.getElementById("reg-statement")?.addEventListener("change", (e) => {
+    state.regStatementOnly = (e.target as HTMLInputElement).checked;
+    render();
+  });
+
+  // Install tabs on detail page
+  document.querySelectorAll<HTMLButtonElement>("[data-install-tab]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.installTab = btn.getAttribute("data-install-tab") || "claude";
+      render();
+    });
+  });
+
+  // Wanted track tabs
+  document.querySelectorAll<HTMLButtonElement>("[data-wanted-track]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.wantedTrack = btn.getAttribute("data-wanted-track") || "all";
+      render();
+    });
+  });
+}
+
+function render(): void {
+  const root = document.getElementById("app");
+  if (!root) return;
+  applyTheme();
+
+  if (state.error) {
+    root.innerHTML = `${renderHeader()}<main class="section"><div class="container"><div class="panel"><h2>Failed to load VeriCrate catalog</h2><p class="mono">${esc(state.error)}</p></div></div></main>${renderFooter(null)}`;
+    wireEvents();
+    return;
+  }
+
+  if (!state.catalog) {
+    root.innerHTML = `${renderHeader()}<main class="section"><div class="container"><div class="panel">Loading VeriCrate verified catalog…</div></div></main>${renderFooter(null)}`;
+    return;
+  }
+
+  root.innerHTML = `${renderHeader(state.catalog.counts)}<main>${renderRouteBody(state.catalog)}</main>${renderFooter(state.catalog)}`;
+  wireEvents();
+}
+
+window.addEventListener("popstate", () => {
+  state.route = window.location.pathname || "/";
+  render();
+});
+
+async function boot(): Promise<void> {
+  applyTheme();
+  render();
+  try {
+    const resp = await fetch("/catalog.json", { cache: "no-cache" });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status} loading /catalog.json`);
+    state.catalog = (await resp.json()) as CatalogDoc;
+  } catch (err) {
+    state.error = err instanceof Error ? err.message : String(err);
+  }
+  render();
+}
+
+boot();

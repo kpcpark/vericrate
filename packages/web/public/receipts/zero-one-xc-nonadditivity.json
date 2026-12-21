@@ -1,0 +1,54 @@
+{
+  "schema_version": "1.0",
+  "id": "zero-one-xc-nonadditivity",
+  "kind": "registry",
+  "track": "formal-spec",
+  "version": "1.0.0",
+  "title": "Non-Additivity of Extension Complexity for 0/1-Polytopes and Zero-Density Additivity",
+  "bundle_sha256": "39c4b1f8edf911e4aa9dea182177b2aa876faddc8519a9c165d7b50e4995f18b",
+  "commit_sha": "7f04d10ee657400df3769c9cef0ae75ed9e6fd17",
+  "repository_url": "https://github.com/kpcpark/zero-one-xc-nonadditivity",
+  "permissions": {
+    "network": "none",
+    "shell": "none",
+    "filesystem": "read-only",
+    "secrets_access": false
+  },
+  "verification": {
+    "tier_reached": 1,
+    "verified_at": "2026-12-01T00:00:00Z",
+    "engine_version": "vericrate-cli/0.1.0",
+    "toolchain": "leanprover/lean4:v4.36.0",
+    "checks": {
+      "safety_gate": "not_applicable",
+      "schema_valid": "pass",
+      "citation_audit": "pass",
+      "verifier_tests": "not_applicable",
+      "kernel_check": "pass",
+      "oidc_attested": false,
+      "semantic_audit": "not_applicable"
+    },
+    "metrics": {
+      "lean_files": 7,
+      "lean_lines": 8262,
+      "sorry_count": 0,
+      "custom_axioms": 0,
+      "native_decide_count": 0,
+      "standard_axioms_only": true,
+      "leanchecker_ci": false,
+      "review_guide": false,
+      "topic": "Extended formulations / polytope combinatorics",
+      "catalog_index": 4
+    },
+    "receipt_path": "/receipts/zero-one-xc-nonadditivity.json",
+    "badge_path": "/badge/zero-one-xc-nonadditivity.svg"
+  },
+  "external_refs": {
+    "zenodo_concept_doi": "10.5281/zenodo.24687462",
+    "zenodo_version_doi": "10.5281/zenodo.24687463",
+    "arxiv_ids": [
+      "2611.33631"
+    ]
+  },
+  "badge_url": "https://vericrate.pages.dev/badge/zero-one-xc-nonadditivity.svg"
+}

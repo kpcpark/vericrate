@@ -1,0 +1,37 @@
+{
+  "schema_version": "1.0",
+  "id": "citation-verified-research-brief",
+  "kind": "pack",
+  "track": "enterprise-sop",
+  "version": "1.0.0",
+  "title": "Citation-Verified Research & Executive Brief",
+  "bundle_sha256": "51edc0b42b11e04d358c800a8dba80e7ae7563f254e8234bde3b7e42a8912ba1",
+  "commit_sha": null,
+  "repository_url": null,
+  "permissions": {
+    "network": "read-only-public-apis",
+    "shell": "sandboxed-verifier-only",
+    "filesystem": "read-only",
+    "secrets_access": false
+  },
+  "verification": {
+    "tier_reached": 1,
+    "verified_at": "2026-12-21T15:52:01Z",
+    "engine_version": "vericrate-cli/0.1.0",
+    "checks": {
+      "safety_gate": "pass",
+      "schema_valid": "pass",
+      "citation_audit": "pass",
+      "verifier_tests": "pass"
+    },
+    "metrics": {
+      "test_passed": 2,
+      "test_failed": 0,
+      "bundle_files": 5
+    },
+    "receipt_path": "/receipts/citation-verified-research-brief.json",
+    "badge_path": "/badge/citation-verified-research-brief.svg"
+  },
+  "external_refs": null,
+  "badge_url": "https://vericrate.pages.dev/badge/citation-verified-research-brief.svg"
+}

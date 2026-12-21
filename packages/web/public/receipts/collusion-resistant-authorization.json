@@ -1,0 +1,59 @@
+{
+  "schema_version": "1.0",
+  "id": "collusion-resistant-authorization",
+  "kind": "registry",
+  "track": "formal-spec",
+  "version": "1.0.0",
+  "title": "Auditable Collusion-Resistant Delegated Authorization: Imperfect-Transfer Cones, Non-Convex Staking Phase Transitions, and Mediated-Equil...",
+  "bundle_sha256": "67edaae333ff5243181a84552c77f406f5437da3b5f2203a550cff08b8909ba3",
+  "commit_sha": "6041a1b01d01654fe27520078e0ccf0eaf3c3ca0",
+  "repository_url": "https://github.com/kpcpark/collusion-resistant-authorization",
+  "permissions": {
+    "network": "none",
+    "shell": "none",
+    "filesystem": "read-only",
+    "secrets_access": false
+  },
+  "verification": {
+    "tier_reached": 2,
+    "verified_at": "2026-12-16T00:00:00Z",
+    "engine_version": "vericrate-cli/0.1.0",
+    "toolchain": "leanprover/lean4:v4.36.0",
+    "checks": {
+      "safety_gate": "not_applicable",
+      "schema_valid": "pass",
+      "citation_audit": "pass",
+      "verifier_tests": "not_applicable",
+      "kernel_check": "pass",
+      "oidc_attested": true,
+      "semantic_audit": "not_applicable"
+    },
+    "metrics": {
+      "lean_files": 10,
+      "lean_lines": 7327,
+      "sorry_count": 0,
+      "custom_axioms": 0,
+      "native_decide_count": 0,
+      "standard_axioms_only": true,
+      "leanchecker_ci": true,
+      "review_guide": true,
+      "topic": "Algorithmic game theory / delegated authorization, imperfect-transfer collusion deterrence & mediated equilibria",
+      "statement_lines": 982,
+      "catalog_index": 25
+    },
+    "receipt_path": "/receipts/collusion-resistant-authorization.json",
+    "badge_path": "/badge/collusion-resistant-authorization.svg"
+  },
+  "external_refs": {
+    "zenodo_concept_doi": "10.5281/zenodo.25260758",
+    "zenodo_version_doi": "10.5281/zenodo.25260759",
+    "arxiv_ids": [
+      "2609.36667v2",
+      "2609.15803v2",
+      "2602.21470v1"
+    ],
+    "palomar_id": "PALOMAR-2026-12-20-000062",
+    "palomar_url": "https://palomar-registry.org/entry.html?id=PALOMAR-2026-12-20-000062"
+  },
+  "badge_url": "https://vericrate.pages.dev/badge/collusion-resistant-authorization.svg"
+}

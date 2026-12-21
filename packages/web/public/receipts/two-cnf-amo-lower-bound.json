@@ -1,0 +1,55 @@
+{
+  "schema_version": "1.0",
+  "id": "two-cnf-amo-lower-bound",
+  "kind": "registry",
+  "track": "formal-spec",
+  "version": "1.0.0",
+  "title": "A Tight 2n + 4*sqrt(n) - O(1) Clause Lower Bound for 2-CNF AtMostOne Encodings and Unconditional 3-CNF Propagation-Complete Separation",
+  "bundle_sha256": "e1832c5582af462f39a81be2a123fea4915cffd3b92f36b9f1b6d10c76b74771",
+  "commit_sha": "57ac317fab5db787c67d7ae832889d96567da5e1",
+  "repository_url": "https://github.com/kpcpark/two-cnf-amo-lower-bound",
+  "permissions": {
+    "network": "none",
+    "shell": "none",
+    "filesystem": "read-only",
+    "secrets_access": false
+  },
+  "verification": {
+    "tier_reached": 1,
+    "verified_at": "2026-12-02T00:00:00Z",
+    "engine_version": "vericrate-cli/0.1.0",
+    "toolchain": "leanprover/lean4:v4.36.0",
+    "checks": {
+      "safety_gate": "not_applicable",
+      "schema_valid": "pass",
+      "citation_audit": "pass",
+      "verifier_tests": "not_applicable",
+      "kernel_check": "pass",
+      "oidc_attested": false,
+      "semantic_audit": "not_applicable"
+    },
+    "metrics": {
+      "lean_files": 5,
+      "lean_lines": 3683,
+      "sorry_count": 0,
+      "custom_axioms": 0,
+      "native_decide_count": 0,
+      "standard_axioms_only": true,
+      "leanchecker_ci": false,
+      "review_guide": false,
+      "topic": "SAT encodings / proof complexity",
+      "catalog_index": 7
+    },
+    "receipt_path": "/receipts/two-cnf-amo-lower-bound.json",
+    "badge_path": "/badge/two-cnf-amo-lower-bound.svg"
+  },
+  "external_refs": {
+    "zenodo_concept_doi": "10.5281/zenodo.24735244",
+    "zenodo_version_doi": "10.5281/zenodo.24735245",
+    "arxiv_ids": [
+      "2603.28954",
+      "1704.08934"
+    ]
+  },
+  "badge_url": "https://vericrate.pages.dev/badge/two-cnf-amo-lower-bound.svg"
+}

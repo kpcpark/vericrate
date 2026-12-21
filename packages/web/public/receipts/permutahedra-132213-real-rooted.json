@@ -1,0 +1,55 @@
+{
+  "schema_version": "1.0",
+  "id": "permutahedra-132213-real-rooted",
+  "kind": "registry",
+  "track": "formal-spec",
+  "version": "1.0.1",
+  "title": "Unconditional Real-Rootedness, Simplicity, Strict Interlacing, and Disproof of the Single-Repair Route for Ehrhart h*-Polynomials of (132...",
+  "bundle_sha256": "8f56bc6849d4f2cb101c86c09d01f2c18cc3b9e42a2c09cf54c35a52b8fb03a6",
+  "commit_sha": "48fb457756a52e548b63e0d70b1666424939ca4c",
+  "repository_url": "https://github.com/kpcpark/permutahedra-132213-real-rooted",
+  "permissions": {
+    "network": "none",
+    "shell": "none",
+    "filesystem": "read-only",
+    "secrets_access": false
+  },
+  "verification": {
+    "tier_reached": 2,
+    "verified_at": "2026-12-09T00:00:00Z",
+    "engine_version": "vericrate-cli/0.1.0",
+    "toolchain": "leanprover/lean4:v4.36.0",
+    "checks": {
+      "safety_gate": "not_applicable",
+      "schema_valid": "pass",
+      "citation_audit": "pass",
+      "verifier_tests": "not_applicable",
+      "kernel_check": "pass",
+      "oidc_attested": true,
+      "semantic_audit": "not_applicable"
+    },
+    "metrics": {
+      "lean_files": 23,
+      "lean_lines": 30697,
+      "sorry_count": 0,
+      "custom_axioms": 0,
+      "native_decide_count": 0,
+      "standard_axioms_only": true,
+      "leanchecker_ci": true,
+      "review_guide": true,
+      "topic": "Ehrhart theory / analytic & algebraic combinatorics",
+      "statement_lines": 539,
+      "catalog_index": 14
+    },
+    "receipt_path": "/receipts/permutahedra-132213-real-rooted.json",
+    "badge_path": "/badge/permutahedra-132213-real-rooted.svg"
+  },
+  "external_refs": {
+    "zenodo_concept_doi": "10.5281/zenodo.24960700",
+    "zenodo_version_doi": "10.5281/zenodo.24989964",
+    "arxiv_ids": [
+      "2609.06096"
+    ]
+  },
+  "badge_url": "https://vericrate.pages.dev/badge/permutahedra-132213-real-rooted.svg"
+}

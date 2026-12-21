@@ -1,0 +1,54 @@
+{
+  "schema_version": "1.0",
+  "id": "amc-tseitin-threshold",
+  "kind": "registry",
+  "track": "formal-spec",
+  "version": "1.0.0",
+  "title": "Exact 2^(-Theta(n)) Tseitin Phase Transition and Weak-Parity Nonnegative Rank in Algebraic Monotone Calculus",
+  "bundle_sha256": "0065a4dd0899c22aacbf1357225bd0a8138280ff868232fcb7ac2eeb786a173d",
+  "commit_sha": "2adc10856eae7d191abed05feb7f3e716fe6fbc9",
+  "repository_url": "https://github.com/kpcpark/amc-tseitin-threshold",
+  "permissions": {
+    "network": "none",
+    "shell": "none",
+    "filesystem": "read-only",
+    "secrets_access": false
+  },
+  "verification": {
+    "tier_reached": 1,
+    "verified_at": "2026-11-30T00:00:00Z",
+    "engine_version": "vericrate-cli/0.1.0",
+    "toolchain": "leanprover/lean4:v4.36.0",
+    "checks": {
+      "safety_gate": "not_applicable",
+      "schema_valid": "pass",
+      "citation_audit": "pass",
+      "verifier_tests": "not_applicable",
+      "kernel_check": "pass",
+      "oidc_attested": false,
+      "semantic_audit": "not_applicable"
+    },
+    "metrics": {
+      "lean_files": 5,
+      "lean_lines": 5645,
+      "sorry_count": 0,
+      "custom_axioms": 0,
+      "native_decide_count": 0,
+      "standard_axioms_only": true,
+      "leanchecker_ci": false,
+      "review_guide": false,
+      "topic": "Proof complexity / algebraic monotone calculus",
+      "catalog_index": 3
+    },
+    "receipt_path": "/receipts/amc-tseitin-threshold.json",
+    "badge_path": "/badge/amc-tseitin-threshold.svg"
+  },
+  "external_refs": {
+    "zenodo_concept_doi": "10.5281/zenodo.24668141",
+    "zenodo_version_doi": "10.5281/zenodo.24668142",
+    "arxiv_ids": [
+      "2611.01055"
+    ]
+  },
+  "badge_url": "https://vericrate.pages.dev/badge/amc-tseitin-threshold.svg"
+}

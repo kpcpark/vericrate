@@ -1,0 +1,36 @@
+{
+  "schema_version": "1.0",
+  "id": "contract-clause-risk-auditor",
+  "kind": "pack",
+  "track": "enterprise-sop",
+  "version": "1.0.0",
+  "title": "Contract Clause Risk & Omission Auditor",
+  "bundle_sha256": "fde8a9332150f3949393d6ade3078d8667d2d02aacd1f292a6f54cebd24b82cd",
+  "commit_sha": null,
+  "repository_url": null,
+  "permissions": {
+    "network": "none",
+    "shell": "sandboxed-verifier-only",
+    "filesystem": "read-only",
+    "secrets_access": false
+  },
+  "verification": {
+    "tier_reached": 1,
+    "verified_at": "2026-12-21T15:52:02Z",
+    "engine_version": "vericrate-cli/0.1.0",
+    "checks": {
+      "safety_gate": "pass",
+      "schema_valid": "pass",
+      "verifier_tests": "pass"
+    },
+    "metrics": {
+      "test_passed": 2,
+      "test_failed": 0,
+      "bundle_files": 5
+    },
+    "receipt_path": "/receipts/contract-clause-risk-auditor.json",
+    "badge_path": "/badge/contract-clause-risk-auditor.svg"
+  },
+  "external_refs": null,
+  "badge_url": "https://vericrate.pages.dev/badge/contract-clause-risk-auditor.svg"
+}

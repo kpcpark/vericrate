@@ -1,0 +1,36 @@
+{
+  "schema_version": "1.0",
+  "id": "b2b-vendor-security-triage",
+  "kind": "pack",
+  "track": "enterprise-sop",
+  "version": "1.0.0",
+  "title": "B2B Vendor Security Questionnaire Evidence Mapper",
+  "bundle_sha256": "4438711be4685b2c84f77d1fc2f9a28a147de4c88ba5e12409cd2b6442014efe",
+  "commit_sha": null,
+  "repository_url": null,
+  "permissions": {
+    "network": "none",
+    "shell": "sandboxed-verifier-only",
+    "filesystem": "read-only",
+    "secrets_access": false
+  },
+  "verification": {
+    "tier_reached": 1,
+    "verified_at": "2026-12-21T15:52:01Z",
+    "engine_version": "vericrate-cli/0.1.0",
+    "checks": {
+      "safety_gate": "pass",
+      "schema_valid": "pass",
+      "verifier_tests": "pass"
+    },
+    "metrics": {
+      "test_passed": 2,
+      "test_failed": 0,
+      "bundle_files": 5
+    },
+    "receipt_path": "/receipts/b2b-vendor-security-triage.json",
+    "badge_path": "/badge/b2b-vendor-security-triage.svg"
+  },
+  "external_refs": null,
+  "badge_url": "https://vericrate.pages.dev/badge/b2b-vendor-security-triage.svg"
+}

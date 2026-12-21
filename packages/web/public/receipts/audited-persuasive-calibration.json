@@ -1,0 +1,57 @@
+{
+  "schema_version": "1.0",
+  "id": "audited-persuasive-calibration",
+  "kind": "registry",
+  "track": "formal-spec",
+  "version": "1.0.0",
+  "title": "Audited Persuasive Calibration: Quadratic Manipulation under Swap-Regret Audits, Multi-Receiver Decision-Calibration Breakdown, and Skept...",
+  "bundle_sha256": "97a90a8ba86ac86e75a77cbaaf9ed4756df4746f85d305518bd7edce213daa63",
+  "commit_sha": "95a1bcb0178e395cfdd9e383d14d2bd1e65f82ff",
+  "repository_url": "https://github.com/kpcpark/audited-persuasive-calibration",
+  "permissions": {
+    "network": "none",
+    "shell": "none",
+    "filesystem": "read-only",
+    "secrets_access": false
+  },
+  "verification": {
+    "tier_reached": 2,
+    "verified_at": "2026-12-19T00:00:00Z",
+    "engine_version": "vericrate-cli/0.1.0",
+    "toolchain": "leanprover/lean4:v4.36.0",
+    "checks": {
+      "safety_gate": "not_applicable",
+      "schema_valid": "pass",
+      "citation_audit": "pass",
+      "verifier_tests": "not_applicable",
+      "kernel_check": "pass",
+      "oidc_attested": true,
+      "semantic_audit": "not_applicable"
+    },
+    "metrics": {
+      "lean_files": 9,
+      "lean_lines": 10006,
+      "sorry_count": 0,
+      "custom_axioms": 0,
+      "native_decide_count": 0,
+      "standard_axioms_only": true,
+      "leanchecker_ci": true,
+      "review_guide": true,
+      "topic": "Algorithmic game theory / persuasive calibration, swap-regret audits, multi-receiver decision calibration & Hurwicz ambiguity",
+      "statement_lines": 803,
+      "catalog_index": 27
+    },
+    "receipt_path": "/receipts/audited-persuasive-calibration.json",
+    "badge_path": "/badge/audited-persuasive-calibration.svg"
+  },
+  "external_refs": {
+    "zenodo_concept_doi": "10.5281/zenodo.25409563",
+    "zenodo_version_doi": "10.5281/zenodo.25409564",
+    "arxiv_ids": [
+      "2504.03211v1",
+      "2605.17749v2",
+      "2505.16141v1"
+    ]
+  },
+  "badge_url": "https://vericrate.pages.dev/badge/audited-persuasive-calibration.svg"
+}

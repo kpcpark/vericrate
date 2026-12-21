@@ -1,0 +1,55 @@
+{
+  "schema_version": "1.0",
+  "id": "interval-edge-coloring-span",
+  "kind": "registry",
+  "track": "formal-spec",
+  "version": "1.0.0",
+  "title": "Maximum Span of Interval Edge-Colorings: Upper-Quarter Odd Resolution, the Infinite Family 3*2^s - 1, Full-Width Rigidity, M(19) = 31, an...",
+  "bundle_sha256": "ae643dbd1f9fe9823cc578dca577f43efc49fd4fb668a3969585b8bd470a089e",
+  "commit_sha": "7731e3210892a7810f43f80a4d6ae1a659bb32d6",
+  "repository_url": "https://github.com/kpcpark/interval-edge-coloring-span",
+  "permissions": {
+    "network": "none",
+    "shell": "none",
+    "filesystem": "read-only",
+    "secrets_access": false
+  },
+  "verification": {
+    "tier_reached": 2,
+    "verified_at": "2026-12-10T00:00:00Z",
+    "engine_version": "vericrate-cli/0.1.0",
+    "toolchain": "leanprover/lean4:v4.36.0",
+    "checks": {
+      "safety_gate": "not_applicable",
+      "schema_valid": "pass",
+      "citation_audit": "pass",
+      "verifier_tests": "not_applicable",
+      "kernel_check": "pass",
+      "oidc_attested": true,
+      "semantic_audit": "not_applicable"
+    },
+    "metrics": {
+      "lean_files": 16,
+      "lean_lines": 19656,
+      "sorry_count": 0,
+      "custom_axioms": 0,
+      "native_decide_count": 0,
+      "standard_axioms_only": true,
+      "leanchecker_ci": true,
+      "review_guide": true,
+      "topic": "Extremal graph theory / interval edge-colorings & Takagi function",
+      "statement_lines": 384,
+      "catalog_index": 16
+    },
+    "receipt_path": "/receipts/interval-edge-coloring-span.json",
+    "badge_path": "/badge/interval-edge-coloring-span.svg"
+  },
+  "external_refs": {
+    "zenodo_concept_doi": "10.5281/zenodo.25018134",
+    "zenodo_version_doi": "10.5281/zenodo.25018135",
+    "arxiv_ids": [
+      "2612.05310"
+    ]
+  },
+  "badge_url": "https://vericrate.pages.dev/badge/interval-edge-coloring-span.svg"
+}

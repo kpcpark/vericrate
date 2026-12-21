@@ -1,0 +1,16 @@
+{
+  "name": "@vericrate/mcp",
+  "version": "0.1.0",
+  "description": "Read-only Model Context Protocol (MCP) discovery server for VeriCrate /registry and /library.",
+  "type": "module",
+  "license": "MIT",
+  "bin": {
+    "vericrate-mcp": "./server.mjs"
+  },
+  "scripts": {
+    "start": "node ./server.mjs"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

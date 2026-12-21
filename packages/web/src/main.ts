@@ -586,7 +586,7 @@ function renderHome(catalog: CatalogDoc): string {
       <div class="section-header">
         <div>
           <h2>Verified AI Agent Packs</h2>
-          <p>Deterministic Python stdlib verifiers, least-privilege permission cards, and 1-command install across 5 agent runtimes.</p>
+          <p>Deterministic Python stdlib verifiers, least-privilege permission cards, and 1-command install across 5 agent runtimes. Seed packs ship in English; community packs in any language are welcome via PR.</p>
         </div>
         <a href="/library" data-nav="/library" class="btn btn-sm">View all ${catalog.counts.library} packs →</a>
       </div>

@@ -83,3 +83,78 @@ jobs:
           test -f packages/web/dist/.well-known/vericrate.json
           test -f packages/web/dist/_redirects
           test -f packages/web/dist/_headers
+
+      - name: Test reusable 3-in-1 GitHub Action against pack (zero-error-financial-reconciler)
+        id: action-pack
+        uses: ./
+        with:
+          mode: pack
+          target: packs/zero-error-financial-reconciler
+          fail-on-error: "true"
+
+      - name: Create clean Lean 4 & citations fixtures for action verification
+        run: |
+          mkdir -p /tmp/vericrate-lean-fixture
+          cat <<'LEAN' > /tmp/vericrate-lean-fixture/DemoStatement.lean
+          import Mathlib.Data.Nat.Basic
+          def DemoStmt : Prop := ∀ n : Nat, n + 0 = n
+          LEAN
+          cat <<'LEAN' > /tmp/vericrate-lean-fixture/DemoProof.lean
+          import DemoStatement
+          theorem demo_thm : DemoStmt := by
+            intro n
+            exact Nat.add_zero n
+          LEAN
+          cat <<'YAML' > /tmp/vericrate-lean-fixture/formalization.yaml
+          id: ci-clean-fixture
+          title: CI Clean Lean Fixture
+          relationship: exact
+          YAML
+          cat <<'MD' > /tmp/vericrate-citations-fixture.md
+          # Clean Citation Fixture
+          Reference arXiv:2501.00001 and Zenodo 10.5281/zenodo.1234567.
+          MD
+
+      - name: Test reusable 3-in-1 GitHub Action against clean Lean fixture
+        id: action-lean
+        uses: ./
+        with:
+          mode: lean
+          target: /tmp/vericrate-lean-fixture
+          fail-on-error: "true"
+
+      - name: Test reusable 3-in-1 GitHub Action against clean citations fixture (offline)
+        id: action-citations
+        uses: ./
+        with:
+          mode: citations
+          target: /tmp/vericrate-citations-fixture.md
+          scope-terms: formal,verification
+          offline: "true"
+          fail-on-error: "true"
+
+      - name: Assert composite GitHub Action outputs
+        env:
+          PACK_OK: ${{ steps.action-pack.outputs.ok }}
+          PACK_TIER: ${{ steps.action-pack.outputs.tier-reached }}
+          PACK_SHA: ${{ steps.action-pack.outputs.bundle-sha256 }}
+          PACK_RECEIPT: ${{ steps.action-pack.outputs.receipt-json }}
+          LEAN_OK: ${{ steps.action-lean.outputs.ok }}
+          LEAN_TIER: ${{ steps.action-lean.outputs.tier-reached }}
+          CIT_OK: ${{ steps.action-citations.outputs.ok }}
+        run: |
+          python - <<'PY'
+          import json, os
+
+          assert os.environ["PACK_OK"] == "true", os.environ["PACK_OK"]
+          assert os.environ["PACK_TIER"] == "1", os.environ["PACK_TIER"]
+          assert len(os.environ["PACK_SHA"]) == 64, os.environ["PACK_SHA"]
+          pack_receipt = json.loads(os.environ["PACK_RECEIPT"])
+          assert pack_receipt["ok"] is True
+          assert pack_receipt["id"] == "zero-error-financial-reconciler"
+
+          assert os.environ["LEAN_OK"] == "true", os.environ["LEAN_OK"]
+          assert os.environ["LEAN_TIER"] == "1", os.environ["LEAN_TIER"]
+          assert os.environ["CIT_OK"] == "true", os.environ["CIT_OK"]
+          print("All 3-in-1 composite GitHub Action outputs verified.")
+          PY

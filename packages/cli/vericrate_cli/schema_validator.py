@@ -11,12 +11,15 @@ from urllib.parse import urlparse
 
 
 def default_schema_path() -> Path:
-    """Locate schemas/verified-item.schema.json relative to the repository."""
+    """Locate schemas/verified-item.schema.json in repo root or bundled package data."""
     here = Path(__file__).resolve()
     for parent in here.parents:
         candidate = parent / "schemas" / "verified-item.schema.json"
         if candidate.is_file():
             return candidate
+    bundled = here.parent / "schemas" / "verified-item.schema.json"
+    if bundled.is_file():
+        return bundled
     raise FileNotFoundError("Could not locate schemas/verified-item.schema.json")
 
 

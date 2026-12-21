@@ -1,0 +1,164 @@
+name: VeriCrate Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: packages/web/package-lock.json
+
+      - name: Run full verification suite before packaging
+        env:
+          PYTHONPATH: packages/cli
+        run: |
+          python -m unittest discover -s tests -v
+          python -m vericrate_cli build-catalog --root . --out packages/web/public
+          node --test tests/test_mcp_server.mjs
+
+      - name: Build Python sdist & wheel (vericrate)
+        run: |
+          mkdir -p release-artifacts/pypi
+          python -m pip install --upgrade pip build
+          python -m build packages/cli --outdir release-artifacts/pypi
+
+      - name: Pack npm tarballs (vericrate & @vericrate/mcp)
+        run: |
+          mkdir -p release-artifacts/npm
+          (cd packages/cli && npm pack --pack-destination ../../release-artifacts/npm)
+          (cd packages/mcp && npm pack --pack-destination ../../release-artifacts/npm)
+
+      - name: Generate SHA256SUMS.txt
+        run: |
+          (cd release-artifacts && sha256sum pypi/* npm/* > SHA256SUMS.txt)
+          cat release-artifacts/SHA256SUMS.txt
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: vericrate-release-artifacts
+          path: release-artifacts/
+          retention-days: 30
+
+      - name: Publish GitHub Release on v* tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            gh release upload "$TAG_NAME" \
+              release-artifacts/pypi/* \
+              release-artifacts/npm/* \
+              release-artifacts/SHA256SUMS.txt \
+              --clobber
+          else
+            gh release create "$TAG_NAME" \
+              release-artifacts/pypi/* \
+              release-artifacts/npm/* \
+              release-artifacts/SHA256SUMS.txt \
+              --title "VeriCrate ${TAG_NAME}" \
+              --generate-notes
+          fi
+
+  publish-npm:
+    needs: build-and-release
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          registry-url: "https://registry.npmjs.org"
+
+      - name: Publish vericrate and @vericrate/mcp to npm (skipped if NPM_TOKEN unset)
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ -z "${NODE_AUTH_TOKEN:-}" ]; then
+            {
+              echo "### npm Publish Skipped"
+              echo ""
+              echo "\`NPM_TOKEN\` repository secret is not configured yet. Configure \`NPM_TOKEN\` (or npm Trusted Publishing) and re-run or cut a new tag to publish \`vericrate\` and \`@vericrate/mcp\`."
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "Skipping npm publish: NPM_TOKEN secret not configured."
+            exit 0
+          fi
+          (cd packages/cli && npm publish --access public --provenance)
+          (cd packages/mcp && npm publish --access public --provenance)
+
+  publish-pypi:
+    needs: build-and-release
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Download built PyPI distributions
+        uses: actions/download-artifact@v4
+        with:
+          name: vericrate-release-artifacts
+          path: release-artifacts
+
+      - name: Determine PyPI publish mode
+        id: check-pypi
+        env:
+          PYPI_API_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
+          ENABLE_OIDC: ${{ vars.ENABLE_PYPI_TRUSTED_PUBLISHING }}
+        run: |
+          if [ "${ENABLE_OIDC:-}" = "true" ]; then
+            echo "mode=oidc" >> "$GITHUB_OUTPUT"
+          elif [ -n "${PYPI_API_TOKEN:-}" ]; then
+            echo "mode=token" >> "$GITHUB_OUTPUT"
+          else
+            echo "mode=skip" >> "$GITHUB_OUTPUT"
+            {
+              echo "### PyPI Publish Skipped"
+              echo ""
+              echo "Neither \`vars.ENABLE_PYPI_TRUSTED_PUBLISHING=true\` (OIDC Trusted Publishing) nor \`secrets.PYPI_API_TOKEN\` is configured yet. Release artifacts remain attached to the GitHub Release."
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "Skipping PyPI publish: neither OIDC nor PYPI_API_TOKEN configured."
+          fi
+
+      - name: Publish vericrate to PyPI via OIDC Trusted Publishing
+        if: steps.check-pypi.outputs.mode == 'oidc'
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: release-artifacts/pypi/
+
+      - name: Publish vericrate to PyPI via API token
+        if: steps.check-pypi.outputs.mode == 'token'
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          password: ${{ secrets.PYPI_API_TOKEN }}
+          packages-dir: release-artifacts/pypi/

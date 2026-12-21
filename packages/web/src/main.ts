@@ -101,12 +101,10 @@ function generateDiagnosticSnippet(): string {
     return `# Fast Static Lean 4 / Palomar Pre-Flight (No Mathlib Rebuild)\nvericrate check lean ${target} --json`;
   }
 
-  const cmd =
-    state.diagMode === "pack"
-      ? `python -m vericrate_cli check pack ${target}`
-      : state.diagMode === "citations"
-        ? `python -m vericrate_cli check citations ${target}`
-        : `python -m vericrate_cli check lean ${target}`;
+  const extraWith =
+    state.diagMode === "citations"
+      ? `\n          scope-terms: formal,verification`
+      : "";
 
   return `name: VeriCrate Pre-Flight Gate
 on: [push, pull_request]
@@ -117,13 +115,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: kpcpark/vericrate@v0.1.0
         with:
-          python-version: "3.12"
-      - name: Run VeriCrate 60s Diagnostic
-        env:
-          PYTHONPATH: packages/cli
-        run: ${cmd}`;
+          mode: ${state.diagMode}
+          target: ${target}${extraWith}`;
 }
 
 function renderHeader(counts?: CatalogDoc["counts"]): string {
@@ -530,8 +525,8 @@ function renderItemDetail(catalog: CatalogDoc, item: CatalogItem): string {
         {
           mcpServers: {
             vericrate: {
-              command: "node",
-              args: ["packages/mcp/server.mjs"],
+              command: "npx",
+              args: ["-y", "@vericrate/mcp", "--catalog-url", "https://vericrate.pages.dev/catalog.json"],
               env: { VERICRATE_DEFAULT_ITEM: item.id },
             },
           },
@@ -746,9 +741,8 @@ function renderSubmit(catalog: CatalogDoc): string {
     {
       mcpServers: {
         vericrate: {
-          command: "node",
-          args: ["packages/mcp/server.mjs"],
-          env: { VERICRATE_CATALOG_PATH: "packages/web/public/catalog.json" },
+          command: "npx",
+          args: ["-y", "@vericrate/mcp", "--catalog-url", "https://vericrate.pages.dev/catalog.json"],
         },
       },
     },

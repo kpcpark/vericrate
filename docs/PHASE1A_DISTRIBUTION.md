@@ -1,0 +1,77 @@
+# VeriCrate Phase 1A — Distribution & Free Inbound Magnets Checklist
+
+> **Release Target:** `v0.1.0` | **Live Site:** https://vericrate.pages.dev | **Repository:** https://github.com/kpcpark/vericrate
+
+---
+
+## 1. Distribution Channels & Readiness Checklist
+
+| Channel | Artifact / Entrypoint | Automated Status | Remaining One-Time Manual Auth / Click |
+| :--- | :--- | :--- | :--- |
+| **GitHub Action (3-in-1)** | [`action.yml`](../action.yml) (`uses: kpcpark/vericrate@v0.1.0`) | Live on `v0.1.0` tag; tested in CI across `pack`, `lean`, `citations` | Optional: check **"Publish this Action to the GitHub Marketplace"** in the `v0.1.0` GitHub Release edit page |
+| **GitHub Release (`v0.1.0`)** | [`.github/workflows/release.yml`](../.github/workflows/release.yml) | Auto-publishes Python wheel/sdist, npm `.tgz` tarballs, and `SHA256SUMS.txt` on `v*` tag push | None (automated via `GITHUB_TOKEN`) |
+| **PyPI (`vericrate`)** | [`packages/cli/pyproject.toml`](../packages/cli/pyproject.toml) | Wheel & sdist verified locally; release job supports OIDC Trusted Publishing & `PYPI_API_TOKEN` | Add Pending Publisher on PyPI (`kpcpark/vericrate`, `release.yml`) + set repo variable `ENABLE_PYPI_TRUSTED_PUBLISHING=true` (or set `PYPI_API_TOKEN` secret) |
+| **npm (`vericrate` & `@vericrate/mcp`)** | [`packages/cli/package.json`](../packages/cli/package.json), [`packages/mcp/package.json`](../packages/mcp/package.json) | `npm pack --dry-run` verified; `mcpName` set for MCP Registry ownership | Create `@vericrate` npm org (free public scope) & add `NPM_TOKEN` repo secret (or run `npm publish --access public`) |
+| **Official MCP Registry** | [`server.json`](../server.json) (`io.github.kpcpark/vericrate`) | Schema-aligned (`2025-12-11/server.schema.json`) + `mcpName` matched | After `@vericrate/mcp` is on npm: run `mcp-publisher login github && mcp-publisher publish` |
+| **Glama MCP Directory** | [`glama.json`](../glama.json) | Maintainer `kpcpark` declared at repo root | Submit `https://github.com/kpcpark/vericrate` at https://glama.ai/mcp/servers and click **Claim Ownership** |
+| **Smithery MCP Directory** | [`smithery.yaml`](../smithery.yaml) | `stdio` config calling `npx -y @vericrate/mcp --catalog-url https://vericrate.pages.dev/catalog.json` | Submit `https://github.com/kpcpark/vericrate` at https://smithery.ai |
+
+---
+
+## 2. Drop-In 1-Step GitHub Action Snippet (Any External Repo)
+
+```yaml
+name: VeriCrate Pre-Flight Gate
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  vericrate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: kpcpark/vericrate@v0.1.0
+        with:
+          mode: lean # pack | citations | lean
+          target: .
+```
+
+Outputs exposed to downstream steps: `ok`, `tier-reached`, `bundle-sha256`, `receipt-json` (plus a full audit table in `$GITHUB_STEP_SUMMARY`).
+
+---
+
+## 3. Ready-to-Paste Verification Badge Table — 29 Public MIT `/registry` Repos
+
+Every badge below links directly to its immutable commit-SHA-pinned Verification Receipt on `https://vericrate.pages.dev/registry/<slug>`. Paste the Markdown cell into the top badge row of each repository's `README.md`.
+
+| # | Repository | Tier | Pinned SHA | Palomar ID | Ready-to-Paste README Badge Markdown |
+| :---: | :--- | :---: | :---: | :--- | :--- |
+| 1 | [`kpcpark/amc-tseitin-threshold`](https://github.com/kpcpark/amc-tseitin-threshold) | Tier 1 | `2adc1085` | — | `[![VeriCrate](https://vericrate.pages.dev/badge/amc-tseitin-threshold.svg)](https://vericrate.pages.dev/registry/amc-tseitin-threshold)` |
+| 2 | [`kpcpark/aprile-xd-disproof`](https://github.com/kpcpark/aprile-xd-disproof) | Tier 1 | `0cb6797d` | — | `[![VeriCrate](https://vericrate.pages.dev/badge/aprile-xd-disproof.svg)](https://vericrate.pages.dev/registry/aprile-xd-disproof)` |
+| 3 | [`kpcpark/audited-delegated-play`](https://github.com/kpcpark/audited-delegated-play) | Tier 2 | `57f50846` | — | `[![VeriCrate](https://vericrate.pages.dev/badge/audited-delegated-play.svg)](https://vericrate.pages.dev/registry/audited-delegated-play)` |
+| 4 | [`kpcpark/audited-multitask-contracts`](https://github.com/kpcpark/audited-multitask-contracts) | Tier 2 | `ef202c83` | `PALOMAR-2026-12-14-000052` | `[![VeriCrate](https://vericrate.pages.dev/badge/audited-multitask-contracts.svg)](https://vericrate.pages.dev/registry/audited-multitask-contracts)` |
+| 5 | [`kpcpark/audited-persuasive-calibration`](https://github.com/kpcpark/audited-persuasive-calibration) | Tier 2 | `95a1bcb0` | — | `[![VeriCrate](https://vericrate.pages.dev/badge/audited-persuasive-calibration.svg)](https://vericrate.pages.dev/registry/audited-persuasive-calibration)` |
+| 6 | [`kpcpark/big-descents-real-rooted`](https://github.com/kpcpark/big-descents-real-rooted) | Tier 2 | `bfe4cde4` | `PALOMAR-2026-12-15-000054` | `[![VeriCrate](https://vericrate.pages.dev/badge/big-descents-real-rooted.svg)](https://vericrate.pages.dev/registry/big-descents-real-rooted)` |
+| 7 | [`kpcpark/bipartite-choice-threshold`](https://github.com/kpcpark/bipartite-choice-threshold) | Tier 2 | `b9f1a6c6` | — | `[![VeriCrate](https://vericrate.pages.dev/badge/bipartite-choice-threshold.svg)](https://vericrate.pages.dev/registry/bipartite-choice-threshold)` |
+| 8 | [`kpcpark/collusion-resistant-authorization`](https://github.com/kpcpark/collusion-resistant-authorization) | Tier 2 | `6041a1b0` | `PALOMAR-2026-12-20-000062` | `[![VeriCrate](https://vericrate.pages.dev/badge/collusion-resistant-authorization.svg)](https://vericrate.pages.dev/registry/collusion-resistant-authorization)` |
+| 9 | [`kpcpark/coloring-channel-capacity`](https://github.com/kpcpark/coloring-channel-capacity) | Tier 2 | `0bd40f3b` | — | `[![VeriCrate](https://vericrate.pages.dev/badge/coloring-channel-capacity.svg)](https://vericrate.pages.dev/registry/coloring-channel-capacity)` |
+| 10 | [`kpcpark/cutwidth-twin-cover`](https://github.com/kpcpark/cutwidth-twin-cover) | Tier 2 | `7298d4f5` | — | `[![VeriCrate](https://vericrate.pages.dev/badge/cutwidth-twin-cover.svg)](https://vericrate.pages.dev/registry/cutwidth-twin-cover)` |
+| 11 | [`kpcpark/dn-odd-lp`](https://github.com/kpcpark/dn-odd-lp) | Tier 1 | `98f53bc6` | — | `[![VeriCrate](https://vericrate.pages.dev/badge/dn-odd-lp.svg)](https://vericrate.pages.dev/registry/dn-odd-lp)` |
+| 12 | [`kpcpark/fault-tolerant-oversight`](https://github.com/kpcpark/fault-tolerant-oversight) | Tier 2 | `a73c45ec` | `PALOMAR-2026-12-14-000002` | `[![VeriCrate](https://vericrate.pages.dev/badge/fault-tolerant-oversight.svg)](https://vericrate.pages.dev/registry/fault-tolerant-oversight)` |
+| 13 | [`kpcpark/infinite-energy-np`](https://github.com/kpcpark/infinite-energy-np) | Tier 2 | `46f0a326` | — | `[![VeriCrate](https://vericrate.pages.dev/badge/infinite-energy-np.svg)](https://vericrate.pages.dev/registry/infinite-energy-np)` |
+| 14 | [`kpcpark/interval-edge-coloring-span`](https://github.com/kpcpark/interval-edge-coloring-span) | Tier 2 | `7731e321` | — | `[![VeriCrate](https://vericrate.pages.dev/badge/interval-edge-coloring-span.svg)](https://vericrate.pages.dev/registry/interval-edge-coloring-span)` |
+| 15 | [`kpcpark/iterated-layerings-bfs`](https://github.com/kpcpark/iterated-layerings-bfs) | Tier 2 | `868beec3` | — | `[![VeriCrate](https://vericrate.pages.dev/badge/iterated-layerings-bfs.svg)](https://vericrate.pages.dev/registry/iterated-layerings-bfs)` |
+| 16 | [`kpcpark/lifted-treewidth`](https://github.com/kpcpark/lifted-treewidth) | Tier 2 | `c5e22e0b` | — | `[![VeriCrate](https://vericrate.pages.dev/badge/lifted-treewidth.svg)](https://vericrate.pages.dev/registry/lifted-treewidth)` |
+| 17 | [`kpcpark/low-depth-tfnp`](https://github.com/kpcpark/low-depth-tfnp) | Tier 2 | `34be1402` | `PALOMAR-2026-12-20-000059` | `[![VeriCrate](https://vericrate.pages.dev/badge/low-depth-tfnp.svg)](https://vericrate.pages.dev/registry/low-depth-tfnp)` |
+| 18 | [`kpcpark/multislope-ski-rental`](https://github.com/kpcpark/multislope-ski-rental) | Tier 2 | `9029075a` | `PALOMAR-2026-12-14-000044` | `[![VeriCrate](https://vericrate.pages.dev/badge/multislope-ski-rental.svg)](https://vericrate.pages.dev/registry/multislope-ski-rental)` |
+| 19 | [`kpcpark/permutahedra-132213-real-rooted`](https://github.com/kpcpark/permutahedra-132213-real-rooted) | Tier 2 | `48fb4577` | — | `[![VeriCrate](https://vericrate.pages.dev/badge/permutahedra-132213-real-rooted.svg)](https://vericrate.pages.dev/registry/permutahedra-132213-real-rooted)` |
+| 20 | [`kpcpark/pm-scheme-eigenvalues`](https://github.com/kpcpark/pm-scheme-eigenvalues) | Tier 1 | `d881f241` | — | `[![VeriCrate](https://vericrate.pages.dev/badge/pm-scheme-eigenvalues.svg)](https://vericrate.pages.dev/registry/pm-scheme-eigenvalues)` |
+| 21 | [`kpcpark/power-down-scheduling`](https://github.com/kpcpark/power-down-scheduling) | Tier 2 | `1082cd07` | — | `[![VeriCrate](https://vericrate.pages.dev/badge/power-down-scheduling.svg)](https://vericrate.pages.dev/registry/power-down-scheduling)` |
+| 22 | [`kpcpark/preorder-filter-polytopes`](https://github.com/kpcpark/preorder-filter-polytopes) | Tier 2 | `e3a19db5` | — | `[![VeriCrate](https://vericrate.pages.dev/badge/preorder-filter-polytopes.svg)](https://vericrate.pages.dev/registry/preorder-filter-polytopes)` |
+| 23 | [`kpcpark/putinar-degree-bounds`](https://github.com/kpcpark/putinar-degree-bounds) | Tier 2 | `79cf6231` | `PALOMAR-2026-12-18-000002` | `[![VeriCrate](https://vericrate.pages.dev/badge/putinar-degree-bounds.svg)](https://vericrate.pages.dev/registry/putinar-degree-bounds)` |
+| 24 | [`kpcpark/refresh-cot-transformers`](https://github.com/kpcpark/refresh-cot-transformers) | Tier 2 | `33df79b7` | — | `[![VeriCrate](https://vericrate.pages.dev/badge/refresh-cot-transformers.svg)](https://vericrate.pages.dev/registry/refresh-cot-transformers)` |
+| 25 | [`kpcpark/selective-eval-certification`](https://github.com/kpcpark/selective-eval-certification) | Tier 2 | `3bdf07fc` | — | `[![VeriCrate](https://vericrate.pages.dev/badge/selective-eval-certification.svg)](https://vericrate.pages.dev/registry/selective-eval-certification)` |
+| 26 | [`kpcpark/two-cnf-amo-lower-bound`](https://github.com/kpcpark/two-cnf-amo-lower-bound) | Tier 1 | `57ac317f` | — | `[![VeriCrate](https://vericrate.pages.dev/badge/two-cnf-amo-lower-bound.svg)](https://vericrate.pages.dev/registry/two-cnf-amo-lower-bound)` |
+| 27 | [`kpcpark/unbounded-fanin-divalg`](https://github.com/kpcpark/unbounded-fanin-divalg) | Tier 1 | `d69df40f` | — | `[![VeriCrate](https://vericrate.pages.dev/badge/unbounded-fanin-divalg.svg)](https://vericrate.pages.dev/registry/unbounded-fanin-divalg)` |
+| 28 | [`kpcpark/unbounded-fanin-m2`](https://github.com/kpcpark/unbounded-fanin-m2) | Tier 1 | `a41c134d` | — | `[![VeriCrate](https://vericrate.pages.dev/badge/unbounded-fanin-m2.svg)](https://vericrate.pages.dev/registry/unbounded-fanin-m2)` |
+| 29 | [`kpcpark/zero-one-xc-nonadditivity`](https://github.com/kpcpark/zero-one-xc-nonadditivity) | Tier 1 | `7f04d10e` | — | `[![VeriCrate](https://vericrate.pages.dev/badge/zero-one-xc-nonadditivity.svg)](https://vericrate.pages.dev/registry/zero-one-xc-nonadditivity)` |

@@ -1,11 +1,44 @@
 {
   "name": "@vericrate/mcp",
   "version": "0.1.0",
+  "mcpName": "io.github.kpcpark/vericrate",
   "description": "Read-only Model Context Protocol (MCP) discovery server for VeriCrate /registry and /library.",
   "type": "module",
   "license": "MIT",
+  "author": "Yoon-Jong Lee",
+  "homepage": "https://vericrate.pages.dev",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kpcpark/vericrate.git",
+    "directory": "packages/mcp"
+  },
+  "bugs": {
+    "url": "https://github.com/kpcpark/vericrate/issues"
+  },
+  "keywords": [
+    "vericrate",
+    "mcp",
+    "model-context-protocol",
+    "ai-agents",
+    "formal-verification",
+    "lean4",
+    "claude-code",
+    "cursor",
+    "codex",
+    "antigravity"
+  ],
+  "readme": "README.md",
+  "main": "./server.mjs",
   "bin": {
     "vericrate-mcp": "./server.mjs"
+  },
+  "files": [
+    "server.mjs",
+    "README.md",
+    "LICENSE"
+  ],
+  "publishConfig": {
+    "access": "public"
   },
   "scripts": {
     "start": "node ./server.mjs"

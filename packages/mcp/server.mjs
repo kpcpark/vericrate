@@ -7,39 +7,213 @@
  *   2. get_item_receipt
  *   3. get_install_instructions
  *
+ * Supports local catalog files, remote HTTPS catalog loading
+ * (`--catalog-url https://vericrate.pages.dev/catalog.json`), and automatic
+ * local cache fallback so `npx -y @vericrate/mcp` works anywhere without cloning.
+ *
  * Strictly enforces Public Spec / Gated Payload separation.
  * Supports stdio JSON-RPC 2.0 (default) and optional HTTP mode (`--http [port]`).
  */
 
 import fs from "node:fs";
 import http from "node:http";
+import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
 import { fileURLToPath } from "node:url";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const DEFAULT_CATALOG_PATH = path.resolve(
+
+export const DEFAULT_CATALOG_PATH = path.resolve(
   __dirname,
   "..",
   "web",
   "public",
   "catalog.json"
 );
+export const DEFAULT_CATALOG_URL = "https://vericrate.pages.dev/catalog.json";
+export const DEFAULT_CACHE_PATH = path.join(
+  os.tmpdir(),
+  "vericrate-mcp",
+  "catalog-cache.json"
+);
 
-const SERVER_INFO = {
+export const SERVER_INFO = {
   name: "vericrate-mcp",
   version: "0.1.0",
 };
 
 const PROTOCOL_VERSION = "2024-11-05";
+const SUPPORTED_PROTOCOL_VERSIONS = new Set([
+  "2024-11-05",
+  "2025-03-26",
+  "2025-06-18",
+]);
+
+function validateCatalogDocument(doc, origin) {
+  if (!doc || typeof doc !== "object" || !Array.isArray(doc.items)) {
+    throw new Error(`Invalid VeriCrate catalog JSON from ${origin}: missing 'items' array.`);
+  }
+  return doc;
+}
 
 export function loadCatalog(catalogPath = process.env.VERICRATE_CATALOG_PATH || DEFAULT_CATALOG_PATH) {
   const resolved = path.resolve(catalogPath);
   if (!fs.existsSync(resolved)) {
-    throw new Error(`VeriCrate catalog not found at ${resolved}. Run 'vericrate build-catalog' first.`);
+    throw new Error(`VeriCrate catalog not found at ${resolved}. Run 'vericrate build-catalog' or pass --catalog-url.`);
   }
-  return JSON.parse(fs.readFileSync(resolved, "utf-8"));
+  const parsed = JSON.parse(fs.readFileSync(resolved, "utf-8"));
+  return validateCatalogDocument(parsed, resolved);
+}
+
+function readCachedCatalog(cachePath) {
+  if (!cachePath) return null;
+  const resolved = path.resolve(cachePath);
+  if (!fs.existsSync(resolved)) return null;
+  try {
+    const parsed = JSON.parse(fs.readFileSync(resolved, "utf-8"));
+    return validateCatalogDocument(parsed, resolved);
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedCatalog(cachePath, catalogDoc) {
+  if (!cachePath) return;
+  try {
+    const resolved = path.resolve(cachePath);
+    fs.mkdirSync(path.dirname(resolved), { recursive: true });
+    const tmpPath = `${resolved}.${process.pid}.${Date.now()}.tmp`;
+    fs.writeFileSync(tmpPath, JSON.stringify(catalogDoc), "utf-8");
+    fs.renameSync(tmpPath, resolved);
+  } catch {
+    // Cache write is best-effort (e.g., read-only container filesystems).
+  }
+}
+
+async function fetchRemoteCatalog(catalogUrl, { fetchImpl = globalThis.fetch, timeoutMs = 10000 } = {}) {
+  let parsedUrl;
+  try {
+    parsedUrl = new URL(catalogUrl);
+  } catch {
+    throw new Error(`Invalid catalog URL: ${catalogUrl}`);
+  }
+  if (parsedUrl.protocol !== "https:" && parsedUrl.protocol !== "http:") {
+    throw new Error(`Unsupported catalog URL protocol '${parsedUrl.protocol}'; use https:// or http://.`);
+  }
+  if (typeof fetchImpl !== "function") {
+    throw new Error("Fetch API is unavailable in this Node.js runtime (requires Node 18+).");
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const resp = await fetchImpl(parsedUrl.toString(), {
+      method: "GET",
+      headers: {
+        Accept: "application/json",
+        "User-Agent": `${SERVER_INFO.name}/${SERVER_INFO.version}`,
+      },
+      signal: controller.signal,
+    });
+    if (!resp.ok) {
+      throw new Error(`HTTP ${resp.status} fetching ${parsedUrl.toString()}`);
+    }
+    const parsed = await resp.json();
+    return validateCatalogDocument(parsed, parsedUrl.toString());
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Resolve VeriCrate catalog with remote URL + local cache fallback:
+ *   1. Explicit local path (`catalogPath` or `VERICRATE_CATALOG_PATH`)
+ *   2. Explicit remote URL (`catalogUrl` or `VERICRATE_CATALOG_URL`) -> cache fallback
+ *   3. Auto mode: local monorepo default if present, else `DEFAULT_CATALOG_URL` -> cache fallback
+ */
+export async function resolveCatalog(options = {}) {
+  const env = options.env || process.env;
+  const explicitPath = options.catalogPath ?? env.VERICRATE_CATALOG_PATH ?? null;
+  const explicitUrl = options.catalogUrl ?? env.VERICRATE_CATALOG_URL ?? null;
+  const cachePath = options.cachePath ?? env.VERICRATE_CATALOG_CACHE_PATH ?? DEFAULT_CACHE_PATH;
+  const defaultLocalPath = options.defaultLocalPath ?? DEFAULT_CATALOG_PATH;
+  const fetchImpl = options.fetchImpl ?? globalThis.fetch;
+  const timeoutMs = options.timeoutMs ?? 10000;
+
+  if (explicitPath) {
+    const catalog = loadCatalog(explicitPath);
+    return { catalog, source: "local", location: path.resolve(explicitPath) };
+  }
+
+  const targetUrl = explicitUrl || (!fs.existsSync(path.resolve(defaultLocalPath)) ? DEFAULT_CATALOG_URL : null);
+
+  if (!targetUrl) {
+    const catalog = loadCatalog(defaultLocalPath);
+    return { catalog, source: "local-default", location: path.resolve(defaultLocalPath) };
+  }
+
+  try {
+    const catalog = await fetchRemoteCatalog(targetUrl, { fetchImpl, timeoutMs });
+    writeCachedCatalog(cachePath, catalog);
+    return { catalog, source: "remote", location: targetUrl, cachePath: path.resolve(cachePath) };
+  } catch (err) {
+    const cached = readCachedCatalog(cachePath);
+    if (cached) {
+      return {
+        catalog: cached,
+        source: "cache",
+        location: path.resolve(cachePath),
+        warning: `Failed to fetch remote catalog (${err.message}); using cached copy at ${path.resolve(cachePath)}.`,
+      };
+    }
+    throw new Error(
+      `Failed to load remote catalog from ${targetUrl} (${err.message}) and no valid cache exists at ${path.resolve(cachePath)}.`
+    );
+  }
+}
+
+export function parseCliArgs(argv = process.argv.slice(2)) {
+  const opts = {
+    catalogPath: null,
+    catalogUrl: null,
+    cachePath: null,
+    httpPort: null,
+    showHelp: false,
+    showVersion: false,
+  };
+
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === "--help" || arg === "-h") {
+      opts.showHelp = true;
+    } else if (arg === "--version" || arg === "-v") {
+      opts.showVersion = true;
+    } else if (arg === "--catalog-url" && i + 1 < argv.length) {
+      opts.catalogUrl = argv[++i];
+    } else if (arg.startsWith("--catalog-url=")) {
+      opts.catalogUrl = arg.slice("--catalog-url=".length);
+    } else if (arg === "--catalog-path" && i + 1 < argv.length) {
+      opts.catalogPath = argv[++i];
+    } else if (arg.startsWith("--catalog-path=")) {
+      opts.catalogPath = arg.slice("--catalog-path=".length);
+    } else if (arg === "--cache-path" && i + 1 < argv.length) {
+      opts.cachePath = argv[++i];
+    } else if (arg.startsWith("--cache-path=")) {
+      opts.cachePath = arg.slice("--cache-path=".length);
+    } else if (arg === "--http") {
+      const next = argv[i + 1];
+      if (next && /^\d+$/.test(next)) {
+        opts.httpPort = Number(argv[++i]);
+      } else {
+        opts.httpPort = 8787;
+      }
+    } else if (arg.startsWith("--http=")) {
+      opts.httpPort = Number(arg.slice("--http=".length)) || 8787;
+    }
+  }
+  return opts;
 }
 
 function sanitizePublicItem(item) {
@@ -66,11 +240,19 @@ function sanitizePublicItem(item) {
   };
 }
 
+const READ_ONLY_ANNOTATIONS = {
+  readOnlyHint: true,
+  destructiveHint: false,
+  idempotentHint: true,
+  openWorldHint: false,
+};
+
 export const TOOL_DEFINITIONS = [
   {
     name: "search_vericrate",
     description:
       "Search and filter VeriCrate's verified /registry formal specifications and /library audit-ready AI agent packs. Returns public specs, permission manifests, verification tiers, and install commands.",
+    annotations: READ_ONLY_ANNOTATIONS,
     inputSchema: {
       type: "object",
       properties: {
@@ -97,6 +279,7 @@ export const TOOL_DEFINITIONS = [
     name: "get_item_receipt",
     description:
       "Return the immutable, SHA-256 and commit-pinned Verification Receipt, permission card, checks, metrics, and external DOIs/Palomar links for a VeriCrate item slug.",
+    annotations: READ_ONLY_ANNOTATIONS,
     inputSchema: {
       type: "object",
       required: ["slug"],
@@ -110,6 +293,7 @@ export const TOOL_DEFINITIONS = [
     name: "get_install_instructions",
     description:
       "Return native installation commands and mount paths for Claude Code, Cursor, Codex, Antigravity, MCP, or Lean 4. Respects Public Spec / Gated Payload separation.",
+    annotations: READ_ONLY_ANNOTATIONS,
     inputSchema: {
       type: "object",
       required: ["slug"],
@@ -229,9 +413,9 @@ export function handleToolCall(name, args = {}, catalog) {
       gated,
       permissions: item.permissions,
       commands: selected,
-      mount_paths: target ? { [target]: mountPaths[target] } : Object.fromEntries(
-        Object.keys(selected).map((t) => [t, mountPaths[t]])
-      ),
+      mount_paths: target
+        ? { [target]: mountPaths[target] }
+        : Object.fromEntries(Object.keys(selected).map((t) => [t, mountPaths[t]])),
       public_spec: item.public_spec,
     };
 
@@ -259,11 +443,15 @@ export function processJsonRpcRequest(req, catalog) {
     return { jsonrpc: "2.0", id, result: {} };
   }
   if (method === "initialize") {
+    const requestedVersion = params?.protocolVersion;
+    const negotiatedVersion = SUPPORTED_PROTOCOL_VERSIONS.has(requestedVersion)
+      ? requestedVersion
+      : PROTOCOL_VERSION;
     return {
       jsonrpc: "2.0",
       id,
       result: {
-        protocolVersion: PROTOCOL_VERSION,
+        protocolVersion: negotiatedVersion,
         capabilities: { tools: {} },
         serverInfo: SERVER_INFO,
       },
@@ -333,11 +521,18 @@ function startStdioServer(catalog) {
   });
 }
 
-function startHttpServer(catalog, port) {
+function startHttpServer(catalog, port, sourceInfo = {}) {
   const srv = http.createServer((req, res) => {
     if (req.method === "GET" && req.url === "/health") {
       res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ ok: true, server: SERVER_INFO, items: catalog.items?.length ?? 0 }));
+      res.end(
+        JSON.stringify({
+          ok: true,
+          server: SERVER_INFO,
+          items: catalog.items?.length ?? 0,
+          catalog_source: sourceInfo.source || "unknown",
+        })
+      );
       return;
     }
     if (req.method === "POST" && (req.url === "/mcp" || req.url === "/")) {
@@ -366,14 +561,54 @@ function startHttpServer(catalog, port) {
   });
 }
 
-const isMain = process.argv[1] && path.resolve(process.argv[1]) === __filename;
-if (isMain) {
-  const catalog = loadCatalog();
-  const httpIdx = process.argv.indexOf("--http");
-  if (httpIdx !== -1) {
-    const port = Number(process.argv[httpIdx + 1]) || 8787;
-    startHttpServer(catalog, port);
-  } else {
-    startStdioServer(catalog);
+function isInvokedDirectly() {
+  if (!process.argv[1]) return false;
+  try {
+    return fs.realpathSync(process.argv[1]) === fs.realpathSync(__filename);
+  } catch {
+    return path.resolve(process.argv[1]) === __filename;
   }
+}
+
+async function runCli() {
+  const opts = parseCliArgs(process.argv.slice(2));
+  if (opts.showVersion) {
+    process.stdout.write(`${SERVER_INFO.name} ${SERVER_INFO.version}\n`);
+    return;
+  }
+  if (opts.showHelp) {
+    process.stdout.write(
+      `Usage: vericrate-mcp [options]\n\n` +
+        `Options:\n` +
+        `  --catalog-url <url>     Remote catalog.json URL (default fallback: ${DEFAULT_CATALOG_URL})\n` +
+        `  --catalog-path <path>   Local catalog.json file path\n` +
+        `  --cache-path <path>     Local cache file for remote catalog fallback\n` +
+        `  --http [port]           Run local HTTP JSON-RPC mode on 127.0.0.1 (default 8787)\n` +
+        `  --version, -v           Print server version\n` +
+        `  --help, -h              Show this help\n`
+    );
+    return;
+  }
+
+  const resolved = await resolveCatalog({
+    catalogPath: opts.catalogPath,
+    catalogUrl: opts.catalogUrl,
+    cachePath: opts.cachePath,
+  });
+  if (resolved.warning) {
+    process.stderr.write(`[vericrate-mcp] ${resolved.warning}\n`);
+  }
+
+  if (opts.httpPort !== null) {
+    startHttpServer(resolved.catalog, opts.httpPort, resolved);
+  } else {
+    startStdioServer(resolved.catalog);
+  }
+}
+
+if (isInvokedDirectly()) {
+  runCli().catch((err) => {
+    process.stderr.write(`[vericrate-mcp] Fatal: ${err.message}\n`);
+    process.exit(1);
+  });
 }

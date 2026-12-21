@@ -1,19 +1,33 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { handleToolCall, loadCatalog } from "../packages/mcp/server.mjs";
+import {
+  handleToolCall,
+  loadCatalog,
+  parseCliArgs,
+  resolveCatalog,
+} from "../packages/mcp/server.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, "..");
 const serverPath = path.join(repoRoot, "packages", "mcp", "server.mjs");
 const catalogPath = path.join(repoRoot, "packages", "web", "public", "catalog.json");
 
-function runStdioSession(messages) {
+function runStdioSession(messages, { args = [], env = { VERICRATE_CATALOG_PATH: catalogPath } } = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [serverPath], {
-      env: { ...process.env, VERICRATE_CATALOG_PATH: catalogPath },
+    const childEnv = { ...process.env };
+    delete childEnv.VERICRATE_CATALOG_PATH;
+    delete childEnv.VERICRATE_CATALOG_URL;
+    delete childEnv.VERICRATE_CATALOG_CACHE_PATH;
+    Object.assign(childEnv, env);
+
+    const child = spawn(process.execPath, [serverPath, ...args], {
+      env: childEnv,
       stdio: ["pipe", "pipe", "pipe"],
     });
     let stdout = "";
@@ -31,7 +45,7 @@ function runStdioSession(messages) {
         .map((l) => l.trim())
         .filter(Boolean)
         .map((l) => JSON.parse(l));
-      resolve(lines);
+      resolve({ responses: lines, stderr });
     });
     for (const msg of messages) {
       child.stdin.write(JSON.stringify(msg) + "\n");
@@ -40,8 +54,30 @@ function runStdioSession(messages) {
   });
 }
 
+function startCatalogMockServer(catalogJsonText, statusCode = 200) {
+  return new Promise((resolve, reject) => {
+    const srv = http.createServer((req, res) => {
+      if (req.url === "/catalog.json") {
+        res.writeHead(statusCode, { "Content-Type": "application/json" });
+        res.end(statusCode === 200 ? catalogJsonText : JSON.stringify({ error: "unavailable" }));
+        return;
+      }
+      res.writeHead(404);
+      res.end("Not Found");
+    });
+    srv.on("error", reject);
+    srv.listen(0, "127.0.0.1", () => {
+      const addr = srv.address();
+      resolve({
+        url: `http://127.0.0.1:${addr.port}/catalog.json`,
+        close: () => new Promise((r) => srv.close(() => r())),
+      });
+    });
+  });
+}
+
 test("MCP stdio server handles initialize, tools/list, and all 3 discovery tools", async () => {
-  const responses = await runStdioSession([
+  const { responses } = await runStdioSession([
     { jsonrpc: "2.0", id: 1, method: "initialize", params: {} },
     { jsonrpc: "2.0", method: "notifications/initialized" },
     { jsonrpc: "2.0", id: 2, method: "tools/list", params: {} },
@@ -83,6 +119,10 @@ test("MCP stdio server handles initialize, tools/list, and all 3 discovery tools
     "get_item_receipt",
     "get_install_instructions",
   ]);
+  for (const tool of responses[1].result.tools) {
+    assert.equal(tool.annotations.readOnlyHint, true);
+    assert.equal(tool.annotations.destructiveHint, false);
+  }
 
   const searchPayload = JSON.parse(responses[2].result.content[0].text);
   assert.equal(searchPayload.total_matches, 6);
@@ -125,4 +165,125 @@ test("MCP server enforces Public Spec / Gated Payload boundary for paid items", 
   assert.equal(res.gated, true);
   assert.equal(res.checkout_url, "https://vericrate.dev/checkout/paid");
   assert.equal("public_files_url" in res, false);
+});
+
+test("MCP server supports --catalog-url remote loading and automatic cache fallback", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vericrate-mcp-test-"));
+  const cacheFile = path.join(tmpDir, "catalog-cache.json");
+  const catalogJson = fs.readFileSync(catalogPath, "utf-8");
+
+  const mock = await startCatalogMockServer(catalogJson, 200);
+  try {
+    // 1. Live remote fetch via resolveCatalog populates local cache
+    const remoteRes = await resolveCatalog({
+      catalogUrl: mock.url,
+      cachePath: cacheFile,
+      env: {},
+    });
+    assert.equal(remoteRes.source, "remote");
+    assert.equal(remoteRes.catalog.counts.total, 41);
+    assert.equal(fs.existsSync(cacheFile), true);
+
+    // 2. Stdio server invoked with --catalog-url (zero local catalog path)
+    const { responses } = await runStdioSession(
+      [
+        { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-03-26" } },
+        {
+          jsonrpc: "2.0",
+          id: 2,
+          method: "tools/call",
+          params: { name: "search_vericrate", arguments: { kind: "registry", limit: 5 } },
+        },
+      ],
+      {
+        args: ["--catalog-url", mock.url, "--cache-path", cacheFile],
+        env: {},
+      }
+    );
+    assert.equal(responses[0].result.protocolVersion, "2025-03-26");
+    const searchRes = JSON.parse(responses[1].result.content[0].text);
+    assert.equal(searchRes.total_matches, 29);
+  } finally {
+    await mock.close();
+  }
+
+  // 3. When remote endpoint returns HTTP 503, resolveCatalog & stdio server fall back to cached catalog
+  const failingMock = await startCatalogMockServer(catalogJson, 503);
+  try {
+    const cacheRes = await resolveCatalog({
+      catalogUrl: failingMock.url,
+      cachePath: cacheFile,
+      env: {},
+    });
+    assert.equal(cacheRes.source, "cache");
+    assert.equal(cacheRes.catalog.counts.total, 41);
+    assert.match(cacheRes.warning, /HTTP 503/);
+
+    const { responses, stderr } = await runStdioSession(
+      [
+        {
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "get_item_receipt", arguments: { slug: "zero-error-financial-reconciler" } },
+        },
+      ],
+      {
+        args: ["--catalog-url", failingMock.url, "--cache-path", cacheFile],
+        env: {},
+      }
+    );
+    const receipt = JSON.parse(responses[0].result.content[0].text);
+    assert.equal(receipt.ok, true);
+    assert.equal(receipt.id, "zero-error-financial-reconciler");
+    assert.match(stderr, /using cached copy/i);
+
+    // 4. Fail-closed when remote fails and no cache exists
+    const missingCache = path.join(tmpDir, "no-such-cache.json");
+    await assert.rejects(
+      () =>
+        resolveCatalog({
+          catalogUrl: failingMock.url,
+          cachePath: missingCache,
+          env: {},
+        }),
+      /no valid cache exists/
+    );
+  } finally {
+    await failingMock.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("parseCliArgs parses --catalog-url, --catalog-path, --cache-path, and --http forms", () => {
+  const parsed = parseCliArgs([
+    "--catalog-url=https://vericrate.pages.dev/catalog.json",
+    "--cache-path",
+    "/tmp/cache.json",
+    "--http",
+    "9090",
+  ]);
+  assert.equal(parsed.catalogUrl, "https://vericrate.pages.dev/catalog.json");
+  assert.equal(parsed.cachePath, "/tmp/cache.json");
+  assert.equal(parsed.httpPort, 9090);
+});
+
+test("MCP discovery manifests (server.json, glama.json, smithery.yaml) match @vericrate/mcp package metadata", () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, "packages", "mcp", "package.json"), "utf-8"));
+  const serverJson = JSON.parse(fs.readFileSync(path.join(repoRoot, "server.json"), "utf-8"));
+  const glamaJson = JSON.parse(fs.readFileSync(path.join(repoRoot, "glama.json"), "utf-8"));
+  const smitheryYaml = fs.readFileSync(path.join(repoRoot, "smithery.yaml"), "utf-8");
+
+  assert.equal(pkg.name, "@vericrate/mcp");
+  assert.equal(pkg.mcpName, serverJson.name);
+  assert.equal(serverJson.version, pkg.version);
+  assert.equal(serverJson.packages[0].registryType, "npm");
+  assert.equal(serverJson.packages[0].identifier, "@vericrate/mcp");
+  assert.equal(serverJson.packages[0].version, pkg.version);
+  assert.equal(serverJson.packages[0].transport.type, "stdio");
+
+  assert.ok(Array.isArray(glamaJson.maintainers) && glamaJson.maintainers.includes("kpcpark"));
+  assert.match(smitheryYaml, /type:\s*stdio/);
+  assert.match(smitheryYaml, /@vericrate\/mcp/);
+  assert.match(smitheryYaml, /--catalog-url/);
 });

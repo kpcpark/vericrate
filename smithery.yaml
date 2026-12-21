@@ -1,0 +1,22 @@
+# Smithery configuration file: https://smithery.ai/docs/config#smitheryyaml
+startCommand:
+  type: stdio
+  configSchema:
+    type: object
+    description: Optional configuration for the read-only VeriCrate MCP discovery server.
+    properties:
+      catalogUrl:
+        type: string
+        default: https://vericrate.pages.dev/catalog.json
+        description: Remote URL for VeriCrate catalog.json (cached locally for offline resilience).
+    required: []
+  commandFunction: |-
+    (config) => ({
+      command: "npx",
+      args: [
+        "-y",
+        "@vericrate/mcp",
+        "--catalog-url",
+        config.catalogUrl || "https://vericrate.pages.dev/catalog.json"
+      ]
+    })

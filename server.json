@@ -1,0 +1,47 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.kpcpark/vericrate",
+  "title": "VeriCrate Discovery MCP",
+  "description": "Read-only MCP discovery server for VeriCrate formal specs and audit-ready AI agent packs.",
+  "version": "0.1.0",
+  "websiteUrl": "https://vericrate.pages.dev",
+  "repository": {
+    "url": "https://github.com/kpcpark/vericrate",
+    "source": "github",
+    "subfolder": "packages/mcp"
+  },
+  "packages": [
+    {
+      "registryType": "npm",
+      "registryBaseUrl": "https://registry.npmjs.org",
+      "identifier": "@vericrate/mcp",
+      "version": "0.1.0",
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [
+        {
+          "type": "named",
+          "name": "--catalog-url",
+          "description": "Remote VeriCrate catalog.json URL (defaults to https://vericrate.pages.dev/catalog.json).",
+          "isRequired": false,
+          "default": "https://vericrate.pages.dev/catalog.json"
+        }
+      ],
+      "environmentVariables": [
+        {
+          "name": "VERICRATE_CATALOG_URL",
+          "description": "Optional override URL for VeriCrate catalog.json.",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
+          "name": "VERICRATE_CATALOG_PATH",
+          "description": "Optional local path to a VeriCrate catalog.json file.",
+          "isRequired": false,
+          "isSecret": false
+        }
+      ]
+    }
+  ]
+}

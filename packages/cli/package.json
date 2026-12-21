@@ -1,16 +1,46 @@
 {
   "name": "vericrate",
   "version": "0.1.0",
-  "description": "VeriCrate 3-in-1 pre-flight diagnostics, 5-target AI pack installer, and catalog builder.",
+  "description": "VeriCrate 3-in-1 pre-flight diagnostics, 5-target AI agent pack installer, and static catalog builder.",
   "type": "module",
   "license": "MIT",
+  "author": "Yoon-Jong Lee",
+  "homepage": "https://vericrate.pages.dev",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kpcpark/vericrate.git",
+    "directory": "packages/cli"
+  },
+  "bugs": {
+    "url": "https://github.com/kpcpark/vericrate/issues"
+  },
+  "keywords": [
+    "vericrate",
+    "ai-agents",
+    "skill-linter",
+    "lean4",
+    "formal-verification",
+    "citation-checker",
+    "claude-code",
+    "cursor",
+    "codex",
+    "antigravity",
+    "mcp"
+  ],
+  "readme": "README.md",
   "bin": {
     "vericrate": "./bin/vericrate.mjs"
   },
   "files": [
     "bin/",
-    "vericrate_cli/"
+    "vericrate_cli/**/*.py",
+    "vericrate_cli/schemas/*.json",
+    "README.md",
+    "LICENSE"
   ],
+  "publishConfig": {
+    "access": "public"
+  },
   "engines": {
     "node": ">=18.0.0"
   }

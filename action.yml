@@ -1,0 +1,71 @@
+name: "VeriCrate 3-in-1 Pre-Flight Gate"
+author: "Yoon-Jong Lee (@kpcpark)"
+description: "Zero-dependency 60-second pre-flight diagnostics for AI agent packs (Tier 0+1), live arXiv/DOI citations, and Lean 4/Palomar repos."
+branding:
+  icon: "shield"
+  color: "green"
+
+inputs:
+  mode:
+    description: "Diagnostic mode to run: 'pack', 'citations', or 'lean'."
+    required: true
+    default: "pack"
+  target:
+    description: "Target pack directory, citation document path, or Lean 4 repository directory."
+    required: true
+    default: "."
+  scope-terms:
+    description: "Optional comma-separated scope keywords used in 'citations' mode."
+    required: false
+    default: ""
+  fail-on-error:
+    description: "Fail the workflow step when VeriCrate reports ok=false ('true' or 'false')."
+    required: false
+    default: "true"
+  offline:
+    description: "Citations mode only: extract citations without making external HTTP requests ('true' or 'false')."
+    required: false
+    default: "false"
+
+outputs:
+  ok:
+    description: "Whether the VeriCrate pre-flight gate passed ('true' or 'false')."
+    value: ${{ steps.vericrate-run.outputs.ok }}
+  tier-reached:
+    description: "Verification tier reached by this check ('0', '1', ...)."
+    value: ${{ steps.vericrate-run.outputs.tier-reached }}
+  bundle-sha256:
+    description: "Immutable 64-hex SHA-256 content digest (populated in 'pack' mode)."
+    value: ${{ steps.vericrate-run.outputs.bundle-sha256 }}
+  receipt-json:
+    description: "Compact single-line machine-readable JSON verification receipt."
+    value: ${{ steps.vericrate-run.outputs.receipt-json }}
+
+runs:
+  using: "composite"
+  steps:
+    - id: vericrate-run
+      shell: bash
+      env:
+        VERICRATE_ACTION_PATH: ${{ github.action_path }}
+        INPUT_MODE: ${{ inputs.mode }}
+        INPUT_TARGET: ${{ inputs.target }}
+        INPUT_SCOPE_TERMS: ${{ inputs.scope-terms }}
+        INPUT_FAIL_ON_ERROR: ${{ inputs.fail-on-error }}
+        INPUT_OFFLINE: ${{ inputs.offline }}
+      run: |
+        set -euo pipefail
+        PYTHON_BIN=""
+        for candidate in python3 python; do
+          if command -v "$candidate" >/dev/null 2>&1; then
+            PYTHON_BIN="$candidate"
+            break
+          fi
+        done
+        if [ -z "$PYTHON_BIN" ]; then
+          echo "::error::VeriCrate GitHub Action requires Python 3.11+ on PATH."
+          exit 1
+        fi
+        export PYTHONPATH="${VERICRATE_ACTION_PATH}/packages/cli${PYTHONPATH:+:$PYTHONPATH}"
+        export PYTHONIOENCODING="utf-8"
+        "$PYTHON_BIN" -m vericrate_cli.action_runner

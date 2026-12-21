@@ -104,10 +104,14 @@ def build_mcp_config_snippet(slug: str, manifest: dict[str, Any]) -> dict[str, A
     return {
         "mcpServers": {
             "vericrate": {
-                "command": "node",
-                "args": ["packages/mcp/server.mjs"],
+                "command": "npx",
+                "args": [
+                    "-y",
+                    "@vericrate/mcp",
+                    "--catalog-url",
+                    "https://vericrate.pages.dev/catalog.json",
+                ],
                 "env": {
-                    "VERICRATE_CATALOG_PATH": "packages/web/public/catalog.json",
                     "VERICRATE_DEFAULT_ITEM": slug,
                 },
             }

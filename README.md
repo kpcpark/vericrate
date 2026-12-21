@@ -11,7 +11,18 @@ VeriCrate unites two complementary wings on a single `VerifiedItem` v1 schema ([
 
 ## Quickstart
 
-### 1. Run 3-in-1 60-Second Pre-Flight Diagnostics (`vericrate check`)
+### 1. Run 3-in-1 60-Second Pre-Flight Diagnostics (GitHub Action or CLI)
+
+Drop the zero-dependency composite GitHub Action into any repository (posts a structured audit table to `$GITHUB_STEP_SUMMARY` and outputs `ok`, `tier-reached`, `bundle-sha256`, and `receipt-json`):
+
+```yaml
+- uses: kpcpark/vericrate@v0.1.0
+  with:
+    mode: pack # pack | citations | lean
+    target: ./packs/zero-error-financial-reconciler
+```
+
+Or run locally via CLI:
 
 ```bash
 # AI Pack Tier 0 Safety Gate (AST + hidden Unicode + prompt injection + SHA-256) + Tier 1 self-test
@@ -60,23 +71,27 @@ PYTHONPATH=packages/cli python -m vericrate_cli build-catalog --root . --out pac
 cd packages/web && npm run build
 ```
 
-### 4. Connect the Read-Only MCP Discovery Server (`packages/mcp`)
+### 4. Connect the Read-Only MCP Discovery Server (`@vericrate/mcp`)
+
+Zero-clone remote discovery (fetches `https://vericrate.pages.dev/catalog.json` with automatic local cache fallback):
 
 ```json
 {
   "mcpServers": {
     "vericrate": {
-      "command": "node",
-      "args": ["packages/mcp/server.mjs"],
-      "env": {
-        "VERICRATE_CATALOG_PATH": "packages/web/public/catalog.json"
-      }
+      "command": "npx",
+      "args": [
+        "-y",
+        "@vericrate/mcp",
+        "--catalog-url",
+        "https://vericrate.pages.dev/catalog.json"
+      ]
     }
   }
 }
 ```
 
-Exposes `search_vericrate`, `get_item_receipt`, and `get_install_instructions` strictly respecting Public Spec / Gated Payload boundaries.
+Exposes `search_vericrate`, `get_item_receipt`, and `get_install_instructions` strictly respecting Public Spec / Gated Payload boundaries. See [`docs/PHASE1A_DISTRIBUTION.md`](docs/PHASE1A_DISTRIBUTION.md) for registry manifests (`server.json`, `glama.json`, `smithery.yaml`), PyPI/npm publishing, and copy-paste README badges for all 29 `/registry` repos.
 
 ---
 
@@ -96,16 +111,24 @@ Exposes `search_vericrate`, `get_item_receipt`, and `get_install_instructions` s
 ```text
 vericrate/
 ├── AGENTS.md                         # Standalone clean-room rules & safety invariants
-├── docs/PHASE0_BLUEPRINT.md          # Phase 0 technical blueprint & roadmap
+├── action.yml                        # Reusable 3-in-1 composite GitHub Action (kpcpark/vericrate@v0.1.0)
+├── server.json                       # Official MCP Registry manifest (io.github.kpcpark/vericrate)
+├── glama.json                        # Glama MCP directory ownership manifest
+├── smithery.yaml                     # Smithery stdio MCP manifest
+├── docs/
+│   ├── PHASE0_BLUEPRINT.md           # Phase 0 technical blueprint & roadmap
+│   └── PHASE1A_DISTRIBUTION.md       # Phase 1A distribution checklist & 29-repo badge table
 ├── schemas/verified-item.schema.json # VerifiedItem v1 JSON Schema (Draft 2020-12)
 ├── packages/
 │   ├── cli/                          # 3-in-1 checker, 5-target installer, catalog builder, MIT importer
-│   ├── mcp/                          # Zero-dependency read-only MCP discovery server
+│   ├── mcp/                          # Zero-dependency read-only MCP discovery server (@vericrate/mcp)
 │   └── web/                          # Dual-wing static site (Vite + TypeScript -> Cloudflare Pages)
 ├── registry/                         # 29 commit-pinned public MIT Lean 4 formalizations
 ├── packs/                            # 12 bilingual (EN/KO) first-party audit-ready AI packs
-├── tests/                            # Python CLI & Node MCP automated test suites
-├── .github/workflows/ci.yml          # Automated CI verification & web build pipeline
+├── tests/                            # Python CLI, Action & Node MCP automated test suites
+├── .github/workflows/
+│   ├── ci.yml                        # Automated CI verification, Action test & web build pipeline
+│   └── release.yml                   # Automated v* tag GitHub Release + gated npm/PyPI publish
 └── wrangler.toml                     # Cloudflare Pages build configuration ($0/month)
 ```
 

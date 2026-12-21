@@ -553,7 +553,7 @@ function renderHome(catalog: CatalogDoc): string {
       <div class="hero-eyebrow">CURATED SEED CATALOG · OPEN FOR PRS · SHA-256 PINNED</div>
       <h1>Verified AI Agent Packs &amp; Lean 4 Formal Specs</h1>
       <p class="hero-sub">
-        Install SHA-256-pinned AI agent packs with deterministic Python verifiers (<strong>/library</strong>) or inspect commit-pinned MIT Lean 4 formalizations (<strong>/registry</strong>) — 100% free, open-source, and ready for Claude Code, Cursor, Codex, Antigravity, and MCP.
+        Install SHA-256-pinned AI agent packs with deterministic Python verifiers (<strong>/library</strong>) or inspect commit-pinned MIT Lean 4 formalizations (<strong>/registry</strong>) — 100% free, open-source, and ready for Claude Code, Cursor, Codex, Antigravity, and MCP. Open to packs in any language via PR.
       </p>
       <div class="hero-cta-row">
         <a href="/library" data-nav="/library" class="btn btn-emerald">Browse Verified AI Agent Packs (${catalog.counts.library})</a>

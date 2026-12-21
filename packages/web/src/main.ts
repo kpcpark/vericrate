@@ -513,6 +513,38 @@ function renderHome(catalog: CatalogDoc): string {
   </section>`;
 }
 
+const KO_SEARCH_SYNONYMS: Record<string, string[]> = {
+  "재무": ["financial", "손익", "원장", "회계"],
+  "회계": ["financial", "ledger", "손익", "원장"],
+  "손익": ["financial", "p&l", "revenue"],
+  "계약": ["contract", "clause", "incentive"],
+  "법무": ["contract", "clause", "compliance"],
+  "인용": ["citation", "arxiv", "doi"],
+  "논문": ["citation", "research", "arxiv"],
+  "보안": ["security", "auditor", "vendor"],
+  "규정": ["compliance", "sop", "policy"],
+  "컴플라이언스": ["compliance", "sop", "diff"],
+  "벤더": ["vendor", "security", "questionnaire"],
+  "비동기": ["async", "comms", "communication"],
+  "오픈소스": ["oss", "pr", "guardian"],
+  "벤치마크": ["benchmark", "zero-float", "algorithm"],
+  "메커니즘": ["incentive", "mechanism", "contract"],
+  "린": ["lean", "lean4", "statement"],
+  "린4": ["lean", "lean4", "statement"],
+  "팔로마": ["palomar", "preflight"],
+  "형식": ["formal", "lean", "statement"],
+  "검증": ["verification", "auditor", "preflight"],
+};
+
+function matchesSearchTokens(hay: string, query: string): boolean {
+  const tokens = query.split(/\s+/).filter(Boolean);
+  return tokens.every((tok) => {
+    if (hay.includes(tok)) return true;
+    const alts = KO_SEARCH_SYNONYMS[tok];
+    return Boolean(alts && alts.some((alt) => hay.includes(alt)));
+  });
+}
+
 function renderLibraryResults(catalog: CatalogDoc): string {
   const allPacks = catalog.items.filter((i) => i.kind === "pack");
   const q = state.libQuery.trim().toLowerCase();
@@ -523,7 +555,7 @@ function renderLibraryResults(catalog: CatalogDoc): string {
     if (state.libTarget !== "all" && !item.targets.includes(state.libTarget)) return false;
     if (q) {
       const hay = `${item.id} ${item.title} ${item.summary} ${item.tags.join(" ")} ${item.public_spec.problem} ${item.public_preview?.skill_markdown || ""}`.toLowerCase();
-      if (!q.split(/\s+/).every((tok) => hay.includes(tok))) return false;
+      if (!matchesSearchTokens(hay, q)) return false;
     }
     return true;
   });
@@ -595,7 +627,7 @@ function renderRegistryResults(catalog: CatalogDoc): string {
       const palomarId = item.external_refs?.palomar_id || "";
       const arxiv = (item.external_refs?.arxiv_ids || []).join(" ");
       const hay = `${item.id} ${item.title} ${item.summary} ${topic} ${palomarId} ${arxiv} ${item.tags.join(" ")}`.toLowerCase();
-      if (!q.split(/\s+/).every((tok) => hay.includes(tok))) return false;
+      if (!matchesSearchTokens(hay, q)) return false;
     }
     return true;
   });

@@ -5,21 +5,25 @@
 
 ---
 
-## 0. Verified Live Facts Snapshot (`v0.1.1`)
+## 0. Verified Live Facts Snapshot (`v0.2.0`)
 
-Every figure below is verified directly against `packages/web/public/catalog.json` (`vericrate-cli/0.1.1`) and live endpoints before publishing:
+Every figure below is verified directly against `packages/web/public/catalog.json` (`vericrate-cli/0.2.0`), automated test runs, and live published endpoints before posting:
 
 | Surface | Verified Value |
 | :--- | :--- |
-| **Live Web & Catalog** | https://vericrate.pages.dev (`$0/month` static Cloudflare Pages) |
-| **GitHub Repository & Action** | https://github.com/kpcpark/vericrate (`MIT`, release `v0.1.1`, `kpcpark/vericrate@v0.1.1`) |
-| **PyPI Package** | `vericrate==0.1.1` (OIDC Trusted Publishing; zero-clone `uvx vericrate add <slug> --target claude`) |
-| **npm Packages** | `vericrate@0.1.1` and `@vericrate/mcp@0.1.1` (npm OIDC + SLSA Provenance; zero stored npm tokens) |
-| **Official MCP Registry** | `io.github.kpcpark/vericrate` (`v0.1.1`, GitHub OIDC) |
-| **Catalog Total** | **41 verified items** on unified `VerifiedItem` v1 JSON Schema |
+| **Live Web & Catalog** | https://vericrate.pages.dev (`100% free & open`, `$0/month` static Cloudflare Pages, `vericrate-cli/0.2.0`) |
+| **GitHub Repository & Action** | https://github.com/kpcpark/vericrate (`MIT`, release `v0.2.0`, `kpcpark/vericrate@v0.2.0` — 5 modes: `pack`, `citations`, `lean`, `lean-kernel`, `semantic`) |
+| **PyPI Package** | `vericrate==0.2.0` (OIDC Trusted Publishing; verified live in clean `%TEMP%` via `uvx vericrate==0.2.0`) |
+| **npm Packages** | `vericrate@0.2.0` and `@vericrate/mcp@0.2.0` (npm OIDC + SLSA Provenance; zero stored npm tokens) |
+| **Official MCP Registry** | `io.github.kpcpark/vericrate` (`v0.2.0`, GitHub OIDC) |
+| **Catalog Total** | **41 verified open items** on unified `VerifiedItem` v1 JSON Schema (`100% free & MIT`) |
 | **Wing 1 (`/registry`)** | **29 public MIT Lean 4 formalizations** (`leanprover/lean4:v4.36.0`, **376,035** Lean lines across **331** files, `0 sorry`, standard axioms only, **29/29** Zenodo DOIs, **21** Tier 2 / **8** Tier 1, **21** proof-free `*Statement.lean` files, **7** indexed in Palomar Registry) |
-| **Wing 2 (`/library`)** | **12 free bilingual (`en`, `ko`) audit-ready AI agent packs** (**6** Track A Enterprise SOPs + **6** Track B Technical & Verification packs; all pass Tier 0 Safety Gate + Tier 1 deterministic stdlib `verify.py --self-test` + `secrets_access: false`) |
-| **Agent Targets Supported** | 5 native layouts: Claude Code (`.claude/skills/`), Cursor (`.cursor/rules/*.mdc`), Codex (`.codex/skills/` + managed `AGENTS.md` block), Antigravity (`.agents/skills/`), MCP (`.vericrate/mcp-config.json`) |
+| **Wing 2 (`/library`)** | **12 free bilingual (`en`, `ko`) production AI agent packs** (**6** Track A Enterprise SOPs + **6** Track B Technical & Verification packs): **11,613** total pack lines (**1,014** lines of `SKILL.md` + **10,599** lines of deterministic Python stdlib `verify.py` parsers, **89** fixture files, **81/81** self-test cases passing) |
+| **Real-World File Parsers** | Direct verification of Markdown GFM P&L tables & CSV ledgers (`Decimal ROUND_HALF_UP` + EN/KO prose sync), raw EN/KO `.md`/`.txt` commercial contracts, real Lean 4 repos (`*Statement.lean`, `REVIEW_GUIDE.md`, `formalization.yaml`), live arXiv/CrossRef/DataCite briefs, third-party `SKILL.md`/`.mdc`/MCP JSON configs, unified git diffs, vendor security questionnaires, and exact rational benchmarks |
+| **3-Tier Hybrid Verification** | **Tier 0+1** hardened Fail-Closed Safety Gate + deterministic `verify.py`, **Tier 2** `check lean-kernel` (`lake build`, `lean4checker`, `#print axioms` standard-only, Comparator, GitHub OIDC `actions/attest-build-provenance@v2` receipt), **Tier 3** `check semantic` model-neutral BYOK Open Rubric v1 (`openai` / `anthropic` / `gemini`, deterministic `prompt_sha256` & `input_sha256`, offline `--dry-run`) |
+| **Security & Automated Tests** | **71/71 tests passing** (**61** Python tests incl. **10 adversarial security suites** covering 50+ attack vectors: `.sh`/`.ps1`/`.js`/binaries, `../escape.py` path traversal, `U+202E` Bidi Trojan Source, `getattr`/`__builtins__`/`importlib` AST bypasses, `.env`/SSH/undeclared URLs, 1-byte `bundle_sha256` tamper, `secrets_access: true`, read-only write attempts, zero-execution proof on Tier 0 failure, malformed `check semantic` JSON + **5** MCP server tests + **5** Worker tests) |
+| **PR Auto-Verification** | Read-only `.github/workflows/pr-submission-verify.yml` (`pull_request`, `contents: read`, never `pull_request_target`) auto-auditing submitted packs & registry records for Tier 0, duplicate IDs, and duplicate SHA-256 |
+| **Agent Targets Supported** | 5 native layouts: Claude Code (`.claude/skills/<slug>/`), Cursor (`.cursor/rules/<slug>.mdc` + co-located `.cursor/rules/<slug>/verify.py` & `examples/`), Codex (`.codex/skills/<slug>/` + managed `AGENTS.md` block), Antigravity (`.agents/skills/<slug>/`), MCP (`.vericrate/mcp-config.json`) |
 | **Machine Endpoints** | `/catalog.json`, `/llms.txt`, `/sitemap.xml`, `/.well-known/vericrate.json`, `/receipts/<slug>.json`, `/badge/<slug>.svg`, `/packs/<slug>/` |
 | **Maintainer Bio (Factual)** | Yoon-Jong Lee (`@kpcpark`) — Independent researcher; author of open-source Lean 4 verified repositories; open-source formal-economics contributor. |
 
@@ -42,37 +46,36 @@ https://vericrate.pages.dev
 ### Top Comment (Native HN plain-text format — post immediately after submission)
 
 ```text
-Hi HN — I built VeriCrate (MIT, v0.1.1) to solve two supply-chain and verification problems I kept running into while publishing open-source Lean 4 repositories and using coding-agent skill files (SKILL.md, .cursor/rules/*.mdc, AGENTS.md):
+Hi HN — I built VeriCrate (MIT, v0.2.0, 100% free & open) to address two supply-chain and verification gaps I kept running into across Lean 4 formalizations and coding-agent skill files (SKILL.md, .cursor/rules/*.mdc, AGENTS.md):
 
-1. Third-party AI agent skill/instruction files are usually copied from mutable repos or gists with no static security screening, no declared permission boundary, and no content hash pinning.
-2. Public Lean 4 formalizations often lack a lightweight static pre-flight check (proof-free *Statement.lean isolation, sorry, custom axioms, native_decide, unsafe, implemented_by, @[extern], formalization.yaml) or a commit-SHA-pinned verification receipt.
+1. Third-party AI agent skill packs are usually copied from mutable repos with no extension allowlist, no static AST/bidi/prompt-injection gate, no declared permission boundary, no cryptographic hash pin, and no deterministic verifier that checks real files (Markdown tables, raw contracts, diffs, MCP configs).
+2. Public Lean 4 repos rarely ship both a fast static pre-flight (no Mathlib rebuild) and a reproducible kernel/OIDC + transparent semantic scope audit workflow.
 
-VeriCrate puts both on one unified JSON schema (VerifiedItem v1), one fail-closed Python stdlib verification engine, one static site ($0/mo on Cloudflare Pages), and one read-only MCP discovery server:
+VeriCrate puts both wings on one unified JSON Schema (VerifiedItem v1), one zero-dependency Python stdlib 3-tier verification engine, one $0/mo static site (Cloudflare Pages), and one read-only MCP discovery server:
 
-- 3-in-1 60-second pre-flight CLI and composite GitHub Action (kpcpark/vericrate@v0.1.1):
-  * vericrate check pack <dir>: Tier 0 static safety gate (Python AST scan blocking subprocess/os.system/eval/exec/ctypes/.env access, hidden Unicode/bidi and prompt-injection scanner on .md/.json, explicit permissions card requiring secrets_access: false, and canonical bundle_sha256) + Tier 1 isolated verify.py --self-test.
-  * vericrate check lean <repo>: Fast static Lean 4 / Palomar pre-flight without rebuilding Mathlib.
-  * vericrate check citations <file>: Live arXiv / CrossRef / DataCite citation and scope check (pure Python stdlib HTTP restricted to those three hosts).
+- Transparent 3-tier hybrid verification (CLI via uvx & composite GitHub Action kpcpark/vericrate@v0.2.0):
+  * Tier 0+1 (vericrate check pack / check lean / check citations): Fail-Closed extension allowlist (blocks .sh/.ps1/.js/binaries & NUL/invalid-UTF-8 files), path-traversal guard, Python AST blocker (RCE, getattr/__builtins__/importlib reflection, read-only write attempts, .env/SSH reads), hidden Unicode/bidi & prompt-injection scanner, canonical bundle_sha256, isolated verify.py --self-test (guaranteed never to execute if Tier 0 fails), live arXiv/CrossRef/DataCite citation checks, and fast static Lean 4 / Palomar pre-flight.
+  * Tier 2 (vericrate check lean-kernel): Real lake build + lean4checker + #print axioms (strictly propext, Classical.choice, Quot.sound) + Challenge/Solution comparator + GitHub OIDC receipt compatible with actions/attest-build-provenance@v2.
+  * Tier 3 (vericrate check semantic): Model-neutral BYOK semantic scope auditor on published Open Rubric v1 (vacuous_hypothesis, definition_gaming, claim_scope_inflation, untested_edge_cases) supporting OpenAI (and OpenAI-compatible --base-url), Anthropic, and Gemini with deterministic prompt_sha256/input_sha256 and offline --dry-run.
 
-- 5-target fail-closed remote installer (zero clone required):
+- 5-target Fail-Closed remote installer (zero repo clone required):
 
   uvx vericrate add zero-error-financial-reconciler --target claude
 
-  Also supports cursor, codex, antigravity, and mcp. It downloads the pack files from /packs/<slug>/, recomputes the canonical bundle_sha256 locally, and refuses to write a single byte if any file mismatches the catalog pin.
+  Also mounts native layouts for cursor (.cursor/rules/<slug>.mdc + co-located verify.py & examples/), codex (.codex/skills/ + idempotent AGENTS.md block), antigravity, and mcp. Recomputes canonical bundle_sha256 locally and refuses to write a single byte if even 1 byte mismatches the catalog pin.
 
-- Live browser Tier 0 linter on the homepage (try the "Threat Sample" button to see hidden bidi/prompt-injection detection locally in the browser).
+- What is live right now (41 free MIT items):
+  * /registry: 29 public MIT Lean 4 (v4.36.0) repositories (376,035 lines across 331 files, 0 sorry, standard axioms only, 29/29 Zenodo DOIs, 21 with proof-free *Statement.lean, 7 indexed on Palomar).
+  * /library: 12 bilingual (EN/KO) production packs totaling 11,613 lines (10,599 lines of Python stdlib verify.py parsers + 1,014 lines of SKILL.md, 89 fixtures, 81/81 self-tests). They parse real Markdown P&L tables/CSVs (Decimal ROUND_HALF_UP), raw EN/KO contracts, Lean 4 repos, third-party SKILL.md/MCP JSON configs, git diffs, and citation briefs directly.
 
-- Read-only MCP discovery server (npx -y @vericrate/mcp, listed on the Official MCP Registry as io.github.kpcpark/vericrate).
+- Security & release hygiene:
+  * 71 automated tests passing (61 Python including a 10-category adversarial security suite of 50+ attack vectors + 5 MCP + 5 Worker), plus a read-only PR auto-verification workflow (pull_request, contents: read, never pull_request_target).
+  * Zero-secret OIDC releases across PyPI (vericrate==0.2.0), npm (vericrate@0.2.0 & @vericrate/mcp@0.2.0 with SLSA provenance), and Official MCP Registry (io.github.kpcpark/vericrate).
+  * Live client-side browser linter on the homepage supporting SKILL.md, vericrate.json, and Lean 4 (.lean) locally with zero server uploads.
 
-What is currently indexed (41 items total, all free and open):
-- /registry: 29 public MIT Lean 4 (v4.36.0) repositories (376,035 lines across 331 files, 0 sorry, standard axioms only, Zenodo DOIs, 21 with proof-free *Statement.lean, 7 indexed on Palomar).
-- /library: 12 bilingual (EN/KO) first-party packs — 6 operational SOP packs (e.g., exact-Decimal financial table reconciler, contract clause risk auditor, vendor security evidence mapper) and 6 technical verification packs (e.g., third-party skill security auditor, Lean 4 Statement.lean isolator, Palomar pre-flight).
-
-Release hygiene: PyPI (vericrate), npm (vericrate, @vericrate/mcp), and the Official MCP Registry are all published via zero-secret GitHub Actions OIDC (with npm SLSA provenance).
-
-Known limitations / open engineering questions I would appreciate feedback on:
-- Static AST and regex screening in Tier 0 catches obvious supply-chain traps (bidi spoofing, pipe-to-shell, RCE imports), but semantic prompt-injection evasion in natural language remains an open problem. What additional static heuristics or sandbox primitives would you want before trusting a community skill pack?
-- For /registry, the fast pre-flight intentionally avoids a full lake build; Tier 2 currently relies on pinned CI/external attestations. Would a lightweight Lean environment/axiom dump verifier (#print axioms) in CI be useful as a standard next step?
+Open engineering questions I would love feedback on:
+- Tier 0 static AST + extension allowlist + bidi/injection screening blocks concrete supply-chain traps, and Tier 3 Open Rubric v1 audits prose-vs-code scope with your own model key. What additional static invariants or sandbox isolation primitives would you want before trusting community-submitted agent packs?
+- For Tier 2 check lean-kernel, what additional metadata or comparator checks would make OIDC-attested Lean 4 receipts most useful for formal-math reviewers?
 
 Repo (MIT): https://github.com/kpcpark/vericrate
 Web & live linter: https://vericrate.pages.dev
@@ -88,37 +91,46 @@ Happy to answer technical questions here or asynchronously via GitHub Issues/PRs
 ### Title
 
 ```text
-VeriCrate (MIT): Fail-closed SHA-256 package manager & static Tier-0 security scanner for Claude Code SKILL.md packs (plus read-only MCP server)
+VeriCrate v0.2.0 (MIT, 100% Free): Fail-closed SHA-256 package manager, hardened Tier-0 security scanner & real-file verifiers for Claude Code SKILL.md packs (+ MCP server)
 ```
 
 ### Body
 
 ````markdown
-I built an open-source, zero-dependency tool called **VeriCrate** (`v0.1.1`, MIT) to screen, SHA-256 pin, and install verified `SKILL.md` agent packs into Claude Code (as well as Cursor, Codex, Antigravity, and MCP).
+I built a 100% free, open-source, zero-dependency tool called **VeriCrate** (`v0.2.0`, MIT) to statically screen, SHA-256 pin, and install verified `SKILL.md` agent packs into Claude Code (plus Cursor, Codex, Antigravity, and MCP).
 
 **Why I built it:**
-Most shared `SKILL.md` files and prompt packs are copied from unpinned GitHub repos with no static screening for hidden Unicode/bidi spoofing, prompt-override blocks, pipe-to-shell commands, or undeclared network/secret access, and no deterministic verifier script to check whether the agent's output actually satisfied the workflow rules.
+Most shared `SKILL.md` files and agent rules are copied from unpinned repos with no static screening for hidden Unicode/bidi spoofing, prompt overrides, undeclared URLs, or dynamic Python bypasses—and no deterministic verifier that checks the actual files the agent produces (Markdown financial tables, raw contracts, git diffs, MCP configs).
 
-**What it does today (100% free & open):**
+**What's live in `v0.2.0` (100% free & MIT):**
 
-1. **One-line remote install with Fail-Closed SHA-256 verification:**
+1. **One-line remote install with Fail-Closed SHA-256 verification (zero repo clone):**
    ```bash
    uvx vericrate add zero-error-financial-reconciler --target claude
    ```
-   This fetches the pack from `https://vericrate.pages.dev`, recomputes the canonical `bundle_sha256` across all files (`SKILL.md`, `verify.py`, `examples/`), and refuses to write anything to `.claude/skills/<slug>/` if a single byte disagrees with the catalog pin.
+   Downloads the pack from `https://vericrate.pages.dev`, recomputes the canonical `bundle_sha256` across all files (`SKILL.md`, `verify.py`, `examples/`), and refuses to write a single byte if even 1 byte mismatches the catalog pin or attempts `../` path traversal. (Also supports `--target cursor`, `codex`, `antigravity`, and `mcp`.)
 
-2. **Tier 0 Static Safety Gate + Tier 1 Deterministic Verifier (`vericrate check pack <dir>`):**
-   - Python AST scan over bundled `verify.py` scripts blocking `subprocess`, `os.system`, `eval`, `exec`, `ctypes`, socket calls, and `.env`/key reads.
-   - Hidden Unicode / bidirectional control character (`U+202A..202E`, `U+2066..2069`, zero-width chars) and prompt-injection / exfil pattern scanner over `.md`/`.json`.
-   - Mandatory least-privilege `permissions` manifest (`network`, `shell`, `filesystem`, `secrets_access: false`).
-   - Runs `verify.py --self-test` against passing and failing fixtures in `examples/`.
-   - You can also paste any `SKILL.md` or `vericrate.json` into the live client-side linter on the homepage (no server upload) — there is a "Threat Sample" button if you want to see what it catches.
+2. **Hardened Tier 0 Static Safety Gate + 10-Class Adversarial Security Suite (`vericrate check pack <dir>`):**
+   - **Extension allowlist:** Blocks `.sh`, `.ps1`, `.js`, `.mjs`, executables, and disguised NUL/invalid-UTF-8 binaries.
+   - **Hardened Python AST blocker:** Blocks `subprocess`, `os.system`, `eval`/`exec`, `getattr`/`__builtins__`/`importlib`/`operator.attrgetter` obfuscation, `.env`/SSH key reads, and file writes under `filesystem: read-only`.
+   - **Hidden Unicode/Bidi & injection scan:** Catches `U+202E` Trojan Source overrides in both `SKILL.md` and `verify.py`, pipe-to-shell exfil, and prompt overrides.
+   - **Zero-execution guarantee:** Verified by adversarial tests (61 Python tests incl. 10 attack classes) that `verify.py` never executes if any Tier 0 Safety or Schema check fails.
+   - You can also test any `SKILL.md`, `vericrate.json`, or `.lean` snippet directly in the browser on the homepage (local JS, no upload).
 
-3. **12 bilingual (EN/KO) seed packs in `/library`:**
-   - **Track A (Operational SOPs):** `zero-error-financial-reconciler` (exact Python `Decimal` checks), `citation-verified-research-brief` (live arXiv/CrossRef/DataCite verification), `contract-clause-risk-auditor`, `compliance-change-diff-reviewer`, `b2b-vendor-security-triage`, `async-technical-comms-hygiene`.
-   - **Track B (Technical & Verification):** `agent-skill-security-auditor` (audits third-party `SKILL.md`, `.mdc`, and MCP JSON configs), `external-oss-pr-guardian`, `lean4-statement-spec-isolator`, `palomar-submission-preflight`, `zero-float-algorithm-benchmark`, `incentive-mechanism-sanity-checker`.
+3. **12 bilingual (EN/KO) production packs (`10,599` lines of stdlib `verify.py` + `1,014` lines of `SKILL.md`, `89` fixtures, `81/81` self-tests):**
+   - **Track A (Operational SOPs):**
+     - `zero-error-financial-reconciler` (`1,980`L `verify.py` — parses real Markdown GFM P&L tables, CSV ledgers & JSON with exact `Decimal ROUND_HALF_UP` + EN/KO executive prose alignment)
+     - `contract-clause-risk-auditor` (`863`L — parses raw EN/KO `.md`/`.txt` commercial contracts for missing mandatory clauses & toxic patterns)
+     - `citation-verified-research-brief` (`923`L — live arXiv/CrossRef/DataCite verification)
+     - `compliance-change-diff-reviewer` (`680`L), `b2b-vendor-security-triage` (`769`L), `async-technical-comms-hygiene` (`414`L)
+   - **Track B (Technical & Verification):**
+     - `agent-skill-security-auditor` (`1,106`L — audits third-party `SKILL.md`, `.mdc`, and MCP `mcpServers` JSON configs)
+     - `external-oss-pr-guardian` (`820`L), `lean4-statement-spec-isolator` (`827`L), `palomar-submission-preflight` (`587`L), `zero-float-algorithm-benchmark` (`639`L), `incentive-mechanism-sanity-checker` (`991`L)
 
-4. **Read-only MCP Discovery Server (`@vericrate/mcp`, Official MCP Registry `io.github.kpcpark/vericrate`):**
+4. **Model-Neutral BYOK Tier 3 Semantic Scope Audit (`vericrate check semantic`):**
+   - Published Open Rubric v1 (`vacuous_hypothesis`, `definition_gaming`, `claim_scope_inflation`, `untested_edge_cases`) across OpenAI (and OpenAI-compatible `--base-url`), Anthropic, and Gemini, with `--dry-run` offline hashing (`prompt_sha256`, `input_sha256`) and Fail-Closed JSON validation.
+
+5. **Read-only MCP Discovery Server (`@vericrate/mcp@0.2.0`, Official MCP Registry `io.github.kpcpark/vericrate`):**
    ```json
    {
      "mcpServers": {
@@ -133,10 +145,10 @@ Most shared `SKILL.md` files and prompt packs are copied from unpinned GitHub re
 
 **Links:**
 - Live catalog & browser Tier 0 linter: https://vericrate.pages.dev/library
-- GitHub (MIT, CLI + GitHub Action + MCP server): https://github.com/kpcpark/vericrate
-- Request or submit a pack via structured GitHub Issue: https://vericrate.pages.dev/wanted
+- GitHub (MIT, CLI + GitHub Action + read-only PR auto-verifier + MCP server): https://github.com/kpcpark/vericrate
+- Request or submit a pack via PR or GitHub Issue: https://vericrate.pages.dev/wanted
 
-*(Independent open-source project; not affiliated with or endorsed by Anthropic or any external organization. All feedback and pack requests welcome asynchronously in the comments or via GitHub Issues.)*
+*(Independent open-source project; not affiliated with or endorsed by Anthropic or any external organization. All feedback and pack requests welcome asynchronously in the comments or via GitHub Issues/PRs.)*
 ````
 
 ---
@@ -146,115 +158,115 @@ Most shared `SKILL.md` files and prompt packs are copied from unpinned GitHub re
 ### Title
 
 ```text
-VeriCrate (MIT): Fast static Lean 4 / Palomar pre-flight CLI & GitHub Action + commit-SHA pinned registry of 29 MIT Lean 4 formalizations
+VeriCrate v0.2.0 (MIT): 3-tier Lean 4 verification CLI & GitHub Action (static pre-flight, kernel/axiom/OIDC receipts, BYOK Open Rubric v1) + 29 commit-pinned MIT Lean 4 repos
 ```
 
 ### Body
 
 ````markdown
-I put together a small open-source static pre-flight tool and commit-SHA-pinned catalog called **VeriCrate** (`v0.1.1`, MIT) for Lean 4 repositories.
+I released **VeriCrate `v0.2.0`** (MIT, 100% free & zero-dependency Python stdlib) — a 3-tier verification CLI, composite GitHub Action, and commit-SHA-pinned catalog for public Lean 4 repositories.
 
-**1. Fast Static Lean 4 / Palomar Pre-Flight (no Mathlib rebuild required)**
-Run locally (`pip install vericrate` or `uvx vericrate`) or drop in as a zero-dependency composite GitHub Action:
+**1. Transparent 3-Tier Lean 4 Verification (`uvx vericrate` or `kpcpark/vericrate@v0.2.0` Action)**
 
-```yaml
-- uses: kpcpark/vericrate@v0.1.1
-  with:
-    mode: lean
-    target: .
-```
+- **Tier 1 — Fast Static Lean 4 / Palomar Pre-Flight (no Mathlib rebuild):**
+  ```bash
+  uvx vericrate check lean ./my-lean4-repo --json
+  ```
+  Scans exported `.lean` sources (stripping nested block comments and strings) for `sorry`, custom `axiom`, `native_decide`, `unsafe`, `@[implemented_by]`, `@[extern]`, `@[csimp]`, `partial`, `IO.`, and `run_cmd`; validates proof-free `*Statement.lean` isolation, `formalization.yaml` fields, `Challenge.lean`/`Solution.lean` separation, and `REVIEW_GUIDE.md` 64-hex SHA-256 pins. You can also test `.lean` snippets directly in the live browser linter at `https://vericrate.pages.dev`.
 
-Or locally:
-```bash
-uvx vericrate check lean ./my-lean4-repo --json
-```
+- **Tier 2 — Real Kernel Build, Axiom Audit, Comparator & GitHub OIDC Receipt:**
+  ```yaml
+  - uses: kpcpark/vericrate@v0.2.0
+    with:
+      mode: lean-kernel
+      target: .
+      receipt-out: tier2-receipt.json
+  - uses: actions/attest-build-provenance@v2
+    with:
+      subject-path: tier2-receipt.json
+  ```
+  Runs `lake build`, `lean4checker`, and `#print axioms` (Fail-Closed: strictly allowing only `propext`, `Classical.choice`, and `Quot.sound`), runs Challenge/Solution Comparator checks when present, and emits an OIDC-compatible Tier 2 JSON receipt bound to the exact 40-hex commit SHA.
 
-What `vericrate check lean` checks statically:
-- Scans exported `.lean` sources for `sorry`, custom `axiom`, `native_decide`, `unsafe`, `implemented_by`, `@[extern`, `@[csimp`, `partial`, `IO.`, and `run_cmd`.
-- Checks proof-free `*Statement.lean` isolation (no tactic `by` proofs, no `sorry`, Mathlib-only imports).
-- Validates `formalization.yaml` required fields and closed `relationship` values, checks `Challenge.lean` / `Solution.lean` separation, and verifies 64-hex `Statement.lean` SHA-256 hashes inside `REVIEW_GUIDE.md` when present.
-- Also includes `vericrate check citations <file>` for live `arXiv` / `CrossRef` / `DataCite` citation existence and scope-term checks (pure Python stdlib).
+- **Tier 3 — Model-Neutral BYOK Semantic Scope Audit (`Open Rubric v1`):**
+  ```bash
+  uvx vericrate check semantic ./my-lean4-repo --provider anthropic --dry-run --json
+  ```
+  Audits `formalization.yaml`, `README.md`, and `*Statement.lean` for vacuous hypotheses, definition gaming, claim-scope inflation, and untested edge cases using your own OpenAI (or OpenAI-compatible `--base-url`), Anthropic, or Gemini key—anchored with deterministic `prompt_sha256` and `input_sha256` (Fail-Closed JSON validation).
+  Also includes `uvx vericrate check citations <file>` for live `arXiv` / `CrossRef` / `DataCite` citation existence and scope-term overlap checks.
 
-**2. Commit-SHA Pinned `/registry` Catalog (29 public MIT Lean 4 v4.36.0 repos)**
-To test the schema and badge pipeline end-to-end, I indexed 29 of my own public MIT Lean 4 (`v4.36.0`) formalizations — **376,035 Lean lines across 331 files**, all `0 sorry` and standard axioms only, each with a Zenodo archival DOI, 21 with proof-free `*Statement.lean` files, and 7 cross-linked to their public Palomar Registry entries.
+**2. Commit-SHA Pinned `/registry` Catalog (29 public MIT Lean 4 `v4.36.0` repos)**
+To exercise the schema and receipt pipeline end-to-end, `/registry` indexes 29 of my own public MIT Lean 4 (`v4.36.0`) formalizations — **376,035 Lean lines across 331 files**, all `0 sorry` and standard axioms only, **29/29** with Zenodo DOIs, **21** with proof-free `*Statement.lean` files, and **7** cross-linked to their public Palomar Registry entries. Every `/registry/<slug>` page exposes its 40-hex `commit_sha`, `/receipts/<slug>.json`, BibTeX snippet, and copy-paste SVG README badge (`/badge/<slug>.svg`).
 
-Each `/registry/<slug>` page exposes:
-- Exact 40-hex `commit_sha`, release tag, toolchain, Lean line/file count, and machine-readable `/receipts/<slug>.json`.
-- Copy-paste static SVG verification badge (`/badge/<slug>.svg`) pinned to the short commit SHA.
-
-**3. Two Lean-Focused Agent Skill Packs (MIT)**
-If you use coding agents alongside Lean 4, `/library` also includes two deterministic-verifier packs (`vericrate add <slug> --target claude|cursor|codex|antigravity`):
-- `lean4-statement-spec-isolator`
-- `palomar-submission-preflight`
+**3. Two Lean-Focused Agent Skill Packs (MIT, real-repo parsers)**
+For coding agents working alongside Lean 4, `/library` ships two deterministic-verifier packs (`uvx vericrate add <slug> --target claude|cursor|codex|antigravity`):
+- `lean4-statement-spec-isolator` (`827`L `verify.py`, audits real `*Statement.lean` files & `REVIEW_GUIDE.md` SHA-256 pins)
+- `palomar-submission-preflight` (`587`L `verify.py`, audits `formalization.yaml`, `Challenge.lean`/`Solution.lean`, and trust boundaries)
 
 **Links:**
-- Registry: https://vericrate.pages.dev/registry
-- Submit an MIT/Apache-2.0 Lean 4 repo: https://vericrate.pages.dev/submit
+- Registry & live Lean 4 browser linter: https://vericrate.pages.dev/registry
+- Submit an MIT/Apache-2.0 Lean 4 repo (automated read-only PR verifier): https://vericrate.pages.dev/submit
 - Source & Action (MIT): https://github.com/kpcpark/vericrate
 
-*(Independent researcher project; no affiliation with or endorsement by the Lean FRO, Mathlib, Palomar Registry, or any university. Feedback on false positives/negatives in the static Lean scanner or schema fields is very welcome asynchronously via comments or GitHub Issues.)*
+*(Independent researcher project; no affiliation with or endorsement by the Lean FRO, Mathlib, Palomar Registry, or any university. Feedback on false positives/negatives in the static Lean scanner, Tier 2 kernel verifier, or Open Rubric v1 is welcome asynchronously via comments or GitHub Issues/PRs.)*
 ````
 
 ---
 
 ## 4. X (Twitter) — 280-Char Verified Thread & Single-Post Variants
 
-*(Every post below is strictly ≤ 280 characters counting URLs as 23 chars via `t.co`.)*
+*(Every post below is verified ≤ 280 characters counting URLs as 23 chars via `t.co`.)*
 
 ### Variant A: 5-Post Engineering Thread
 
-**Post 1 (renders the `1200x630` OG card from `https://vericrate.pages.dev`):**
+**Post 1 (renders the `1200x630` `v0.2.0` OG card from `https://vericrate.pages.dev`):**
 ```text
-Shipped VeriCrate v0.1.1 (MIT): a SHA-256 content-pinned registry & package manager for Lean 4 formal specs (/registry) and audit-ready AI agent packs (/library).
+Shipped VeriCrate v0.2.0 (MIT, 100% free): SHA-256 pinned registry & 3-tier verification engine for Lean 4 formal specs (/registry) and audit-ready AI agent packs (/library).
 
-Zero-clone install across Claude Code, Cursor, Codex, Antigravity & MCP:
+Zero-clone install for Claude Code, Cursor, Codex, Antigravity & MCP:
 https://vericrate.pages.dev
 ```
 
-**Post 2 (Tier 0 Safety Gate):**
+**Post 2 (Hardened Tier 0 Safety Gate + Adversarial Suite):**
 ```text
-Shared SKILL.md files and agent rules rarely include static screening or hash pinning.
+Shared SKILL.md packs rarely have static security gates or hash pins.
 
-vericrate check pack runs a zero-dep Tier 0 gate:
-- Python AST RCE blocker (no subprocess/eval/exec/.env)
-- Hidden Unicode/bidi & prompt-injection scan
-- secrets_access: false
+VeriCrate v0.2.0 Tier 0 (71 tests, 10 adversarial suites):
+- Extension allowlist (no .sh/.ps1/.js/binaries)
+- Python AST blocker (no RCE/getattr/__builtins__/importlib/.env)
+- Bidi U+202E & traversal block
 ```
 
-**Post 3 (Fail-Closed Remote Install):**
+**Post 3 (Real-World Verifier Packs & Fail-Closed Remote Install):**
 ```text
-Every /library pack ships a deterministic verify.py self-test and canonical bundle_sha256.
+All 12 free EN/KO /library packs now ship production Python stdlib verifiers (10,599 lines, 81 self-tests) parsing real Markdown P&L tables, raw contracts, Lean 4 repos & MCP configs.
 
-Install remotely with zero repo clone:
+Try zero-clone:
 uvx vericrate add zero-error-financial-reconciler --target claude
-
-Refuses to write a single byte if any file mismatches the pin.
 ```
 
-**Post 4 (Wing 1 `/registry` & 3-in-1 GitHub Action):**
+**Post 4 (Transparent 3-Tier Hybrid Verification — Tier 1, 2 & 3):**
 ```text
-The same engine powers /registry + a 3-in-1 GitHub Action (kpcpark/vericrate@v0.1.1):
-- pack: Tier 0+1 safety audit
-- lean: static Lean 4/Palomar pre-flight
-- citations: live arXiv/CrossRef/DataCite
+One CLI & GitHub Action (kpcpark/vericrate@v0.2.0):
+- T0+T1: pack gate, live arXiv/DOI citations, static Lean 4
+- T2: check lean-kernel (lake build, #print axioms, GitHub OIDC)
+- T3: check semantic (BYOK Open Rubric v1: OpenAI/Anthropic/Gemini)
 
-41 items live: 29 MIT Lean 4 specs (376K lines, 0 sorry) + 12 packs.
+41 free MIT items live.
 ```
 
-**Post 5 (Zero-Secret OIDC + MCP + Open Repo):**
+**Post 5 (Zero-Secret OIDC + Official MCP Registry + Open Repo):**
 ```text
-$0/mo static stack (Cloudflare Pages + Workers) with zero-secret OIDC releases on PyPI (vericrate), npm (@vericrate/mcp w/ SLSA provenance), and Official MCP Registry (io.github.kpcpark/vericrate).
+$0/mo static stack (Cloudflare Pages) with zero-secret OIDC releases on PyPI (vericrate==0.2.0), npm (@vericrate/mcp@0.2.0 w/ SLSA provenance), Official MCP Registry (io.github.kpcpark/vericrate) & read-only PR auto-verifier.
 
-MIT repo & live browser linter:
+MIT repo:
 https://github.com/kpcpark/vericrate
 ```
 
 ### Variant B: Single Concise Post
 
 ```text
-VeriCrate v0.1.1 (MIT): SHA-256 pinned registry, 3-in-1 CLI/Action & read-only MCP for 29 MIT Lean 4 specs (376K lines, 0 sorry) + 12 Tier-0-screened AI packs (Claude/Cursor/Codex/Antigravity/MCP).
+VeriCrate v0.2.0 (MIT, 100% free): 3-tier verification CLI/Action (Tier 0 adversarial gate, Tier 2 Lean kernel/OIDC, Tier 3 BYOK semantic audit) + 29 Lean 4 specs (376K lines) + 12 real-file AI packs (10.6K verifier lines).
 
-Live linter & MIT repo:
 https://vericrate.pages.dev
 https://github.com/kpcpark/vericrate
 ```
@@ -265,105 +277,100 @@ https://github.com/kpcpark/vericrate
 
 ````markdown
 ---
-title: "VeriCrate v0.1.1: Fail-Closed SHA-256 Verification for AI Agent Packs and Lean 4 Formal Specs"
+title: "VeriCrate v0.2.0: Hardened Tier-0 Security, Real-File Verifiers, Lean Kernel OIDC & BYOK Semantic Audits"
 published: false
-description: "How VeriCrate combines a zero-dependency static Tier 0 safety gate, deterministic verifiers, 5-target agent mounting, and commit-pinned Lean 4 receipts on a $0/month static stack."
+description: "How VeriCrate v0.2.0 combines a 100% free $0/month static stack, adversarial Fail-Closed SHA-256 pack verification, 10,599 lines of stdlib real-file parsers, Lean 4 kernel OIDC receipts, and model-neutral BYOK semantic audits."
 tags: opensource, security, mcp, ai
 ---
 
-Coding agents increasingly rely on reusable instruction packs — Claude Code `SKILL.md` folders, Cursor `.cursor/rules/*.mdc` files, Codex `AGENTS.md` blocks, and MCP server configs. Yet most agent packs are distributed as unpinned text files with:
+Coding agents increasingly rely on reusable instruction packs — Claude Code `SKILL.md` folders, Cursor `.cursor/rules/*.mdc` rules, Codex `AGENTS.md` blocks, and MCP server configs. Yet most shared agent packs are distributed as unpinned text files with:
 
-- no static screening for hidden bidirectional Unicode characters or prompt-override patterns,
-- no declared permission manifest (`network`, `shell`, `filesystem`, `secrets_access`),
-- no deterministic self-test script verifying the agent's output, and
+- no extension allowlist or static AST blocker against obfuscated Python RCE,
+- no scanner for Trojan Source bidirectional Unicode (`U+202E`) or prompt-override directives,
+- no declared permission boundary (`network`, `shell`, `filesystem`, `secrets_access`),
+- no deterministic verifier checking the real Markdown tables, contracts, diffs, or repos the agent produces, and
 - no cryptographic hash check at install time.
 
-On the formal verification side, public Lean 4 repositories face a parallel discoverability and pre-flight gap: contributors often want a fast static check for `sorry`, custom axioms, meta-overrides (`native_decide`, `unsafe`, `implemented_by`, `@[extern]`), proof-free `*Statement.lean` isolation, and citation validity without waiting for a full Mathlib rebuild.
+On the formal verification side, public Lean 4 repositories benefit from a transparent multi-tier pipeline: fast static pre-flight without rebuilding Mathlib, reproducible kernel + `#print axioms` + GitHub OIDC attestation receipts, and an open semantic scope rubric that isn't locked to one closed LLM vendor.
 
-I built **[VeriCrate](https://vericrate.pages.dev)** (`v0.1.1`, MIT) to handle both with one unified `VerifiedItem` v1 JSON Schema, one zero-dependency Python stdlib verification engine, one static catalog (`$0/month` on Cloudflare Pages), and one read-only MCP discovery server (`@vericrate/mcp`).
+**[VeriCrate](https://vericrate.pages.dev)** (`v0.2.0`, MIT, 100% free & open) unites both wings on one `VerifiedItem` v1 JSON Schema, one zero-dependency Python stdlib engine, one `$0/month` static catalog on Cloudflare Pages, and one read-only MCP discovery server (`@vericrate/mcp@0.2.0`).
 
 ## 1. Fail-Closed Remote Mounting Across 5 Agent Runtimes
 
-Any free pack in `/library` can be installed without cloning the monorepo:
+Every `/library` pack is 100% free and installs anywhere without cloning the monorepo:
 
 ```bash
 # Claude Code -> .claude/skills/<slug>/SKILL.md + verify.py + examples/
 uvx vericrate add zero-error-financial-reconciler --target claude
 
-# Also supports: cursor | codex | antigravity | mcp
-uvx vericrate add agent-skill-security-auditor --target cursor
+# Cursor -> .cursor/rules/<slug>.mdc + co-located .cursor/rules/<slug>/verify.py + examples/
+uvx vericrate add contract-clause-risk-auditor --target cursor
+
+# Also supports: codex | antigravity | mcp
 ```
 
-During installation, the CLI:
+During installation, the CLI fetches `catalog.json`, downloads every canonical bundle file into an isolated staging directory, checks every relative path against `../` traversal, recomputes the canonical `bundle_sha256` locally, and refuses to write a single byte if even 1 byte mismatches the catalog pin.
 
-1. Fetches `https://vericrate.pages.dev/catalog.json` and reads the item's pinned 64-hex `bundle_sha256`.
-2. Downloads every canonical file listed for the pack into a temporary staging directory.
-3. Recomputes the canonical normalized `bundle_sha256` locally.
-4. Refuses to write a single file to the target workspace if any byte mismatches the catalog pin or attempts path traversal.
+## 2. Hardened Tier 0 Safety Gate (Verified by 10 Adversarial Attack Suites)
 
-## 2. The Tier 0 Safety Gate & Deterministic Verifiers
+Before indexing or executing a single line of a pack's `verify.py`, `vericrate check pack <dir>` enforces a Fail-Closed Tier 0 Safety & Schema Gate backed by **71 automated tests** (including **10 dedicated adversarial security test classes** covering 50+ bypass scenarios):
 
-Every pack in `/library` must pass `vericrate check pack <dir>` before indexing (and VeriCrate enforces **Zero Pay-to-Win**: verification pass criteria never relax for any tier):
+- **Strict file-type allowlist & binary guard:** Rejects `.sh`, `.ps1`, `.js`, `.mjs`, `.exe`, `.bin`, and disguised binary/NUL or invalid-UTF-8 payloads inside text extensions.
+- **Path-traversal guard:** Rejects `../` or absolute paths in `payload.entrypoint`, `payload.files`, symlinks, and remote/gated bundles.
+- **Hardened Python AST scanner:** Blocks banned imports (`subprocess`, `socket`, `ctypes`, `importlib`, `builtins`, etc.), dynamic reflection (`getattr` obfuscation, `__builtins__`, `__subclasses__`, `operator.attrgetter`, `sys.modules`, `globals`), `.env`/SSH credential access, undeclared URLs, and filesystem writes (`open(..., "w")`, `Path.write_text`, `Path.open("w")`, `mkdir`, `touch`, `rename`, `os.remove`, `shutil.copy`) under `filesystem: "read-only"`.
+- **Instruction & code Unicode hygiene:** Scans both text files and Python scripts for hidden Unicode/bidi control characters (`U+202E`, `U+2066..2069`, zero-width chars), pipe-to-shell exfil, and prompt-override patterns.
+- **Zero-execution proof:** Verified across 6 distinct Tier 0 failure triggers (Bidi, `.sh` file, `secrets_access: true`, hash mismatch, schema violation, AST violation) that `verify.py` is **never** executed when Tier 0 fails.
 
-- **Static AST scan on bundled Python verifiers (`verify.py`):** Blocks banned imports and calls (`subprocess`, `os.system`, `os.popen`, `eval`, `exec`, `compile`, `socket`, `ctypes`) and credential-file access (`.env`, SSH keys).
-- **Instruction hygiene scan:** Scans `.md`, `.txt`, `.json`, and `.yaml` files for hidden Unicode/bidi control characters (`U+202A..202E`, `U+2066..2069`, `U+200B..200F`), pipe-to-shell commands (`curl ... | sh`), and prompt-injection patterns.
-- **Explicit Permission Card:** Every pack declares `network`, `shell`, `filesystem`, and `secrets_access: false`.
-- **Tier 1 Self-Test:** Runs `verify.py --self-test` against passing and failing fixtures under `examples/`.
+You can test the client-side browser linter (supporting `SKILL.md`, `vericrate.json`, and Lean 4 `.lean`) locally at [vericrate.pages.dev](https://vericrate.pages.dev).
 
-You can test the Tier 0 instruction and manifest scanner directly in the browser on [vericrate.pages.dev](https://vericrate.pages.dev) (click **Threat Sample** to inspect sample findings locally).
+## 3. Production Real-File Verifiers (`10,599` Lines of Stdlib Python)
 
-## 3. Drop-In 3-in-1 Composite GitHub Action
+All 12 bilingual (EN/KO) packs in `/library` ship real-world file parsers totaling **11,613 lines** (`1,014`L `SKILL.md` + `10,599`L `verify.py`, **89** fixtures, **81/81** passing self-tests):
 
-Repositories can run all three diagnostic modes in CI with zero external dependencies (`kpcpark/vericrate@v0.1.1`):
+- `zero-error-financial-reconciler` (`1,980`L): Directly parses Markdown GFM P&L tables, CSV ledgers, and JSON with exact `decimal.Decimal` (`ROUND_HALF_UP`), accounting parentheses, currency homogeneity, and EN/KO executive prose agreement.
+- `contract-clause-risk-auditor` (`863`L): Directly parses raw EN/KO `.md`/`.txt` commercial contracts for missing mandatory baseline clauses and toxic patterns (unlimited liability, unilateral termination/modification, overbroad IP assignment, auto-renewal traps).
+- `agent-skill-security-auditor` (`1,106`L): Audits third-party `SKILL.md`, `.mdc`, and MCP `mcpServers` JSON configurations.
+- `lean4-statement-spec-isolator` (`827`L) & `palomar-submission-preflight` (`587`L): Audit real Lean 4 repositories, proof-free `*Statement.lean` files, `REVIEW_GUIDE.md` SHA-256 pins, and `formalization.yaml`.
+
+## 4. Transparent 3-Tier Hybrid Verification & GitHub Action (`kpcpark/vericrate@v0.2.0`)
+
+One composite GitHub Action runs all five verification modes with zero external dependencies:
 
 ```yaml
-name: VeriCrate Pre-Flight Gate
+name: VeriCrate 3-Tier Verification
 on: [push, pull_request]
 permissions:
   contents: read
+  id-token: write
+  attestations: write
 jobs:
-  vericrate:
+  verify:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: kpcpark/vericrate@v0.1.1
+      - uses: kpcpark/vericrate@v0.2.0
         with:
-          mode: pack # pack | citations | lean
-          target: ./packs/zero-error-financial-reconciler
+          mode: lean-kernel # pack | citations | lean | lean-kernel | semantic
+          target: .
+          receipt-out: tier2-receipt.json
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: tier2-receipt.json
 ```
 
-- `mode: pack` — Tier 0 Safety Gate + Tier 1 self-test + `bundle_sha256` output.
-- `mode: citations` — Live `arXiv`, `CrossRef`, and `DataCite` verification (HTTP restricted strictly to those three hosts) plus optional `--scope-terms` overlap checks.
-- `mode: lean` — Fast static Lean 4 / Palomar pre-flight checking `*Statement.lean`, `sorry`, custom axioms, meta-overrides, `formalization.yaml`, and `REVIEW_GUIDE.md` SHA-256 pins.
+- **Tier 1 (`pack` / `citations` / `lean`):** Fast static pre-flight, deterministic `verify.py --self-test`, and live `arXiv`/`CrossRef`/`DataCite` citation auditing.
+- **Tier 2 (`lean-kernel`):** Reproducible `lake build`, `lean4checker`, `#print axioms` (strictly `propext`, `Classical.choice`, `Quot.sound`), Challenge/Solution Comparator, and GitHub OIDC receipt pinned to the 40-hex commit SHA.
+- **Tier 3 (`semantic`):** Model-neutral BYOK semantic scope audit against published **Open Rubric v1** (`vericrate-open-rubric/1.0`: `vacuous_hypothesis`, `definition_gaming`, `claim_scope_inflation`, `untested_edge_cases`) across OpenAI (and OpenAI-compatible `--base-url`), Anthropic, and Gemini—with deterministic `prompt_sha256` & `input_sha256`, offline `--dry-run`, and Fail-Closed JSON validation.
 
-## 4. Machine-Readable Discovery & Read-Only MCP
+## 5. Read-Only MCP Discovery & Safe PR Auto-Verification
 
-Everything published in VeriCrate is statically generated by `vericrate build-catalog`:
+Everything in VeriCrate is statically generated by `vericrate build-catalog`:
 
-- `/catalog.json` — Unified catalog of 41 verified items (29 MIT Lean 4 specs spanning 376,035 lines with `0 sorry` + 12 free bilingual EN/KO AI agent packs).
-- `/llms.txt` and `/.well-known/vericrate.json` — Agent-friendly discovery metadata.
-- `/receipts/<slug>.json` and `/badge/<slug>.svg` — Immutable verification receipts and embeddable SVG badges.
-- `@vericrate/mcp` (published on npm with OIDC SLSA provenance and registered on the Official MCP Registry as `io.github.kpcpark/vericrate`):
+- **41 verified items:** 29 MIT Lean 4 specs (`376,035` lines across `331` files, `0 sorry`, 29/29 Zenodo DOIs, 7 Palomar-indexed) + 12 free bilingual AI agent packs.
+- **Official MCP Registry (`io.github.kpcpark/vericrate` `v0.2.0`):** `npx -y @vericrate/mcp@0.2.0 --catalog-url https://vericrate.pages.dev/catalog.json` exposes `search_vericrate`, `get_item_receipt`, and `get_install_instructions`.
+- **Safe PR auto-verification:** Public PRs adding packs or registry entries are automatically audited by a read-only `pull_request` workflow (`contents: read`, never `pull_request_target`) checking Tier 0/1, schema compliance, and duplicate ID/SHA-256 collisions.
 
-```json
-{
-  "mcpServers": {
-    "vericrate": {
-      "command": "npx",
-      "args": [
-        "-y",
-        "@vericrate/mcp",
-        "--catalog-url",
-        "https://vericrate.pages.dev/catalog.json"
-      ]
-    }
-  }
-}
-```
-
-## 5. Submitting a Pack or Lean 4 Repository
-
-Public submissions are free and automated through CI. Run `vericrate init <dir>` and `vericrate check pack` (or `vericrate check lean`), then open a PR or use the structured GitHub Issue forms at [vericrate.pages.dev/submit](https://vericrate.pages.dev/submit) or [vericrate.pages.dev/wanted](https://vericrate.pages.dev/wanted).
+Public submissions and pack requests are open asynchronously via PR or structured GitHub Issue forms at [vericrate.pages.dev/submit](https://vericrate.pages.dev/submit) and [vericrate.pages.dev/wanted](https://vericrate.pages.dev/wanted).
 
 ---
 
@@ -376,11 +383,11 @@ Public submissions are free and automated through CI. Run `vericrate init <dir>`
 
 Before manually publishing any draft above:
 
-1. **Verify OG Card Rendering:** Confirm `https://vericrate.pages.dev/og-card.png` returns HTTP `200` (`Content-Type: image/png`, `1200x630`) and `index.html` includes `og:image` and `twitter:image`.
-2. **Verify Issue Forms:** Confirm `https://github.com/kpcpark/vericrate/issues/new/choose` displays all three structured forms (`pack-submission.yml`, `registry-spec-submission.yml`, `wanted-pack-request.yml`).
-3. **Verify Remote Install Smoke Test:** Run `uvx vericrate add zero-error-financial-reconciler --target claude` in an empty temporary folder outside the repo.
+1. **Verify OG Card Rendering:** Confirmed live `https://vericrate.pages.dev/og-card.png` returns HTTP `200` (`Content-Type: image/png`, `1200x630`, `v0.2.0` badge).
+2. **Verify Issue Forms & PR Auto-Verifier:** Confirm `https://github.com/kpcpark/vericrate/issues/new/choose` displays all three structured forms (`pack-submission.yml`, `registry-spec-submission.yml`, `wanted-pack-request.yml`).
+3. **Verify Remote Install & MCP Smoke Tests:** Verified live in an empty `%TEMP%` folder outside the repo: `uvx vericrate==0.2.0 add zero-error-financial-reconciler --target claude` and `npx -y @vericrate/mcp@0.2.0 --catalog-url https://vericrate.pages.dev/catalog.json`.
 4. **Async Engagement Discipline:**
    - Answer technical questions concisely with direct links to code, receipts, or tests.
    - Keep all communication 100% asynchronous (GitHub Issues, PRs, public thread replies; no live calls/meetings).
-   - Never claim affiliation with or endorsement from external universities, Lean FRO, Mathlib, Palomar Registry, or AI vendors.
+   - Never claim affiliation with or endorsement from external universities, Lean FRO, Mathlib, Palomar Registry, Anthropic, Cursor, OpenAI, or any external organization.
    - Route pack requests to `/wanted` (`wanted-pack-request.yml`) and submissions to `/submit` (`pack-submission.yml` / `registry-spec-submission.yml`).

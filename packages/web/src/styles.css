@@ -655,6 +655,28 @@ pre,
   overflow-y: auto;
 }
 
+.cross-list {
+  display: grid;
+  gap: 10px;
+}
+
+.cross-link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 13px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.cross-link:hover {
+  border-color: var(--accent);
+  background: var(--surface);
+}
+
 /* Footer */
 .site-footer {
   margin-top: 48px;

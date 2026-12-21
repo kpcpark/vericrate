@@ -1,9 +1,11 @@
 import "./styles.css";
 import type { CatalogDoc, CatalogItem } from "./types";
 import {
+  CLEAN_LEAN_SAMPLE,
   CLEAN_MANIFEST_SAMPLE,
   CLEAN_SKILL_SAMPLE,
   MALICIOUS_SKILL_SAMPLE,
+  THREAT_LEAN_SAMPLE,
   lintBrowserInput,
 } from "./linter";
 import {
@@ -22,11 +24,12 @@ interface AppState {
   diagMode: "pack" | "citations" | "lean";
   diagFormat: "cli" | "action";
   diagTarget: string;
-  linterMode: "skill" | "manifest";
+  linterMode: "skill" | "manifest" | "lean";
   linterText: string;
   // Filter states
   regQuery: string;
   regTier: string;
+  regSort: "tier" | "lines" | "az";
   regPalomarOnly: boolean;
   regStatementOnly: boolean;
   libQuery: string;
@@ -49,6 +52,7 @@ const state: AppState = {
   linterText: CLEAN_SKILL_SAMPLE,
   regQuery: "",
   regTier: "all",
+  regSort: "tier",
   regPalomarOnly: false,
   regStatementOnly: false,
   libQuery: "",
@@ -66,6 +70,61 @@ function esc(value: unknown): string {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
+}
+
+function toUvxCommand(cmd: string): string {
+  const trimmed = cmd.trim();
+  if (trimmed.startsWith("vericrate ")) {
+    return `uvx ${trimmed}`;
+  }
+  return trimmed;
+}
+
+function buildPinnedStatementUrl(item: CatalogItem): string | null {
+  const repo = item.repository;
+  if (!repo?.url || !repo.commit_sha || !repo.statement_path) return null;
+  const base = repo.url.replace(/\/+$/, "");
+  const relPath = repo.statement_path.replace(/^\/+/, "");
+  return `${base}/blob/${repo.commit_sha}/${relPath}`;
+}
+
+function buildRegistryCloneCommand(item: CatalogItem): string {
+  const repo = item.repository;
+  if (repo?.url && repo.commit_sha) {
+    const repoUrl = repo.url.replace(/\/+$/, "");
+    return `git clone ${repoUrl}.git && cd ${item.id} && git checkout ${repo.commit_sha} && uvx vericrate check lean .`;
+  }
+  const fallback = item.install_snippets?.lean4 || item.public_spec.install_command;
+  return fallback.replace(/\bvericrate check lean\b/g, "uvx vericrate check lean");
+}
+
+function buildBibtex(item: CatalogItem, baseUrl: string): string {
+  const key = `vericrate_${item.id.replace(/[^a-zA-Z0-9]+/g, "_")}`;
+  const yearMatch = (item.verification.verified_at || "").match(/^(\d{4})/);
+  const year = yearMatch ? yearMatch[1] : "2026";
+  const author = item.author?.name || "Unknown";
+  const title = item.title.replace(/[{}]/g, "");
+  const doi = item.external_refs?.zenodo_version_doi || item.external_refs?.zenodo_concept_doi;
+  const shortSha = item.repository?.commit_sha ? item.repository.commit_sha.slice(0, 12) : "";
+  const url = `${baseUrl}/registry/${item.id}`;
+  const lines = [
+    `@misc{${key},`,
+    `  author       = {${author}},`,
+    `  title        = {{${title}}},`,
+    `  year         = {${year}},`,
+    `  version      = {${item.version}},`,
+  ];
+  if (doi) {
+    lines.push(`  doi          = {${doi}},`);
+  }
+  lines.push(`  url          = {${url}},`);
+  if (shortSha) {
+    lines.push(`  note         = {Lean 4 formalization pinned to commit ${shortSha} (0 sorry, standard axioms only)}`);
+  } else {
+    lines.push(`  note         = {VeriCrate verified formal specification}`);
+  }
+  lines.push(`}`);
+  return lines.join("\n");
 }
 
 function tierPill(tier: number): string {
@@ -98,12 +157,12 @@ function generateDiagnosticSnippet(): string {
   const target = state.diagTarget.trim() || ".";
   if (state.diagFormat === "cli") {
     if (state.diagMode === "pack") {
-      return `# Tier 0 Safety Gate + Tier 1 Verifier + SHA-256 Digest\nvericrate check pack ${target} --json`;
+      return `# Tier 0 Safety Gate + Tier 1 Verifier + SHA-256 Digest (zero install via uvx)\nuvx vericrate check pack ${target} --json`;
     }
     if (state.diagMode === "citations") {
-      return `# Live arXiv / CrossRef / DataCite Citation & Scope Audit\nvericrate check citations ${target} --scope-terms formal,verification --json`;
+      return `# Live arXiv / CrossRef / DataCite Citation & Scope Audit (zero install via uvx)\nuvx vericrate check citations ${target} --scope-terms formal,verification --json`;
     }
-    return `# Fast Static Lean 4 / Palomar Pre-Flight (No Mathlib Rebuild)\nvericrate check lean ${target} --json`;
+    return `# Fast Static Lean 4 / Palomar Pre-Flight — No Mathlib Rebuild (zero install via uvx)\nuvx vericrate check lean ${target} --json`;
   }
 
   const extraWith =
@@ -124,6 +183,13 @@ jobs:
         with:
           mode: ${state.diagMode}
           target: ${target}${extraWith}`;
+}
+
+function linterPassHint(mode: AppState["linterMode"]): string {
+  if (mode === "lean") {
+    return "Checked hidden Unicode/bidi, sorry, custom axioms, native_decide, unsafe, @[implemented_by]/@[extern]/@[csimp], partial def, IO., run_cmd, and proof-free Statement.lean isolation.";
+  }
+  return "Checked hidden Unicode/bidi, prompt overrides, pipe-to-shell exfil, and external host declarations.";
 }
 
 function renderHeader(counts?: CatalogDoc["counts"]): string {
@@ -275,7 +341,7 @@ function renderHome(catalog: CatalogDoc): string {
       <div class="section-header">
         <div>
           <h2>3-in-1 60-Second Pre-Flight Workbench</h2>
-          <p>Generate exact CLI / GitHub Action diagnostic commands or run the Tier 0 Safety Gate live in your browser.</p>
+          <p>Generate zero-install CLI / GitHub Action commands or run Tier 0 &amp; Lean 4 static checks live in your browser.</p>
         </div>
       </div>
 
@@ -289,7 +355,7 @@ function renderHome(catalog: CatalogDoc): string {
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
             <input type="text" id="diag-target" class="input search-input mono" value="${esc(state.diagTarget)}" placeholder="Target file or folder path" />
-            <button type="button" class="btn btn-sm ${state.diagFormat === "cli" ? "btn-primary" : ""}" data-diag-fmt="cli">CLI</button>
+            <button type="button" class="btn btn-sm ${state.diagFormat === "cli" ? "btn-primary" : ""}" data-diag-fmt="cli">CLI (uvx)</button>
             <button type="button" class="btn btn-sm ${state.diagFormat === "action" ? "btn-primary" : ""}" data-diag-fmt="action">GitHub Action</button>
           </div>
           <div class="code-block">
@@ -300,7 +366,7 @@ function renderHome(catalog: CatalogDoc): string {
 
         <div class="panel">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
-            <span style="font-weight:700;">2. Live Browser Tier 0 Quick Linter</span>
+            <span style="font-weight:700;">2. Live Browser Quick Linter (Both Wings)</span>
             <div style="display:flex;gap:6px;">
               <button type="button" class="btn btn-sm" id="load-clean-sample">Clean Sample</button>
               <button type="button" class="btn btn-sm" id="load-bad-sample">Threat Sample</button>
@@ -309,8 +375,9 @@ function renderHome(catalog: CatalogDoc): string {
           <div class="tabs">
             <button type="button" class="tab-btn ${state.linterMode === "skill" ? "active" : ""}" data-linter-mode="skill">SKILL.md</button>
             <button type="button" class="tab-btn ${state.linterMode === "manifest" ? "active" : ""}" data-linter-mode="manifest">vericrate.json</button>
+            <button type="button" class="tab-btn ${state.linterMode === "lean" ? "active" : ""}" data-linter-mode="lean">Lean 4 (.lean)</button>
           </div>
-          <textarea id="linter-textarea" class="textarea" aria-label="Tier 0 Linter input">${esc(state.linterText)}</textarea>
+          <textarea id="linter-textarea" class="textarea" aria-label="Live quick linter input">${esc(state.linterText)}</textarea>
           <div class="finding-box ${lintRes.ok ? "pass" : "fail"}">
             <div style="font-weight:700;">${esc(lintRes.summary)}</div>
             ${
@@ -321,7 +388,7 @@ function renderHome(catalog: CatalogDoc): string {
                         `<li><span class="mono">L${f.line} [${esc(f.code)}]</span> ${esc(f.message)}</li>`
                     )
                     .join("")}</ul>`
-                : `<div style="margin-top:4px;font-size:12.5px;">Checked hidden Unicode/bidi, prompt overrides, pipe-to-shell exfil, and external host declarations.</div>`
+                : `<div style="margin-top:4px;font-size:12.5px;">${esc(linterPassHint(state.linterMode))}</div>`
             }
           </div>
         </div>
@@ -389,7 +456,7 @@ function renderHome(catalog: CatalogDoc): string {
   </section>`;
 }
 
-function renderLibrary(catalog: CatalogDoc): string {
+function renderLibraryResults(catalog: CatalogDoc): string {
   const allPacks = catalog.items.filter((i) => i.kind === "pack");
   const q = state.libQuery.trim().toLowerCase();
 
@@ -398,11 +465,26 @@ function renderLibrary(catalog: CatalogDoc): string {
     if (state.libLang !== "all" && !item.languages.includes(state.libLang)) return false;
     if (state.libTarget !== "all" && !item.targets.includes(state.libTarget)) return false;
     if (q) {
-      const hay = `${item.id} ${item.title} ${item.summary} ${item.tags.join(" ")} ${item.public_spec.problem}`.toLowerCase();
+      const hay = `${item.id} ${item.title} ${item.summary} ${item.tags.join(" ")} ${item.public_spec.problem} ${item.public_preview?.skill_markdown || ""}`.toLowerCase();
       if (!q.split(/\s+/).every((tok) => hay.includes(tok))) return false;
     }
     return true;
   });
+
+  return `
+      <div style="margin-bottom:14px;font-size:13px;color:var(--ink-subtle);">
+        Showing <strong>${filtered.length}</strong> of ${allPacks.length} verified packs
+      </div>
+
+      ${
+        filtered.length
+          ? `<div class="card-grid">${filtered.map(renderItemCard).join("")}</div>`
+          : `<div class="panel">No packs match your current filter. <a href="/wanted" data-nav="/wanted" style="color:var(--accent);font-weight:600;">Request it on /wanted →</a></div>`
+      }`;
+}
+
+function renderLibrary(catalog: CatalogDoc): string {
+  const allPacks = catalog.items.filter((i) => i.kind === "pack");
 
   return `
   <section class="section">
@@ -417,7 +499,7 @@ function renderLibrary(catalog: CatalogDoc): string {
       </div>
 
       <div class="filter-bar">
-        <input id="lib-search" class="input search-input" type="search" value="${esc(state.libQuery)}" placeholder="Search packs by workflow, failure mode, or tag..." />
+        <input id="lib-search" class="input search-input" type="search" value="${esc(state.libQuery)}" placeholder="Search packs in English or 한국어 (e.g. financial, 계약, palomar, 보안)..." />
         <select id="lib-track" class="select" aria-label="Track">
           <option value="all" ${state.libTrack === "all" ? "selected" : ""}>All Tracks (${allPacks.length})</option>
           <option value="enterprise-sop" ${state.libTrack === "enterprise-sop" ? "selected" : ""}>Track A: Enterprise SOP (${catalog.counts.enterprise_sop})</option>
@@ -438,20 +520,12 @@ function renderLibrary(catalog: CatalogDoc): string {
         </select>
       </div>
 
-      <div style="margin-bottom:14px;font-size:13px;color:var(--ink-subtle);">
-        Showing <strong>${filtered.length}</strong> of ${allPacks.length} verified packs
-      </div>
-
-      ${
-        filtered.length
-          ? `<div class="card-grid">${filtered.map(renderItemCard).join("")}</div>`
-          : `<div class="panel">No packs match your current filter. <a href="/wanted" data-nav="/wanted" style="color:var(--accent);font-weight:600;">Request it on /wanted →</a></div>`
-      }
+      <div id="lib-results">${renderLibraryResults(catalog)}</div>
     </div>
   </section>`;
 }
 
-function renderRegistry(catalog: CatalogDoc): string {
+function renderRegistryResults(catalog: CatalogDoc): string {
   const allSpecs = catalog.items.filter((i) => i.kind === "registry");
   const q = state.regQuery.trim().toLowerCase();
 
@@ -461,11 +535,45 @@ function renderRegistry(catalog: CatalogDoc): string {
     if (state.regStatementOnly && !item.repository?.statement_path) return false;
     if (q) {
       const topic = String(item.verification.metrics?.topic || "");
-      const hay = `${item.id} ${item.title} ${item.summary} ${topic} ${item.tags.join(" ")}`.toLowerCase();
+      const palomarId = item.external_refs?.palomar_id || "";
+      const arxiv = (item.external_refs?.arxiv_ids || []).join(" ");
+      const hay = `${item.id} ${item.title} ${item.summary} ${topic} ${palomarId} ${arxiv} ${item.tags.join(" ")}`.toLowerCase();
       if (!q.split(/\s+/).every((tok) => hay.includes(tok))) return false;
     }
     return true;
   });
+
+  const sorted = [...filtered].sort((a, b) => {
+    const linesA = Number(a.verification.metrics?.lean_lines || 0);
+    const linesB = Number(b.verification.metrics?.lean_lines || 0);
+    if (state.regSort === "lines") {
+      return linesB - linesA || a.id.localeCompare(b.id);
+    }
+    if (state.regSort === "az") {
+      return a.id.localeCompare(b.id);
+    }
+    // Default "tier": Tier desc -> Palomar indexed first -> Lean lines desc -> A-Z
+    const tierDiff = b.verification.tier_reached - a.verification.tier_reached;
+    if (tierDiff !== 0) return tierDiff;
+    const palDiff = Number(Boolean(b.external_refs?.palomar_id)) - Number(Boolean(a.external_refs?.palomar_id));
+    if (palDiff !== 0) return palDiff;
+    return linesB - linesA || a.id.localeCompare(b.id);
+  });
+
+  return `
+      <div style="margin-bottom:14px;font-size:13px;color:var(--ink-subtle);">
+        Showing <strong>${sorted.length}</strong> of ${allSpecs.length} formal specifications
+      </div>
+
+      ${
+        sorted.length
+          ? `<div class="card-grid">${sorted.map(renderItemCard).join("")}</div>`
+          : `<div class="panel">No formal specifications match your current filter. <a href="/submit" data-nav="/submit" style="color:var(--accent);font-weight:600;">Submit a Lean 4 repository →</a></div>`
+      }`;
+}
+
+function renderRegistry(catalog: CatalogDoc): string {
+  const allSpecs = catalog.items.filter((i) => i.kind === "registry");
 
   return `
   <section class="section">
@@ -480,11 +588,16 @@ function renderRegistry(catalog: CatalogDoc): string {
       </div>
 
       <div class="filter-bar">
-        <input id="reg-search" class="input search-input" type="search" value="${esc(state.regQuery)}" placeholder="Search theorems, topics, slugs, or tags..." />
+        <input id="reg-search" class="input search-input" type="search" value="${esc(state.regQuery)}" placeholder="Search theorems, topics, Palomar IDs, arXiv IDs, or tags..." />
         <select id="reg-tier" class="select" aria-label="Verification Tier">
           <option value="all" ${state.regTier === "all" ? "selected" : ""}>All Tiers (${allSpecs.length})</option>
           <option value="2" ${state.regTier === "2" ? "selected" : ""}>Tier 2 Kernel / Indexed</option>
           <option value="1" ${state.regTier === "1" ? "selected" : ""}>Tier 1 Mechanical Check</option>
+        </select>
+        <select id="reg-sort" class="select" aria-label="Sort specifications">
+          <option value="tier" ${state.regSort === "tier" ? "selected" : ""}>Sort: Tier &amp; Palomar</option>
+          <option value="lines" ${state.regSort === "lines" ? "selected" : ""}>Sort: Largest (Lean Lines)</option>
+          <option value="az" ${state.regSort === "az" ? "selected" : ""}>Sort: A–Z</option>
         </select>
         <label class="btn btn-sm" style="gap:6px;">
           <input type="checkbox" id="reg-palomar" ${state.regPalomarOnly ? "checked" : ""} /> Palomar Indexed
@@ -494,13 +607,115 @@ function renderRegistry(catalog: CatalogDoc): string {
         </label>
       </div>
 
-      <div style="margin-bottom:14px;font-size:13px;color:var(--ink-subtle);">
-        Showing <strong>${filtered.length}</strong> of ${allSpecs.length} formal specifications
-      </div>
-
-      <div class="card-grid">${filtered.map(renderItemCard).join("")}</div>
+      <div id="reg-results">${renderRegistryResults(catalog)}</div>
     </div>
   </section>`;
+}
+
+function renderCrossWingPanel(catalog: CatalogDoc, item: CatalogItem): string {
+  if (item.kind === "registry") {
+    const relatedSlugs = [
+      "lean4-statement-spec-isolator",
+      "palomar-submission-preflight",
+      "citation-verified-research-brief",
+    ];
+    const packs = relatedSlugs
+      .map((slug) => catalog.items.find((i) => i.kind === "pack" && i.id === slug))
+      .filter((p): p is CatalogItem => Boolean(p));
+    if (!packs.length) return "";
+    return `
+          <div class="panel">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+              <h2 style="margin:0;font-size:17px;">Pair with Verified AI Agent Packs (/library)</h2>
+              <span class="pill pill-emerald">Dual-Wing Bridge</span>
+            </div>
+            <p style="margin:0 0 12px;font-size:13.5px;color:var(--ink-muted);">
+              Reuse the exact pre-flight workflows behind this registry entry in Claude Code, Cursor, Codex, or Antigravity via <code class="mono">uvx vericrate add</code>:
+            </p>
+            <div class="cross-list">
+              ${packs
+                .map(
+                  (p) => `
+              <a href="/library/${esc(p.id)}" data-nav="/library/${esc(p.id)}" class="cross-link">
+                <div>
+                  <div style="font-weight:700;font-size:14px;">${esc(p.title)}</div>
+                  <div class="mono" style="font-size:12px;color:var(--ink-subtle);margin-top:2px;">uvx vericrate add ${esc(p.id)} --target claude</div>
+                </div>
+                <span class="pill pill-sky">View Pack →</span>
+              </a>`
+                )
+                .join("")}
+            </div>
+          </div>`;
+  }
+
+  // Wing 2 -> Wing 1 links for verification / formal-methods / research packs
+  const packToRegistryMap: Record<string, string[]> = {
+    "lean4-statement-spec-isolator": [
+      "audited-multitask-contracts",
+      "big-descents-real-rooted",
+      "putinar-degree-bounds",
+    ],
+    "palomar-submission-preflight": [
+      "audited-multitask-contracts",
+      "collusion-resistant-authorization",
+      "fault-tolerant-oversight",
+    ],
+    "citation-verified-research-brief": [
+      "audited-multitask-contracts",
+      "refresh-cot-transformers",
+      "selective-eval-certification",
+    ],
+    "external-oss-pr-guardian": [
+      "fault-tolerant-oversight",
+      "low-depth-tfnp",
+      "multislope-ski-rental",
+    ],
+    "incentive-mechanism-sanity-checker": [
+      "audited-multitask-contracts",
+      "audited-delegated-play",
+      "collusion-resistant-authorization",
+    ],
+    "zero-float-algorithm-benchmark": [
+      "multislope-ski-rental",
+      "power-down-scheduling",
+      "low-depth-tfnp",
+    ],
+  };
+
+  const targetSlugs = packToRegistryMap[item.id];
+  if (!targetSlugs) return "";
+  const specs = targetSlugs
+    .map((slug) => catalog.items.find((i) => i.kind === "registry" && i.id === slug))
+    .filter((s): s is CatalogItem => Boolean(s));
+  if (!specs.length) return "";
+
+  return `
+          <div class="panel">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+              <h2 style="margin:0;font-size:17px;">Live Audited Examples in /registry</h2>
+              <span class="pill pill-sky">Dual-Wing Bridge</span>
+            </div>
+            <p style="margin:0 0 12px;font-size:13.5px;color:var(--ink-muted);">
+              Inspect commit-SHA pinned MIT Lean 4 formalizations verified under these exact standards:
+            </p>
+            <div class="cross-list">
+              ${specs
+                .map((s) => {
+                  const lines = Number(s.verification.metrics?.lean_lines || 0).toLocaleString();
+                  const palomar = s.external_refs?.palomar_id ? ` · ${s.external_refs.palomar_id}` : "";
+                  return `
+              <a href="/registry/${esc(s.id)}" data-nav="/registry/${esc(s.id)}" class="cross-link">
+                <div>
+                  <div style="font-weight:700;font-size:14px;">${esc(s.title)}</div>
+                  <div class="mono" style="font-size:12px;color:var(--ink-subtle);margin-top:2px;">${lines} Lean lines · 0 sorry${esc(palomar)}</div>
+                </div>
+                <span class="pill pill-emerald">Tier ${s.verification.tier_reached} →</span>
+              </a>`;
+                })
+                .join("")}
+            </div>
+          </div>`;
 }
 
 function renderItemDetail(catalog: CatalogDoc, item: CatalogItem): string {
@@ -511,6 +726,8 @@ function renderItemDetail(catalog: CatalogDoc, item: CatalogItem): string {
   const badgeSvgPath = `/badge/${item.id}.svg`;
   const receiptPath = `/receipts/${item.id}.json`;
   const badgeMarkdown = `[![VeriCrate](${baseUrl}${badgeSvgPath})](${baseUrl}${backPath}/${item.id})`;
+  const pinnedStatementUrl = buildPinnedStatementUrl(item);
+  const arxivIds = item.external_refs?.arxiv_ids || [];
 
   const targets = ["claude", "cursor", "codex", "antigravity", "mcp"];
   const activeTab = targets.includes(state.installTab) ? state.installTab : "claude";
@@ -523,19 +740,19 @@ function renderItemDetail(catalog: CatalogDoc, item: CatalogItem): string {
   const mountInfo: Record<string, { path: string; cmd: string }> = {
     claude: {
       path: `.claude/skills/${item.id}/SKILL.md`,
-      cmd: item.install_snippets?.claude || `vericrate add ${item.id} --target claude${tokenSuffix}`,
+      cmd: toUvxCommand(item.install_snippets?.claude || `vericrate add ${item.id} --target claude${tokenSuffix}`),
     },
     cursor: {
       path: `.cursor/rules/${item.id}.mdc`,
-      cmd: item.install_snippets?.cursor || `vericrate add ${item.id} --target cursor${tokenSuffix}`,
+      cmd: toUvxCommand(item.install_snippets?.cursor || `vericrate add ${item.id} --target cursor${tokenSuffix}`),
     },
     codex: {
       path: `.codex/skills/${item.id}/SKILL.md + AGENTS.md managed block`,
-      cmd: item.install_snippets?.codex || `vericrate add ${item.id} --target codex${tokenSuffix}`,
+      cmd: toUvxCommand(item.install_snippets?.codex || `vericrate add ${item.id} --target codex${tokenSuffix}`),
     },
     antigravity: {
       path: `.agents/skills/${item.id}/SKILL.md`,
-      cmd: item.install_snippets?.antigravity || `vericrate add ${item.id} --target antigravity${tokenSuffix}`,
+      cmd: toUvxCommand(item.install_snippets?.antigravity || `vericrate add ${item.id} --target antigravity${tokenSuffix}`),
     },
     mcp: {
       path: `.vericrate/mcp-config.json`,
@@ -556,6 +773,8 @@ function renderItemDetail(catalog: CatalogDoc, item: CatalogItem): string {
   };
 
   const metrics = item.verification.metrics || {};
+  const cloneVerifyCmd = buildRegistryCloneCommand(item);
+  const bibtexSnippet = isPack ? "" : buildBibtex(item, baseUrl);
 
   return `
   <section class="section">
@@ -625,7 +844,7 @@ function renderItemDetail(catalog: CatalogDoc, item: CatalogItem): string {
             </div>
             <div style="font-size:12.5px;color:var(--ink-subtle);margin-bottom:8px;">
               Mount layout: <code class="mono">${esc(mountInfo[activeTab].path)}</code>
-              ${activeTab !== "mcp" ? ` · Or run ephemerally with <code class="mono">uvx ${esc(mountInfo[activeTab].cmd)}</code>` : ""}
+              ${activeTab !== "mcp" ? ` · Or drop <code class="mono">uvx</code> after <code class="mono">pip install vericrate</code> / <code class="mono">npm i -g vericrate</code>` : ""}
             </div>
             <div class="code-block">
               <button type="button" class="copy-float" data-copy="${esc(mountInfo[activeTab].cmd)}">Copy</button>
@@ -634,10 +853,17 @@ function renderItemDetail(catalog: CatalogDoc, item: CatalogItem): string {
           </div>`
               : `
           <div class="panel">
-            <h2 style="margin:0 0 10px;font-size:17px;">Clone &amp; Verify Locally</h2>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+              <h2 style="margin:0;font-size:17px;">Clone Pinned Commit &amp; Verify Locally</h2>
+              ${
+                pinnedStatementUrl
+                  ? `<a href="${esc(pinnedStatementUrl)}" target="_blank" rel="noopener" class="btn btn-sm btn-emerald">Inspect Pinned Statement.lean ↗</a>`
+                  : ""
+              }
+            </div>
             <div class="code-block">
-              <button type="button" class="copy-float" data-copy="${esc(item.install_snippets?.lean4 || item.public_spec.install_command)}">Copy</button>
-              <pre>${esc(item.install_snippets?.lean4 || item.public_spec.install_command)}</pre>
+              <button type="button" class="copy-float" data-copy="${esc(cloneVerifyCmd)}">Copy</button>
+              <pre>${esc(cloneVerifyCmd)}</pre>
             </div>
           </div>`
           }
@@ -684,9 +910,14 @@ function renderItemDetail(catalog: CatalogDoc, item: CatalogItem): string {
           </div>`
                 : ""
           }
+
+          ${renderCrossWingPanel(catalog, item)}
         </div>
 
         <div style="display:grid;gap:18px;">
+          ${
+            isPack
+              ? `
           <div class="panel">
             <h2 style="margin:0 0 10px;font-size:16px;">Permission Manifest (Tier 0)</h2>
             <table class="meta-table">
@@ -696,7 +927,29 @@ function renderItemDetail(catalog: CatalogDoc, item: CatalogItem): string {
               <tr><th>Secrets Access</th><td>${item.permissions.secrets_access ? "true (BLOCKED)" : "false (isolated)"}</td></tr>
               <tr><th>Payload Mode</th><td>${item.payload.gated ? "gated (license required)" : "open / free"}</td></tr>
             </table>
-          </div>
+          </div>`
+              : `
+          <div class="panel">
+            <h2 style="margin:0 0 10px;font-size:16px;">Formal Audit Summary (Lean 4)</h2>
+            <table class="meta-table">
+              <tr><th>Sorry Count</th><td>${Number(metrics.sorry_count ?? 0)} (zero sorry)</td></tr>
+              <tr><th>Custom Axioms</th><td>${Number(metrics.custom_axioms ?? 0)} (${metrics.standard_axioms_only ? "standard axioms only" : "checked"})</td></tr>
+              <tr><th>Meta Overrides</th><td>native_decide: ${Number(metrics.native_decide_count ?? 0)}</td></tr>
+              ${metrics.lean_lines ? `<tr><th>Lean Scope</th><td>${Number(metrics.lean_lines).toLocaleString()} lines · ${Number(metrics.lean_files || 0)} files</td></tr>` : ""}
+              ${
+                item.repository?.statement_path
+                  ? `<tr><th>Statement Spec</th><td>${
+                      pinnedStatementUrl
+                        ? `<a href="${esc(pinnedStatementUrl)}" target="_blank" rel="noopener" style="color:var(--accent);text-decoration:underline;">${esc(item.repository.statement_path)}</a>`
+                        : esc(item.repository.statement_path)
+                    }${metrics.statement_lines ? ` (${Number(metrics.statement_lines).toLocaleString()} lines)` : ""}</td></tr>`
+                  : ""
+              }
+              <tr><th>CI &amp; Guide</th><td>LeanChecker CI: ${metrics.leanchecker_ci ? "yes" : "n/a"} · REVIEW_GUIDE: ${metrics.review_guide ? "yes" : "n/a"}</td></tr>
+              ${metrics.topic ? `<tr><th>Research Topic</th><td style="font-family:var(--font-sans);">${esc(metrics.topic)}</td></tr>` : ""}
+            </table>
+          </div>`
+          }
 
           <div class="panel">
             <h2 style="margin:0 0 10px;font-size:16px;">Pinned Verification Receipt</h2>
@@ -707,19 +960,24 @@ function renderItemDetail(catalog: CatalogDoc, item: CatalogItem): string {
               ${item.verification.toolchain ? `<tr><th>Toolchain</th><td>${esc(item.verification.toolchain)}</td></tr>` : ""}
               <tr><th>Verified At</th><td>${esc(item.verification.verified_at)}</td></tr>
               <tr><th>Engine</th><td>${esc(item.verification.engine_version)}</td></tr>
-              <tr><th>Safety Gate</th><td>${esc(item.verification.checks.safety_gate)}</td></tr>
+              ${isPack ? `<tr><th>Safety Gate</th><td>${esc(item.verification.checks.safety_gate)}</td></tr>` : ""}
               <tr><th>Schema Valid</th><td>${esc(item.verification.checks.schema_valid)}</td></tr>
-              ${item.verification.checks.verifier_tests ? `<tr><th>Verifier Tests</th><td>${esc(item.verification.checks.verifier_tests)}</td></tr>` : ""}
+              ${item.verification.checks.verifier_tests && item.verification.checks.verifier_tests !== "not_applicable" ? `<tr><th>Verifier Tests</th><td>${esc(item.verification.checks.verifier_tests)}</td></tr>` : ""}
               ${item.verification.checks.kernel_check ? `<tr><th>Kernel Check</th><td>${esc(item.verification.checks.kernel_check)}</td></tr>` : ""}
-              ${metrics.lean_lines ? `<tr><th>Lean Lines</th><td>${Number(metrics.lean_lines).toLocaleString()} (${esc(metrics.lean_files)} files)</td></tr>` : ""}
-              ${item.repository?.statement_path ? `<tr><th>Statement Path</th><td>${esc(item.repository.statement_path)}</td></tr>` : ""}
+              ${item.external_refs?.palomar_id ? `<tr><th>Palomar ID</th><td>${esc(item.external_refs.palomar_id)}</td></tr>` : ""}
             </table>
             <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;">
               <a href="${receiptPath}" target="_blank" rel="noopener" class="btn btn-sm mono">JSON Receipt ↗</a>
+              ${pinnedStatementUrl ? `<a href="${esc(pinnedStatementUrl)}" target="_blank" rel="noopener" class="btn btn-sm">Statement.lean ↗</a>` : ""}
               ${item.repository?.url ? `<a href="${esc(item.repository.url)}" target="_blank" rel="noopener" class="btn btn-sm">GitHub Repo ↗</a>` : ""}
               ${item.external_refs?.zenodo_version_doi ? `<a href="https://doi.org/${esc(item.external_refs.zenodo_version_doi)}" target="_blank" rel="noopener" class="btn btn-sm">Zenodo DOI ↗</a>` : ""}
               ${item.external_refs?.palomar_url ? `<a href="${esc(item.external_refs.palomar_url)}" target="_blank" rel="noopener" class="btn btn-sm">Palomar Entry ↗</a>` : ""}
-              ${item.external_refs?.arxiv_ids?.length ? `<a href="https://arxiv.org/abs/${esc(item.external_refs.arxiv_ids[0])}" target="_blank" rel="noopener" class="btn btn-sm">arXiv:${esc(item.external_refs.arxiv_ids[0])} ↗</a>` : ""}
+              ${arxivIds
+                .map(
+                  (aid) =>
+                    `<a href="https://arxiv.org/abs/${esc(aid)}" target="_blank" rel="noopener" class="btn btn-sm">arXiv:${esc(aid)} ↗</a>`
+                )
+                .join("")}
             </div>
           </div>
 
@@ -733,6 +991,19 @@ function renderItemDetail(catalog: CatalogDoc, item: CatalogItem): string {
               <pre>${esc(badgeMarkdown)}</pre>
             </div>
           </div>
+
+          ${
+            !isPack
+              ? `
+          <div class="panel">
+            <h2 style="margin:0 0 10px;font-size:16px;">Cite This Formalization (BibTeX)</h2>
+            <div class="code-block">
+              <button type="button" class="copy-float" data-copy="${esc(bibtexSnippet)}">Copy</button>
+              <pre>${esc(bibtexSnippet)}</pre>
+            </div>
+          </div>`
+              : ""
+          }
         </div>
       </div>
     </div>
@@ -790,8 +1061,8 @@ function renderWanted(): string {
 }
 
 function renderSubmit(catalog: CatalogDoc): string {
-  const step1 = `vericrate init ./my-pack-or-repo`;
-  const step2 = `# For AI Agent Packs (Tier 0 Safety + Tier 1 Self-Test)\nvericrate check pack ./my-pack --update-hash\n\n# For Lean 4 Formalizations\nvericrate check lean ./my-lean-repo\n\n# For Papers / Research Briefs\nvericrate check citations ./paper.md`;
+  const step1 = `uvx vericrate init ./my-pack-or-repo`;
+  const step2 = `# For AI Agent Packs (Tier 0 Safety + Tier 1 Self-Test)\nuvx vericrate check pack ./my-pack --update-hash\n\n# For Lean 4 Formalizations\nuvx vericrate check lean ./my-lean-repo\n\n# For Papers / Research Briefs\nuvx vericrate check citations ./paper.md`;
   const mcpSnippet = JSON.stringify(
     {
       mcpServers: {
@@ -820,7 +1091,7 @@ function renderSubmit(catalog: CatalogDoc): string {
         <div style="display:grid;gap:16px;">
           <div class="panel">
             <h2 style="margin:0 0 8px;font-size:17px;">Step 1 — Initialize Manifest (<span class="mono">vericrate.json</span>)</h2>
-            <p style="margin:0 0 12px;font-size:14px;color:var(--ink-muted);">Auto-detects <code class="mono">SKILL.md</code>, <code class="mono">*Statement.lean</code>, <code class="mono">formalization.yaml</code>, and <code class="mono">LICENSE</code>.</p>
+            <p style="margin:0 0 12px;font-size:14px;color:var(--ink-muted);">Auto-detects <code class="mono">SKILL.md</code>, <code class="mono">*Statement.lean</code>, <code class="mono">formalization.yaml</code>, and <code class="mono">LICENSE</code>. Works immediately via <code class="mono">uvx</code> (or after <code class="mono">pip install vericrate</code> / <code class="mono">npm i -g vericrate</code>).</p>
             <div class="code-block">
               <button type="button" class="copy-float" data-copy="${esc(step1)}">Copy</button>
               <pre>${esc(step1)}</pre>
@@ -892,6 +1163,10 @@ function renderFooter(catalog?: CatalogDoc | null): string {
         <a href="/.well-known/vericrate.json" target="_blank" rel="noopener">/.well-known/vericrate.json</a>
         <a href="/sitemap.xml" target="_blank" rel="noopener">/sitemap.xml</a>
         <a href="https://github.com/kpcpark/vericrate" target="_blank" rel="noopener">GitHub</a>
+        <a href="https://pypi.org/project/vericrate/" target="_blank" rel="noopener">PyPI</a>
+        <a href="https://www.npmjs.com/package/@vericrate/mcp" target="_blank" rel="noopener">npm</a>
+        <a href="https://github.com/marketplace/actions/vericrate-3-in-1-pre-flight-gate" target="_blank" rel="noopener">GitHub Action</a>
+        <a href="https://glama.ai/mcp/servers/kpcpark/vericrate" target="_blank" rel="noopener">Glama MCP</a>
       </div>
     </div>
   </footer>`;
@@ -928,15 +1203,47 @@ function renderRouteBody(catalog: CatalogDoc): string {
   </section>`;
 }
 
-function wireEvents(): void {
-  // SPA navigation links
-  document.querySelectorAll<HTMLAnchorElement>("a[data-nav]").forEach((el) => {
+function wireNavLinks(root: ParentNode): void {
+  root.querySelectorAll<HTMLAnchorElement>("a[data-nav]").forEach((el) => {
     el.addEventListener("click", (e) => {
       if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
       e.preventDefault();
       navigate(el.getAttribute("data-nav") || "/");
     });
   });
+}
+
+function defaultLinterSample(mode: AppState["linterMode"], threat: boolean): string {
+  if (mode === "lean") {
+    return threat ? THREAT_LEAN_SAMPLE : CLEAN_LEAN_SAMPLE;
+  }
+  if (mode === "manifest") {
+    if (!threat) return CLEAN_MANIFEST_SAMPLE;
+    const bad = JSON.parse(CLEAN_MANIFEST_SAMPLE);
+    bad.permissions.secrets_access = true;
+    bad.bundle_sha256 = "not-a-valid-sha";
+    return JSON.stringify(bad, null, 2);
+  }
+  return threat ? MALICIOUS_SKILL_SAMPLE : CLEAN_SKILL_SAMPLE;
+}
+
+function updateLibraryResultsPartial(): void {
+  const container = document.getElementById("lib-results");
+  if (!container || !state.catalog) return;
+  container.innerHTML = renderLibraryResults(state.catalog);
+  wireNavLinks(container);
+}
+
+function updateRegistryResultsPartial(): void {
+  const container = document.getElementById("reg-results");
+  if (!container || !state.catalog) return;
+  container.innerHTML = renderRegistryResults(state.catalog);
+  wireNavLinks(container);
+}
+
+function wireEvents(): void {
+  // SPA navigation links
+  wireNavLinks(document);
 
   // Theme toggle
   document.getElementById("theme-toggle")?.addEventListener("click", () => {
@@ -996,25 +1303,18 @@ function wireEvents(): void {
   document.querySelectorAll<HTMLButtonElement>("[data-linter-mode]").forEach((btn) => {
     btn.addEventListener("click", () => {
       state.linterMode = btn.getAttribute("data-linter-mode") as AppState["linterMode"];
-      state.linterText = state.linterMode === "skill" ? CLEAN_SKILL_SAMPLE : CLEAN_MANIFEST_SAMPLE;
+      state.linterText = defaultLinterSample(state.linterMode, false);
       render();
     });
   });
 
   document.getElementById("load-clean-sample")?.addEventListener("click", () => {
-    state.linterText = state.linterMode === "skill" ? CLEAN_SKILL_SAMPLE : CLEAN_MANIFEST_SAMPLE;
+    state.linterText = defaultLinterSample(state.linterMode, false);
     render();
   });
 
   document.getElementById("load-bad-sample")?.addEventListener("click", () => {
-    if (state.linterMode === "manifest") {
-      const bad = JSON.parse(CLEAN_MANIFEST_SAMPLE);
-      bad.permissions.secrets_access = true;
-      bad.bundle_sha256 = "not-a-valid-sha";
-      state.linterText = JSON.stringify(bad, null, 2);
-    } else {
-      state.linterText = MALICIOUS_SKILL_SAMPLE;
-    }
+    state.linterText = defaultLinterSample(state.linterMode, true);
     render();
   });
 
@@ -1029,55 +1329,49 @@ function wireEvents(): void {
           ? `<ul style="margin:8px 0 0;padding-left:18px;">${res.findings
               .map((f) => `<li><span class="mono">L${f.line} [${esc(f.code)}]</span> ${esc(f.message)}</li>`)
               .join("")}</ul>`
-          : `<div style="margin-top:4px;font-size:12.5px;">Checked hidden Unicode/bidi, prompt overrides, pipe-to-shell exfil, and external host declarations.</div>`
+          : `<div style="margin-top:4px;font-size:12.5px;">${esc(linterPassHint(state.linterMode))}</div>`
       }`;
     }
   });
 
-  // Library filters
+  // Library filters (partial results update preserves IME composition for Korean/CJK search)
   document.getElementById("lib-search")?.addEventListener("input", (e) => {
     state.libQuery = (e.target as HTMLInputElement).value;
-    render();
-    const el = document.getElementById("lib-search") as HTMLInputElement | null;
-    if (el) {
-      el.focus();
-      el.setSelectionRange(el.value.length, el.value.length);
-    }
+    updateLibraryResultsPartial();
   });
   document.getElementById("lib-track")?.addEventListener("change", (e) => {
     state.libTrack = (e.target as HTMLSelectElement).value;
-    render();
+    updateLibraryResultsPartial();
   });
   document.getElementById("lib-lang")?.addEventListener("change", (e) => {
     state.libLang = (e.target as HTMLSelectElement).value;
-    render();
+    updateLibraryResultsPartial();
   });
   document.getElementById("lib-target")?.addEventListener("change", (e) => {
     state.libTarget = (e.target as HTMLSelectElement).value;
-    render();
+    updateLibraryResultsPartial();
   });
 
-  // Registry filters
+  // Registry filters (partial results update preserves IME composition)
   document.getElementById("reg-search")?.addEventListener("input", (e) => {
     state.regQuery = (e.target as HTMLInputElement).value;
-    render();
-    const el = document.getElementById("reg-search") as HTMLInputElement | null;
-    if (el) {
-      el.focus();
-      el.setSelectionRange(el.value.length, el.value.length);
-    }
+    updateRegistryResultsPartial();
   });
   document.getElementById("reg-tier")?.addEventListener("change", (e) => {
     state.regTier = (e.target as HTMLSelectElement).value;
-    render();
+    updateRegistryResultsPartial();
+  });
+  document.getElementById("reg-sort")?.addEventListener("change", (e) => {
+    state.regSort = (e.target as HTMLSelectElement).value as AppState["regSort"];
+    updateRegistryResultsPartial();
   });
   document.getElementById("reg-palomar")?.addEventListener("change", (e) => {
     state.regPalomarOnly = (e.target as HTMLInputElement).checked;
-    render();
+    updateRegistryResultsPartial();
   });
   document.getElementById("reg-statement")?.addEventListener("change", (e) => {
     state.regStatementOnly = (e.target as HTMLInputElement).checked;
-    render();
+    updateRegistryResultsPartial();
   });
 
   // Install tabs on detail page
@@ -1119,7 +1413,7 @@ function updateDocumentMeta(catalog: CatalogDoc): void {
   } else if (path === "/submit") {
     title = "Submit a Pack or Lean 4 Spec — VeriCrate /submit";
     desc =
-      "Run vericrate init and vericrate check locally and submit verified AI agent packs or MIT Lean 4 repositories via PR or structured GitHub Issue.";
+      "Run uvx vericrate init and uvx vericrate check locally and submit verified AI agent packs or MIT Lean 4 repositories via PR or structured GitHub Issue.";
   } else {
     const libMatch = path.match(/^\/library\/([a-z0-9-]+)$/);
     const regMatch = path.match(/^\/registry\/([a-z0-9-]+)$/);

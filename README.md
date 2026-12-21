@@ -22,20 +22,20 @@ Drop the zero-dependency composite GitHub Action into any repository (posts a st
     target: ./packs/zero-error-financial-reconciler
 ```
 
-Or run locally via CLI:
+Or run locally via CLI with zero repo clone (`uvx vericrate`, or after `pip install vericrate` / `npm i -g vericrate`):
 
 ```bash
 # AI Pack Tier 0 Safety Gate (AST + hidden Unicode + prompt injection + SHA-256) + Tier 1 self-test
-PYTHONPATH=packages/cli python -m vericrate_cli check pack packs/zero-error-financial-reconciler
+uvx vericrate check pack ./my-pack
 
 # Live arXiv / CrossRef / DataCite Citation & Scope Auditor
-PYTHONPATH=packages/cli python -m vericrate_cli check citations path/to/brief.md --scope-terms formal,verification
+uvx vericrate check citations path/to/brief.md --scope-terms formal,verification
 
 # Fast Static Lean 4 / Palomar Pre-Flight (no Mathlib rebuild required)
-PYTHONPATH=packages/cli python -m vericrate_cli check lean path/to/lean4-repo
+uvx vericrate check lean path/to/lean4-repo
 ```
 
-On Windows PowerShell 5.1, use `uv run --no-project python` (and `npm.cmd` / `npx.cmd` instead of `npm.ps1`):
+For local monorepo development on Windows PowerShell 5.1, use `uv run --no-project python` (and `npm.cmd` / `npx.cmd` instead of `npm.ps1`):
 
 ```powershell
 $env:PYTHONPATH = "$PWD\packages\cli"

@@ -1,0 +1,50 @@
+{
+  "policy_name": "Access Control & Vendor Audit SOP (접근통제 및 벤더 감사 SOP)",
+  "baseline_version": "3.0",
+  "target_version": "4.0",
+  "effective_date": "2027-04-01",
+  "changes": [
+    {
+      "change_id": "CHG-1",
+      "clause_id": "Section 2.4",
+      "change_type": "added",
+      "before_text": "",
+      "after_text": "All production API keys shall rotate automatically at least every 90 days with audit log retention.",
+      "impact_direction": "new_obligation",
+      "affected_controls": ["IAM-09", "SOC2-CC6.2"],
+      "owner": "Platform Security Lead",
+      "due_date": "2027-03-20",
+      "sign_off": "Platform Security Lead (approved)",
+      "evidence_ref": "CAB-2027-041"
+    },
+    {
+      "change_id": "CHG-2",
+      "clause_id": "Section 5.1",
+      "change_type": "modified",
+      "before_text": "Legacy TLS 1.1 connections are permitted for internal batch endpoints.",
+      "after_text": "TLS 1.1 is deprecated and blocked; all internal and external endpoints shall enforce TLS 1.3.",
+      "impact_direction": "breaking",
+      "affected_controls": ["NET-03", "ISO27001-A.8.24"],
+      "owner": "Infrastructure Manager",
+      "due_date": "2027-03-31",
+      "sign_off": "Infrastructure Manager (approved)",
+      "evidence_ref": "https://example.com/governance/cab-2027-042"
+    },
+    {
+      "change_id": "CHG-3",
+      "clause_id": "Section 8.2",
+      "change_type": "removed",
+      "before_text": "Paper sign-in binders shall be archived for 12 months at remote co-working hubs.",
+      "after_text": "",
+      "impact_direction": "relaxed",
+      "affected_controls": ["PHY-04"],
+      "owner": "Workplace Operations",
+      "remediation_due": ""
+    }
+  ],
+  "signoff_matrix": [
+    { "role": "Platform Security Lead", "status": "approved", "evidence_ref": "CAB-2027-041" },
+    { "role": "Infrastructure Manager", "status": "approved", "evidence_ref": "CAB-2027-042" },
+    { "role": "Compliance Manager", "status": "required" }
+  ]
+}

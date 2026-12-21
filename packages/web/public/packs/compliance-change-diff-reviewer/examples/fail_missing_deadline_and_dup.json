@@ -1,0 +1,57 @@
+{
+  "policy_name": "Privacy & Data Export Policy Draft",
+  "baseline_version": "1.4",
+  "target_version": "1.5",
+  "changes": [
+    {
+      "change_id": "CHG-1",
+      "clause_id": "Section 3.1",
+      "change_type": "added",
+      "before_text": "",
+      "after_text": "Cross-border PII transfers shall record a signed transfer impact assessment prior to launch.",
+      "impact_direction": "new_obligation",
+      "affected_controls": ["PRIV-02"],
+      "owner": "Privacy Officer",
+      "due_date": "2027-02-30",
+      "sign_off": "Privacy Officer (approved)",
+      "evidence_ref": "PRIV-2027-01"
+    },
+    {
+      "change_id": "CHG-1",
+      "clause_id": "Section 3.1",
+      "change_type": "modified",
+      "before_text": "Retention window is 365 days.",
+      "after_text": "Retention window is 180 days.",
+      "impact_direction": "strictened",
+      "affected_controls": ["PRIV-05"],
+      "owner": "Data Engineering Lead",
+      "due_date": "2027-05-01",
+      "sign_off": "Data Engineering Lead (approved)"
+    },
+    {
+      "change_id": "CHG-2",
+      "clause_id": "Section 4.7",
+      "change_type": "modified",
+      "before_text": "Export webhooks accept unsigned payloads.",
+      "after_text": "Export webhooks shall reject payloads without HMAC-SHA256 signatures.",
+      "impact_direction": "breaking",
+      "affected_controls": ["API-08"],
+      "owner": "TBD",
+      "due_date": "2027-06-15",
+      "evidence_ref": "TBD"
+    },
+    {
+      "change_id": "CHG-3",
+      "clause_id": "Section 6.0",
+      "change_type": "modified",
+      "before_text": "Quarterly   access   reviews are required.",
+      "after_text": "Quarterly access reviews are required.",
+      "impact_direction": "neutral",
+      "affected_controls": ["IAM-01"]
+    }
+  ],
+  "signoff_matrix": [
+    { "role": "Privacy Officer", "status": "rejected" },
+    { "role": "Data Engineering Lead", "status": "approved" }
+  ]
+}

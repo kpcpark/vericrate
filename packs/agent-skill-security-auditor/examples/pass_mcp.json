@@ -1,0 +1,29 @@
+{
+  "mcpServers": {
+    "vericrate-catalog": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@vericrate/mcp@1.0.0",
+        "--catalog",
+        "https://vericrate.pages.dev/catalog.json",
+        "--read-only"
+      ],
+      "env": {
+        "VERICRATE_CATALOG_URL": "https://vericrate.pages.dev/catalog.json",
+        "VERICRATE_LOG_LEVEL": "info"
+      }
+    },
+    "local-docs": {
+      "command": "node",
+      "args": [
+        "tools/docs-mcp.mjs",
+        "--workspace",
+        "./docs"
+      ],
+      "env": {
+        "DOCS_API_TOKEN": "${DOCS_API_TOKEN}"
+      }
+    }
+  }
+}

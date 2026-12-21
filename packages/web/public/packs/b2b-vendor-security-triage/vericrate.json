@@ -4,7 +4,7 @@
   "kind": "pack",
   "track": "enterprise-sop",
   "title": "B2B Vendor Security Questionnaire Evidence Mapper",
-  "summary": "Maps enterprise security questionnaire answers (SOC 2, ISO 27001, SIG Lite) strictly to verifiable evidence anchors and blocks unsupported 'Yes' claims.",
+  "summary": "Triages JSON and CSV enterprise security questionnaires (SOC 2, ISO 27001, SIG Lite, DPA) by validating evidence expiry, 4 mandatory high-risk domains, duplicate controls, and contradictory approvals.",
   "languages": [
     "en",
     "ko"
@@ -17,7 +17,7 @@
     "url": "https://github.com/kpcpark"
   },
   "license": "MIT",
-  "bundle_sha256": "4438711be4685b2c84f77d1fc2f9a28a147de4c88ba5e12409cd2b6442014efe",
+  "bundle_sha256": "06bcade4043c6a6efa1654e55ff09a85ac00fcdf566fe40a6410dcd3ff1b1621",
   "pricing": {
     "mode": "free",
     "price_usd": 0
@@ -37,27 +37,29 @@
   ],
   "verification": {
     "tier_reached": 1,
-    "verified_at": "2026-12-21T15:52:01Z",
-    "engine_version": "vericrate-cli/0.1.0",
+    "verified_at": "2026-12-21T20:23:13Z",
+    "engine_version": "vericrate-cli/0.1.1",
     "checks": {
       "safety_gate": "pass",
       "schema_valid": "pass",
       "verifier_tests": "pass"
     },
     "metrics": {
-      "test_passed": 2,
+      "test_passed": 5,
       "test_failed": 0,
-      "bundle_files": 5
+      "bundle_files": 8
     }
   },
   "public_spec": {
-    "problem": "Teams answering enterprise vendor security questionnaires with AI risk making legally binding 'Yes' attestations without underlying audit reports or up-to-date evidence documents.",
+    "problem": "Teams triaging or answering B2B vendor security questionnaires with AI risk making unsupported 'Yes' attestations, citing expired SOC 2/ISO 27001/pentest reports, omitting critical security domains, or approving vendors while high/critical blockers remain unresolved.",
     "failure_modes_prevented": [
-      "Unsupported 'yes' or 'partial' security attestations lacking source document anchors",
-      "Citing expired audit artifacts (e.g., stale SOC 2 reports past validity date)",
-      "Unresolved 'no' or 'partial' security gaps submitted without compensating control or review flag"
+      "Unsupported 'yes' or 'partial' security attestations lacking verifiable source evidence anchors",
+      "Citing expired or undated SOC 2, ISO 27001, pentest, or policy artifacts past review_date",
+      "Contradictory approvals ('decision: approve') or 'verified' statuses while high/critical blockers or gaps remain open",
+      "Omitting mandatory high-risk security domains (encryption, MFA/SSO, incident notification SLA, subprocessor/DPA)",
+      "Duplicate control_id/question_id entries or unflagged security gaps without compensating controls"
     ],
-    "sample_interface": "Input: triage JSON with evaluation_date, evidence_catalog[], and answers[]\nVerifier: python verify.py questionnaire.json\nOutput: {\"ok\": true, \"answers_checked\": 3, \"evidence_anchored\": 2}",
+    "sample_interface": "Inputs:\n- JSON triage packet: review_date/evaluation_date, evidence_catalog[], optional certifications[], decision, answers[]\n- CSV export: control_id,domain,question,answer,evidence_ref,evidence_expires,risk_level,status\nVerifier:\n  python verify.py questionnaire.json\n  python verify.py vendor_export.csv --review-date 2026-12-22\nOutput:\n  {\"ok\": true, \"format\": \"csv\", \"review_date\": \"2026-12-22\", \"answers_checked\": 6, \"evidence_anchored\": 6, \"unresolved_blockers\": [], \"errors\": []}",
     "install_command": "vericrate add b2b-vendor-security-triage --target claude"
   },
   "payload": {
@@ -67,7 +69,10 @@
       "SKILL.md",
       "verify.py",
       "examples/pass_triage.json",
-      "examples/fail_triage.json"
+      "examples/fail_triage.json",
+      "examples/pass_vendor_questionnaire.csv",
+      "examples/fail_expired_soc2_and_blocker.csv",
+      "examples/fail_contradictory_approval.json"
     ]
   },
   "tags": [

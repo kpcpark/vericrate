@@ -5,7 +5,7 @@
   "track": "technical-verification",
   "version": "1.0.0",
   "title": "Exact Rational Incentive Mechanism & Contract Sanity Checker",
-  "bundle_sha256": "89ca6a6e3d3a306b5f50db7ac5946a0de9b121edfb280404830a15abeb0a1d95",
+  "bundle_sha256": "0caaea85d7118fa04b5739f5a80dd0a548d9a77b06327eddb6d6610a9b596e2b",
   "commit_sha": null,
   "repository_url": null,
   "permissions": {
@@ -16,17 +16,17 @@
   },
   "verification": {
     "tier_reached": 1,
-    "verified_at": "2026-12-21T15:52:03Z",
-    "engine_version": "vericrate-cli/0.1.0",
+    "verified_at": "2026-12-21T20:23:17Z",
+    "engine_version": "vericrate-cli/0.1.1",
     "checks": {
       "safety_gate": "pass",
       "schema_valid": "pass",
       "verifier_tests": "pass"
     },
     "metrics": {
-      "test_passed": 2,
+      "test_passed": 6,
       "test_failed": 0,
-      "bundle_files": 5
+      "bundle_files": 9
     },
     "receipt_path": "/receipts/incentive-mechanism-sanity-checker.json",
     "badge_path": "/badge/incentive-mechanism-sanity-checker.svg"

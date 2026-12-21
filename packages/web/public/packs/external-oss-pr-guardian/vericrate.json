@@ -4,7 +4,7 @@
   "kind": "pack",
   "track": "technical-verification",
   "title": "External OSS PR Discipline & Claim-Scope Guardian",
-  "summary": "Enforces disciplined external open-source PRs with strict Local-vs-CI verification labeling, Claim-Scope Fidelity, citation anchors, and stacked-PR diff hygiene.",
+  "summary": "Enforces disciplined external open-source PRs across JSON audit payloads and Markdown PR bodies with Local-vs-CI labeling, stray-file and path/token blocking, churn caps, and Claim-Scope Fidelity.",
   "languages": [
     "en",
     "ko"
@@ -17,7 +17,7 @@
     "url": "https://github.com/kpcpark"
   },
   "license": "MIT",
-  "bundle_sha256": "a7a77d34ba1ac0c32995aebac82bce7d393f9c1b75dc04fdbc768c813c425511",
+  "bundle_sha256": "9720fd1ab905232e7bec1d455da94cb025ea07ed9d22e62bb718486b62dcc7ab",
   "pricing": {
     "mode": "free",
     "price_usd": 0
@@ -37,27 +37,29 @@
   ],
   "verification": {
     "tier_reached": 1,
-    "verified_at": "2026-12-21T15:52:02Z",
-    "engine_version": "vericrate-cli/0.1.0",
+    "verified_at": "2026-12-21T20:23:16Z",
+    "engine_version": "vericrate-cli/0.1.1",
     "checks": {
       "safety_gate": "pass",
       "schema_valid": "pass",
       "verifier_tests": "pass"
     },
     "metrics": {
-      "test_passed": 2,
+      "test_passed": 5,
       "test_failed": 0,
-      "bundle_files": 5
+      "bundle_files": 8
     }
   },
   "public_spec": {
-    "problem": "AI-assisted external PRs routinely erode maintainer trust by claiming 'CI passed' when only local checks ran, over-claiming theorem/test scope, or bundling unrelated files into one diff.",
+    "problem": "AI-assisted external PRs routinely erode maintainer trust by claiming 'CI passed' without CI runs, leaking workstation paths or tokens, committing stray debug/cache files, leaving TODO stubs, or bundling out-of-scope churn.",
     "failure_modes_prevented": [
       "Conflating local check results with remote CI runs in PR descriptions",
-      "Unscoped diff sprawl touching unrelated files or exceeding stacked-PR file budgets",
-      "Overstated claims in PR prose unsupported by the declared changed symbols and test commands"
+      "Unscoped diff sprawl, excessive line churn, or stray files (.env, .DS_Store, .vscode/, *.bak, node_modules/, __pycache__/)",
+      "Hardcoded local paths (C:\\Users\\, /Users/, /home/) or exposed credential/token patterns in PR title, body, or diff",
+      "Missing test verification commands/evidence, empty motivation, unresolved TODO/FIXME stubs, or Co-authored-by mismatches",
+      "Overstated claims unsupported by changed files and unsafe force-push or protected-branch PR hygiene"
     ],
-    "sample_interface": "Input: PR audit JSON with changed_files[], allowed_prefixes[], verification_log[], pr_description, claims[]\nVerifier: python verify.py pr_audit.json\nOutput: {\"ok\": true, \"files_checked\": 2, \"claims_checked\": 1}",
+    "sample_interface": "Input: JSON PR audit payload (.json: changed_files[], allowed_prefixes[], diff_stats, verification_log[], pr_description, claims[]) OR Markdown PR body (.md with Summary/Changed Files/Verification sections)\nVerifier: python verify.py <pr_audit.json | pr_body.md>\nOutput: {\"ok\": true, \"format\": \"json\", \"files_checked\": 2, \"claims_checked\": 1, \"errors\": [], \"warnings\": []}",
     "install_command": "vericrate add external-oss-pr-guardian --target claude"
   },
   "payload": {
@@ -67,7 +69,10 @@
       "SKILL.md",
       "verify.py",
       "examples/pass_pr.json",
-      "examples/fail_pr.json"
+      "examples/fail_pr.json",
+      "examples/pass_pr_body.md",
+      "examples/fail_pr_body_untested.md",
+      "examples/fail_stray_files_and_path.json"
     ]
   },
   "tags": [

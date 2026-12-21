@@ -4,7 +4,7 @@
   "kind": "pack",
   "track": "technical-verification",
   "title": "Exact Rational Incentive Mechanism & Contract Sanity Checker",
-  "summary": "Stress-tests finite contracts, delegated-agent mechanisms, and audit schedules for Incentive Compatibility (IC), Individual Rationality (IR), Limited Liability (LL), and audit budget using exact Fraction arithmetic.",
+  "summary": "Deterministically audits contracts, direct-revelation auctions, bilateral trade schedules, and CSV payoff matrices for IC, IR, LL, Budget Balance, Allocation Feasibility, and Coalition Proofness with exact Fraction arithmetic.",
   "languages": [
     "en",
     "ko"
@@ -17,7 +17,7 @@
     "url": "https://github.com/kpcpark"
   },
   "license": "MIT",
-  "bundle_sha256": "89ca6a6e3d3a306b5f50db7ac5946a0de9b121edfb280404830a15abeb0a1d95",
+  "bundle_sha256": "0caaea85d7118fa04b5739f5a80dd0a548d9a77b06327eddb6d6610a9b596e2b",
   "pricing": {
     "mode": "free",
     "price_usd": 0
@@ -37,27 +37,28 @@
   ],
   "verification": {
     "tier_reached": 1,
-    "verified_at": "2026-12-21T15:52:03Z",
-    "engine_version": "vericrate-cli/0.1.0",
+    "verified_at": "2026-12-21T20:23:17Z",
+    "engine_version": "vericrate-cli/0.1.1",
     "checks": {
       "safety_gate": "pass",
       "schema_valid": "pass",
       "verifier_tests": "pass"
     },
     "metrics": {
-      "test_passed": 2,
+      "test_passed": 6,
       "test_failed": 0,
-      "bundle_files": 5
+      "bundle_files": 9
     }
   },
   "public_spec": {
-    "problem": "Contract designs, AI agent delegation incentives, and scoring rules often fail quietly on edge deviations when checked only approximately with floating-point simulations.",
+    "problem": "Contract designs, auctions, AI agent delegation incentives, and scoring rules often fail quietly on subtle deviations, budget deficits, or tie-breaking allocations when tested only with floating-point approximations.",
     "failure_modes_prevented": [
-      "Profitable agent deviations violating Incentive Compatibility (IC) under exact expected utility",
+      "Profitable agent or type misreports violating Incentive Compatibility (IC) with exact deviation gain",
       "Participation violations failing Individual Rationality (IR) or Limited Liability (LL) transfers",
-      "Unnormalized outcome distributions or audit schedules exceeding the principal's audit budget"
+      "Ex-post budget deficits, audit budget overruns, or infeasible allocation sums exceeding capacity",
+      "Coalition/collusion rings achieving strictly higher joint utility than truthful reporting"
     ],
-    "sample_interface": "Input: finite mechanism JSON with outcomes[], actions[], target_action, transfers{}, audit_probs{}, audit_cost, audit_budget\nVerifier: python verify.py mechanism.json\nOutput: {\"ok\": true, \"target_utility\": \"3/4\", \"expected_audit_cost\": \"1/2\"}",
+    "sample_interface": "Inputs:\n1) Contract JSON (outcomes[], actions[], target_action, transfers{}, audit_probs{}, audit_budget)\n2) Direct-Revelation JSON (rows[], budget_rule, allocation_sum_cap, coalitions[])\n3) CSV Payoff Table (true_type,reported_type,allocation,transfer,valuation,outside_option)\nRun: python verify.py mechanism.json | schedule.csv [--budget-rule no_deficit] | --self-test\nOutput: {\"ok\": true, \"format\": \"contract_json\", \"target_utility\": \"1\", \"expected_audit_cost\": \"5/16\", \"profitable_deviations\": []}",
     "install_command": "vericrate add incentive-mechanism-sanity-checker --target claude"
   },
   "payload": {
@@ -67,7 +68,11 @@
       "SKILL.md",
       "verify.py",
       "examples/pass_mechanism.json",
-      "examples/fail_mechanism.json"
+      "examples/fail_mechanism.json",
+      "examples/pass_vcg_schedule.csv",
+      "examples/fail_ic_deviation.csv",
+      "examples/pass_bilateral_trade.json",
+      "examples/fail_ir_and_budget.json"
     ]
   },
   "tags": [

@@ -1,0 +1,76 @@
+{
+  "vendor_name": "Example SaaS Analytics Ltd.",
+  "review_date": "2026-12-22",
+  "decision": "approve",
+  "certifications": [
+    {
+      "cert_id": "ISO27001-2023",
+      "type": "iso27001",
+      "valid_until": "2026-03-01",
+      "status": "active"
+    },
+    {
+      "cert_id": "PENTEST-2026",
+      "type": "pentest",
+      "valid_until": "",
+      "status": "active"
+    }
+  ],
+  "evidence_catalog": [
+    {
+      "doc_id": "EV-SOC2",
+      "title": "SOC 2 Type II Report 2026",
+      "valid_until": "2027-05-31"
+    },
+    {
+      "doc_id": "EV-ENC",
+      "title": "Encryption & Key Management Policy v4",
+      "valid_until": "2027-12-31"
+    }
+  ],
+  "answers": [
+    {
+      "control_id": "SEC-01",
+      "domain": "encryption",
+      "answer": "yes",
+      "risk_level": "high",
+      "status": "verified",
+      "evidence_refs": [
+        {
+          "doc_id": "EV-ENC",
+          "section_anchor": "Section 2.2 AES-256-GCM at rest and TLS 1.3 in transit"
+        }
+      ]
+    },
+    {
+      "control_id": "SEC-02",
+      "domain": "mfa_sso",
+      "answer": "no",
+      "risk_level": "critical",
+      "status": "blocker",
+      "evidence_refs": [],
+      "requires_human_review": true
+    },
+    {
+      "control_id": "SEC-03",
+      "domain": "incident_sla",
+      "answer": "yes",
+      "risk_level": "high",
+      "status": "verified",
+      "evidence_refs": []
+    },
+    {
+      "control_id": "SEC-03",
+      "domain": "subprocessor_dpa",
+      "answer": "partial",
+      "risk_level": "high",
+      "status": "verified",
+      "evidence_refs": [
+        {
+          "doc_id": "EV-SOC2",
+          "section_anchor": "CC9.2 Vendor and Subprocessor Monitoring"
+        }
+      ]
+    }
+  ]
+}

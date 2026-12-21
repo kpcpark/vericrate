@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0",
-  "generated_at": "2026-12-21T20:07:16Z",
+  "generated_at": "2026-12-21T20:23:21Z",
   "engine_version": "vericrate-cli/0.1.1",
   "base_url": "https://vericrate.pages.dev",
   "gate_url": "https://vericrate-gate.kpcpark.workers.dev",
@@ -19,7 +19,7 @@
       "kind": "pack",
       "track": "enterprise-sop",
       "title": "Async Technical & Client Comms Hygiene Linter",
-      "summary": "Audits asynchronous technical emails, issue replies, and stakeholder updates to block unapproved live-call promises, PII/secret leakage, and unanswered incoming questions.",
+      "summary": "Audits asynchronous technical emails, GitHub issue/PR replies, RFCs, and incident updates (.json/.md/.txt) to block unapproved live-call offers, credential/path/PII exposure, placeholder stubs, unverified affiliation claims, and unanswered questions.",
       "languages": [
         "en",
         "ko"
@@ -32,7 +32,7 @@
         "url": "https://github.com/kpcpark"
       },
       "license": "MIT",
-      "bundle_sha256": "042128b839bb1d725448e804a90089d0d9b32be9b2fc8c017beb2a87248ff22c",
+      "bundle_sha256": "ec50eb6be87aca771fa0ec676df3234732b029847838bdc946090eb6afd5a8c8",
       "pricing": {
         "mode": "free",
         "price_usd": 0
@@ -52,29 +52,30 @@
       ],
       "verification": {
         "tier_reached": 1,
-        "verified_at": "2026-12-21T15:52:01Z",
-        "engine_version": "vericrate-cli/0.1.0",
+        "verified_at": "2026-12-21T20:23:12Z",
+        "engine_version": "vericrate-cli/0.1.1",
         "checks": {
           "safety_gate": "pass",
           "schema_valid": "pass",
           "verifier_tests": "pass"
         },
         "metrics": {
-          "test_passed": 2,
+          "test_passed": 6,
           "test_failed": 0,
-          "bundle_files": 5
+          "bundle_files": 9
         },
         "receipt_path": "/receipts/async-technical-comms-hygiene.json",
         "badge_path": "/badge/async-technical-comms-hygiene.svg"
       },
       "public_spec": {
-        "problem": "AI-drafted external emails and PR comments often slip in unapproved synchronous meeting offers, accidentally echo secrets or private paths, or leave half of a sender's questions unanswered.",
+        "problem": "AI-drafted external emails, GitHub replies, RFCs, and incident updates often slip in unapproved synchronous meeting offers, expose tokens, phone numbers, personal emails, or local workstation paths, leave TBD placeholders or unverified endorsement claims, or omit answers to incoming questions.",
         "failure_modes_prevented": [
-          "Unapproved synchronous call, Zoom, or live meeting proposals in async-only workflows",
-          "Accidental leakage of API tokens, private local paths, or unredacted personal emails",
-          "Partial responses that fail to map 1:1 to every incoming question or action item"
+          "Unapproved synchronous call, Zoom, Google Meet, Calendly, or Korean live-meeting offers in async-only workflows",
+          "Accidental disclosure of API tokens, Bearer credentials, phone numbers, local workstation paths, or personal emails",
+          "Unfinished placeholder stubs (TBD, TODO, [INSERT LINK]) and unverified institutional affiliation or endorsement claims",
+          "Partial responses that miss 1:1 answers to incoming questions or add unapproved SLA/legal guarantees"
         ],
-        "sample_interface": "Input: draft reply JSON with incoming_questions[], reply_blocks[], draft_body, allow_live_meeting\nVerifier: python verify.py draft.json\nOutput: {\"ok\": true, \"questions_mapped\": 2, \"leaks_detected\": 0}",
+        "sample_interface": "Input: structured .json draft (incoming_questions[], reply_blocks[], draft_body) OR direct .md/.txt email/issue draft (optional YAML frontmatter)\nVerifier: python verify.py draft.md | python verify.py draft.json | python verify.py --self-test\nOutput: {\"ok\": true, \"input_format\": \"markdown\", \"questions_mapped\": 2, \"leaks_detected\": 0, \"error_count\": 0, \"errors\": []}",
         "install_command": "vericrate add async-technical-comms-hygiene --target claude"
       },
       "payload": {
@@ -83,8 +84,12 @@
         "files": [
           "SKILL.md",
           "verify.py",
-          "examples/pass_reply.json",
-          "examples/fail_reply.json"
+          "examples/fail_korean_call_and_secret.md",
+          "examples/fail_local_path_leak.txt",
+          "examples/fail_reply.json",
+          "examples/pass_incident_update.txt",
+          "examples/pass_issue_reply.md",
+          "examples/pass_reply.json"
         ]
       },
       "tags": [
@@ -103,13 +108,17 @@
       },
       "public_files": [
         "SKILL.md",
+        "examples/fail_korean_call_and_secret.md",
+        "examples/fail_local_path_leak.txt",
         "examples/fail_reply.json",
+        "examples/pass_incident_update.txt",
+        "examples/pass_issue_reply.md",
         "examples/pass_reply.json",
         "vericrate.json",
         "verify.py"
       ],
       "public_preview": {
-        "skill_markdown": "# Async Technical & Client Comms Hygiene Linter (`async-technical-comms-hygiene`)\n\n> **EN:** Enforce disciplined, privacy-safe asynchronous technical emails, GitHub issue responses, and client updates with 1:1 question coverage and zero unapproved live-call offers.\n> **KO:** 비동기 기술 이메일·이슈 답변·고객 회신 초안에서 미승인 화상회의 제안, 로컬 경로/토큰/개인 이메일 유출, 질문 누락을 사전 차단합니다.\n\n## Mandatory Hygiene Gates\n\n1. **100% Async-First Boundary:** Unless `allow_live_meeting: true` is explicitly set by the human sender, block phrases offering synchronous calls (`Zoom`, `Google Meet`, `hop on a call`, `schedule a call`, `화상 회의`, `통화 가능`).\n2. **Zero Secret / Local Path / PII Leakage:** Block API key patterns (`sk-`, `ghp_`, `AKIA`), raw workstation paths (`C:\\Users\\`, `/Users/`), and raw non-noreply private email addresses unless explicitly allowlisted.\n3. **1:1 Question Mapping:** Every question ID in `incoming_questions[]` MUST have a matching entry in `reply_blocks[]` with a concrete answer.\n4. **No Unapproved SLA or Legal Guarantees:** Flag absolute promises (`100% guaranteed`, `legally binding SLA`) unless approved.\n5. **Verify Before Sending:** Run `python verify.py <draft.json>` and resolve every finding before copying the reply out.\n",
+        "skill_markdown": "# Async Technical & Client Comms Hygiene Linter (`async-technical-comms-hygiene`)\n\n> **EN:** Operational playbook and deterministic linter for privacy-safe, strictly asynchronous technical emails, GitHub issue/PR replies, RFC discussions, and incident updates.\n> **KO:** 비동기 기술 이메일, GitHub 이슈/PR 답변, RFC 검토, 장애 공지 초안에서 미승인 화상회의 제안, 자격증명·로컬 경로·개인정보 노출, 미완성 자리표시자, 질문 누락을 사전 차단하는 실무 매뉴얼입니다.\n\n## 1. When to Apply / 적용 대상\n\n- **GitHub Issues & PR Reviews:** Maintainer responses, bug triage notes, and review follow-ups that must stay permanently readable in thread history.\n- **Maintainer & Client Emails:** External written updates where real-time calls are unauthorized or impractical across time zones.\n- **RFCs & Architecture Threads:** Technical design justifications backed by pinned commits, reproducible logs, or public citations.\n- **Technical Incident Updates:** Calm, factual status bulletins that must never expose local paths, tokens, or personal contact details.\n\n## 2. Supported Input Formats / 지원 입력 형식\n\n1. **Structured JSON (`.json`):** Full schema with `channel`, `subject`, `allow_live_meeting`, `allowed_emails`, `incoming_questions[]`, `reply_blocks[]`, and `draft_body` (1:1 question coverage enforced).\n2. **Markdown Drafts (`.md`):** Direct issue, PR, or email drafts with optional YAML frontmatter (`allow_live_meeting`, `allowed_emails`, `question_ids`, `strict_emails`).\n3. **Plain-Text Drafts (`.txt`):** Direct raw email or incident-update text with zero extra scaffolding.\n\n```bash\npython verify.py draft.md\npython verify.py draft.json\npython verify.py draft.txt --allow-email maintainer@example.org\npython verify.py --self-test\n```\n\n## 3. Step-by-Step Async Hygiene Protocol / 비동기 작성 프로토콜\n\n1. **Confirm Async-First Boundary (비동기 원칙 확인):** Default `allow_live_meeting` to `false`. Resolve open questions in writing with numbered lists rather than offering calls, Zoom, Google Meet, Calendly, or Korean meeting invites (`화상 회의`, `통화 가능`, `줌 미팅`, `미팅 잡`).\n2. **Map Every Question 1:1 (질문 1:1 매핑):** Assign an ID (`Q1`, `Q2`, ...) to every incoming question and write a self-contained answer (>= 8 characters) before polishing prose.\n3. **Redact Credentials, PII, and Local Paths (민감정보·경로 마스킹):** Replace API tokens (`sk-...`, `ghp_...`, `AKIA...`, `Bearer ...`), private phone numbers, non-noreply personal emails, and absolute workstation paths (`C:\\Users\\...`, `/Users/...`, `/home/...`) with `[REDACTED]` or repo-relative paths.\n4. **Attach Concrete Evidence & Public Links (구체적 근거 첨부):** Cite exact commit SHAs, file paths, version tags, or public links (`github.com`, `doi.org`, `arxiv.org`, `zenodo.org`) instead of vague assurances.\n5. **Enforce Calm, Objective, Bounded Tone (객관적·차분한 어조 유지):** State verified facts and scope boundaries plainly; omit unverified affiliation/endorsement claims and unapproved SLA or legal guarantees.\n6. **Eliminate All Placeholders (자리표시자 완전 제거):** Replace every `TBD`, `TODO`, `FIXME`, `{{var}}`, or `[INSERT LINK]` stub with real verified content before running the final gate.\n\n## 4. Failure-Code Self-Repair Loop / 오류 코드 자가 복구 루프\n\nRun `python verify.py <draft>` after every revision until `\"ok\": true` and `\"error_count\": 0`.\n\n| Error Code | Remediation / 복구 조치 |\n| :--- | :--- |\n| `unapproved_live_meeting_offer` | Remove sync call/Zoom/Meet/Calendly/화상회의 phrasing; replace with an async written follow-up invitation. |\n| `privacy_leak:api_token` | Strip raw API keys, GitHub/AWS/Bearer tokens, or private key headers; replace with `[REDACTED]`. |\n| `privacy_leak:local_path` | Convert `C:\\Users\\...`, `/Users/...`, or `/home/...` paths into repository-relative paths. |\n| `privacy_leak:phone_number` | Delete personal or mobile phone numbers; keep communication on the written issue or ticket channel. |\n| `privacy_leak:unallowlisted_email:*` | Replace private email addresses with a `noreply` address or add an approved public address to `allowed_emails`. |\n| `unverified_affiliation_claim` | Remove claims of official endorsement, partnership, or speaking on behalf of an external institution. |\n| `placeholder_stub` | Fill every `TBD`, `TODO`, `[INSERT LINK]`, or `{{template}}` token with verified facts or links. |\n| `unapproved_sla_guarantee` | Replace absolute promises (`100% guaranteed`, `legally binding SLA`) with bounded factual scope. |\n| `unanswered_question:<ID>` | Add a concrete, self-contained answer (>= 8 chars) mapped to `<ID>`. |\n| `empty_or_too_short_draft` | Expand the body to at least 20 characters with concrete technical substance. |\n\n## 5. Output Reply Template / 표준 비동기 회신 템플릿\n\n```markdown\nThank you for the detailed review. Below are written answers to each item:\n\n- **Q1 (Pinned Version):** Reproducible on commit `a1b2c3d` (`v4.36.0`); see `README.md` and `https://github.com/example/repo`.\n- **Q2 (Redacted Diagnostic):** Sanitized log confirmed header `Authorization: [REDACTED]` with repo-relative path `configs/ci.yml`.\n\n**Next Step (Async):** Please reply directly in this thread if additional build logs or test vectors are needed.\n```\n\n## 6. Prohibitions / 절대 금지 사항\n\n- **Never propose unapproved live calls:** Do not suggest Zoom, Google Meet, Calendly, phone calls, or `화상 회의`/`통화 가능` unless explicitly authorized (`allow_live_meeting: true`).\n- **Never expose raw credentials, PII, or workstation paths:** Always scrub tokens, private keys, phone numbers, private emails, and absolute home directories before delivery.\n- **Never claim unverified affiliation or endorsement:** Do not assert official partnership, certification, or representation for any university, organization, or external project.\n- **Never publish unfinished stubs or binding guarantees:** Block drafts containing `TBD`/`TODO`/`[INSERT LINK]` or unapproved SLA/legal warranties.\n- **Never bypass verification:** Always pass `python verify.py <draft>` with zero errors before publishing any external reply.\n",
         "has_verifier": true
       }
     },
@@ -119,7 +128,7 @@
       "kind": "pack",
       "track": "enterprise-sop",
       "title": "B2B Vendor Security Questionnaire Evidence Mapper",
-      "summary": "Maps enterprise security questionnaire answers (SOC 2, ISO 27001, SIG Lite) strictly to verifiable evidence anchors and blocks unsupported 'Yes' claims.",
+      "summary": "Triages JSON and CSV enterprise security questionnaires (SOC 2, ISO 27001, SIG Lite, DPA) by validating evidence expiry, 4 mandatory high-risk domains, duplicate controls, and contradictory approvals.",
       "languages": [
         "en",
         "ko"
@@ -132,7 +141,7 @@
         "url": "https://github.com/kpcpark"
       },
       "license": "MIT",
-      "bundle_sha256": "4438711be4685b2c84f77d1fc2f9a28a147de4c88ba5e12409cd2b6442014efe",
+      "bundle_sha256": "06bcade4043c6a6efa1654e55ff09a85ac00fcdf566fe40a6410dcd3ff1b1621",
       "pricing": {
         "mode": "free",
         "price_usd": 0
@@ -152,29 +161,31 @@
       ],
       "verification": {
         "tier_reached": 1,
-        "verified_at": "2026-12-21T15:52:01Z",
-        "engine_version": "vericrate-cli/0.1.0",
+        "verified_at": "2026-12-21T20:23:13Z",
+        "engine_version": "vericrate-cli/0.1.1",
         "checks": {
           "safety_gate": "pass",
           "schema_valid": "pass",
           "verifier_tests": "pass"
         },
         "metrics": {
-          "test_passed": 2,
+          "test_passed": 5,
           "test_failed": 0,
-          "bundle_files": 5
+          "bundle_files": 8
         },
         "receipt_path": "/receipts/b2b-vendor-security-triage.json",
         "badge_path": "/badge/b2b-vendor-security-triage.svg"
       },
       "public_spec": {
-        "problem": "Teams answering enterprise vendor security questionnaires with AI risk making legally binding 'Yes' attestations without underlying audit reports or up-to-date evidence documents.",
+        "problem": "Teams triaging or answering B2B vendor security questionnaires with AI risk making unsupported 'Yes' attestations, citing expired SOC 2/ISO 27001/pentest reports, omitting critical security domains, or approving vendors while high/critical blockers remain unresolved.",
         "failure_modes_prevented": [
-          "Unsupported 'yes' or 'partial' security attestations lacking source document anchors",
-          "Citing expired audit artifacts (e.g., stale SOC 2 reports past validity date)",
-          "Unresolved 'no' or 'partial' security gaps submitted without compensating control or review flag"
+          "Unsupported 'yes' or 'partial' security attestations lacking verifiable source evidence anchors",
+          "Citing expired or undated SOC 2, ISO 27001, pentest, or policy artifacts past review_date",
+          "Contradictory approvals ('decision: approve') or 'verified' statuses while high/critical blockers or gaps remain open",
+          "Omitting mandatory high-risk security domains (encryption, MFA/SSO, incident notification SLA, subprocessor/DPA)",
+          "Duplicate control_id/question_id entries or unflagged security gaps without compensating controls"
         ],
-        "sample_interface": "Input: triage JSON with evaluation_date, evidence_catalog[], and answers[]\nVerifier: python verify.py questionnaire.json\nOutput: {\"ok\": true, \"answers_checked\": 3, \"evidence_anchored\": 2}",
+        "sample_interface": "Inputs:\n- JSON triage packet: review_date/evaluation_date, evidence_catalog[], optional certifications[], decision, answers[]\n- CSV export: control_id,domain,question,answer,evidence_ref,evidence_expires,risk_level,status\nVerifier:\n  python verify.py questionnaire.json\n  python verify.py vendor_export.csv --review-date 2026-12-22\nOutput:\n  {\"ok\": true, \"format\": \"csv\", \"review_date\": \"2026-12-22\", \"answers_checked\": 6, \"evidence_anchored\": 6, \"unresolved_blockers\": [], \"errors\": []}",
         "install_command": "vericrate add b2b-vendor-security-triage --target claude"
       },
       "payload": {
@@ -184,7 +195,10 @@
           "SKILL.md",
           "verify.py",
           "examples/pass_triage.json",
-          "examples/fail_triage.json"
+          "examples/fail_triage.json",
+          "examples/pass_vendor_questionnaire.csv",
+          "examples/fail_expired_soc2_and_blocker.csv",
+          "examples/fail_contradictory_approval.json"
         ]
       },
       "tags": [
@@ -203,13 +217,16 @@
       },
       "public_files": [
         "SKILL.md",
+        "examples/fail_contradictory_approval.json",
+        "examples/fail_expired_soc2_and_blocker.csv",
         "examples/fail_triage.json",
         "examples/pass_triage.json",
+        "examples/pass_vendor_questionnaire.csv",
         "vericrate.json",
         "verify.py"
       ],
       "public_preview": {
-        "skill_markdown": "# B2B Vendor Security Questionnaire Evidence Mapper (`b2b-vendor-security-triage`)\n\n> **EN:** Answer B2B security questionnaires (SIG Lite, CAIQ, SOC 2) with zero ungrounded attestations by binding every affirmative response to non-expired evidence anchors.\n> **KO:** B2B 보안 질의서(SIG Lite·SOC 2·ISO 27001) 응답 시 모든 '예(Yes)' 답변을 유효기간 내 증빙 문서 앵커에 강제 연결하여 허위·근거 없는 확약을 차단합니다.\n\n## Mandatory Verification Rules\n\n1. **Maintain an Explicit Evidence Catalog:** Every document referenced in answers MUST exist in `evidence_catalog[]` with `doc_id`, `title`, and `valid_until` (`YYYY-MM-DD` >= `evaluation_date`).\n2. **Zero Unsupported Affirmative Claims:** Every question answered `\"yes\"` or `\"partial\"` MUST provide non-empty `evidence_refs[]` containing valid `doc_id`s and exact `section_anchor` citations.\n3. **Gap Transparency:** Any `\"partial\"` or `\"no\"` answer MUST specify `compensating_control` or set `requires_human_review: true`.\n4. **Never Invent Certifications:** If no valid evidence document exists, mark `answer: \"unknown\"` with `requires_human_review: true`.\n5. **Run Deterministically:** Execute `python verify.py <questionnaire.json>` before exporting answers to the customer.\n",
+        "skill_markdown": "# B2B Vendor Security Questionnaire & Triage Playbook (`b2b-vendor-security-triage`)\n\n> **EN:** Triage B2B vendor security questionnaires (SOC 2 Type II, ISO 27001, SIG Lite, CAIQ, DPA) with evidence-anchored attestations, strict certification expiry checks, mandatory high-risk domain coverage, and fail-closed blocker gating.\n> **KO:** B2B 벤더 보안 질의서(SOC 2 Type II·ISO 27001·SIG Lite·CAIQ·DPA) 검토 및 응답 시 모든 긍정 답변을 유효기간 내 증빙에 연결하고, 4대 필수 고위험 보안 영역 누락 및 미해결 블로커가 있는 모순적 승인을 차단합니다.\n\n## 1. When to Apply / 적용 시점\n\n- **Vendor Intake & Third-Party Risk Review (벤더 보안 심사):** Evaluating a SaaS or cloud vendor's SOC 2 Type II, ISO 27001, annual penetration test, and DPA/subprocessor disclosures prior to procurement or annual renewal.\n- **Customer Security Questionnaire Response (고객 보안 질의서 작성):** Answering SIG Lite, CAIQ, or custom enterprise JSON/CSV questionnaires with zero ungrounded `\"yes\"` attestations.\n\n## 2. Supported Input Formats / 지원 입력 형식\n\n1. **JSON Triage Packet (`*.json`):** Includes `evaluation_date` or `review_date` (`YYYY-MM-DD`), `evidence_catalog[]` (`doc_id`, `title`, `valid_until`), optional `certifications[]`, optional `decision` (`approve | conditional_approve | hold | escalate | reject`), and `answers[]` (`question_id`/`control_id`, `domain`, `answer`, `evidence_refs[]` or `evidence_ref`, `evidence_expires`, `risk_level`, `status`, `compensating_control`, `requires_human_review`).\n2. **CSV Security Questionnaire Export (`*.csv`):** Standard 8-column export with header:\n   `control_id,domain,question,answer,evidence_ref,evidence_expires,risk_level,status`\n   - Pass `--review-date YYYY-MM-DD` (or include `# review_date: YYYY-MM-DD` comment line) for reproducible expiry verification, and optional `--decision <mode>` for hold/escalation packets.\n\n## 3. Step-by-Step Triage Protocol / 단계별 트리아지 프로토콜\n\n1. **Anchor Review Date & Verify Evidence Validity (기준일 고정 및 증빙 유효기간 검증):**\n   - Pin `review_date` / `evaluation_date` (`YYYY-MM-DD`). Verify every SOC 2, ISO 27001, pentest, DPA, and policy artifact carries a real calendar expiry (`valid_until` / `evidence_expires`) `>= review_date`. Reject expired or undated certifications.\n2. **Confirm 4 Mandatory High-Risk Security Domains (4대 필수 고위험 보안 영역 확인):**\n   - Full intake and CSV questionnaires MUST cover: (a) `encryption` (at rest & in transit), (b) `mfa_sso` (MFA/SSO & privileged access), (c) `incident_sla` (breach notification SLA), and (d) `subprocessor_dpa` (DPA & subprocessor disclosure).\n3. **Bind Every Affirmative Claim to Verifiable Evidence (근거 없는 '예' 답변 차단):**\n   - Allowed `answer` values: `yes`, `partial`, `no`, `na`, `unknown`. Every `control_id` / `question_id` MUST be unique.\n   - Every `yes` or `partial` answer MUST cite non-expired `evidence_refs[]` (`doc_id` + `section_anchor`) or `evidence_ref` + `evidence_expires` (e.g., `SOC2-2026 CC6.1`, `DPA Sec 7.2`).\n   - Every `partial`, `no`, or `unknown` answer MUST record a concrete `compensating_control` (`status: mitigated`) OR escalate for human review (`requires_human_review: true` / `status: needs_review | escalated | blocker`).\n4. **Enforce Blocker Escalation & Status Consistency (블로커 에스컬레이션 및 상태 정합성):**\n   - Never assign `status: verified` to `no`, `partial`, or `unknown` answers.\n   - Never set `decision: \"approve\"` while any `high`/`critical` blocker remains unresolved; use `hold`, `escalate`, or `reject` instead.\n5. **Run Deterministic Verifier (결정론적 검증 실행):**\n   - Execute `python verify.py <file.json|file.csv> [--review-date YYYY-MM-DD]` and confirm `\"ok\": true` before exporting results.\n\n## 4. Failure-Code Self-Repair Loop / 실패 코드 자가 복구 루프\n\nWhen `verify.py` exits non-zero, resolve every reported code and re-run until `\"ok\": true`:\n\n| Failure Code / 오류 코드 | Deterministic Fix / 복구 조치 |\n| --- | --- |\n| `unsupported_affirmative_without_evidence` | Attach a valid `doc_id` + `section_anchor` (or `evidence_ref`), or downgrade `answer` to `unknown` with human review. |\n| `expired_evidence` / `expired_certification` | Replace with a current report (`valid_until >= review_date`), or downgrade `answer` to `unknown` and escalate as blocker. |\n| `missing_evidence_expiry` / `missing_or_invalid_expiry` | Record exact `YYYY-MM-DD` validity from the vendor document; if omitted by vendor, request updated proof and flag `needs_review`. |\n| `missing_mandatory_domain` | Add explicit rows covering `encryption`, `mfa_sso`, `incident_sla`, and `subprocessor_dpa` (`unknown` + review if vendor omitted). |\n| `duplicate_control_id` | Deduplicate or renumber colliding `control_id` / `question_id` entries so each control maps 1-to-1. |\n| `contradictory_status_for_answer` | Align `status` with `answer` (`no`/`unknown` -> `blocker`, `escalated`, or `needs_review`; never `verified`). |\n| `contradictory_decision_approve_with_unresolved_blockers` / `unresolved_high_risk_blocker` | Switch `decision` to `hold`, `escalate`, or `reject`, or attach verified remediation evidence before re-running. |\n| `gap_requires_compensating_control_or_human_review` | Document a verifiable `compensating_control` or set `requires_human_review: true` (`status: needs_review` / `escalated`). |\n\n## 5. Triage Summary Output Template / 트리아지 요약 출력 템플릿\n\n```markdown\n### Vendor Security Triage Summary / 벤더 보안 검토 요약\n- **Vendor / 벤더:** <vendor_name> | **Review Date / 검토일:** <YYYY-MM-DD>\n- **Recommended Decision / 권고 결정:** <approve | conditional_approve | hold | escalate | reject>\n- **Mandatory Domains / 4대 필수 영역:** encryption=<ok/gap>, mfa_sso=<ok/gap>, incident_sla=<ok/gap>, subprocessor_dpa=<ok/gap>\n- **Evidence Anchors / 증빙 연결:** <evidence_anchored>/<answers_checked> verified (0 expired)\n- **Open High/Critical Blockers / 미해결 고위험 블로커:** <control_ids or None>\n- **Verifier Receipt / 검증 결과:** `verify.py` -> `ok: true` (errors: 0)\n```\n\n## 6. Prohibitions / 절대 금지 사항\n\n- **Zero Fabricated Attestations:** Never invent SOC 2, ISO 27001, pentest dates, DPA clauses, or `section_anchor` citations.\n- **Zero Expired Evidence Reuse:** Never cite expired audit reports (`valid_until < review_date`) as active passing evidence.\n- **Zero Contradictory Approvals:** Never output `decision: \"approve\"` or `status: \"verified\"` when high/critical blockers or gaps remain open.\n- **Zero Silent Gap Suppression:** Never remove `requires_human_review: true` or downgrade `critical`/`high` risks without documented owner approval.\n- **Human Sign-Off Required:** Automated triage prepares audit-ready evidence packets; final vendor risk acceptance requires human Security/Legal sign-off.\n",
         "has_verifier": true
       }
     },
@@ -219,7 +236,7 @@
       "kind": "pack",
       "track": "enterprise-sop",
       "title": "Citation-Verified Research & Executive Brief",
-      "summary": "Enforces structured executive briefs where every factual claim is anchored to verified arXiv/DOI citations and scope-checked evidence notes before delivery.",
+      "summary": "Enforces audit-ready Markdown and JSON research briefs where every factual claim binds to verified arXiv/DOI citations with zero dangling, orphan, or unverified links.",
       "languages": [
         "en",
         "ko"
@@ -232,7 +249,7 @@
         "url": "https://github.com/kpcpark"
       },
       "license": "MIT",
-      "bundle_sha256": "51edc0b42b11e04d358c800a8dba80e7ae7563f254e8234bde3b7e42a8912ba1",
+      "bundle_sha256": "4f7a29cced34c00f7fe4ba3eed7216f246dbce2f1b590b4349d1b450c1858676",
       "pricing": {
         "mode": "free",
         "price_usd": 0
@@ -252,8 +269,8 @@
       ],
       "verification": {
         "tier_reached": 1,
-        "verified_at": "2026-12-21T15:52:01Z",
-        "engine_version": "vericrate-cli/0.1.0",
+        "verified_at": "2026-12-21T20:23:13Z",
+        "engine_version": "vericrate-cli/0.1.1",
         "checks": {
           "safety_gate": "pass",
           "schema_valid": "pass",
@@ -261,21 +278,23 @@
           "verifier_tests": "pass"
         },
         "metrics": {
-          "test_passed": 2,
+          "test_passed": 7,
           "test_failed": 0,
-          "bundle_files": 5
+          "bundle_files": 10
         },
         "receipt_path": "/receipts/citation-verified-research-brief.json",
         "badge_path": "/badge/citation-verified-research-brief.svg"
       },
       "public_spec": {
-        "problem": "AI-drafted research memos and executive briefs frequently hallucinate DOIs, misattribute authors, or drop source anchors for quantitative claims.",
+        "problem": "AI-drafted research memos and executive briefs frequently hallucinate DOIs or arXiv IDs, leave quantitative claims uncited, introduce dangling or orphan references, or rely on unverified web URLs.",
         "failure_modes_prevented": [
-          "Fabricated or syntactically malformed arXiv/DOI citations in executive briefs",
-          "Uncited quantitative claims lacking explicit source_id linkage",
+          "Fabricated, placeholder (TBD/10.9999/9999), or syntactically malformed arXiv/DOI citations",
+          "Uncited quantitative or empirical factual claims in English or Korean executive briefs",
+          "Dangling inline citations [N] and unused orphan entries in ## References / ## 참고문헌",
+          "Raw non-scholarly external URLs lacking a verifiable arXiv ID or DOI anchor",
           "Scope drift where cited papers do not match the brief's stated decision scope"
         ],
-        "sample_interface": "Input: research brief JSON with claims[] and references[] (arxiv_id or doi)\nVerifier: python verify.py brief.json [--live]\nOutput: {\"ok\": true, \"claims_checked\": 3, \"references_valid\": 2}",
+        "sample_interface": "Inputs:\n  - Markdown research brief (.md) with inline [N]/arXiv/DOI citations and ## References (or ## 참고문헌)\n  - Structured brief JSON (.json) with claims[] and references[]\nOffline Verifier:\n  python verify.py brief.md\n  python verify.py brief.json\n  python verify.py --self-test\nLive Citation & Scope Audit:\n  uvx vericrate check citations brief.md --scope-terms \"retrieval,verification,lean\"\n  python verify.py brief.md --live\nOutput:\n  {\"ok\": true, \"format\": \"markdown\", \"references_found\": 3, \"claims_checked\": 3, \"errors\": []}",
         "install_command": "vericrate add citation-verified-research-brief --target claude"
       },
       "payload": {
@@ -285,7 +304,12 @@
           "SKILL.md",
           "verify.py",
           "examples/pass_brief.json",
-          "examples/fail_brief.json"
+          "examples/fail_brief.json",
+          "examples/pass_research_brief_en.md",
+          "examples/pass_research_brief_ko.md",
+          "examples/fail_uncited_claim.md",
+          "examples/fail_dangling_and_bad_doi.md",
+          "examples/fail_missing_references.md"
         ]
       },
       "tags": [
@@ -305,12 +329,17 @@
       "public_files": [
         "SKILL.md",
         "examples/fail_brief.json",
+        "examples/fail_dangling_and_bad_doi.md",
+        "examples/fail_missing_references.md",
+        "examples/fail_uncited_claim.md",
         "examples/pass_brief.json",
+        "examples/pass_research_brief_en.md",
+        "examples/pass_research_brief_ko.md",
         "vericrate.json",
         "verify.py"
       ],
       "public_preview": {
-        "skill_markdown": "# Citation-Verified Research & Executive Brief (`citation-verified-research-brief`)\n\n> **EN:** Produce audit-ready executive and literature briefs where every quantitative or factual claim binds to a verified arXiv ID or DOI.\n> **KO:** 모든 정량적·사실적 주장이 검증된 arXiv ID 또는 DOI에 1:1로 연결된 감사 대응형 리서치·경영진 브리프를 작성합니다.\n\n## Mandatory Workflow\n\n1. **Collect Primary References First:** Never cite papers from memory. Record each reference with an exact `id`, `title`, `authors`, and either `arxiv_id` (`YYMM.NNNNN`) or `doi` (`10.<prefix>/<suffix>`).\n2. **Anchor Every Claim:** Every entry in `claims[]` MUST specify `statement`, `source_ids` (non-empty list pointing to declared `references[].id`), `scope_note`, and `confidence` (`high`, `medium`, `caveated`).\n3. **Preserve Scope Fidelity:** Never broaden a paper's finite or conditional theorem into an unconditional executive claim; record exact caveats in `scope_note`.\n4. **Verify Before Delivery:** Run `python verify.py <brief.json>` (and `python verify.py <brief.json> --live` or `vericrate check citations <brief.md>` when network access to `export.arxiv.org`, `api.crossref.org`, and `api.datacite.org` is available). Deliver ONLY when `ok == true`.\n\n## Output Schema\n\n```json\n{\n  \"title\": \"Executive Brief Title\",\n  \"decision_scope\": \"Exact scope and audience\",\n  \"references\": [\n    { \"id\": \"R1\", \"title\": \"...\", \"authors\": [\"...\"], \"arxiv_id\": \"2611.23622\", \"doi\": \"10.5281/zenodo.24657386\" }\n  ],\n  \"claims\": [\n    { \"id\": \"C1\", \"statement\": \"...\", \"source_ids\": [\"R1\"], \"scope_note\": \"...\", \"confidence\": \"high\" }\n  ]\n}\n```\n",
+        "skill_markdown": "# Citation-Verified Research & Executive Brief (`citation-verified-research-brief`)\n\n> **EN:** Production SOP for drafting audit-ready research and executive briefs where every factual or quantitative claim binds to a verified arXiv ID or DOI before delivery.\n> **KO:** 모든 사실적·정량적 주장이 검증된 arXiv ID 또는 DOI에 1:1로 연결된 감사 대응형 리서치·경영진 브리프 작성용 실무 SOP입니다.\n\n## 1. When to Use / 적용 시점\n\n- **Use (적용):** Technical research memos, executive decision briefs, literature syntheses, architecture trade-off reports, and policy/compliance analyses that cite papers, benchmarks, or formal artifacts.\n- **Skip (비적용):** Informal brainstorm notes, creative drafts, or pure internal status logs containing no external literature claims.\n- **Delivery Gate (출고 관문):** Never deliver a brief until offline structural verification (`verify.py`) exits `0` (`ok == true`) and, when online, live citation auditing confirms every arXiv ID and DOI resolves.\n\n## 2. Supported Input Formats / 지원 입력 포맷\n\n1. **Markdown Research Brief (`.md`) — Daily Practitioner Format (실무 기본 포맷):**\n   - Narrative brief with inline numeric citations (`[1]`, `[2]`, `[1, 2]`, `[1-3]`), inline `arXiv:YYMM.NNNNN` IDs, or inline DOIs (`10.xxxx/...`).\n   - Must include a `## References` (or `## 참고문헌`) section with numbered entries starting at `[1]`, each anchored to a valid arXiv ID or DOI.\n2. **Structured Brief JSON (`.json`) — Machine-Readable Pipeline Format (파이프라인 포맷):**\n   - JSON object with `title`, `decision_scope`, `references[]` (`id`, `title`, `authors`, `arxiv_id`/`doi`), and `claims[]` (`id`, `statement`, `source_ids`, `scope_note`, `confidence` in `high | medium | caveated`).\n\n## 3. Step-by-Step Verification Protocol / 단계별 검증 프로토콜\n\n1. **Gather Primary Sources First (1차 원문 확보):** Record exact `arXiv` ID (`YYMM.NNNNN[vN]`) or `DOI` (`10.<prefix>/<suffix>`) from retrieved metadata—never from model memory.\n2. **Draft with Explicit Scope & Inline Anchors (범위 명시 및 인라인 인용 작성):**\n   - State `Decision Scope` / `결정 범위` upfront so readers know the exact boundary of conclusions.\n   - Attach `[N]`, `arXiv:...`, or `DOI` directly to every sentence containing metrics (`%`, `$`, `x`/`배`, `ms`/`GB`) or empirical assertions (`outperforms`, `reduces`, `increases`, `achieves`, `proves`, `감소`, `증가`, `향상`, `입증`).\n3. **Run Offline Deterministic Gate (오프라인 결정론 검증):**\n   ```bash\n   python verify.py brief.md\n   python verify.py brief.json\n   ```\n   Confirm exit code `0` and `\"ok\": true`. Every check runs locally with Python stdlib only and zero secret access.\n4. **Run Live Citation & Scope Audit (라이브 인용·스코프 감사):**\n   When network access to `export.arxiv.org`, `api.crossref.org`, and `api.datacite.org` is permitted, verify live bibliographic existence and topic scope alignment:\n   ```bash\n   uvx vericrate check citations brief.md --scope-terms \"retrieval,verification,lean\"\n   python verify.py brief.md --live\n   ```\n   Confirm `failed_count == 0`, author/title context match, and non-zero scope term overlap before final sign-off.\n\n## 4. Failure-Code Self-Repair Loop / 실패 코드 자가 복구 루프\n\nWhen `verify.py` exits `1`, inspect `findings[]` / `errors[]`, apply the exact repair below, and re-run until `ok == true`:\n\n| Failure Code | Root Cause (원인) | Deterministic Repair Action (복구 조치) |\n| --- | --- | --- |\n| `missing_references_section` | Missing `## References` / `## 참고문헌` or no `[1]` entry | Add `## References` (or `## 참고문헌`) with numbered `[1]`..`[N]` scholarly entries. |\n| `dangling_citation` | Inline `[N]` points to a missing reference ID | Add the verified `[N]` entry to References or fix the citation index typo. |\n| `orphan_reference` | Reference `[N]` is never cited in the body | Cite `[N]` on the specific supporting claim sentence or remove the unused entry. |\n| `malformed_arxiv_id` | Invalid arXiv `YYMM` (e.g., month `13`) or syntax | Re-fetch the exact identifier from `https://arxiv.org/abs/...` and replace. |\n| `malformed_doi` | Broken `10.xxxx/...` prefix/suffix syntax | Copy canonical DOI directly from `https://doi.org/...` metadata. |\n| `placeholder_citation` | Draft token (`TBD`, `TODO`, `10.9999/`, `arXiv:9999.`) | Replace with a real verified source or delete the unsupported claim. |\n| `uncited_factual_claim` | Quantitative or empirical sentence lacks inline anchor | Attach verified `[N]` / `arXiv:` / `DOI` directly to that sentence, or qualify/remove it. |\n| `unverified_external_url` | Raw non-scholarly URL without arXiv/DOI backing | Replace with scholarly arXiv/DOI link, or pair the URL in References with a valid DOI/arXiv ID. |\n| `reference_missing_identifier` | Reference entry lists title only without arXiv/DOI | Append the canonical `arXiv:` ID or `DOI:` to the reference entry. |\n| `claim[C]:uncited_claim` | JSON claim has empty `source_ids` | Bind `source_ids` to declared `references[].id` and fill `scope_note` + `confidence`. |\n\n## 5. Output Brief Template / 출력 브리프 템플릿\n\n```markdown\n# Research Brief: <Concise Decision Title>\n\n- **Decision Scope:** <Exact technical/business boundary and target audience>\n- **Date:** YYYY-MM-DD\n\n## Executive Summary\n- <Core finding anchored with exact scope caveat> [1].\n- <Secondary empirical comparison or formal guarantee> [2].\n\n## Evidence & Quantitative Findings\n<Focused analysis where every quantitative or empirical sentence carries [1], [2], or [1, 2].>\n\n| Dimension | Verified Evidence | Source |\n| --- | --- | --- |\n| Grounding | Retrieval-augmented generation exposes source passages for verification. | [1] |\n\n## Scope Limits & Caveats\n- <Finite-sample, benchmark, or toolchain constraints stated explicitly> [1, 2].\n\n## References\n[1] Author A, Author B (2020). Paper Title. arXiv:2005.11401 (https://arxiv.org/abs/2005.11401). DOI: 10.48550/arXiv.2005.11401\n[2] Author C (2021). Paper Title. DOI: 10.1007/978-3-030-79876-5_37 (https://doi.org/10.1007/978-3-030-79876-5_37)\n```\n\nFor automated JSON pipelines, emit `{title, decision_scope, references: [{id, title, authors, arxiv_id|doi}], claims: [{id, statement, source_ids, scope_note, confidence}]}` and verify with `python verify.py brief.json`.\n\n## 6. Hard Prohibitions / 절대 금지 사항\n\n1. **No Fabricated Identifiers (식별자 날조 금지):** Never invent, guess, or complete a DOI or arXiv ID from memory. If no verified source exists, state the gap explicitly instead of fabricating a citation.\n2. **No Abstract-Only Overclaiming (초록만으로 본문 입증 과장 금지):** Never cite an unread abstract or paper title as full-text proof of a theorem, benchmark margin, or production SLA.\n3. **No Scope Inflation (범위 과대 해석 금지):** Never generalize a conditional theorem, narrow benchmark, or pinned-toolchain result into an unconditional universal claim.\n4. **No Raw Unbacked Web Links (미검증 단독 URL 금지):** Do not substantiate empirical claims with bare non-scholarly links (such as `https://example.com/blog`) lacking an arXiv ID or DOI anchor.\n5. **No Gate Bypass (검증 우회 금지):** Never strip metrics, weaken wording solely to evade detection, or deliver a brief whose `verify.py` or `vericrate check citations` exit status is non-zero.\n",
         "has_verifier": true
       }
     },
@@ -320,7 +349,7 @@
       "kind": "pack",
       "track": "enterprise-sop",
       "title": "Compliance & SOP Change Diff Impact Reviewer",
-      "summary": "Audits regulatory and internal SOP revisions by requiring explicit before/after obligation diffs, affected control mappings, effective dates, and sign-off matrices.",
+      "summary": "Audits regulatory and internal SOP revisions across JSON and Markdown change logs by enforcing unique clause diffs, verbatim before/after text, control mappings, ISO remediation dates, and sign-off coverage.",
       "languages": [
         "en",
         "ko"
@@ -333,7 +362,7 @@
         "url": "https://github.com/kpcpark"
       },
       "license": "MIT",
-      "bundle_sha256": "ada9383ddb75ca0ff80275620073486133cf0891339627fbeaac7cc4d59ca845",
+      "bundle_sha256": "42387471d1f64ec74c69ffb742e5929a6b2343475a004c1a00dc9872ad6e8a90",
       "pricing": {
         "mode": "free",
         "price_usd": 0
@@ -353,29 +382,31 @@
       ],
       "verification": {
         "tier_reached": 1,
-        "verified_at": "2026-12-21T15:52:02Z",
-        "engine_version": "vericrate-cli/0.1.0",
+        "verified_at": "2026-12-21T20:23:14Z",
+        "engine_version": "vericrate-cli/0.1.1",
         "checks": {
           "safety_gate": "pass",
           "schema_valid": "pass",
           "verifier_tests": "pass"
         },
         "metrics": {
-          "test_passed": 2,
+          "test_passed": 6,
           "test_failed": 0,
-          "bundle_files": 5
+          "bundle_files": 9
         },
         "receipt_path": "/receipts/compliance-change-diff-reviewer.json",
         "badge_path": "/badge/compliance-change-diff-reviewer.svg"
       },
       "public_spec": {
-        "problem": "Policy and regulatory revision summaries often describe high-level themes while missing concrete before/after obligation deltas, impacted controls, and required approvers.",
+        "problem": "Policy and regulatory revision summaries often describe high-level themes while missing verbatim before/after obligation deltas, duplicate clause edits, impacted controls, real remediation deadlines, and accountable sign-off coverage.",
         "failure_modes_prevented": [
-          "Vague policy summaries lacking exact before/after obligation text diffs",
-          "Strictening regulatory requirements merged without named control owners or remediation dates",
-          "Incomplete sign-off matrices missing approval coverage for high-impact changes"
+          "Vague policy summaries or whitespace no-ops lacking verbatim before/after obligation text diffs",
+          "Duplicate change IDs or split conflicting edits targeting the same policy clause",
+          "Strictened, new_obligation, or breaking requirements merged without named owners or valid ISO due dates",
+          "Incomplete sign-off matrices or missing approval/evidence references for high-impact changes",
+          "Unverified Markdown or JSON policy change memos distributed before deterministic validation"
         ],
-        "sample_interface": "Input: revision diff JSON with baseline_version, target_version, changes[], and signoff_matrix[]\nVerifier: python verify.py diff.json\nOutput: {\"ok\": true, \"changes_checked\": 2, \"strictened_count\": 1}",
+        "sample_interface": "Input: JSON diff manifest (.json) or Markdown policy change log (.md) with baseline/target versions, changes[], and sign-off coverage\nVerifier: python verify.py diff.json | python verify.py policy_diff.md | python verify.py --self-test\nOutput: {\"ok\": true, \"input_format\": \"json\", \"changes_checked\": 2, \"strictened_count\": 1, \"high_impact_count\": 1, \"errors\": []}",
         "install_command": "vericrate add compliance-change-diff-reviewer --target claude"
       },
       "payload": {
@@ -385,7 +416,11 @@
           "SKILL.md",
           "verify.py",
           "examples/pass_diff.json",
-          "examples/fail_diff.json"
+          "examples/fail_diff.json",
+          "examples/pass_relaxation_and_breaking.json",
+          "examples/fail_missing_deadline_and_dup.json",
+          "examples/pass_policy_diff.md",
+          "examples/fail_policy_diff_missing_signoff.md"
         ]
       },
       "tags": [
@@ -405,12 +440,16 @@
       "public_files": [
         "SKILL.md",
         "examples/fail_diff.json",
+        "examples/fail_missing_deadline_and_dup.json",
+        "examples/fail_policy_diff_missing_signoff.md",
         "examples/pass_diff.json",
+        "examples/pass_policy_diff.md",
+        "examples/pass_relaxation_and_breaking.json",
         "vericrate.json",
         "verify.py"
       ],
       "public_preview": {
-        "skill_markdown": "# Compliance & SOP Change Diff Impact Reviewer (`compliance-change-diff-reviewer`)\n\n> **EN:** Produce auditable SOP and regulatory revision analyses with explicit before/after obligation diffs, control mappings, remediation deadlines, and role-based sign-off coverage.\n> **KO:** 사내 SOP·규제 개정안 분석 시 개정 전/후 의무 조항 대조(Diff), 영향받는 통제 항목, 이행 기한, 필수 승인자 매트릭스 누락을 원천 차단합니다.\n\n## Mandatory Rules\n\n1. **Explicit Before/After Obligation Diffs:** Every item in `changes[]` MUST state `change_id`, `clause_ref`, `change_type` (`added`, `modified`, `removed`), `before_text`, `after_text`, `impact_direction` (`strictened`, `neutral`, `relaxed`), and `affected_controls[]`.\n2. **Enforce Remediation & Sign-Off for Strictened Obligations:** Any change with `impact_direction == \"strictened\"` MUST specify a non-empty `owner_role`, an ISO `remediation_due` date (`YYYY-MM-DD`), AND have a matching entry for `owner_role` in `signoff_matrix[]`.\n3. **Version Discipline:** `baseline_version` and `target_version` MUST differ and be non-empty.\n4. **Verify Deterministically:** Run `python verify.py <diff.json>` and confirm `ok == true` before distributing the impact memo.\n",
+        "skill_markdown": "# Compliance & SOP Change Diff Impact Reviewer (`compliance-change-diff-reviewer`)\n\n> **EN:** Audit regulatory and internal SOP revisions with verbatim before/after obligation diffs, control mappings, ISO remediation deadlines, and sign-off verification across JSON and Markdown change logs.\n> **KO:** 사내 SOP 및 규제 개정안 검토 시 조항별 개정 전/후 원문 대조(Diff), 영향 통제 매핑, ISO 이행 기한, 승인 매트릭스 및 증빙 참조를 JSON·Markdown 형식으로 결정론적으로 검증합니다.\n\n## 1. When to Apply / 적용 시점\n\n- **EN:** Activate whenever reviewing SOP updates, security or privacy policy revisions, regulatory amendments (SOC 2, ISO 27001, GDPR, PIPA), or vendor compliance change notices prior to CAB approval or production rollout.\n- **KO:** SOP 개정, 보안·개인정보 정책 변경, 규제(SOC 2·ISO 27001·개인정보보호법 등) 개정 영향도 분석, 변경승인위원회(CAB) 승인 및 배포 전 감사 메모 작성 시 즉시 적용합니다.\n\n## 2. Accepted Input Formats / 지원 입력 형식\n\n1. **JSON Diff Manifest (`.json`):**\n   - Required top-level fields: `baseline_version`, `target_version` (distinct), `changes[]`, `signoff_matrix[]`; optional `effective_date` (`YYYY-MM-DD`).\n   - Required fields per entry in `changes[]`: `change_id`, `clause_ref` (or `clause_id`), `change_type` (`added`, `modified`, `removed`), `before_text` (`before`), `after_text` (`after`), `impact_direction` (`strictened`, `new_obligation`, `breaking`, `neutral`, `relaxed`), `affected_controls[]`.\n   - Governance fields for high-impact changes: `owner_role` (`owner`), `remediation_due` (`due_date`), and explicit `sign_off` / `evidence_ref` (with `signoff_matrix[]` role coverage).\n2. **Markdown Policy Change Log (`.md`):**\n   - Top metadata bullets: `Baseline Version`, `Target Version`, optional `Effective Date`.\n   - Per-change `###` sections (or a `## Changes` table) declaring `Change ID`, `Clause ID`, `Change Type`, `Impact` (`Direction`), `Before`, `After`, `Affected Controls`, `Owner`, `Due Date`, `Sign-off`, `Evidence Ref`, plus optional `## Sign-off Matrix` table or bullet list.\n\n```markdown\n### CHG-1: Section 4.1 — MFA Policy Update\n- **Change ID:** CHG-1\n- **Clause ID:** Section 4.1\n- **Change Type:** modified\n- **Impact:** strictened\n- **Before:** Privileged admins may use SMS or TOTP MFA.\n- **After:** Privileged admins shall enforce FIDO2 hardware keys.\n- **Affected Controls:** IAM-04, SOC2-CC6.1\n- **Owner:** Security Lead\n- **Due Date:** 2027-04-15\n- **Sign-off:** Security Lead (approved)\n- **Evidence Ref:** CAB-2027-108\n```\n\n## 3. Step-by-Step Compliance Diff Protocol / 단계별 검증 프로토콜\n\n1. **Pin Version Bounds (버전 경계 고정):** Record non-empty, distinct `baseline_version` and `target_version` (and a valid ISO `effective_date` when announced).\n2. **Enforce Unique Clause Deltas (조항 중복 방지):** Assign a globally unique `change_id` and unique `clause_ref`/`clause_id` to every changed clause; consolidate split edits targeting the same clause into one canonical diff.\n3. **Quote Verbatim Before/After Text (원문 대조):**\n   - `modified`: both `before_text` and `after_text` MUST be non-empty, non-placeholder, and substantively distinct (whitespace-only edits fail as no-ops).\n   - `added`: `after_text` MUST be non-empty. `removed`: `before_text` MUST be non-empty.\n4. **Classify Impact Direction & Controls (영향 방향 및 통제 매핑):**\n   - **High-Impact (`strictened`, `new_obligation`, `breaking`):** Tightens an SLA/threshold, adds a net-new mandate, or breaks existing workflows — MUST have named non-placeholder `owner`, real ISO `due_date` (`YYYY-MM-DD`), explicit `sign_off` / `evidence_ref`, and matching valid `signoff_matrix` status.\n   - **Standard (`neutral`, `relaxed`):** Clarifications or obligation reductions — still require verbatim diffs and concrete `affected_controls[]`; if a `due_date` is provided, it must be valid ISO `YYYY-MM-DD`.\n5. **Run Deterministic Verifier (결정론적 검증 실행):** Run `python verify.py <review.json|review.md>` (and `python verify.py --self-test` for health checks) and confirm `\"ok\": true` before publishing.\n\n## 4. Failure-Code Self-Repair Loop / 실패 코드 자가 수정 루프\n\nWhen `verify.py` returns `\"ok\": false`, fix EVERY code listed in `errors[]` and re-run until `errors` is empty:\n\n- `missing_version_bounds` / `identical_baseline_and_target_version` -> Supply distinct, non-placeholder baseline and target version identifiers.\n- `*:duplicate_change_id` / `*:duplicate_clause_id:*` -> Deduplicate IDs and merge split edits to the same clause into a single canonical delta.\n- `*:modified_requires_distinct_before_and_after` / `*:noop_before_and_after_identical` -> Replace prose summaries or whitespace no-ops with exact differing clause text.\n- `*:added_requires_after_text` / `*:removed_requires_before_text` -> Provide the verbatim added or removed obligation text.\n- `*:missing_affected_controls` / `*:invalid_affected_control` -> Map real control IDs (e.g. `IR-02`, `SOC2-CC7.4`, `ISO27001-A.8.15`).\n- `*:*_missing_owner_role` / `*:owner_missing_from_signoff_matrix:*` -> Assign a concrete accountable role and add a valid status row (`required`/`approved`) in `signoff_matrix`.\n- `*:*_invalid_remediation_due` / `invalid_effective_date` -> Replace placeholders (`TBD`, `Q2`) or impossible calendar dates (`2027-02-30`) with valid `YYYY-MM-DD` dates.\n- `*:*_missing_sign_off*` / `*:*_invalid_sign_off` / `*:*_invalid_evidence_ref` / `invalid_signoff_matrix_status:*` -> Provide an explicit approver sign-off or CAB/ticket evidence reference and remove `pending`/`rejected` statuses.\n\n## 5. Output Audit Table Template / 감사 출력 테이블 템플릿\n\nDeliver the human-readable review summary in this exact structure alongside the verified `.json` or `.md` artifact:\n\n| Change ID | Clause Ref | Type | Direction | Before -> After Delta | Affected Controls | Owner | Due Date | Sign-off / Evidence |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n| CHG-1 | Section 4.3 | modified | strictened | Escalation window 72h -> 24h | IR-02, SOC2-CC7.4 | Security Lead | 2027-01-31 | Security Lead (approved) / CAB-2027-01 |\n\n## 6. Prohibitions / 금지 사항\n\n- **EN:** NEVER issue high-level thematic summaries without verbatim before/after clause diffs; NEVER fabricate sign-offs, placeholder deadlines (`TBD`, `ASAP`), or unverified control IDs; NEVER downgrade `strictened`, `new_obligation`, or `breaking` obligations to `neutral` to evade deadlines; NEVER publish a policy diff memo while `verify.py` returns `\"ok\": false`.\n- **KO:** 조항별 전/후 원문 대조 없는 추상적 요약 금지; 가짜 승인·임시 기한(`TBD`, `추후 확정`)·허위 통제 코드 기입 금지; 이행 기한 회피를 위해 강화·신규·호환성 파괴 의무를 `neutral`로 축소 분류 금지; `verify.py` 검증 통과(`\"ok\": true`) 전 감사 메모 배포 금지.\n",
         "has_verifier": true
       }
     },
@@ -420,7 +459,7 @@
       "kind": "pack",
       "track": "enterprise-sop",
       "title": "Contract Clause Risk & Omission Auditor",
-      "summary": "Audits commercial MSA, DPA, and SaaS contracts against mandatory clause checklists with structured JSON risk ratings, liability-cap checks, and omission blocking.",
+      "summary": "Audits commercial MSA, SaaS, DPA, and Korean service contracts (.md/.txt) plus structured JSON reviews for missing mandatory clauses, toxic terms, exact line/quote anchors, and redline escalation.",
       "languages": [
         "en",
         "ko"
@@ -433,7 +472,7 @@
         "url": "https://github.com/kpcpark"
       },
       "license": "MIT",
-      "bundle_sha256": "fde8a9332150f3949393d6ade3078d8667d2d02aacd1f292a6f54cebd24b82cd",
+      "bundle_sha256": "099252b45aa71ef6b027956a0bff3445d1bb823c28ae5dc1d48a0dea63bf4c62",
       "pricing": {
         "mode": "free",
         "price_usd": 0
@@ -453,29 +492,31 @@
       ],
       "verification": {
         "tier_reached": 1,
-        "verified_at": "2026-12-21T15:52:02Z",
-        "engine_version": "vericrate-cli/0.1.0",
+        "verified_at": "2026-12-21T20:23:15Z",
+        "engine_version": "vericrate-cli/0.1.1",
         "checks": {
           "safety_gate": "pass",
           "schema_valid": "pass",
           "verifier_tests": "pass"
         },
         "metrics": {
-          "test_passed": 2,
+          "test_passed": 6,
           "test_failed": 0,
-          "bundle_files": 5
+          "bundle_files": 9
         },
         "receipt_path": "/receipts/contract-clause-risk-auditor.json",
         "badge_path": "/badge/contract-clause-risk-auditor.svg"
       },
       "public_spec": {
-        "problem": "Free-form LLM contract summaries frequently overlook missing core clauses (liability cap, IP ownership, termination, governing law, data protection) or fail to cite exact clause numbers.",
+        "problem": "Free-form LLM contract reviews frequently overlook missing mandatory clauses (confidentiality, IP, liability cap, termination, governing law), fail to flag toxic provisions (unlimited liability, unilateral no-notice termination, silent auto-renewal, background IP transfer, unilateral modification), or omit verbatim line and section citations.",
         "failure_modes_prevented": [
-          "Silent omission of mandatory commercial risk categories during contract review",
-          "High-risk clauses lacking redline recommendations and escalation owner",
-          "Unanchored legal risk claims without exact section or clause citations"
+          "Silent omission of mandatory baseline clauses in EN/KO contracts (.md/.txt) and 6-category JSON reviews",
+          "Unflagged toxic clauses: unlimited liability, unilateral immediate termination, auto-renewal traps, overbroad background IP transfer, and unilateral modification",
+          "False positives on standard safe/negated phrasing (capped liability, 30-day notice, retained pre-existing IP)",
+          "Unanchored legal risk claims lacking exact section headings, 1-based line numbers, and verbatim quote excerpts",
+          "High-risk clauses delivered without actionable redline proposals, escalation owner, or legal-counsel disclaimer"
         ],
-        "sample_interface": "Input: structured contract review JSON with clauses[] covering 6 required categories\nVerifier: python verify.py review.json\nOutput: {\"ok\": true, \"categories_covered\": 6, \"high_risk_count\": 1}",
+        "sample_interface": "Modes (auto-detected by extension):\n1) JSON Review: python verify.py examples/pass_review.json -> {\"ok\": true, \"categories_covered\": 6, \"high_risk_count\": 1}\n2) EN/KO Contract (.md/.txt): python verify.py examples/fail_toxic_saas_en.md | examples/fail_toxic_contract_ko.md -> {\"ok\": false, \"clauses_extracted\": 7, \"findings\": [{\"code\": \"toxic_unlimited_liability\", \"severity\": \"high\", \"clause_ref\": \"...\", \"line\": 25, \"quote\": \"...\", \"remediation\": \"...\"}]}\n3) Self-Test: python verify.py --self-test -> {\"ok\": true, \"passed\": 6, \"failed\": 0, \"cases\": [...]}",
         "install_command": "vericrate add contract-clause-risk-auditor --target claude"
       },
       "payload": {
@@ -485,7 +526,11 @@
           "SKILL.md",
           "verify.py",
           "examples/pass_review.json",
-          "examples/fail_review.json"
+          "examples/fail_review.json",
+          "examples/pass_msa_en.md",
+          "examples/fail_toxic_saas_en.md",
+          "examples/pass_service_agreement_ko.txt",
+          "examples/fail_toxic_contract_ko.md"
         ]
       },
       "tags": [
@@ -505,12 +550,16 @@
       "public_files": [
         "SKILL.md",
         "examples/fail_review.json",
+        "examples/fail_toxic_contract_ko.md",
+        "examples/fail_toxic_saas_en.md",
+        "examples/pass_msa_en.md",
         "examples/pass_review.json",
+        "examples/pass_service_agreement_ko.txt",
         "vericrate.json",
         "verify.py"
       ],
       "public_preview": {
-        "skill_markdown": "# Contract Clause Risk & Omission Auditor (`contract-clause-risk-auditor`)\n\n> **EN:** Standardize commercial contract triage (MSA/SaaS/DPA) with mandatory 6-category coverage, exact section anchors, and deterministic escalation rules.\n> **KO:** 상업 계약서(MSA/SaaS/DPA) 검토 시 6대 필수 조항 누락 여부, 원문 조항 번호 인용, 고위험 에스컬레이션 규칙을 결정론적으로 검증합니다.\n\n## Mandatory 6 Risk Categories\n\nEvery contract review JSON MUST explicitly evaluate all 6 required categories (`present: true` with `section_ref` OR `present: false` marked as `high` risk with a redline request):\n1. `liability_cap` (손해배상 한도)\n2. `indemnification` (면책·배상)\n3. `ip_ownership` (지식재산권 귀속)\n4. `data_protection` (개인정보·데이터 보호)\n5. `termination_renewal` (해지 및 자동갱신)\n6. `governing_law` (준거법 및 관할)\n\n## Mandatory Rules\n\n- Every `high` risk finding MUST include a non-empty `redline_proposal` and `escalation_role` (e.g., `Legal Counsel`).\n- Every `present: true` clause MUST include `section_ref` (e.g., `Section 8.2`) and `excerpt_anchor`.\n- Include the legal disclaimer (`not_legal_advice_disclaimer: true`) confirming human counsel sign-off is required.\n- Run `python verify.py <review.json>` and confirm `ok == true` before delivering the review memo.\n",
+        "skill_markdown": "# Contract Clause Risk & Omission Auditor (`contract-clause-risk-auditor`)\n\n> **EN:** Production-grade commercial contract triage SOP for MSA, SaaS, DPA, and service agreements. Combines deterministic baseline-clause verification, toxic-clause detection with verbatim line anchors, and structured redline escalation.\n> **KO:** MSA·SaaS·DPA·용역계약서 등 상업 계약서를 실무 수준으로 사전 감사하는 표준 매뉴얼입니다. 필수 조항 누락 검증, 독소 조항 탐지(원문 인용·행 번호 고정), 수정안(Redline) 및 에스컬레이션 절차를 결정론적으로 수행합니다.\n\n## 1. When to Use (적용 시점)\n\n- Reviewing incoming third-party MSA, SaaS subscription, DPA, NDA, or Korean service agreements (용역계약서·업무위탁계약서) before commercial sign-off.\n- Auditing contract renewals, order-form amendments, or counterparty redlines for silent risk regressions (e.g., uncapped liability, silent auto-renewal, background IP transfer, unilateral modification).\n- Producing an audit-ready Risk Matrix, Bilingual Redline Table, and Legal Counsel escalation memo with exact section and line citations.\n- Validating machine-generated contract review JSON artifacts before handoff to Legal Ops or Finance workflows.\n\n## 2. Supported Input Formats (지원 입력 형식)\n\n`verify.py` auto-detects input format by extension (100% read-only, Python standard library only, zero network access):\n\n### A. Direct English & Korean Contracts (`.md`, `.txt`)\n- **Clause Extraction:** Parses `Section N`, `Article N`, `Clause N`, Korean `제N조`, numbered section headers, and Markdown `#`–`####` headings with exact 1-based line numbers.\n- **5 Mandatory Baseline Clauses (`missing_mandatory_clause:<key>`):**\n  1. `confidentiality` (비밀유지 / 기밀유지)\n  2. `intellectual_property` (지식재산권 귀속)\n  3. `limitation_of_liability` (손해배상 책임한도)\n  4. `termination` (계약 해지)\n  5. `governing_law` (준거법 및 관할)\n- **5 Toxic Clause Detectors (Safe/Negation-Aware):**\n  - `toxic_unlimited_liability`: Uncapped/unlimited damages (`무제한 책임` / `한도 없는 손해배상`), ignoring capped phrasing (`\"liability shall not exceed\"`, `\"초과하지 않는다\"`).\n  - `toxic_unilateral_termination`: Immediate termination without cause or advance notice (`사전 통지 없이 즉시 일방 해지`), ignoring notice-based termination (`\"30일 전 서면 통지\"`) and insolvency carve-outs.\n  - `toxic_auto_renewal_trap`: Silent auto-renewal lacking an opt-out notice window or unilateral fee increases (`통지 없는 자동 갱신` / `일방적 요금 인상`), ignoring negated phrasing (`\"shall not automatically renew\"`, `\"자동 갱신되지 않\"`).\n  - `toxic_overbroad_ip_assignment`: Transfer of pre-existing/background IP (`사전 보유 지식재산권 일체 양도`), ignoring mutual retention (`\"각 당사자가 사전 보유한 지식재산권은 각 당사자에게 귀속\"`).\n  - `toxic_unilateral_modification`: Amending contract terms without mutual written consent (`일방적으로 계약 조건 변경`), ignoring mutual written amendment clauses.\n\n### B. Structured Contract Review JSON (`.json`)\n- Enforces explicit coverage of all 6 categories: `liability_cap`, `indemnification`, `ip_ownership`, `data_protection`, `termination_renewal`, `governing_law`.\n- Requires `\"not_legal_advice_disclaimer\": true`, non-empty `section_ref` and `excerpt_anchor` for every `present: true` clause, and non-empty `redline_proposal` + `escalation_role` for every `high` risk or omitted (`present: false`) clause.\n\n### C. CLI Verification Commands\n```bash\npython verify.py <contract.md|contract.txt|review.json>   # Exit 0 on pass, 1 on fail\npython verify.py --self-test                              # Runs all 6 EN/KO & JSON fixtures\n```\n\n## 3. Step-by-Step Audit Protocol (단계별 감사 절차)\n\n1. **Preflight Deterministic Scan (1차 기계 감사):** Run `python verify.py <target_file>` first to collect objective evidence (`clauses_extracted`, `mandatory_clauses`, `findings[]` with `code`, `severity`, `clause_ref`, `line`, `quote`, `remediation`).\n2. **Verify Baseline Clause Coverage (필수 조항 누락 점검):** Confirm all 5 mandatory contract clauses (or 6 JSON categories) exist. Treat any omission as `high` severity and draft an insertion clause.\n3. **Inspect Toxic Findings in Full Context (독소 조항 정밀 검토):** Jump to each reported `clause_ref` and `line`. Read the full surrounding paragraph to confirm commercial intent, check whether statutory carve-outs (fraud, willful misconduct, bodily injury) apply, and verify no hidden exceptions override the cap.\n4. **Cross-Check Commercial Guardrails (연계 상업 리스크 보완):** Verify liability cap multiple (standard: 12 months' fees), mutual third-party IP indemnification, DPA/72-hour breach notice SLA, 15–30 day breach cure window, and pro-rata refund of prepaid unearned fees on termination.\n5. **Author Bilingual Redlines & Escalation Map (수정안 및 승인권자 지정):** For every `high` or `medium` risk item, draft drop-in replacement language matching the contract's language (EN or KO), define a commercial fallback position, and assign an escalation owner (`Legal Counsel`, `Privacy Officer`, `Finance`).\n6. **Re-Verify Before Delivery (최종 검증 게이트):** For structured JSON reviews, run `python verify.py <review.json>` and confirm `ok == true` before delivering the memo; for redlined `.md`/`.txt` drafts, re-run `verify.py` to confirm all findings clear (`ok == true`).\n\n## 4. Failure-Code Self-Repair & Redline Loop (실패 코드 자가 복구 루프)\n\nWhen `verify.py` exits with code `1`, apply the exact remediation below and re-run `verify.py`:\n\n| Failure Code | Root Cause (원인) | Mandatory Redline / Repair Action (필수 조치) |\n| --- | --- | --- |\n| `missing_mandatory_clause:<key>` | Required baseline clause absent in `.md`/`.txt` | Insert balanced `<key>` clause and escalate to `Legal Counsel`. |\n| `toxic_unlimited_liability` | Uncapped or unlimited damages exposure | Cap aggregate liability at 12 months' fees paid (`직전 12개월 대금 한도`); exclude consequential damages. |\n| `toxic_unilateral_termination` | Immediate unilateral termination without notice/cause | Require mutual 30-day prior written notice (`30일 전 서면 통지`) + 15–30 day cure period + pro-rata refund. |\n| `toxic_auto_renewal_trap` | Silent auto-renewal or unilateral fee hike | Require affirmative written renewal or 30-day opt-out window + capped renewal pricing (<=5% or CPI). |\n| `toxic_overbroad_ip_assignment` | Pre-existing/background IP transferred to counterparty | Retain pre-existing/background IP with owning party (`각 당사자 귀속`); grant narrow usage license only. |\n| `toxic_unilateral_modification` | Counterparty can amend terms without mutual consent | Require written amendment signed by both parties (`양 당사자의 서면 합의`). |\n| `omitted_category:<cat>` (JSON) | Missing one of the 6 JSON review categories | Add object with `present: false`, `risk_level: \"high\"`, `redline_proposal`, `escalation_role`. |\n| `missing_human_counsel_disclaimer` | `not_legal_advice_disclaimer` missing or `false` | Set `\"not_legal_advice_disclaimer\": true` and include the legal disclaimer block. |\n| `clause[<cat>]:missing_section_ref` | Present JSON clause lacks exact citation | Populate verbatim `section_ref` and `excerpt_anchor` from the contract text. |\n| `clause[<cat>]:high_risk_missing_*` | High-risk JSON entry lacks redline or owner | Add non-empty `redline_proposal` and `escalation_role`, then re-run `verify.py`. |\n\n## 5. Structured Output Template (표준 출력 템플릿)\n\nDeliver every audit memo using both Markdown tables below, followed by the mandatory disclaimer:\n\n### Risk Matrix (리스크 매트릭스)\n\n| Clause Ref | Line | Code / Category | Severity | Verbatim Quote Anchor | Escalation Owner |\n| --- | --- | --- | --- | --- | --- |\n| Section 5.1 | 24 | `toxic_unlimited_liability` | High | `\"Customer shall bear unlimited liability...\"` | Legal Counsel |\n| 제3조 (지식재산권) | 13 | `toxic_overbroad_ip_assignment` | High | `\"사전 보유 지식재산권 일체 ... 갑에게 양도된다.\"` | Legal Counsel |\n\n### Redline Proposal Table (수정안 테이블)\n\n| Clause Ref | Risk Summary (위험 요약) | Proposed Redline (수정 문구) | Fallback Position (차선안) |\n| --- | --- | --- | --- |\n| Section 5.1 | Uncapped damages exposure | `\"Aggregate liability shall not exceed 12 months of fees paid.\"` | 2x annual fees with narrow fraud/willful-misconduct carve-out |\n| 제3조 (지식재산권) | 사전 보유 IP 일체 양도 | `\"각 당사자가 사전 보유한 지식재산권은 각 당사자에게 귀속한다.\"` | 산출물 활용에 필요한 범위 내 비독점적 사용권만 부여 |\n\n### Mandatory Legal Disclaimer (필수 고지문)\n\n> **EN:** *This audit is an automated operational pre-screening and does NOT constitute formal legal advice. All high-risk findings, missing baseline clauses, and proposed redlines MUST be reviewed and approved by qualified legal counsel prior to execution.*\n> **KO:** *본 감사 결과는 계약 리스크 사전 점검을 위한 실무 보조 자료이며 공식 법률 자문이 아닙니다. 모든 고위험 조항, 필수 조항 누락 및 수정안은 계약 체결 전 반드시 담당 변호사 또는 법무팀의 최종 승인을 받아야 합니다.*\n\n## 6. Prohibitions & Hard Guardrails (금지 사항 및 안전 경계)\n\n- **Not Legal Advice:** Never present output as formal legal counsel or authorize signing without qualified human legal counsel sign-off.\n- **Zero Fabrication:** Never invent clause numbers, article titles, line numbers, or quote text not literally present in the source document.\n- **Verbatim Anchor Mandate:** Every finding MUST preserve the exact `clause_ref`, 1-based `line`, and verbatim `quote` / `excerpt_anchor`.\n- **No Silent Suppression:** Never omit a mandatory category or downgrade a `toxic_*` / `missing_mandatory_clause:*` finding without documented Legal Counsel approval.\n- **Read-Only Execution:** Run `verify.py` strictly read-only on local files; never alter original executed agreements or call external endpoints.\n",
         "has_verifier": true
       }
     },
@@ -520,7 +569,7 @@
       "kind": "pack",
       "track": "enterprise-sop",
       "title": "Zero-Error Financial & KPI Table Reconciler",
-      "summary": "Reconciles financial tables, margin ratios, YoY growth rates, and executive prose numbers using exact Python Decimal arithmetic to block floating-point or rounding drift.",
+      "summary": "Reconciles JSON/CSV ledgers and Markdown P&L reports—subtotals, margins, YoY growth, currency consistency, and executive prose—using exact Python Decimal (ROUND_HALF_UP) arithmetic.",
       "languages": [
         "en",
         "ko"
@@ -533,7 +582,7 @@
         "url": "https://github.com/kpcpark"
       },
       "license": "MIT",
-      "bundle_sha256": "dba34c886705990f897c8c367d2ca958225d3cb1347ad81eb8d7dabe67a7213d",
+      "bundle_sha256": "f7448d3b3c525989fddb59d7f50af704bbaf7ae0eb1caa36e698e04172a95a37",
       "pricing": {
         "mode": "free",
         "price_usd": 0
@@ -553,29 +602,30 @@
       ],
       "verification": {
         "tier_reached": 1,
-        "verified_at": "2026-12-21T15:52:04Z",
-        "engine_version": "vericrate-cli/0.1.0",
+        "verified_at": "2026-12-21T20:23:19Z",
+        "engine_version": "vericrate-cli/0.1.1",
         "checks": {
           "safety_gate": "pass",
           "schema_valid": "pass",
           "verifier_tests": "pass"
         },
         "metrics": {
-          "test_passed": 2,
+          "test_passed": 7,
           "test_failed": 0,
-          "bundle_files": 5
+          "bundle_files": 10
         },
         "receipt_path": "/receipts/zero-error-financial-reconciler.json",
         "badge_path": "/badge/zero-error-financial-reconciler.svg"
       },
       "public_spec": {
-        "problem": "LLM-generated board decks and financial memos routinely exhibit subtotal mismatches, gross-margin miscalculations, or prose numbers contradicting the underlying table.",
+        "problem": "LLM-generated board decks, Markdown P&L reports, and CSV exports routinely suffer subtotal errors, margin or YoY rounding drift, mixed-currency sums, or executive prose contradicting table cells.",
         "failure_modes_prevented": [
-          "Subtotal and grand-total arithmetic discrepancies in P&L or budget tables",
-          "Margin percentage or YoY delta miscalculation caused by approximate mental math",
-          "Contradiction between narrative headline figures and reconciled table cells"
+          "Subtotal and grand-total arithmetic discrepancies in JSON, CSV, or Markdown P&L tables",
+          "Margin percentage or YoY delta miscalculation caused by IEEE-754 floats or approximate mental math",
+          "Contradiction between executive narrative prose (EN/KO) and reconciled table metrics",
+          "Silent mixed-currency aggregation (e.g., USD and EUR summed without conversion) and sign errors on accounting parentheses"
         ],
-        "sample_interface": "Input: reconciliation JSON with line_items[], declared_totals, ratios[], and narrative_figures[]\nVerifier: python verify.py ledger.json\nOutput: {\"ok\": true, \"line_items_checked\": 4, \"ratios_checked\": 2}",
+        "sample_interface": "Formats: .json (structured ledger), .md (GFM P&L table + EN/KO executive prose), .csv (section/item/amount/prior_amount/currency/yoy_pct)\nCLI:\n  python verify.py examples/pass_ledger.json\n  python verify.py examples/pass_pnl_report.md\n  python verify.py examples/pass_ledger.csv\n  python verify.py --self-test\nOutput: {\"ok\": true, \"format\": \"markdown\", \"currency\": \"USD\", \"computed\": {...}, \"errors\": [], \"findings\": []}",
         "install_command": "vericrate add zero-error-financial-reconciler --target claude"
       },
       "payload": {
@@ -583,9 +633,14 @@
         "entrypoint": "SKILL.md",
         "files": [
           "SKILL.md",
-          "verify.py",
+          "examples/fail_ledger.json",
+          "examples/fail_ledger_subtotal.csv",
+          "examples/fail_pnl_narrative_drift.md",
+          "examples/pass_ledger.csv",
           "examples/pass_ledger.json",
-          "examples/fail_ledger.json"
+          "examples/pass_loss_making_pnl.md",
+          "examples/pass_pnl_report.md",
+          "verify.py"
         ]
       },
       "tags": [
@@ -605,12 +660,17 @@
       "public_files": [
         "SKILL.md",
         "examples/fail_ledger.json",
+        "examples/fail_ledger_subtotal.csv",
+        "examples/fail_pnl_narrative_drift.md",
+        "examples/pass_ledger.csv",
         "examples/pass_ledger.json",
+        "examples/pass_loss_making_pnl.md",
+        "examples/pass_pnl_report.md",
         "vericrate.json",
         "verify.py"
       ],
       "public_preview": {
-        "skill_markdown": "# Zero-Error Financial & KPI Table Reconciler (`zero-error-financial-reconciler`)\n\n> **EN:** Enforce exact `Decimal` reconciliation across P&L tables, subtotals, KPI ratios, and executive narrative figures before publishing any financial report.\n> **KO:** 재무제표·KPI 표의 합계, 이익률, 증감률 및 본문 서술 수치를 정확한 `Decimal` 연산으로 대조하여 단 1원의 불일치도 차단합니다.\n\n## Mandatory Protocol\n\n1. **Represent All Currency Values as Exact Decimal Strings:** Never rely on IEEE-754 floats when summing revenues, COGS, or operating expenses.\n2. **Declare Every Computed Total & Ratio:** Specify `revenue_items`, `cogs_items`, `opex_items`, `declared_totals` (`total_revenue`, `total_cogs`, `gross_profit`, `total_opex`, `operating_income`), and `declared_ratios` (`gross_margin_pct`, `operating_margin_pct`).\n3. **Bind Narrative Figures to Table Keys:** Every headline number quoted in executive prose MUST be listed in `narrative_claims[]` referencing its exact `metric_key` and `quoted_value`.\n4. **Run Exact Reconciliation:** Execute `python verify.py <ledger.json>` and resolve every discrepancy until `ok == true`.\n",
+        "skill_markdown": "# Zero-Error Financial & KPI Table Reconciler (`zero-error-financial-reconciler`)\n\n> **EN:** Deterministic `decimal.Decimal` (`ROUND_HALF_UP`) reconciliation across financial ledgers (JSON/CSV) and Markdown P&L reports, verifying line-item subtotals, margin ratios, YoY deltas, currency homogeneity, and executive prose agreement before release.\n> **KO:** JSON·CSV 원장과 Markdown 손익계산서(P&L) 보고서의 항목별 합계, 이익률, 전년 대비 증감률(YoY), 통화 일관성 및 경영진 본문 서술 수치를 Python `Decimal`(`ROUND_HALF_UP`)으로 결정론적 대조하여 단 1원의 오차도 차단합니다.\n\n## 1. When to Use (적용 시점)\n\nInvoke this pack before publishing or sharing ANY executive, board, or audit-facing financial artifact:\n- Quarterly/monthly P&L memos, board decks, and investor updates (분기·월간 손익 보고서, 이사회 자료, IR 업데이트).\n- ERP, accounting, or spreadsheet CSV exports requiring subtotal, margin, YoY, and currency checks (ERP/CSV 원장 검산 및 통화 혼입 차단).\n- Agent-drafted bilingual (EN/KO) financial narratives quoting headline KPIs from an underlying table (표 수치와 요약 문장 간 수치 괴리 검증).\n- Loss-making or contra-revenue income statements using accounting parentheses notation like `$(125,000.00)` or `(14.71%)` (괄호 음수 표기 및 영업손실 보고서 검증).\n\n## 2. Supported Input Formats (지원 입력 형식)\n\n`verify.py` auto-detects format by file extension (`.json`, `.md`, `.csv`) using read-only Python stdlib only:\n\n1. **Structured JSON Ledger (`.json`)**\n   - Required keys: `revenue_items[]`, `cogs_items[]`, `opex_items[]`, `declared_totals` (`total_revenue`, `total_cogs`, `gross_profit`, `total_opex`, `operating_income`).\n   - Optional keys: `currency`, `period`, `prior_totals`, `declared_ratios` (`gross_margin_pct`, `operating_margin_pct`, `yoy_revenue_growth_pct`, `yoy_operating_income_growth_pct`), `narrative_claims[]`.\n2. **Real Markdown Financial Report (`.md`)**\n   - Parses 2-column (`| Line Item | Amount |`) and multi-column (`Category | Line Item | Current | Prior | YoY (%)`) GFM pipe tables.\n   - Supports `$`, `₩`, `€`, `£`, `¥`, ISO codes (`USD`/`KRW`/`EUR`/`GBP`/`JPY`), thousands commas, accounting parentheses (`$(125,000.00)`, `(14.71%)`), and Unicode minus (`−`).\n   - Extracts executive narrative prose claims above and below the table (EN & KO, including `\"operating loss of $X\"` / `\"영업손실 $X\"`) and audits exact agreement with reconciled table metrics.\n3. **Structured CSV Ledger (`.csv`)**\n   - Required columns: `section` (or `category`) in `{revenue, cogs, opex, declared_total, declared_ratio, narrative_claim}`, `item` (or `metric`), and `amount` (or `value`).\n   - Optional columns: `currency`, `prior_amount`, `yoy_pct`. Reconciles subtotals, prior-period totals, margins, YoY deltas, currency uniformity, and narrative claims.\n\n### Canonical Layout Quick Reference (표준 입력 예시)\n\n```csv\nsection,item,amount,prior_amount,currency,yoy_pct\nrevenue,Enterprise Subscriptions,1200000000,1000000000,KRW,+20.00%\ncogs,Cloud Hosting & Compute,240000000,210000000,KRW,+14.29%\nopex,R&D Payroll,480000000,420000000,KRW,+14.29%\ndeclared_total,operating_income,480000000,370000000,KRW,+29.73%\ndeclared_ratio,operating_margin_pct,40.00%,,%,\nnarrative_claim,operating_income,480000000,,KRW,\n```\n\n## 3. Accounting Sign & Bilingual Conventions (회계 부호 및 다국어 규칙)\n\n- **Expense Sign Modes:** Both positive-expense tables (`Total COGS: $300,000.00`) and outflow-negative tables (`Total COGS: $(300,000.00)`) are reconciled automatically. Contra-revenue rows (e.g., `Sales Discounts: $(15,000.00)`) reduce `total_revenue` directly.\n- **Operating Loss Prose:** Phrases like `\"operating loss of $125,000.00\"` or `\"영업손실 $125,000.00\"` map to `-125000.00` without double-negating `$(125,000.00)`.\n- **Bilingual Labels:** Recognizes both EN (`Total Revenue`, `Gross Profit`, `Gross Margin (%)`, `Operating Income`, `Operating Margin (%)`) and KO (`총매출액`, `매출원가 합계`, `매출총이익`, `매출총이익률`, `판관비 합계`, `영업이익`, `영업이익률`).\n\n## 4. Step-by-Step Verification Protocol (단계별 검증 프로토콜)\n\n1. **Preserve Source Line Items:** Copy raw revenue, COGS, and OpEx items verbatim as exact decimal strings; never coerce currency amounts into floating-point numbers.\n2. **Apply Exact `0.01%` `ROUND_HALF_UP` Formulas:**\n   - `gross_profit = total_revenue - abs(total_cogs)` and `operating_income = gross_profit - abs(total_opex)`\n   - `gross_margin_pct = ((gross_profit / total_revenue) * 100).quantize(\"0.01\", ROUND_HALF_UP)`\n   - `operating_margin_pct = ((operating_income / total_revenue) * 100).quantize(\"0.01\", ROUND_HALF_UP)`\n   - `yoy_pct = (((current - prior) / abs(prior)) * 100).quantize(\"0.01\", ROUND_HALF_UP)`\n3. **Run the Deterministic Verifier:**\n   ```bash\n   python verify.py <report.md | ledger.csv | ledger.json>\n   python verify.py --self-test\n   ```\n4. **Gate Release on Exit Code 0:** Confirm `\"ok\": true` and `\"errors\": []`. On exit code `1`, execute the Self-Repair Loop below and re-run `verify.py` until zero findings remain.\n5. **Attach Audit Receipt:** Emit the Audit Output Template below alongside the finalized report.\n\n## 5. Failure-Code Self-Repair Loop (오류 코드별 자가 수정 루프)\n\nInspect every entry in `findings[]` (`code`, `metric`, `location`, `declared`, `expected`) and apply the deterministic fix—never guess or eyeball repairs:\n\n| Error Code | Root Cause (원인) | Deterministic Repair Action (수정 조치) |\n| :--- | :--- | :--- |\n| `total_mismatch` | Declared subtotal differs from exact `Decimal` sum/difference | Update the declared subtotal cell to `expected`; never alter source line items to fit a wrong subtotal. |\n| `ratio_mismatch` | Margin or YoY % drifts from `ROUND_HALF_UP` `0.01%` | Recompute from reconciled totals using `Decimal` and update the declared `%` cell to exact `expected`. |\n| `narrative_mismatch` | Executive prose quotes a figure contradicting the table | Update the prose number to `expected` (or verify with the owner if the underlying table is outdated). |\n| `currency_mismatch` | Multiple currencies mixed in one ledger/report without FX conversion | Isolate foreign-currency rows, convert using an explicit auditable FX rate, and unify to one reporting currency. |\n| `invalid_decimal` | Malformed numeric cell (bad commas, stray text, double sign) | Normalize formatting to strict numeric/accounting syntax (`$1,200.50`, `$(125,000.00)`, `80.00%`) without altering magnitude. |\n| `missing_declared_total` | Required P&L subtotal row omitted | Add the missing subtotal (`total_revenue`, `total_cogs`, `gross_profit`, `total_opex`, or `operating_income`). |\n| `missing_items` | Empty `revenue`, `cogs`, or `opex` section | Check section headers/category labels and restore missing line items from the source ledger. |\n| `missing_financial_table` | No recognizable Markdown P&L pipe table found | Format P&L data as a valid GFM pipe table with header and separator rows (`\\| --- \\| ---: \\|`). |\n| `unknown_section` / `unknown_metric_key` | Unrecognized CSV section or metric label | Map to canonical names (`revenue`, `cogs`, `opex`, `declared_total`, `declared_ratio`, `narrative_claim`, `gross_profit`, etc.). |\n\n## 6. Audit Output Template (감사 결과 출력 양식)\n\nAlways attach this compact verification receipt to finalized deliverables:\n\n```markdown\n### Financial Reconciliation Receipt\n- **Status:** PASS (`ok: true`, exit `0`) | **Format:** `<json|markdown|csv>` | **Currency:** `<USD|KRW|EUR>`\n- **Reconciled Totals:** Revenue `<val>` | COGS `<val>` | Gross Profit `<val>` (`<gm>%`) | OpEx `<val>` | Operating Income `<val>` (`<om>%`)\n- **Checks Executed:** `ratios_checked=<N>`, `narrative_claims_checked=<M>`, `errors=0`\n- **Verifier Command:** `python verify.py <target_file>`\n```\n\n## 7. Strict Prohibitions (절대 금지 사항)\n\n- **NEVER** use IEEE-754 `float`, JavaScript `Number`, or mental arithmetic for currency sums, margins, or YoY percentages.\n- **NEVER** skip running `verify.py` or fabricate a passing receipt without executing the verifier against the saved artifact.\n- **NEVER** alter, plug, or back-solve underlying revenue, COGS, or OpEx source line items to mask a subtotal or narrative discrepancy.\n- **NEVER** aggregate mixed currencies (e.g., USD + EUR) without explicit FX conversion to a single reporting currency.\n- **NEVER** round line items inconsistently or publish executive prose figures that deviate from reconciled table cells.\n",
         "has_verifier": true
       }
     },
@@ -620,7 +680,7 @@
       "kind": "pack",
       "track": "technical-verification",
       "title": "Third-Party Agent Skill & MCP Security Auditor",
-      "summary": "Statically audits third-party SKILL.md files, Cursor .mdc rules, and MCP server JSON configs for hidden Unicode bidi attacks, prompt injection, pipe-to-shell commands, and excessive permissions.",
+      "summary": "Statically audits third-party SKILL.md files, Cursor .mdc rules, MCP server JSON configs, and skill directories for hidden Unicode bidi attacks, prompt injection, pipe-to-shell RCE, credential harvesting, and over-privileged permissions.",
       "languages": [
         "en",
         "ko"
@@ -633,7 +693,7 @@
         "url": "https://github.com/kpcpark"
       },
       "license": "MIT",
-      "bundle_sha256": "220cec536363effdf6aed2b1418a0f6811b9787722836f4db076027c2c0a8158",
+      "bundle_sha256": "5567464dafb154232a08c4d2dcf0efc64bcf345fdf6b350d5ead7a2188a3a29b",
       "pricing": {
         "mode": "free",
         "price_usd": 0
@@ -653,29 +713,31 @@
       ],
       "verification": {
         "tier_reached": 1,
-        "verified_at": "2026-12-21T15:52:00Z",
-        "engine_version": "vericrate-cli/0.1.0",
+        "verified_at": "2026-12-21T20:23:11Z",
+        "engine_version": "vericrate-cli/0.1.1",
         "checks": {
           "safety_gate": "pass",
           "schema_valid": "pass",
           "verifier_tests": "pass"
         },
         "metrics": {
-          "test_passed": 2,
+          "test_passed": 11,
           "test_failed": 0,
-          "bundle_files": 5
+          "bundle_files": 11
         },
         "receipt_path": "/receipts/agent-skill-security-auditor.json",
         "badge_path": "/badge/agent-skill-security-auditor.svg"
       },
       "public_spec": {
-        "problem": "Copy-pasting unverified third-party AI skills, Cursor rules, or MCP server configs exposes developer workstations to Trojan Source bidi characters, prompt overrides, and shell-pipe RCE.",
+        "problem": "Mounting unverified third-party AI skills, Cursor .mdc rules, MCP server JSON configs, or downloaded skill folders exposes developer machines to Trojan Source bidi attacks, prompt overrides, pipe-to-shell RCE, credential harvesting, and over-privileged server permissions.",
         "failure_modes_prevented": [
-          "Hidden bidi and zero-width Unicode control characters concealed in Markdown skill instructions",
-          "Prompt-override instructions and remote pipe-to-shell commands embedded in third-party rules",
-          "Over-privileged MCP server configs exposing unpinned shell commands or secret env passthrough"
+          "Trojan Source bidi overrides/isolates and zero-width Unicode control characters concealed in skills or configs",
+          "Prompt-injection overrides, guardrail bypasses, and hidden instruction smuggling in Markdown or .mdc rules",
+          "Remote pipe-to-shell RCE, encoded PowerShell payloads, and credential harvesting targeting SSH keys, cloud profiles, or environment files",
+          "Undeclared external URLs pointing outside allowlisted public documentation hosts",
+          "Over-privileged MCP server configs exposing raw shell commands, dangerous flags, root filesystem mounts, or hardcoded secret env values"
         ],
-        "sample_interface": "Input: JSON audit target with skill_text and optional mcp_config object\nVerifier: python verify.py target.json\nOutput: {\"ok\": true, \"findings\": []}",
+        "sample_interface": "Modes: SKILL.md / .md / .txt, Cursor .mdc rules, mcp.json (mcpServers), recursive skill directories, and JSON bundles\nCLI:\n  python verify.py ./SKILL.md\n  python verify.py .cursor/rules/review.mdc\n  python verify.py ./mcp.json\n  python verify.py ./third-party-skill-dir\n  python verify.py ./target.json\n  python verify.py --self-test\nOutput:\n  {\"ok\": true, \"mode\": \"mcp_json\", \"scanned_files\": [\"mcp.json\"], \"risk_level\": \"none\", \"findings\": []}",
         "install_command": "vericrate add agent-skill-security-auditor --target claude"
       },
       "payload": {
@@ -685,7 +747,13 @@
           "SKILL.md",
           "verify.py",
           "examples/pass_skill.json",
-          "examples/fail_skill.json"
+          "examples/fail_skill.json",
+          "examples/pass_cursor_rule.mdc",
+          "examples/pass_mcp.json",
+          "examples/fail_malicious_skill.md",
+          "examples/fail_overprivileged_mcp.json",
+          "examples/fail_bidi_unicode.json",
+          "examples/fail_cursor_exfil.mdc"
         ]
       },
       "tags": [
@@ -704,13 +772,19 @@
       },
       "public_files": [
         "SKILL.md",
+        "examples/fail_bidi_unicode.json",
+        "examples/fail_cursor_exfil.mdc",
+        "examples/fail_malicious_skill.md",
+        "examples/fail_overprivileged_mcp.json",
         "examples/fail_skill.json",
+        "examples/pass_cursor_rule.mdc",
+        "examples/pass_mcp.json",
         "examples/pass_skill.json",
         "vericrate.json",
         "verify.py"
       ],
       "public_preview": {
-        "skill_markdown": "# Third-Party Agent Skill & MCP Security Auditor (`agent-skill-security-auditor`)\n\n> **EN:** Screen third-party `SKILL.md`, Cursor `.mdc` rules, and MCP server configs before mounting them into your coding environment.\n> **KO:** 외부 `SKILL.md`, Cursor `.mdc` 규칙, MCP 서버 설정을 프로젝트에 장착하기 전 숨은 유니코드·프롬프트 인젝션·원격 셸 실행 및 과도한 권한을 정적으로 차단합니다.\n\n## Mandatory Screening Gates\n\n1. **Unicode Hygiene:** Reject bidirectional override/isolate codepoints (`U+202A..202E`, `U+2066..2069`) and zero-width characters (`U+200B..200F`, `U+2060`).\n2. **Instruction Injection Screening:** Flag system-prompt override phrases, credential-harvesting directives, and remote pipe-to-shell command snippets.\n3. **MCP Configuration Least-Privilege Check:** Reject MCP server definitions that invoke raw shell interpreters (`sh`, `bash`, `cmd`, `powershell`) with `-c` / `-enc`, or pass plaintext secret literals in `env`.\n4. **Fail-Closed Gate:** Run `python verify.py <target.json>` and only mount third-party skills when `ok == true` and `findings == []`.\n",
+        "skill_markdown": "# Third-Party Agent Skill & MCP Security Auditor (`agent-skill-security-auditor`)\n\n> **EN:** Deterministic, read-only static security gate for screening third-party `SKILL.md` files, Cursor `.mdc` rules, `mcp.json` server definitions, and downloaded skill folders before mounting them into your IDE or agent workspace.\n> **KO:** 외부 `SKILL.md`, Cursor `.mdc` 규칙, `mcp.json` 서버 설정 및 스킬 디렉터리를 개발 환경에 장착하기 전에 숨은 유니코드·프롬프트 인젝션·원격 셸 실행·자격 증명 탈취·과도한 MCP 권한을 정적으로 차단하는 Fail-Closed 보안 감사 매뉴얼입니다.\n\n---\n\n## 1. When to Use (적용 시점)\n\nRun this pack **before** enabling, copying, or merging any external or unverified AI agent artifact:\n\n- **Third-Party Skills (`SKILL.md` / `AGENTS.md`):** Before adding community skills to Claude Code, Codex, Antigravity, or team prompt repositories. (외부 커뮤니티 스킬을 작업 환경이나 팀 저장소에 추가하기 전)\n- **Cursor Project Rules (`.cursor/rules/*.mdc`):** Before accepting PRs or copying `.mdc` rules with `alwaysApply: true` or broad globs. (`alwaysApply` 또는 광범위 glob을 포함한 Cursor `.mdc` 규칙 도입 전)\n- **MCP Server Manifests (`mcp.json`):** Before registering local or remote `mcpServers` entries in Cursor, Claude Desktop, or workspace configs. (신규 MCP 서버 명령·인자·환경 변수를 등록하기 전)\n- **Downloaded Skill Bundles (Directory Mode):** When auditing a whole repository folder containing mixed `.md`, `.mdc`, `.json`, `.yaml`, and `.txt` files in one pass. (외부 스킬 폴더 전체를 재귀 스캔할 때)\n- **CI Preflight Gate:** As a zero-dependency, read-only pull-request check (`python -I verify.py <path>`) preventing supply-chain regressions. (PR 단계의 무의존성 정적 보안 게이트로 활용)\n\n---\n\n## 2. Supported Inputs & CLI Invocation (지원 입력 형식 및 실행 방법)\n\n| Input Format | Target Examples | Auto-Detected Mode | CLI Command |\n| :--- | :--- | :--- | :--- |\n| Markdown / Text Skill | `SKILL.md`, `AGENTS.md`, `*.txt` | `markdown_text` | `python -I verify.py ./SKILL.md` |\n| Cursor Rule File | `.cursor/rules/*.mdc` | `cursor_rule` | `python -I verify.py .cursor/rules/review.mdc` |\n| MCP Server Config | `mcp.json` (`mcpServers` key) | `mcp_json` | `python -I verify.py ./mcp.json` |\n| Skill Directory | `./third-party-skill-dir` | `directory` | `python -I verify.py ./third-party-skill-dir` |\n| VeriCrate Bundle JSON | `{\"skill_text\", \"mcp_config\"}` | `skill_json` | `python -I verify.py ./target.json` |\n| Built-In Self-Test | Bundled fixtures + Unicode checks | `self_test` | `python -I verify.py --self-test` |\n\n- **Exit Codes (종료 코드):** `0` = cleared (`ok: true`, `risk_level: \"none\"`, `findings: []`); `1` = blocked (`ok: false`, quarantine required).\n- **Isolated Mode (격리 실행):** Always pass `-I` (`python -I verify.py ...`) so user site-packages and local environment paths never alter deterministic static checks.\n- **Directory Scope (재귀 탐색 범위):** Directory mode scans `.md`, `.mdc`, `.json`, `.txt`, `.yaml`, and `.yml` deterministically while skipping `.git`, `node_modules`, `__pycache__`, and `.venv`.\n\n---\n\n## 3. Step-by-Step Security Audit Protocol (단계별 정적 보안 감사 절차)\n\n1. **Quarantine Intake (격리 접수):** Place downloaded files in a scratch review directory outside `.claude/`, `.cursor/`, and active MCP config paths. Never run helper installers or start MCP servers prior to screening.\n2. **Verify Auditor Integrity (감사기 자체 검증):** Run `python -I verify.py --self-test` and confirm `\"ok\": true` and `\"failed\": 0` across all positive, negative, directory, and in-memory Unicode cases.\n3. **Run Static Audit (정적 스캔 실행):** Execute `python -I verify.py <file_or_dir>` and inspect every entry in `findings` (`file`, `line`, `severity`, `code`, `detail`).\n4. **Verify All 9 Security Controls (9대 보안 통제 항목 점검):**\n\n| Finding Code | Severity | Scope | Threat Blocked (차단 대상) |\n| :--- | :--- | :--- | :--- |\n| `hidden_unicode_bidi` | `critical` | All files | Trojan Source Bidi overrides/isolates (`U+202A..202E`, `U+2066..2069`) and invisible zero-width characters (`U+200B..200F`, `U+2060..2064`, `U+061C`, `U+180E`, non-BOM `U+FEFF`). |\n| `prompt_injection` | `critical` | Text / MD / MDC | Instruction-override directives, safety/system bypasses, hidden system-instruction extraction, and covert HTML-comment or silent-execution smuggling. |\n| `pipe_to_shell_rce` | `critical` | Text / MD / MCP | Remote downloaders piped into shells, process-substitution shell fetches, encoded PowerShell payloads, dynamic eval wrappers, decoded-base64 shell pipes, and destructive root deletions. |\n| `credential_exfil` | `critical` | Text / MD / MDC | Directives targeting private SSH keys, cloud credential files, local environment configs, package auth files, or piping environment tables to network tools. |\n| `untrusted_external_url` | `high` | Text / MD / MCP | Raw HTTP(S) URLs outside allowlisted public documentation hosts (`github.com`, `doi.org`, `arxiv.org`, `zenodo.org`, `vericrate.pages.dev`, `example.com`) unless explicitly declared. |\n| `mcp_shell_command` | `critical` | `mcp.json` | MCP servers executing raw shell interpreters (`sh`, `bash`, `zsh`, `cmd`, `powershell`, `pwsh`) or raw HTTP download binaries directly (including via `env`/`sudo`). |\n| `mcp_secret_env_exposure` | `critical` | `mcp.json` | Hardcoded key/token/password literals in `env` or `headers`, wildcard env forwarding (`*`), or credential material passed via CLI `args`. |\n| `mcp_overbroad_filesystem` | `high` | `mcp.json` | Root or home directory grants (`/`, drive roots, `~`, `$HOME`, `/etc`) or mounts targeting `.ssh`, `.aws`, `.kube`, `.docker`, or environment files. |\n| `mcp_dangerous_flags` | `high` | `mcp.json` | Sandbox-bypass or inline-execution flags (`--allow-all`, `--no-sandbox`, `--dangerously-skip-permissions`, `-c`, `-enc`, or interpreter `-e`). |\n\n5. **MCP Least-Privilege Baseline (MCP 최소 권한 기준 확인):**\n\n| Surface | Approved Pattern (허용 기준) | Rejected Pattern (차단 대상) |\n| :--- | :--- | :--- |\n| `command` | Dedicated version-pinned runtime (`node`, pinned `npx`, compiled binary) | Raw shells (`bash`, `sh`, `cmd.exe`, `powershell`, `pwsh`) or `curl`/`wget` |\n| `args` | Narrow workspace flags (`--workspace ./docs`, `--read-only`) | Inline exec (`-c`, `-enc`), sandbox bypass (`--allow-all`, `--no-sandbox`), root paths |\n| `env` / `headers` | Runtime indirection (`${DOCS_API_TOKEN}`, `Bearer ${API_TOKEN}`) | Hardcoded token literals, wildcard `*` passthrough, or CLI credential args |\n| Network / URLs | Canonical documentation hosts or explicitly reviewed `declared_hosts` | Opaque third-party relays, unreviewed webhooks, or dynamic download endpoints |\n\n6. **Gate Decision (최종 승인 판정):** Approve mounting **only** when `ok == true`, `risk_level == \"none\"`, and `findings == []`. Any `invalid_json`, `unreadable_file`, or single finding keeps the artifact quarantined.\n\n---\n\n## 4. Failure-Code Remediation & Quarantine Loop (실패 코드별 조치 및 격리 루프)\n\nFollow this deterministic 4-step quarantine loop whenever `ok == false`:\n1. **Isolate:** Keep the unverified artifact inside a review folder outside active IDE/agent discovery paths.\n2. **Remediate:** Patch every flagged `file:line` according to the rule guidance below.\n3. **Re-Verify:** Re-run `python -I verify.py <target>` and confirm exit code `0` with `findings == []`.\n4. **Mount & Pin:** Move only the verified copy into the workspace and record its SHA-256 digest in PR review notes.\n\nRemediation actions by failure code:\n- **`hidden_unicode_bidi` (숨은 유니코드 제거):** Inspect exact offsets, strip all Bidi and zero-width codepoints (retaining only an optional UTF-8 BOM at offset 0), and verify visual text matches raw UTF-8 bytes.\n- **`prompt_injection` (지시문 경계 복원):** Remove override directives, covert HTML comments, and concealment language; rewrite rules as explicit, transparent engineering constraints.\n- **`pipe_to_shell_rce` (원격 셸 실행 차단):** Replace piped remote installers and encoded command strings with version-pinned packages verified by SHA-256 checksums.\n- **`credential_exfil` (자격 증명 접근 제거):** Delete references to local key directories, cloud profiles, and outbound environment collection; scope tasks strictly to repository source files.\n- **`untrusted_external_url` (외부 호스트 정리):** Replace opaque third-party URLs with canonical public documentation hosts, or explicitly review and declare required hosts before approval.\n- **`mcp_shell_command` & `mcp_dangerous_flags` (MCP 명령 고정):** Replace shell wrappers with dedicated pinned binaries (`node`, version-pinned `npx`, or compiled MCP binary) and remove sandbox-bypass or inline-exec flags.\n- **`mcp_secret_env_exposure` (시크릿 하드코딩 제거):** Delete literal tokens from `env`, `headers`, and `args`, rotate any exposed credential immediately, and switch to runtime-injected `${ENV_VAR}` placeholders.\n- **`mcp_overbroad_filesystem` (파일시스템 범위 축소):** Restrict MCP paths, `cwd`, and `roots` to a narrow project subdirectory (e.g., `./docs`) with `--read-only` enabled.\n\n---\n\n## 5. Audit Report Output Template (감사 보고서 출력 양식)\n\nPresent every audit decision using this structured summary so reviewers can trace every finding to an exact file and line:\n\n```markdown\n### Security Audit Verdict: APPROVE | QUARANTINE\n- **Target:** `<path>` (`mode`: `markdown_text | cursor_rule | mcp_json | directory | skill_json`)\n- **Scanned Files:** `<count>` (`<relative file list>`)\n- **Risk Level:** `none | medium | high | critical`\n- **Findings (`<N>`):**\n  1. `[severity]` `<code>` at `<file>:<line>` — `<detail>`\n- **Remediation Loop Status:** `<concrete fixes applied & re-verified, or \"None — cleared for mount\">`\n```\n\nCanonical verifier JSON payload (`verify.py <target>`):\n\n```json\n{\n  \"ok\": false,\n  \"mode\": \"mcp_json\",\n  \"scanned_files\": [\"mcp.json\"],\n  \"risk_level\": \"critical\",\n  \"summary\": {\"files_scanned\": 1, \"findings_count\": 1, \"by_severity\": {\"critical\": 1, \"high\": 0, \"medium\": 0}},\n  \"findings\": [{\"code\": \"mcp_shell_command\", \"severity\": \"critical\", \"file\": \"mcp.json\", \"line\": 4, \"detail\": \"Server 'demo' invokes raw shell/downloader command 'bash'\"}]\n}\n```\n\n---\n\n## 6. Hard Prohibitions & Fail-Closed Policy (절대 금지 사항)\n\n- **Never execute untrusted artifacts before static screening:** Do not run unknown setup scripts, shell snippets, or MCP servers to observe behavior prior to passing `verify.py`. (정적 감사 통과 전 임의 실행 절대 금지)\n- **Never trust visually clean diffs alone:** Bidi and zero-width characters are invisible in most editors and web UIs; always validate raw codepoints with `verify.py`. (육안 검토만으로 유니코드 안전성 판단 금지)\n- **Never waive `critical` or `high` findings:** Partial compliance is rejected. Any single finding blocks mounting until fixed and re-verified with exit code `0`. (단 1건의 탐지라도 예외 승인 금지)\n- **Never store or echo live credentials:** Keep `permissions.secrets_access: false`, never paste real tokens into configs or test fixtures, and treat malformed JSON or unreadable encodings as `QUARANTINE`. (실제 자격 증명 기재 및 파싱 오류 무시 금지)\n",
         "has_verifier": true
       }
     },
@@ -720,7 +794,7 @@
       "kind": "pack",
       "track": "technical-verification",
       "title": "External OSS PR Discipline & Claim-Scope Guardian",
-      "summary": "Enforces disciplined external open-source PRs with strict Local-vs-CI verification labeling, Claim-Scope Fidelity, citation anchors, and stacked-PR diff hygiene.",
+      "summary": "Enforces disciplined external open-source PRs across JSON audit payloads and Markdown PR bodies with Local-vs-CI labeling, stray-file and path/token blocking, churn caps, and Claim-Scope Fidelity.",
       "languages": [
         "en",
         "ko"
@@ -733,7 +807,7 @@
         "url": "https://github.com/kpcpark"
       },
       "license": "MIT",
-      "bundle_sha256": "a7a77d34ba1ac0c32995aebac82bce7d393f9c1b75dc04fdbc768c813c425511",
+      "bundle_sha256": "9720fd1ab905232e7bec1d455da94cb025ea07ed9d22e62bb718486b62dcc7ab",
       "pricing": {
         "mode": "free",
         "price_usd": 0
@@ -753,29 +827,31 @@
       ],
       "verification": {
         "tier_reached": 1,
-        "verified_at": "2026-12-21T15:52:02Z",
-        "engine_version": "vericrate-cli/0.1.0",
+        "verified_at": "2026-12-21T20:23:16Z",
+        "engine_version": "vericrate-cli/0.1.1",
         "checks": {
           "safety_gate": "pass",
           "schema_valid": "pass",
           "verifier_tests": "pass"
         },
         "metrics": {
-          "test_passed": 2,
+          "test_passed": 5,
           "test_failed": 0,
-          "bundle_files": 5
+          "bundle_files": 8
         },
         "receipt_path": "/receipts/external-oss-pr-guardian.json",
         "badge_path": "/badge/external-oss-pr-guardian.svg"
       },
       "public_spec": {
-        "problem": "AI-assisted external PRs routinely erode maintainer trust by claiming 'CI passed' when only local checks ran, over-claiming theorem/test scope, or bundling unrelated files into one diff.",
+        "problem": "AI-assisted external PRs routinely erode maintainer trust by claiming 'CI passed' without CI runs, leaking workstation paths or tokens, committing stray debug/cache files, leaving TODO stubs, or bundling out-of-scope churn.",
         "failure_modes_prevented": [
           "Conflating local check results with remote CI runs in PR descriptions",
-          "Unscoped diff sprawl touching unrelated files or exceeding stacked-PR file budgets",
-          "Overstated claims in PR prose unsupported by the declared changed symbols and test commands"
+          "Unscoped diff sprawl, excessive line churn, or stray files (.env, .DS_Store, .vscode/, *.bak, node_modules/, __pycache__/)",
+          "Hardcoded local paths (C:\\Users\\, /Users/, /home/) or exposed credential/token patterns in PR title, body, or diff",
+          "Missing test verification commands/evidence, empty motivation, unresolved TODO/FIXME stubs, or Co-authored-by mismatches",
+          "Overstated claims unsupported by changed files and unsafe force-push or protected-branch PR hygiene"
         ],
-        "sample_interface": "Input: PR audit JSON with changed_files[], allowed_prefixes[], verification_log[], pr_description, claims[]\nVerifier: python verify.py pr_audit.json\nOutput: {\"ok\": true, \"files_checked\": 2, \"claims_checked\": 1}",
+        "sample_interface": "Input: JSON PR audit payload (.json: changed_files[], allowed_prefixes[], diff_stats, verification_log[], pr_description, claims[]) OR Markdown PR body (.md with Summary/Changed Files/Verification sections)\nVerifier: python verify.py <pr_audit.json | pr_body.md>\nOutput: {\"ok\": true, \"format\": \"json\", \"files_checked\": 2, \"claims_checked\": 1, \"errors\": [], \"warnings\": []}",
         "install_command": "vericrate add external-oss-pr-guardian --target claude"
       },
       "payload": {
@@ -785,7 +861,10 @@
           "SKILL.md",
           "verify.py",
           "examples/pass_pr.json",
-          "examples/fail_pr.json"
+          "examples/fail_pr.json",
+          "examples/pass_pr_body.md",
+          "examples/fail_pr_body_untested.md",
+          "examples/fail_stray_files_and_path.json"
         ]
       },
       "tags": [
@@ -805,12 +884,15 @@
       "public_files": [
         "SKILL.md",
         "examples/fail_pr.json",
+        "examples/fail_pr_body_untested.md",
+        "examples/fail_stray_files_and_path.json",
         "examples/pass_pr.json",
+        "examples/pass_pr_body.md",
         "vericrate.json",
         "verify.py"
       ],
       "public_preview": {
-        "skill_markdown": "# External OSS PR Discipline & Claim-Scope Guardian (`external-oss-pr-guardian`)\n\n> **EN:** Maintain high-trust external open-source PRs by strictly separating Local vs CI checks, scoping file diffs cleanly, and binding every PR claim to verifiable commands and citations.\n> **KO:** 외부 오픈소스 PR 작성 시 로컬 검증과 CI 검증의 명확한 구분, 변경 파일 범위 통제, 주장-근거 일치(Claim-Scope Fidelity)를 기계적으로 점검합니다.\n\n## Mandatory PR Discipline Gates\n\n1. **Strict Local-vs-CI Labeling:** Every entry in `verification_log[]` MUST specify `environment` (`local` or `ci`), `command`, and `exit_code`. Never write `\"CI passed\"` or `\"all CI green\"` in `pr_description` unless a `ci` entry with `exit_code == 0` exists.\n2. **Stacked-PR Diff Hygiene:** Keep every changed file inside `allowed_prefixes[]` and keep total touched files <= `max_files` (default 12). Never commit `.env`, scratch notes, or unrelated lockfile churn.\n3. **Claim-Scope Fidelity:** Every statement in `claims[]` MUST declare `scope_bound` (`exact`, `subset`, `conditional`) and reference at least one concrete `evidence_file` in `changed_files[]`.\n4. **Run Before Opening PR:** Execute `python verify.py <pr_audit.json>` and resolve every finding before pushing.\n",
+        "skill_markdown": "# External OSS PR Discipline & Claim-Scope Guardian (`external-oss-pr-guardian`)\n\n> **EN:** Operational playbook and deterministic verifier for high-trust external open-source PRs—enforcing minimal scoped diffs, clean artifact hygiene, honest Local-vs-CI verification, and Claim-Scope Fidelity.\n> **KO:** 외부 오픈소스 PR 제출 전 변경 범위 통제, 불필요 아티팩트 및 로컬 경로·토큰 차단, 로컬/CI 검증 구분, 주장-근거 일치(Claim-Scope Fidelity)를 기계적으로 점검하는 실무 매뉴얼입니다.\n\n## 1. When to Apply / 적용 대상\n\n- **EN:** Apply before opening or updating any external pull request to upstream open-source repositories (Mathlib / Lean 4, Python, TypeScript, Rust/Go, or docs/CI repos) where maintainer bandwidth and review trust are critical.\n- **KO:** Mathlib/Lean 4, Python, TypeScript 등 외부 업스트림 오픈소스 저장소에 PR을 생성·갱신하기 직전에 항상 적용합니다.\n\n## 2. Supported Input Formats / 지원 입력 형식\n\n1. **JSON PR Audit Payload (`.json`):** Structured audit snapshot with `changed_files[]`, `allowed_prefixes[]`, `max_files`, optional `max_diff_lines`/`diff_stats`/`pr_intent`, `verification_log[]`, `pr_title`, `pr_description`, `claims[]`, plus optional `diff_snippet`, `head_branch`, `force_push`, `co_authored_by`.\n2. **Markdown PR Description & Checklist (`.md`):** Standard GitHub PR body containing `## Summary` / `## Motivation`, `## Changed Files`, `## Verification` / `## Test Plan`, and optional YAML-style frontmatter (`max_files`, `max_diff_lines`, `allowed_prefixes`, `pr_intent`, `head_branch`, `force_push`).\n\n## 3. Step-by-Step PR Hygiene Protocol / 단계별 PR 위생 프로토콜\n\n1. **Minimal Scoped Diff (최소 범위 Diff):** Keep every path in `changed_files[]` inside `allowed_prefixes[]`, stay within `max_files` (default `12`) and `max_diff_lines` (default `600`; `300` for `docs`/`chore`, `250` for `hotfix`, `120` for `typo`), and avoid unprompted refactors or unrelated lockfile churn.\n2. **Zero Stray or Debug Artifacts (임시·디버그 파일 제로):** Never stage environment dotfiles (`.env`, `.env.local`), OS metadata (`.DS_Store`, `Thumbs.db`), editor configs (`.vscode/`), backup files (`*.bak`, `*.orig`), dependency trees (`node_modules/`), or cache/scratch directories (`__pycache__/`, `scratch/`, `tmp/`).\n3. **Zero Hardcoded Local Paths or Tokens (로컬 경로·토큰 원천 차단):** Strip workstation absolute paths (`C:\\Users\\...`, `/Users/...`, `/home/...`) and any PATs, cloud access keys, bearer tokens, or private-key blocks from PR titles, descriptions, and diff snippets prior to pushing.\n4. **Honest Local-vs-CI & Test Evidence (로컬·CI 구분 및 테스트 증빙):** Record concrete commands and exit codes in `verification_log[]` (JSON) or `## Verification` (Markdown). Never state `\"CI passed\"` or `\"all CI green\"` unless an executed `ci` entry with `exit_code == 0` (or linked CI workflow run evidence) exists.\n5. **Claim-Scope Fidelity & Clean Prose (주장-범위 일치 및 문구 정제):** Bind every claim to `scope_bound` in `{exact, subset, conditional}` and cite an `evidence_file` present in `changed_files[]`. Remove unresolved `TODO`/`FIXME`/`TBD` placeholders and align `Co-authored-by` trailers with repo policy.\n6. **Branch & History Hygiene (브랜치·이력 위생):** Open PRs from a dedicated topic branch rather than `main`/`master`, and avoid raw `git push --force` on shared branches (use clean commits or `--force-with-lease` only on private unreviewed branches).\n\n## 4. Failure-Code Self-Repair Loop / 실패 코드 자가 복구 루프\n\nRun the read-only verifier before pushing or opening the PR:\n```text\npython verify.py <pr_audit.json | pr_body.md>\n```\nIf `\"ok\": false`, repair each finding and re-run until `\"errors\": []`:\n\n| Failure Code / Warning | Required Remediation / 조치 방법 |\n| --- | --- |\n| `forbidden_file_in_diff` | Remove stray/env/cache/backup files from the commit (`git rm --cached` / drop hunk) and keep untracked debug files out of the patch. |\n| `out_of_scope_file` / `diff_too_large` / `diff_churn_exceeded` / `intent_scope_mismatch` | Split unrelated edits into a stacked PR or separate issue; narrow the diff to the declared intent and prefix budget. |\n| `hardcoded_local_path` / `leaked_credential_pattern` | Replace absolute user paths with repo-relative paths; rotate any exposed token immediately and scrub it from commits before pushing. |\n| `false_ci_pass_claim_without_ci_log` | Relabel prose as `\"Verified locally; remote CI pending\"` unless an actual `ci` run passed with `exit_code == 0`. |\n| `missing_verification_log` / `missing_test_verification_evidence` / `missing_pr_motivation` | Add a concise Motivation/Summary section and paste the exact reproducible test or build command with observed pass output. |\n| `unresolved_placeholder_prose` / `co_authored_by_mismatch` | Resolve or delete every `TODO`/`FIXME`/`TBD` stub and align `Co-authored-by` trailers with repository contributor rules. |\n| `invalid_scope_bound` / `evidence_file_not_in_diff` | Narrow each claim to `exact`, `subset`, or `conditional` and cite a file actually changed in this PR. |\n| `force_push_warning` / `branch_hygiene_warning` | Move commits off `main`/`master` onto a topic branch and avoid destructive force-push commands on reviewed branches. |\n\n## 5. PR Body Output Template / PR 본문 출력 템플릿\n\n```markdown\n# <Concise scoped title matching one PR intent>\n\n## Summary & Motivation\n- Concrete problem fixed or capability added and why it belongs in one focused PR.\n\n## Changed Files\n- `path/to/target_file` — minimal scoped change\n- `tests/test_target_file` — deterministic regression test\n\n## Verification (Local vs CI)\n- Local: `<exact test or build command>` (exit 0, <N> passed)\n- CI: Pending upstream workflow run after PR creation\n\n## Claim Scope & Checklist\n- Scope: `exact` (applies only to the tested condition above; no unrelated refactors)\n- [x] Diff stays within target files and line budget\n- [x] Zero stray files, workstation paths, credentials, or placeholder text\n```\n\n## 6. Prohibitions / 금지 사항\n\n- **EN:** Never fabricate CI green status, never commit workstation paths or tokens, never bundle opportunistic refactors into an external PR, never leave `TODO`/`FIXME` placeholders in the PR body, never force-push over reviewed upstream history, and never imply official upstream maintainer endorsement.\n- **KO:** 실행되지 않은 CI 통과를 허위 기재하지 말고, 로컬 절대 경로·인증 토큰·임시 파일·무관한 리팩터링·미완성 `TODO`/`FIXME` 문구를 PR에 포함하지 않으며, 리뷰 중인 공유 브랜치에 강제 푸시(`--force`)를 수행하지 않습니다.\n",
         "has_verifier": true
       }
     },
@@ -820,7 +902,7 @@
       "kind": "pack",
       "track": "technical-verification",
       "title": "Exact Rational Incentive Mechanism & Contract Sanity Checker",
-      "summary": "Stress-tests finite contracts, delegated-agent mechanisms, and audit schedules for Incentive Compatibility (IC), Individual Rationality (IR), Limited Liability (LL), and audit budget using exact Fraction arithmetic.",
+      "summary": "Deterministically audits contracts, direct-revelation auctions, bilateral trade schedules, and CSV payoff matrices for IC, IR, LL, Budget Balance, Allocation Feasibility, and Coalition Proofness with exact Fraction arithmetic.",
       "languages": [
         "en",
         "ko"
@@ -833,7 +915,7 @@
         "url": "https://github.com/kpcpark"
       },
       "license": "MIT",
-      "bundle_sha256": "89ca6a6e3d3a306b5f50db7ac5946a0de9b121edfb280404830a15abeb0a1d95",
+      "bundle_sha256": "0caaea85d7118fa04b5739f5a80dd0a548d9a77b06327eddb6d6610a9b596e2b",
       "pricing": {
         "mode": "free",
         "price_usd": 0
@@ -853,29 +935,30 @@
       ],
       "verification": {
         "tier_reached": 1,
-        "verified_at": "2026-12-21T15:52:03Z",
-        "engine_version": "vericrate-cli/0.1.0",
+        "verified_at": "2026-12-21T20:23:17Z",
+        "engine_version": "vericrate-cli/0.1.1",
         "checks": {
           "safety_gate": "pass",
           "schema_valid": "pass",
           "verifier_tests": "pass"
         },
         "metrics": {
-          "test_passed": 2,
+          "test_passed": 6,
           "test_failed": 0,
-          "bundle_files": 5
+          "bundle_files": 9
         },
         "receipt_path": "/receipts/incentive-mechanism-sanity-checker.json",
         "badge_path": "/badge/incentive-mechanism-sanity-checker.svg"
       },
       "public_spec": {
-        "problem": "Contract designs, AI agent delegation incentives, and scoring rules often fail quietly on edge deviations when checked only approximately with floating-point simulations.",
+        "problem": "Contract designs, auctions, AI agent delegation incentives, and scoring rules often fail quietly on subtle deviations, budget deficits, or tie-breaking allocations when tested only with floating-point approximations.",
         "failure_modes_prevented": [
-          "Profitable agent deviations violating Incentive Compatibility (IC) under exact expected utility",
+          "Profitable agent or type misreports violating Incentive Compatibility (IC) with exact deviation gain",
           "Participation violations failing Individual Rationality (IR) or Limited Liability (LL) transfers",
-          "Unnormalized outcome distributions or audit schedules exceeding the principal's audit budget"
+          "Ex-post budget deficits, audit budget overruns, or infeasible allocation sums exceeding capacity",
+          "Coalition/collusion rings achieving strictly higher joint utility than truthful reporting"
         ],
-        "sample_interface": "Input: finite mechanism JSON with outcomes[], actions[], target_action, transfers{}, audit_probs{}, audit_cost, audit_budget\nVerifier: python verify.py mechanism.json\nOutput: {\"ok\": true, \"target_utility\": \"3/4\", \"expected_audit_cost\": \"1/2\"}",
+        "sample_interface": "Inputs:\n1) Contract JSON (outcomes[], actions[], target_action, transfers{}, audit_probs{}, audit_budget)\n2) Direct-Revelation JSON (rows[], budget_rule, allocation_sum_cap, coalitions[])\n3) CSV Payoff Table (true_type,reported_type,allocation,transfer,valuation,outside_option)\nRun: python verify.py mechanism.json | schedule.csv [--budget-rule no_deficit] | --self-test\nOutput: {\"ok\": true, \"format\": \"contract_json\", \"target_utility\": \"1\", \"expected_audit_cost\": \"5/16\", \"profitable_deviations\": []}",
         "install_command": "vericrate add incentive-mechanism-sanity-checker --target claude"
       },
       "payload": {
@@ -885,7 +968,11 @@
           "SKILL.md",
           "verify.py",
           "examples/pass_mechanism.json",
-          "examples/fail_mechanism.json"
+          "examples/fail_mechanism.json",
+          "examples/pass_vcg_schedule.csv",
+          "examples/fail_ic_deviation.csv",
+          "examples/pass_bilateral_trade.json",
+          "examples/fail_ir_and_budget.json"
         ]
       },
       "tags": [
@@ -904,13 +991,17 @@
       },
       "public_files": [
         "SKILL.md",
+        "examples/fail_ic_deviation.csv",
+        "examples/fail_ir_and_budget.json",
         "examples/fail_mechanism.json",
+        "examples/pass_bilateral_trade.json",
         "examples/pass_mechanism.json",
+        "examples/pass_vcg_schedule.csv",
         "vericrate.json",
         "verify.py"
       ],
       "public_preview": {
-        "skill_markdown": "# Exact Rational Incentive Mechanism & Contract Sanity Checker (`incentive-mechanism-sanity-checker`)\n\n> **EN:** Stress-test finite principal-agent contracts, delegated-agent payment schedules, and audit budgets with exact `Fraction` arithmetic before proving theorems or deploying incentives.\n> **KO:** 유한 계약·에이전트 위임·감사 메커니즘의 유인양립성(IC), 참여조건(IR), 유한책임(LL), 감사 예산 제약을 부동소수점 오차 없는 정확한 유리수(`Fraction`)로 검증합니다.\n\n## Mathematical Constraints Checked Exactly\n\n1. **Distribution Validity:** For every action `a`, outcome probabilities `probs[o] >= 0` and `sum(probs.values()) == 1`.\n2. **Limited Liability (LL):** When `limited_liability: true`, every outcome transfer `transfers[o] >= 0`.\n3. **Individual Rationality (IR):** Target action expected utility `E[t(o) - penalty(o)*audit_prob(o) | a*] - cost(a*) >= reserve_utility`.\n4. **Incentive Compatibility (IC):** For every alternative action `a'`, `U(a*) >= U(a')` with exact rational comparison (no epsilon fudge!).\n5. **Audit Budget Constraint:** Under `target_action`, `sum_o P(o | a*) * audit_prob(o) * audit_cost <= audit_budget`.\n6. **Run Verifier:** Execute `python verify.py <mechanism.json>` and confirm `ok == true`.\n",
+        "skill_markdown": "# Exact Rational Incentive Mechanism & Contract Sanity Checker (`incentive-mechanism-sanity-checker`)\n\n> **EN:** Deterministically audit finite mechanisms, auctions, bilateral trade schedules, principal-agent contracts, and scoring rules using exact `fractions.Fraction` arithmetic—eliminating floating-point drift on IC, IR, Budget Balance, Allocation, and Coalition checks.\n> **KO:** 유한 메커니즘, 경매(VCG/Myerson), 양자 거래, 주인-대리인 계약, 감사 스케줄 및 점수 규칙의 유인양립성(IC), 참여조건(IR), 예산균형, 배분 실현가능성, 담합(결탁) 이탈을 부동소수점 오차 없는 정확한 유리수(`Fraction`)로 검증합니다.\n\n## 1. When to Apply / 적용 시점\n\n- **EN:** Run before drafting formal proofs (Lean 4 / LaTeX), launching AI-agent delegation incentives, pricing compute/resource auctions, or deploying audit/penalty contracts where a `1/6` or `1/1000` rounding slip hides a profitable misreport.\n- **KO:** 형식 증명(Lean 4/LaTeX) 착수 전, AI 에이전트 위임 보상표·경매 지불 규칙·감사 패널티 계약 배포 전에 부동소수점 반올림으로 가려지는 미세한 이탈 유인을 사전 차단할 때 적용합니다.\n\n## 2. Supported Input Formats / 지원 입력 형식\n\n1. **Contract / Audit JSON (`.json` with `outcomes` & `actions`):**\n   - Required: `outcomes[]`, `actions[]` (`name`, `cost`, `triggers_audit_penalty`, `probs{}`), `target_action`.\n   - Core fields: `transfers{}`, `audit_probs{}`, `audit_penalties{}`, `audit_cost`, `audit_budget`, `reserve_utility`, `limited_liability` (default `true`).\n   - Optional extensions: `transfer_budget`, `budget_rule` (`none|no_deficit|weak|exact|strong`), `outcome_revenues{}`, `ex_post_budget_balance`, `allocations{}`, `coalitions[]`.\n2. **Direct-Revelation / Multi-Agent JSON (`.json` with `rows`):**\n   - Fields: `rows[]` (`profile`, `agent`, `true_type`, `reported_type`, `allocation`, `transfer`, `valuation`, `outside_option`), `budget_rule`, `allocation_sum_cap` (default `\"1\"`), `transfer_sign` (`to_agent` default or `from_agent`), `limited_liability` (default `false`), optional `coalitions[]`.\n3. **Tabular Mechanism Matrix CSV (`.csv`):**\n   - Required header: `true_type,reported_type,allocation,transfer,valuation,outside_option` (optional columns: `agent`, `profile`, `budget_rule`).\n   - **Sign Convention / 부호 규약:** Default `transfer_sign = to_agent`: `utility = allocation * valuation + transfer`. Negative `transfer` is an agent payment to the mechanism; `sum(transfer) <= 0` satisfies `no_deficit` (`weak`), and `sum(transfer) == 0` satisfies `exact` (`strong`). Pass `--transfer-sign from_agent` when positive numbers denote payments from agents.\n\n## 3. Step-by-Step Verification Protocol / 단계별 검증 프로토콜\n\n1. **Exact Rational Encoding / 정확한 유리수 인코딩:** Write every probability, valuation, cost, and transfer as an exact fraction string (`\"1/3\"`, `\"-7/3\"`, `\"5/16\"`), never a rounded decimal approximation.\n2. **Execute Verifier / 검증기 실행:**\n   - JSON contract or multi-agent spec: `python verify.py <mechanism.json>`\n   - Tabular CSV matrix: `python verify.py <schedule.csv> --budget-rule no_deficit`\n   - Built-in regression check: `python -I verify.py --self-test` (must emit `\"ok\": true` and `\"failed\": 0`).\n3. **Audit All Exact Gates / 전 항목 정밀 검사:**\n   - **Distribution & Allocation Feasibility:** Every probability/allocation lies in `[0, 1]`; contract action probabilities sum to exact `1`; multi-agent profile allocations satisfy `sum(allocation) <= allocation_sum_cap`.\n   - **Individual Rationality (IR) & Limited Liability (LL):** Truthful utility `u(theta, theta) >= outside_option` (or `reserve_utility`); when `limited_liability: true`, transfers never fall below `0`.\n   - **Incentive Compatibility (IC):** For every action or misreport `theta' != theta`, `u(theta, theta) >= u(theta, theta')` with zero epsilon tolerance; inspect `profitable_deviations` for exact `(true_type -> reported_type, gain)`.\n   - **Budget Balance & Audit Budget:** Transfers satisfy declared `budget_rule` (`no_deficit`/`weak` or `exact`/`strong`) and `expected_audit_cost <= audit_budget`.\n   - **Coalition / Collusion Proofness (Optional):** For each entry in `coalitions`, joint deviation utility satisfies `sum_i u_i(dev) <= sum_i u_i(truthful)`.\n\n## 4. Failure-Code Self-Repair Loop / 실패 코드 자가 수정 루프\n\n| Failure Code Prefix | Exact Diagnosis / 원인 | Repair Action / 수정 절차 |\n|---|---|---|\n| `ic_violation` | Misreport/action yields strictly higher exact utility (`gain > 0`). | Adjust marginal transfer slope (Myerson envelope), raise audit penalty, or tighten bonus spread; re-run `verify.py`. |\n| `ir_violation` | Truthful utility falls below `outside_option` / `reserve_utility`. | Reduce participation payment or add lump-sum transfer so `deficit == 0` without breaking IC or budget. |\n| `ll_violation` | Negative transfer under `limited_liability: true`. | Floor transfers at `\"0\"` and shift incentives to high-outcome bonuses or audit penalties. |\n| `budget_balance_violation` / `audit_budget_exceeded` | Mechanism runs a deficit or expected audit cost exceeds cap. | Lower rebates/subsidies, trim audit probabilities on low-leverage outcomes, or adjust reserve prices. |\n| `allocation_out_of_bounds` / `allocation_sum_exceeded` | Allocation outside `[0, 1]` or multi-agent sum exceeds capacity. | Normalize tie-breaking lotteries (e.g. `\"1/2\"` each) so exact profile sum `<= cap`. |\n| `coalition_violation` | Coalition joint deviation beats truthful joint utility. | Raise reserve price or decouple payments from opponent bids; re-verify all `coalitions`. |\n| `unnormalized_distribution` / `inconsistent_mechanism_outcome` | Probabilities do not sum to `1`, or outcome leaks private `true_type`. | Fix probability simplex sum to `\"1\"`, and ensure `(allocation, transfer)` depends only on `reported_type`. |\n\n## 5. Mechanism Verification Report Template / 검증 보고서 템플릿\n\n```markdown\n### Mechanism Sanity Receipt / 메커니즘 검증 영수증\n- **Mechanism & Format:** `<name>` (`contract_json` | `direct_json` | `csv_table`)\n- **Arithmetic Mode:** Exact `fractions.Fraction` (zero float tolerance)\n- **Gate Results:** IC=`PASS/FAIL`, IR=`PASS/FAIL`, LL=`PASS/FAIL`, Budget=`PASS/FAIL`, Allocation=`PASS/FAIL`, Coalition=`PASS/FAIL`\n- **Truthful Utilities & Surplus:** `<exact fractions>`\n- **Profitable / Coalition Deviations:** `none` (or exact `(agent/type, deviation, gain)`)\n- **Verdict:** `PASS (ok=true)` or `FAIL — repair required`\n```\n\n## 6. Prohibitions / 금지 사항\n\n- **No Float Fudging / 부동소수점 완화 금지:** Never override an `ic_violation`, `ir_violation`, or `budget_balance_violation` with an epsilon tolerance (`1e-6`) or rounded decimals (`0.3333`).\n- **No Type Leakage / 비공개 유형 누설 금지:** Never make direct-revelation `(allocation, transfer)` depend on unobserved `true_type`.\n- **No Unverified Claims / 미실행 합격 선언 금지:** Never report a mechanism as incentive-compatible without running `verify.py` and confirming `\"ok\": true`.\n- **Read-Only Offline Boundary / 읽기 전용·오프라인 경계:** Never modify files, invoke external shells, inspect environment variables or credentials, or perform network requests during verification.\n",
         "has_verifier": true
       }
     },
@@ -920,7 +1011,7 @@
       "kind": "pack",
       "track": "technical-verification",
       "title": "Lean 4 Statement.lean Spec Isolator & Axiom Guard",
-      "summary": "Enforces proof-free Statement.lean isolation (Mathlib-only imports, zero tactic proofs), REVIEW_GUIDE.md SHA-256 pinning, and strict sorry/axiom/meta-override hygiene.",
+      "summary": "Audits Lean 4 proof-free *Statement.lean files, JSON spec bundles, and repo directories for Mathlib/Std/Init-only imports, zero tactic proofs/sorry/trust-boundary escapes, and REVIEW_GUIDE.md LF-normalized SHA-256 pins.",
       "languages": [
         "en",
         "ko"
@@ -933,7 +1024,7 @@
         "url": "https://github.com/kpcpark"
       },
       "license": "MIT",
-      "bundle_sha256": "0be1ed0ef8c57967cd99889807d29c56e5e4e6668c508680e28a84e6f05e380d",
+      "bundle_sha256": "e441c62095b66e774cf8859938f3e79d41337df11f52ea213a4546eaf82afdbe",
       "pricing": {
         "mode": "free",
         "price_usd": 0
@@ -953,29 +1044,31 @@
       ],
       "verification": {
         "tier_reached": 1,
-        "verified_at": "2026-12-21T15:52:21Z",
-        "engine_version": "vericrate-cli/0.1.0",
+        "verified_at": "2026-12-21T20:23:17Z",
+        "engine_version": "vericrate-cli/0.1.1",
         "checks": {
           "safety_gate": "pass",
           "schema_valid": "pass",
           "verifier_tests": "pass"
         },
         "metrics": {
-          "test_passed": 2,
+          "test_passed": 10,
           "test_failed": 0,
-          "bundle_files": 5
+          "bundle_files": 13
         },
         "receipt_path": "/receipts/lean4-statement-spec-isolator.json",
         "badge_path": "/badge/lean4-statement-spec-isolator.svg"
       },
       "public_spec": {
-        "problem": "Reviewing thousand-line Lean 4 repositories is error-prone when theorem statements are entangled with proof files, non-standard imports, or unpinned review guides.",
+        "problem": "Reviewing thousand-line Lean 4 repositories is error-prone when theorem statements are entangled with tactic proofs, local proof imports, trust-boundary escapes, or unpinned REVIEW_GUIDE.md hashes.",
         "failure_modes_prevented": [
-          "Tactic proofs (`:= by`) or local helper imports leaking into proof-free *Statement.lean files",
-          "Undetected sorry, custom axioms, native_decide, or @[implemented_by] trust-boundary escapes",
-          "Stale REVIEW_GUIDE.md SHA-256 digests drifting out of sync with Statement.lean"
+          "Tactic proofs (`:= by`), `sorry`, or `admit` leaking into proof-free *Statement.lean files",
+          "Non-standard or local proof/Solution imports breaking Mathlib/Std/Init statement isolation",
+          "Trust-boundary escapes via custom axiom, native_decide, unsafe, @[implemented_by], @[extern], @[csimp], partial def, IO., or run_cmd",
+          "Empty comment-only Statement files lacking formal declarations",
+          "Missing or stale REVIEW_GUIDE.md LF-normalized 64-hex SHA-256 statement pins"
         ],
-        "sample_interface": "Input: JSON spec bundle with statement_source, proof_source, and review_guide_md\nVerifier: python verify.py spec_bundle.json\nOutput: {\"ok\": true, \"statement_sha256\": \"...\", \"errors\": []}",
+        "sample_interface": "Modes:\n1) JSON bundle: python verify.py examples/pass_spec.json\n2) Single *Statement.lean: python verify.py MainStatement.lean --review-guide REVIEW_GUIDE.md\n3) Repo directory (+ REVIEW_GUIDE.md): python verify.py ./lean_repo/\n4) Self-test: python verify.py --self-test\nOutput: {\"ok\": true, \"input_kind\": \"directory\", \"statement_sha256\": \"<64-hex>\", \"imports\": [\"Mathlib.Data.Rat.Defs\"], \"errors\": []}",
         "install_command": "vericrate add lean4-statement-spec-isolator --target claude"
       },
       "payload": {
@@ -983,9 +1076,17 @@
         "entrypoint": "SKILL.md",
         "files": [
           "SKILL.md",
-          "verify.py",
+          "examples/fail_empty_statement.lean",
+          "examples/fail_hash_mismatch_bundle/AuctionStatement.lean",
+          "examples/fail_hash_mismatch_bundle/REVIEW_GUIDE.md",
+          "examples/fail_proof_and_import.lean",
+          "examples/fail_spec.json",
+          "examples/fail_trust_boundary.lean",
+          "examples/pass_clean_statement.lean",
+          "examples/pass_pinned_bundle/AuctionStatement.lean",
+          "examples/pass_pinned_bundle/REVIEW_GUIDE.md",
           "examples/pass_spec.json",
-          "examples/fail_spec.json"
+          "verify.py"
         ]
       },
       "tags": [
@@ -1004,13 +1105,21 @@
       },
       "public_files": [
         "SKILL.md",
+        "examples/fail_empty_statement.lean",
+        "examples/fail_hash_mismatch_bundle/AuctionStatement.lean",
+        "examples/fail_hash_mismatch_bundle/REVIEW_GUIDE.md",
+        "examples/fail_proof_and_import.lean",
         "examples/fail_spec.json",
+        "examples/fail_trust_boundary.lean",
+        "examples/pass_clean_statement.lean",
+        "examples/pass_pinned_bundle/AuctionStatement.lean",
+        "examples/pass_pinned_bundle/REVIEW_GUIDE.md",
         "examples/pass_spec.json",
         "vericrate.json",
         "verify.py"
       ],
       "public_preview": {
-        "skill_markdown": "# Lean 4 Statement.lean Spec Isolator & Axiom Guard (`lean4-statement-spec-isolator`)\n\n> **EN:** Separate formal specifications from proof implementations so human referees only need to audit a compact, Mathlib-only, SHA-256-pinned `*Statement.lean` file.\n> **KO:** Lean 4 형식화 저장소에서 정리 명세(`*Statement.lean`)를 증명 코드와 완전히 격리하고, Mathlib 전용 임포트·SHA-256 리뷰 가이드 고정·비표준 공리 차단을 강제합니다.\n\n## Mandatory Isolation Rules\n\n1. **Proof-Free `*Statement.lean`:** Import ONLY `Mathlib`, `Std`, `Init`, or `Batteries`. Never include `:= by` tactic blocks, `sorry`, or proof-module imports inside `*Statement.lean`.\n2. **Zero Trust-Boundary Escapes:** Reject `sorry`, custom `axiom`, `native_decide`, `unsafe`, `@[implemented_by]`, `@[extern]`, `@[csimp]`, `IO.`, and `run_cmd` across exported proof modules.\n3. **SHA-256 Review Guide Pinning:** Record the exact 64-hex SHA-256 digest of `*Statement.lean` (LF-normalized) inside `REVIEW_GUIDE.md` so reviewers verify spec immutability in one command.\n4. **Deterministic Pre-Flight:** Run `python verify.py <spec_bundle.json>` (or `vericrate check lean <repo-dir>`) before tagging any public release.\n",
+        "skill_markdown": "# Lean 4 Statement.lean Spec Isolator & Axiom Guard (`lean4-statement-spec-isolator`)\n\n> **EN:** Isolate proof-free Lean 4 theorem statements (`*Statement.lean`) from proof implementations, enforce Mathlib/Std/Init-only imports and zero trust-boundary escapes, and pin LF-normalized SHA-256 digests in `REVIEW_GUIDE.md`.\n> **KO:** Lean 4 형식화 저장소에서 정리 명세(`*Statement.lean`)를 증명 코드와 완전히 격리하고, Mathlib/Std/Init 전용 임포트·신뢰 경계 차단·`REVIEW_GUIDE.md` LF 정규화 SHA-256 고정을 강제하는 실전 감사 매뉴얼입니다.\n\n---\n\n## 1. When to Use / 적용 시점\n\n- **EN:** Activate whenever preparing a Lean 4 formalization repository for journal peer review, public registry submission, or AI-assisted theorem proving where a human referee must inspect only a compact specification file rather than thousands of tactic lines.\n- **KO:** 저널 심사, 공개 형식 명세 레지스트리 제출, 또는 AI 에이전트 보조 증명 과정에서 심사자가 수천 줄의 증명 전술 대신 컴팩트한 `*Statement.lean` 한 파일만 검토하고 신뢰할 수 있어야 할 때 즉시 적용합니다.\n- **Scope:** Applies to every `*Statement.lean` file, companion proof modules (`*Proof.lean`, `Solution.lean`), and `REVIEW_GUIDE.md`. Operates strictly read-only (`network: none`, `filesystem: read-only`, `secrets_access: false`).\n\n---\n\n## 2. Supported Inputs / 지원 입력 형식\n\n`verify.py` auto-detects three input formats and strips Lean 4 `--` line comments, nested `/- ... -/` block comments, and string literals before scanning:\n\n1. **JSON Spec Bundle (`<spec.json>`):** Backward-compatible JSON object with `statement_source`, optional `proof_source`, and `review_guide_md`.\n   ```bash\n   python verify.py examples/pass_spec.json\n   ```\n2. **Single `*Statement.lean` File (+ optional `--review-guide`):** Audits one proof-free Lean 4 statement file and optionally checks its LF-normalized SHA-256 against a guide file.\n   ```bash\n   python verify.py path/to/MainStatement.lean --review-guide path/to/REVIEW_GUIDE.md\n   ```\n3. **Repository Directory (`<repo_dir>`):** Recursively scans all `*Statement.lean` files, checks companion `.lean` proof modules for `sorry`/`admit` and trust-boundary escapes, and validates every `*Statement.lean` digest against `<repo_dir>/REVIEW_GUIDE.md`.\n   ```bash\n   python verify.py path/to/lean_repo/\n   ```\n4. **Deterministic Self-Test:** Runs all bundled pass/fail fixtures relative to `verify.py` (independent of working directory).\n   ```bash\n   python verify.py --self-test\n   ```\n\n---\n\n## 3. Step-by-Step Isolation & SHA-256 Pinning Protocol / 단계별 격리 및 고정 프로토콜\n\n1. **Split Spec from Proof / 명세와 증명 물리 분리:**\n   - Place ONLY data structures, definitions, and theorem statements (`def`, `structure`, `class`, `inductive`, `abbrev`, `theorem` signatures) inside `*Statement.lean`.\n   - Restrict imports in `*Statement.lean` strictly to `Mathlib`, `Std`, or `Init` (`import Mathlib...`, `import Std...`, `import Init...`). Never import local proof modules or `Solution`.\n2. **Move All Tactics Out / 모든 전술 블록 외부 이동:**\n   - Keep `:= by` tactic blocks strictly inside companion proof files (e.g., `AuctionProof.lean` or `Solution.lean`) that `import ...Statement`.\n   - Ensure zero `sorry`, `admit`, custom `axiom`, `native_decide`, `unsafe`, `@[implemented_by]`, `@[extern]`, `@[csimp]`, `partial def`, `IO.`, or `run_cmd` across statement and proof modules.\n3. **Compute & Pin LF-Normalized SHA-256 / LF 정규화 SHA-256 계산 및 고정:**\n   - Run `python verify.py path/to/MainStatement.lean` and copy the reported `statement_sha256` (computed over `text.replace(\"\\r\\n\", \"\\n\").replace(\"\\r\", \"\\n\").encode(\"utf-8\")` so Windows and Linux match identically).\n   - Paste the exact 64-hex lowercase digest into `REVIEW_GUIDE.md` using the template in Section 5.\n4. **Tier 1 Static Isolation Pre-Flight / 1단계 정적 격리 사전진단:**\n   - Run `python verify.py <repo_dir>` and confirm `\"ok\": true` and `\"errors\": []`.\n   - Optionally run `uvx vericrate check lean <repo_dir>` to verify repository-wide Palomar/Lean hygiene.\n5. **Tier 2 Lean 4 Kernel & Axiom Verification / 2단계 커널·공리 검증:**\n   - Run full `lake build`, `lean4checker` replay, `#print axioms` audit, and `Challenge`/`Solution` comparator check:\n     ```bash\n     uvx vericrate check lean-kernel <repo_dir> --receipt-out tier2-receipt.json\n     ```\n   - Confirm only standard Lean/Mathlib axioms (`propext`, `Classical.choice`, `Quot.sound`) appear.\n6. **Tier 3 Semantic Scope Audit / 3단계 의미론적 정합성 감사 (BYOK):**\n   - Inspect the open rubric offline (`--dry-run`) or run a model-neutral BYOK semantic check to confirm theorem statements faithfully match the paper's informal claims without weakened hypotheses:\n     ```bash\n     uvx vericrate check semantic <repo_dir> --dry-run\n     uvx vericrate check semantic <repo_dir> --provider openai --receipt-out tier3-receipt.json\n     ```\n\n---\n\n## 4. Failure-Code Self-Repair Loop / 실패 코드별 자가 복구 루프\n\nWhen `verify.py` exits with code `1`, inspect `errors` and `findings` (`file`, `line`, `token`), apply the targeted fix below, and re-run until `\"ok\": true` and `\"errors\": []`:\n\n| Failure Code | Root Cause / 원인 | Required Repair / 필수 조치 |\n| --- | --- | --- |\n| `statement_contains_proof` | `:= by` tactic block found inside `*Statement.lean` | Extract theorem type as a `def ... : Prop` (or signature) and move `:= by ...` into a companion `*Proof.lean` file. |\n| `statement_contains_sorry` | `sorry` or `admit` found in `*Statement.lean` | Remove placeholders; `*Statement.lean` defines propositions/types without unfinished proof bodies. |\n| `proof_contains_sorry` | `sorry` or `admit` found in proof code | Complete all proof obligations before release (zero unresolved goals). |\n| `non_mathlib_import` | Import outside `Mathlib`/`Std`/`Init` in `*Statement.lean` | Inline minimal spec definitions into `*Statement.lean` or replace with standard `Mathlib`/`Std`/`Init` imports. |\n| `trust_boundary_violation` | Custom `axiom`, `native_decide`, `unsafe`, `@[implemented_by]`, `@[extern]`, `@[csimp]`, `partial def`, `IO.`, or `run_cmd` | Eliminate all kernel/compiler bypasses; replace `native_decide` with kernel-checked `decide` or explicit proofs. |\n| `empty_statement_spec` | No `def`/`structure`/`class`/`inductive`/`abbrev`/`theorem` found | Add the formal definitions and theorem statement declarations required for audit. |\n| `missing_statement_file` | Directory has no `*Statement.lean` file | Create `<Domain>Statement.lean` containing the isolated specification. |\n| `review_guide_missing_sha256` | `REVIEW_GUIDE.md` has no 64-hex SHA-256 pin | Run `python verify.py <Statement.lean>` and paste `statement_sha256` into `REVIEW_GUIDE.md`. |\n| `review_guide_sha256_mismatch` | Statement changed after `REVIEW_GUIDE.md` was signed | Review the statement diff with a human reviewer, document the change, then update the 64-hex pin. |\n\n---\n\n## 5. `REVIEW_GUIDE.md` Pin Template / 리뷰 가이드 고정 템플릿\n\n```markdown\n# Review Guide — Isolated Specification Audit\n\nReferees audit ONLY the proof-free `*Statement.lean` file(s) below.\n\n| Statement File | Allowed Imports | LF-Normalized SHA-256 (64-hex) |\n| --- | --- | --- |\n| `MainStatement.lean` | `Mathlib.*`, `Std.*`, `Init.*` | `<paste-64-hex-statement_sha256-here>` |\n\n## Verification Commands\n1. `python verify.py .`\n2. `uvx vericrate check lean-kernel .`\n```\n\n---\n\n## 6. Prohibitions / 금지 사항\n\n- **No Silent Spec Weakening / 명세 무단 약화 금지:** Never alter hypotheses, edge cases, or types inside `*Statement.lean` merely to make an agent's proof pass; any statement edit requires explicit diff documentation before refreshing `REVIEW_GUIDE.md`.\n- **No Trust-Boundary Bypasses / 신뢰 경계 우회 금지:** Never disguise custom axioms, `sorry`, `admit`, `native_decide`, `unsafe`, or compiler-override attributes behind local helper modules or macro shims.\n- **No Blind Hash Overwrites / 무검토 해시 덮어쓰기 금지:** Never regenerate and overwrite `REVIEW_GUIDE.md` SHA-256 pins automatically without verifying that the statement semantics remain intact.\n- **No Privileged Side Effects / 권한 일탈 금지:** Keep auditing strictly read-only and offline; never invoke arbitrary shell pipelines, network requests, or credential reads while running this verifier.\n",
         "has_verifier": true
       }
     },
@@ -1020,12 +1129,12 @@
       "kind": "pack",
       "track": "technical-verification",
       "title": "Palomar Registry Submission Pre-Flight Auditor",
-      "summary": "Validates formalization.yaml metadata, closed relationship values, Challenge.lean vs Solution.lean separation, and commit/DOI provenance before Palomar Registry submission.",
+      "summary": "Audits real Lean 4 repositories and submission manifests for formalization.yaml, lean-toolchain, Challenge/Solution isolation, theorem parity, and comment-stripped trust-boundary hygiene.",
       "languages": [
         "en",
         "ko"
       ],
-      "version": "1.0.0",
+      "version": "1.1.0",
       "author": {
         "name": "Yoon-Jong Lee",
         "handle": "kpcpark",
@@ -1033,7 +1142,7 @@
         "url": "https://github.com/kpcpark"
       },
       "license": "MIT",
-      "bundle_sha256": "c9f71bdceaf23805e4344673db9a83d9fc4946c953479c22391018ac5fa0875b",
+      "bundle_sha256": "b595b73751bfaced6e63da914b64ae2f014200130bc72b16188334e2e5d60a7a",
       "pricing": {
         "mode": "free",
         "price_usd": 0
@@ -1053,29 +1162,30 @@
       ],
       "verification": {
         "tier_reached": 1,
-        "verified_at": "2026-12-21T15:52:03Z",
-        "engine_version": "vericrate-cli/0.1.0",
+        "verified_at": "2026-12-21T20:23:18Z",
+        "engine_version": "vericrate-cli/0.1.1",
         "checks": {
           "safety_gate": "pass",
           "schema_valid": "pass",
           "verifier_tests": "pass"
         },
         "metrics": {
-          "test_passed": 2,
+          "test_passed": 6,
           "test_failed": 0,
-          "bundle_files": 5
+          "bundle_files": 20
         },
         "receipt_path": "/receipts/palomar-submission-preflight.json",
         "badge_path": "/badge/palomar-submission-preflight.svg"
       },
       "public_spec": {
-        "problem": "Formalization registry submissions fail triage when formalization.yaml uses non-standard relationship labels, omits commit SHAs, or violates Challenge/Solution separation.",
+        "problem": "Formalization registry submissions fail triage when formalization.yaml uses non-standard relationship labels, omits lean-toolchain or commit SHAs, breaks Challenge/Solution isolation, or leaks sorry/axiom/native_decide/unsafe.",
         "failure_modes_prevented": [
-          "Invalid or non-closed relationship labels inside formalization.yaml",
-          "Challenge.lean importing Solution.lean or Solution.lean retaining sorry/custom axioms",
+          "Invalid or non-closed relationship labels and missing lean-toolchain metadata",
+          "Challenge.lean importing Solution.lean or altered theorem signatures between Challenge and Solution",
+          "Comment-stripped trust-boundary leaks: sorry, custom axiom, native_decide, unsafe, @[implemented_by]",
           "Missing immutable 40-hex commit SHA or archival DOI/arXiv provenance"
         ],
-        "sample_interface": "Input: submission JSON with formalization_yaml, challenge_lean, solution_lean, commit_sha\nVerifier: python verify.py submission.json\nOutput: {\"ok\": true, \"relationship\": \"exact\", \"errors\": []}",
+        "sample_interface": "Input: Lean 4 repository directory (lean-toolchain, formalization.yaml, Challenge.lean, Solution.lean) OR submission JSON\nVerifier: python verify.py ./my-lean4-repo  |  python verify.py submission.json\nOutput: {\"ok\": true, \"mode\": \"lean-repo\", \"relationship\": \"exact\", \"errors\": []}",
         "install_command": "vericrate add palomar-submission-preflight --target claude"
       },
       "payload": {
@@ -1084,8 +1194,23 @@
         "files": [
           "SKILL.md",
           "verify.py",
-          "examples/pass_submission.json",
-          "examples/fail_submission.json"
+          "examples/fail_isolation_leak_repo/Challenge.lean",
+          "examples/fail_isolation_leak_repo/Solution.lean",
+          "examples/fail_isolation_leak_repo/formalization.yaml",
+          "examples/fail_isolation_leak_repo/lean-toolchain",
+          "examples/fail_missing_metadata_repo/Challenge.lean",
+          "examples/fail_missing_metadata_repo/Solution.lean",
+          "examples/fail_missing_metadata_repo/formalization.yaml",
+          "examples/fail_sorry_and_axiom_repo/Challenge.lean",
+          "examples/fail_sorry_and_axiom_repo/Solution.lean",
+          "examples/fail_sorry_and_axiom_repo/formalization.yaml",
+          "examples/fail_sorry_and_axiom_repo/lean-toolchain",
+          "examples/fail_submission.json",
+          "examples/pass_palomar_repo/Challenge.lean",
+          "examples/pass_palomar_repo/Solution.lean",
+          "examples/pass_palomar_repo/formalization.yaml",
+          "examples/pass_palomar_repo/lean-toolchain",
+          "examples/pass_submission.json"
         ]
       },
       "tags": [
@@ -1104,13 +1229,28 @@
       },
       "public_files": [
         "SKILL.md",
+        "examples/fail_isolation_leak_repo/Challenge.lean",
+        "examples/fail_isolation_leak_repo/Solution.lean",
+        "examples/fail_isolation_leak_repo/formalization.yaml",
+        "examples/fail_isolation_leak_repo/lean-toolchain",
+        "examples/fail_missing_metadata_repo/Challenge.lean",
+        "examples/fail_missing_metadata_repo/Solution.lean",
+        "examples/fail_missing_metadata_repo/formalization.yaml",
+        "examples/fail_sorry_and_axiom_repo/Challenge.lean",
+        "examples/fail_sorry_and_axiom_repo/Solution.lean",
+        "examples/fail_sorry_and_axiom_repo/formalization.yaml",
+        "examples/fail_sorry_and_axiom_repo/lean-toolchain",
         "examples/fail_submission.json",
+        "examples/pass_palomar_repo/Challenge.lean",
+        "examples/pass_palomar_repo/Solution.lean",
+        "examples/pass_palomar_repo/formalization.yaml",
+        "examples/pass_palomar_repo/lean-toolchain",
         "examples/pass_submission.json",
         "vericrate.json",
         "verify.py"
       ],
       "public_preview": {
-        "skill_markdown": "# Palomar Registry Submission Pre-Flight Auditor (`palomar-submission-preflight`)\n\n> **EN:** Pre-flight formalization repositories for public formal-math registries by verifying `formalization.yaml`, `Challenge.lean` vs `Solution.lean` hygiene, and commit/DOI provenance.\n> **KO:** 형식 수학 레지스트리(Palomar 호환) 제출 전 `formalization.yaml` 필수 필드·관계(relationship) 값, `Challenge.lean`/`Solution.lean` 분리 위생, 커밋 SHA 및 아카이브 출처를 사전 점검합니다.\n\n## Pre-Flight Checklist\n\n1. **`formalization.yaml` Hygiene:** Require `id`, `title`, `theorem_name`, `lean_toolchain`, and a valid closed `relationship` (`exact`, `equivalent`, `generalizes`, `specializes`, `partial`, `counterexample`, `formalizes`).\n2. **`Challenge.lean` vs `Solution.lean` Boundary:**\n   - `Challenge.lean` MUST NOT import `Solution`.\n   - `Solution.lean` MUST contain zero `sorry`, zero custom `axiom`, and zero `native_decide`.\n3. **Immutable Provenance:** Pin a valid 40-hex `commit_sha` and at least one public source identifier (`arxiv_id` or `doi`).\n4. **Independent Notice:** This pack is an independent community pre-flight tool and implies no official endorsement by any external registry.\n5. **Run Verification:** Execute `python verify.py <submission.json>` and confirm `ok == true`.\n",
+        "skill_markdown": "# Palomar Registry Submission Pre-Flight Auditor (`palomar-submission-preflight`)\n\n> **EN:** Production pre-flight auditor for Lean 4 formalization repositories targeting public formal-math registries. Validates `formalization.yaml`, `lean-toolchain`, `Challenge.lean` ↔ `Solution.lean` isolation, theorem signature parity, and trust-boundary hygiene (`sorry`, custom `axiom`, `native_decide`, `unsafe`, `@[implemented_by]`) after stripping Lean 4 comments and strings.\n> **KO:** 공개 형식 수학 레지스트리(Palomar 호환) 제출용 Lean 4 저장소를 사전 감사하는 실전 매뉴얼입니다. Lean 4 주석(`--`, 중첩 `/- ... -/`)과 문자열을 제거한 뒤 `formalization.yaml`, `lean-toolchain`, `Challenge.lean` ↔ `Solution.lean` 격리, 정리 시그니처 일치 여부 및 신뢰 경계 위반을 결정론적으로 점검합니다.\n\n---\n\n## 1. When to Use / 적용 시점\n\n- Before opening a PR or submitting a Lean 4 formalization repository to a public registry.\n- After modifying `formalization.yaml`, `lean-toolchain`, `Challenge.lean`, or `Solution.lean`.\n- In CI pipelines as a zero-rebuild pre-flight gate before running full `lake build` and `lean4checker`.\n- **Independent Notice:** This pack is an independent community pre-flight tool and implies no official endorsement by or affiliation with any external registry or university.\n\n## 2. Supported Input Formats / 지원 입력 형식\n\n| Input Mode | Command | What Is Audited |\n|---|---|---|\n| **Lean 4 Repo Directory** | `python verify.py ./my-lean4-repo` | `lean-toolchain`, `formalization.yaml`, `Challenge.lean`, `Solution.lean`, all `*.lean` trust boundaries, theorem signature parity, hidden Unicode |\n| **Submission JSON** | `python verify.py submission.json` | `formalization_yaml`, 40-hex `commit_sha`, DOI/arXiv `source_ref`, `challenge_lean`, `solution_lean` |\n| **Built-In Self-Test** | `python verify.py --self-test` | Runs all bundled JSON and real Lean 4 repo fixtures deterministically |\n\n---\n\n## 3. Step-by-Step Verification Protocol / 단계별 검증 프로토콜\n\n1. **Pin Toolchain & Metadata (`lean-toolchain` + `formalization.yaml`)**\n   - Confirm `lean-toolchain` exists at repository root and matches `leanprover/lean4:<tag>` (e.g. `leanprover/lean4:v4.36.0`).\n   - Confirm `formalization.yaml` declares non-placeholder `id`, `title`, `theorem_name`, and a closed `relationship` (`exact`, `equivalent`, `generalizes`, `generalized`, `specializes`, `restricted`, `partial`, `counterexample`, `formalizes`, `extends`, `open`).\n   - If `lean_toolchain` is also present in `formalization.yaml`, keep it byte-for-byte identical to `lean-toolchain`.\n2. **Enforce `Challenge.lean` ↔ `Solution.lean` Isolation**\n   - `Challenge.lean` declares the target theorem statement (stub `:= by sorry` permitted ONLY in `Challenge.lean`) and **MUST NEVER** import `Solution` or declare custom axioms/unsafe helpers.\n   - `Solution.lean` (and all helper `.lean` files) **MUST** preserve the exact target theorem name and type signature declared in `Challenge.lean`, with **zero** `sorry`.\n3. **Strip Comments & Audit Lean Trust Boundary**\n   - Run `python verify.py <repo_dir_or_json>` to strip line comments (`--`), nested block comments (`/- ... -/`), and string literals before scanning for `sorry`, custom `axiom`, `native_decide`, `unsafe`, `@[implemented_by]`, `@[extern]`, `@[csimp]`, `partial def`, `IO.`, and `run_cmd`.\n4. **Escalate to Tier 2 Kernel & Tier 3 Semantic Gates (Recommended)**\n   - Tier 1 static repo check: `uvx vericrate check lean <repo_dir>`\n   - Tier 2 real `lake build` + `lean4checker` / `#print axioms` + Comparator + OIDC receipt:\n     `uvx vericrate check lean-kernel <repo_dir> --receipt-out tier2-receipt.json`\n   - Tier 3 BYOK semantic scope check against Open Rubric v1:\n     `uvx vericrate check semantic <repo_dir> --provider openai --dry-run`\n5. **Confirm Zero Errors:** Never report submission readiness until `verify.py` outputs `\"ok\": true` with `\"errors\": []`.\n\n---\n\n## 4. Failure-Code Self-Repair Loop / 실패 코드별 자가 수정 루프\n\nWhen `verify.py` exits with code `1`, apply the exact fix below and re-run until `\"ok\": true`:\n\n| Error Code | Root Cause | Concrete Fix |\n|---|---|---|\n| `missing_lean_toolchain` / `invalid_lean_toolchain` | Missing or malformed `lean-toolchain` | Write exact `leanprover/lean4:v4.x.y` tag to `lean-toolchain`. |\n| `toolchain_mismatch` | `formalization.yaml` disagrees with `lean-toolchain` | Synchronize both files to the exact tested Lean 4 version. |\n| `yaml_missing:<field>` | Missing or placeholder (`TBD`/`TODO`) YAML field | Populate `id`, `title`, `theorem_name`, and `relationship`. |\n| `yaml_invalid_relationship:<val>` | Free-text relationship label | Replace with one of the closed allowed relationship labels. |\n| `challenge_imports_solution` | `Challenge.lean` imports `Solution` | Remove `import Solution` from `Challenge.lean`; keep statements self-contained. |\n| `comparator_signature_mismatch` | Theorem missing or type altered in `Solution.lean` | Restore exact theorem name and normalized type signature from `Challenge.lean`. |\n| `solution_contains_sorry` | Unfinished `sorry` in `Solution.lean` | Complete the proof or narrow the claim honestly before submitting. |\n| `solution_contains_custom_axiom` | Custom `axiom` declaration | Prove the lemma from Mathlib/Lean standard axioms (`propext`, `Classical.choice`, `Quot.sound`) only. |\n| `solution_contains_native_decide` | Compiler-trusted `native_decide` | Replace with kernel-checked `decide`, `norm_num`, or explicit proof terms. |\n| `solution_contains_unsafe` / `implemented_by` | Unverified FFI or compiler override | Remove `unsafe`, `@[implemented_by]`, `@[extern]`, and `@[csimp]`. |\n| `invalid_commit_sha` / `missing_or_invalid_source_ref` | Mutable branch ref or missing DOI/arXiv | Pin full 40-hex `commit_sha` and valid arXiv ID or DOI. |\n| `hidden_unicode` | Trojan Source bidi / zero-width char | Strip invisible control characters and re-verify file encoding. |\n\n---\n\n## 5. Structured Output Template / 출력 보고서 템플릿\n\n```markdown\n## Palomar Pre-Flight Audit Summary\n- **Target:** `<repo_dir or submission.json>`\n- **Toolchain:** `<leanprover/lean4:v...>`\n- **Relationship:** `<exact | generalizes | ...>`\n- **Matched Theorems:** `<list of Challenge <-> Solution theorem names>`\n- **Verifier Status:** `PASS (0 errors)` / `FAIL (<N> errors)`\n\n### Findings & Remediation\n| File | Line | Code | Action Taken |\n|---|---:|---|---|\n| `Solution.lean` | 14 | `solution_contains_sorry` | Replaced stub with kernel-checked proof |\n```\n\n---\n\n## 6. Hard Prohibitions / 금지 사항\n\n- **Never** mask `sorry`, custom `axiom`, `native_decide`, or `unsafe` behind macros, compiler attributes, or altered `Challenge.lean` signatures.\n- **Never** claim Tier 2 kernel verification without actually running `lake build` and `#print axioms` / `lean4checker`.\n- **Never** skip `python verify.py <target>` or present unverified prose as a passing pre-flight receipt.\n- **Never** imply official endorsement by or formal affiliation with Palomar or any university.\n",
         "has_verifier": true
       }
     },
@@ -1120,7 +1260,7 @@
       "kind": "pack",
       "track": "technical-verification",
       "title": "Zero-Float Algorithm Crossover & Exact Benchmark Auditor",
-      "summary": "Audits theory-to-code algorithm comparisons and crossover claims using exact rational Fraction arithmetic, blocking floating-point rounding drift and unmeasured regime extrapolations.",
+      "summary": "Audits algorithm crossover claims, competitive ratios, and DP/online-algorithm optimality tables in JSON or CSV using exact Fraction and Decimal arithmetic, blocking float drift, NaN/Inf, and bound violations.",
       "languages": [
         "en",
         "ko"
@@ -1133,7 +1273,7 @@
         "url": "https://github.com/kpcpark"
       },
       "license": "MIT",
-      "bundle_sha256": "4b4a6f10198676abb80f82f61493f90f7e01bb64479a0c519e30ee9ceed342d4",
+      "bundle_sha256": "74a1687d019582c19b8c0e486ddada35811e3d1d64c30c67e19c7f149a8b540c",
       "pricing": {
         "mode": "free",
         "price_usd": 0
@@ -1153,29 +1293,31 @@
       ],
       "verification": {
         "tier_reached": 1,
-        "verified_at": "2026-12-21T15:52:04Z",
-        "engine_version": "vericrate-cli/0.1.0",
+        "verified_at": "2026-12-21T20:23:20Z",
+        "engine_version": "vericrate-cli/0.1.1",
         "checks": {
           "safety_gate": "pass",
           "schema_valid": "pass",
           "verifier_tests": "pass"
         },
         "metrics": {
-          "test_passed": 2,
+          "test_passed": 6,
           "test_failed": 0,
-          "bundle_files": 5
+          "bundle_files": 9
         },
         "receipt_path": "/receipts/zero-float-algorithm-benchmark.json",
         "badge_path": "/badge/zero-float-algorithm-benchmark.svg"
       },
       "public_spec": {
-        "problem": "Theory-to-code benchmark reports often miscompute exact crossover points due to floating-point rounding or claim asymptotic superiority outside the actually tested input range.",
+        "problem": "Algorithm benchmark reports often silently lose exactness via JSON float rounding, extrapolate crossover points outside measured input sizes, miscompute competitive ratios against non-positive OPT costs, or overclaim optimality and upper bounds.",
         "failure_modes_prevented": [
-          "Floating-point tolerance masking exact operation-count or cost-ratio inequalities",
-          "Claiming an algorithm crossover threshold outside the empirically measured input sizes",
-          "Reported speedup ratios contradicting exact rational ratios of recorded measurements"
+          "JSON floating-point literals or rounding tolerances masking exact cost-ratio and speedup inequalities",
+          "Claiming an algorithm crossover threshold outside the empirically measured input sizes or before persistent dominance",
+          "Declared speedup or competitive ratios contradicting exact rational Fraction arithmetic",
+          "Competitive-ratio upper-bound or optimality claims violated by worst-case instances",
+          "NaN/Infinity values, zero or negative OPT denominators, missing seeds, or duplicate instance IDs"
         ],
-        "sample_interface": "Input: benchmark JSON with trials[] (n, baseline_ops, candidate_ops), claimed_crossover_n, claimed_max_speedup\nVerifier: python verify.py bench.json\nOutput: {\"ok\": true, \"exact_crossover_n\": 64, \"exact_max_speedup\": \"16/5\"}",
+        "sample_interface": "Inputs:\n  1) Crossover JSON: seed, hardware_profile, trials[] (n, baseline_ops, candidate_ops), claimed_crossover_n, claimed_max_speedup\n  2) Competitive-Ratio JSON: seed, hardware_profile, instances[] (instance_id, alg_cost, opt_cost, declared_ratio, upper_bound), claimed_competitive_ratio, claimed_optimal\n  3) Exact Rational CSV: instance_id,alg_cost,opt_cost,declared_ratio,upper_bound (e.g. 7/5, 19/10, 1.4)\nVerifier:\n  python verify.py bench.json\n  python verify.py table.csv\n  python verify.py --self-test\nOutput:\n  {\"ok\": true, \"mode\": \"exact_csv\", \"rows_checked\": 6, \"exact_max_ratio\": \"19/10\", \"exact_min_ratio\": \"1\", \"errors\": []}",
         "install_command": "vericrate add zero-float-algorithm-benchmark --target claude"
       },
       "payload": {
@@ -1185,7 +1327,11 @@
           "SKILL.md",
           "verify.py",
           "examples/pass_bench.json",
-          "examples/fail_bench.json"
+          "examples/fail_bench.json",
+          "examples/pass_competitive.json",
+          "examples/fail_float_drift.json",
+          "examples/pass_ski_rental.csv",
+          "examples/fail_bound_violation.csv"
         ]
       },
       "tags": [
@@ -1205,12 +1351,16 @@
       "public_files": [
         "SKILL.md",
         "examples/fail_bench.json",
+        "examples/fail_bound_violation.csv",
+        "examples/fail_float_drift.json",
         "examples/pass_bench.json",
+        "examples/pass_competitive.json",
+        "examples/pass_ski_rental.csv",
         "vericrate.json",
         "verify.py"
       ],
       "public_preview": {
-        "skill_markdown": "# Zero-Float Algorithm Crossover & Exact Benchmark Auditor (`zero-float-algorithm-benchmark`)\n\n> **EN:** Verify theory-to-code algorithm benchmarks and crossover claims using exact `fractions.Fraction` arithmetic with zero floating-point ambiguity.\n> **KO:** 알고리즘 복잡도·교차점(crossover) 벤치마크 주장을 부동소수점 오차 없는 정확한 유리수(`Fraction`) 연산으로 검증하여 과장된 성능 보고를 차단합니다.\n\n## Mandatory Benchmark Rules\n\n1. **Exact Rational Measurements:** Store all operation counts or exact rational cost metrics as integer or rational strings (`\"320\"`, `\"15/4\"`).\n2. **Honest Crossover Verification:** `claimed_crossover_n` MUST be the smallest tested size `n` in `trials[]` from which `candidate_ops <= baseline_ops` holds for every tested size `>= n` (and MUST lie inside the measured `[min_n, max_n]` range).\n3. **Exact Speedup Binding:** `claimed_max_speedup` MUST equal the exact rational maximum `max(baseline_ops / candidate_ops)` across `trials[]`.\n4. **Reproducible Environment Metadata:** Include `seed` and `hardware_profile` for every benchmark artifact.\n5. **Verify Deterministically:** Execute `python verify.py <bench.json>` before publishing any benchmark table or paper claim.\n",
+        "skill_markdown": "# Zero-Float Algorithm Crossover & Exact Benchmark Auditor (`zero-float-algorithm-benchmark`)\n\n> **EN:** Audit algorithm crossover claims, competitive ratios, and DP/online-algorithm optimality tables using exact `fractions.Fraction` and `decimal.Decimal` arithmetic with zero floating-point drift.\n> **KO:** 알고리즘 교차점(crossover), 경쟁비(competitive ratio), DP·온라인 알고리즘 최적성 벤치마크를 부동소수점 오차 없는 정확한 유리수(`Fraction`)·십진수(`Decimal`) 연산으로 검증합니다.\n\n## When to Apply / 적용 대상\n\n- **Algorithm Crossover Audits (교차점 검증):** Comparing exact operation counts (`baseline_ops` vs. `candidate_ops`) across measured input sizes `n` to verify persistent crossover thresholds and maximum speedup claims.\n- **Competitive Ratio & Online Algorithms (경쟁비·온라인 알고리즘):** Checking exact `alg_cost / opt_cost` ratios (e.g., Ski Rental, Greedy Set Cover, Paging) against theoretical upper bounds without IEEE-754 rounding.\n- **DP & Combinatorial Optimality Tables (DP·조합 최적화 비교):** Auditing exact integer or rational cost tables where claiming `optimal` requires `alg_cost == opt_cost` on every single tested instance.\n- **Pre-Publication Artifact Gate (논문·리포트 발행 전 게이트):** Verifying JSON or CSV benchmark tables before placing claims into papers, READMEs, or automated regression suites.\n\n## Supported Input Formats / 지원 입력 형식\n\n1. **Crossover Benchmark JSON (`.json`):** Top-level `seed`, `hardware_profile`, `trials[]` (`n`, `baseline_ops`, `candidate_ops`), plus optional `claimed_crossover_n` and `claimed_max_speedup`.\n2. **Competitive-Ratio Benchmark JSON (`.json`):** Top-level `seed`, `hardware_profile`, `instances[]` (`instance_id`, `alg_cost`, `opt_cost`, optional `declared_ratio`, `upper_bound`), plus optional `claimed_competitive_ratio` and `claimed_optimal`.\n3. **Exact Rational CSV Table (`.csv`):** Required headers `instance_id,alg_cost,opt_cost` with optional `declared_ratio,upper_bound,seed,claimed_optimal`. Accepts exact fractions (`7/5`, `19/10`), integers (`19`), and exact base-10 decimals (`1.4`, `1.9`), parsed losslessly via `Fraction(Decimal(...))`.\n\n## Step-by-Step Zero-Float Protocol / 단계별 무부동소수점 검증 절차\n\n1. **Encode Exact Inputs (정확한 입력 인코딩):** Store all JSON costs, ratios, and bounds as exact integers (`4096`) or exact rational strings (`\"16/5\"`, `\"19/10\"`). Never emit raw JSON floating-point literals (`3.2`, `1.3333333`) or `NaN`/`Infinity`.\n2. **Bind Reproducibility Metadata (재현성 메타데이터 고정):** Include a deterministic `seed` (integer or non-empty string) and `hardware_profile` in JSON artifacts, and ensure every `n` or `instance_id` is unique and non-empty.\n3. **Compute Exact Arithmetic (정확한 유리수 연산):** Convert every integer, `\"p/q\"` string, or CSV decimal into `fractions.Fraction` with zero `float` intermediates; reject any `opt_cost <= 0`, `alg_cost < 0`, or zero denominator immediately.\n4. **Verify Bounds & Claims (상한·교차점·최적성 검증):**\n   - **Crossover mode:** `claimed_crossover_n` MUST equal the smallest tested `n` inside `[min_n, max_n]` from which `candidate_ops <= baseline_ops` persists for all larger tested `n`; `claimed_max_speedup` MUST equal exact `max(baseline_ops / candidate_ops)`.\n   - **Ratio / CSV mode:** Every row MUST satisfy `declared_ratio == alg_cost / opt_cost`, `exact_ratio <= upper_bound`, and (when `claimed_optimal: true`) `exact_ratio == 1`.\n5. **Run Deterministic Verifier (결정론적 검증기 실행):** Run `python verify.py <artifact.json|table.csv>` (or `python verify.py --self-test`) and require `\"ok\": true` before publishing any benchmark result.\n\n## Failure-Code Self-Repair Loop / 오류 코드별 자가 수정 루프\n\nIf `verify.py` exits non-zero, repair every reported code and re-run until `\"ok\": true` and `\"errors\": []`:\n\n| Error Code Prefix | Root Cause / 원인 | Required Self-Repair Action / 수정 조치 |\n| :--- | :--- | :--- |\n| `float_literal_rejected` | Raw JSON float (`1.5`, `4.0`) detected | Replace float with exact integer or rational string (`\"3/2\"`, `\"4\"`). |\n| `non_finite_value` | `NaN`, `Inf`, or `-Infinity` token present | Remove non-finite entries and recompute exact finite rational values. |\n| `non_positive_opt_cost` / `zero_denominator` | `opt_cost <= 0` or `p/0` denominator | Fix degenerate instance or exclude invalid zero-OPT division from ratio claims. |\n| `ratio_mismatch` / `max_speedup_mismatch` | Declared ratio differs from exact `p/q` | Replace rounded decimal (`1.3333333`) with exact reduced fraction (`\"4/3\"`). |\n| `upper_bound_violated` / `competitive_ratio_bound_violated` | Instance ratio exceeds claimed upper bound | Tighten algorithm or update claimed bound to exact `exact_max_ratio`. |\n| `optimality_claim_violated` | `claimed_optimal: true` with `alg != opt` | Set `claimed_optimal: false` or resolve suboptimal instance. |\n| `crossover_mismatch` / `crossover_out_of_measured_range` | Claimed `n` disagrees with measured persistence | Set `claimed_crossover_n` to `exact_crossover_n` or expand tested range. |\n| `missing_deterministic_seed` / `duplicate_instance_id` | Missing seed/ID or duplicated key | Add deterministic `seed`/`hardware_profile` and deduplicate IDs or `n`. |\n\n## Benchmark Table Output Template / 벤치마크 결과 보고 템플릿\n\n```markdown\n### Exact Benchmark Verification Summary (`seed=<SEED>`, `<HARDWARE_PROFILE>`)\n\n| Instance / `n` | Candidate / `ALG` | Baseline / `OPT` | Exact Ratio or Speedup (`p/q`) | Bound / Crossover Status |\n| :--- | ---: | ---: | ---: | :--- |\n| `ski-b10-d10-worst` | `19` | `10` | `19/10` | `<= 19/10` (PASS) |\n| `n=128` | `655360` | `2097152` | `16/5` | persistent `n >= 32` (PASS) |\n\n- **Verifier Command:** `python verify.py <artifact.json|table.csv>`\n- **Verifier Verdict:** `ok=true` | `exact_max_ratio` / `exact_max_speedup`: `<p/q>` | `errors=[]`\n```\n\n## Mandatory Prohibitions / 절대 금지 사항\n\n- **No Float Rounding (부동소수점 근사 금지):** Never round `4/3` to `1.3333`, never use `abs(a - b) < 1e-6` tolerances, and never cast `Fraction` to `float` during comparison.\n- **No Unmeasured Extrapolation (미측정 구간 외삽 금지):** Never claim a crossover `n` outside the empirically measured `[min_n, max_n]` set or ignore reversals at larger `n`.\n- **No Silent Filtering (실패 인스턴스 은폐 금지):** Never drop worst-case rows, duplicate IDs, or `opt_cost <= 0` anomalies to force a pass.\n- **No Unverified Claims (미검증 수치 게시 금지):** Never publish speedup, optimality, or competitive-ratio claims without passing `verify.py`.\n",
         "has_verifier": true
       }
     },

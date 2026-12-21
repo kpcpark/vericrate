@@ -4,7 +4,7 @@
   "kind": "pack",
   "track": "enterprise-sop",
   "title": "Compliance & SOP Change Diff Impact Reviewer",
-  "summary": "Audits regulatory and internal SOP revisions by requiring explicit before/after obligation diffs, affected control mappings, effective dates, and sign-off matrices.",
+  "summary": "Audits regulatory and internal SOP revisions across JSON and Markdown change logs by enforcing unique clause diffs, verbatim before/after text, control mappings, ISO remediation dates, and sign-off coverage.",
   "languages": [
     "en",
     "ko"
@@ -17,7 +17,7 @@
     "url": "https://github.com/kpcpark"
   },
   "license": "MIT",
-  "bundle_sha256": "ada9383ddb75ca0ff80275620073486133cf0891339627fbeaac7cc4d59ca845",
+  "bundle_sha256": "42387471d1f64ec74c69ffb742e5929a6b2343475a004c1a00dc9872ad6e8a90",
   "pricing": {
     "mode": "free",
     "price_usd": 0
@@ -37,27 +37,29 @@
   ],
   "verification": {
     "tier_reached": 1,
-    "verified_at": "2026-12-21T15:52:02Z",
-    "engine_version": "vericrate-cli/0.1.0",
+    "verified_at": "2026-12-21T20:23:14Z",
+    "engine_version": "vericrate-cli/0.1.1",
     "checks": {
       "safety_gate": "pass",
       "schema_valid": "pass",
       "verifier_tests": "pass"
     },
     "metrics": {
-      "test_passed": 2,
+      "test_passed": 6,
       "test_failed": 0,
-      "bundle_files": 5
+      "bundle_files": 9
     }
   },
   "public_spec": {
-    "problem": "Policy and regulatory revision summaries often describe high-level themes while missing concrete before/after obligation deltas, impacted controls, and required approvers.",
+    "problem": "Policy and regulatory revision summaries often describe high-level themes while missing verbatim before/after obligation deltas, duplicate clause edits, impacted controls, real remediation deadlines, and accountable sign-off coverage.",
     "failure_modes_prevented": [
-      "Vague policy summaries lacking exact before/after obligation text diffs",
-      "Strictening regulatory requirements merged without named control owners or remediation dates",
-      "Incomplete sign-off matrices missing approval coverage for high-impact changes"
+      "Vague policy summaries or whitespace no-ops lacking verbatim before/after obligation text diffs",
+      "Duplicate change IDs or split conflicting edits targeting the same policy clause",
+      "Strictened, new_obligation, or breaking requirements merged without named owners or valid ISO due dates",
+      "Incomplete sign-off matrices or missing approval/evidence references for high-impact changes",
+      "Unverified Markdown or JSON policy change memos distributed before deterministic validation"
     ],
-    "sample_interface": "Input: revision diff JSON with baseline_version, target_version, changes[], and signoff_matrix[]\nVerifier: python verify.py diff.json\nOutput: {\"ok\": true, \"changes_checked\": 2, \"strictened_count\": 1}",
+    "sample_interface": "Input: JSON diff manifest (.json) or Markdown policy change log (.md) with baseline/target versions, changes[], and sign-off coverage\nVerifier: python verify.py diff.json | python verify.py policy_diff.md | python verify.py --self-test\nOutput: {\"ok\": true, \"input_format\": \"json\", \"changes_checked\": 2, \"strictened_count\": 1, \"high_impact_count\": 1, \"errors\": []}",
     "install_command": "vericrate add compliance-change-diff-reviewer --target claude"
   },
   "payload": {
@@ -67,7 +69,11 @@
       "SKILL.md",
       "verify.py",
       "examples/pass_diff.json",
-      "examples/fail_diff.json"
+      "examples/fail_diff.json",
+      "examples/pass_relaxation_and_breaking.json",
+      "examples/fail_missing_deadline_and_dup.json",
+      "examples/pass_policy_diff.md",
+      "examples/fail_policy_diff_missing_signoff.md"
     ]
   },
   "tags": [

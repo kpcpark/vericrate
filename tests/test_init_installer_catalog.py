@@ -235,7 +235,7 @@ class TestInitInstallerAndCatalog(unittest.TestCase):
                     self.assertEqual(proc.returncode, 0, f"{target_name} failed: {proc.stderr} {proc.stdout}")
                     payload = json.loads(proc.stdout.strip())
                     self.assertTrue(payload["ok"], payload)
-                    self.assertEqual(payload["passed"], 2)
+                    self.assertGreaterEqual(payload["passed"], 6)
                     self.assertEqual(payload["failed"], 0)
 
     def test_add_refuses_gated_pack_without_token(self) -> None:

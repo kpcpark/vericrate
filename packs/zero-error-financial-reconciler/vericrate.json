@@ -4,7 +4,7 @@
   "kind": "pack",
   "track": "enterprise-sop",
   "title": "Zero-Error Financial & KPI Table Reconciler",
-  "summary": "Reconciles financial tables, margin ratios, YoY growth rates, and executive prose numbers using exact Python Decimal arithmetic to block floating-point or rounding drift.",
+  "summary": "Reconciles JSON/CSV ledgers and Markdown P&L reports—subtotals, margins, YoY growth, currency consistency, and executive prose—using exact Python Decimal (ROUND_HALF_UP) arithmetic.",
   "languages": [
     "en",
     "ko"
@@ -17,7 +17,7 @@
     "url": "https://github.com/kpcpark"
   },
   "license": "MIT",
-  "bundle_sha256": "dba34c886705990f897c8c367d2ca958225d3cb1347ad81eb8d7dabe67a7213d",
+  "bundle_sha256": "f7448d3b3c525989fddb59d7f50af704bbaf7ae0eb1caa36e698e04172a95a37",
   "pricing": {
     "mode": "free",
     "price_usd": 0
@@ -37,27 +37,28 @@
   ],
   "verification": {
     "tier_reached": 1,
-    "verified_at": "2026-12-21T15:52:04Z",
-    "engine_version": "vericrate-cli/0.1.0",
+    "verified_at": "2026-12-21T20:23:19Z",
+    "engine_version": "vericrate-cli/0.1.1",
     "checks": {
       "safety_gate": "pass",
       "schema_valid": "pass",
       "verifier_tests": "pass"
     },
     "metrics": {
-      "test_passed": 2,
+      "test_passed": 7,
       "test_failed": 0,
-      "bundle_files": 5
+      "bundle_files": 10
     }
   },
   "public_spec": {
-    "problem": "LLM-generated board decks and financial memos routinely exhibit subtotal mismatches, gross-margin miscalculations, or prose numbers contradicting the underlying table.",
+    "problem": "LLM-generated board decks, Markdown P&L reports, and CSV exports routinely suffer subtotal errors, margin or YoY rounding drift, mixed-currency sums, or executive prose contradicting table cells.",
     "failure_modes_prevented": [
-      "Subtotal and grand-total arithmetic discrepancies in P&L or budget tables",
-      "Margin percentage or YoY delta miscalculation caused by approximate mental math",
-      "Contradiction between narrative headline figures and reconciled table cells"
+      "Subtotal and grand-total arithmetic discrepancies in JSON, CSV, or Markdown P&L tables",
+      "Margin percentage or YoY delta miscalculation caused by IEEE-754 floats or approximate mental math",
+      "Contradiction between executive narrative prose (EN/KO) and reconciled table metrics",
+      "Silent mixed-currency aggregation (e.g., USD and EUR summed without conversion) and sign errors on accounting parentheses"
     ],
-    "sample_interface": "Input: reconciliation JSON with line_items[], declared_totals, ratios[], and narrative_figures[]\nVerifier: python verify.py ledger.json\nOutput: {\"ok\": true, \"line_items_checked\": 4, \"ratios_checked\": 2}",
+    "sample_interface": "Formats: .json (structured ledger), .md (GFM P&L table + EN/KO executive prose), .csv (section/item/amount/prior_amount/currency/yoy_pct)\nCLI:\n  python verify.py examples/pass_ledger.json\n  python verify.py examples/pass_pnl_report.md\n  python verify.py examples/pass_ledger.csv\n  python verify.py --self-test\nOutput: {\"ok\": true, \"format\": \"markdown\", \"currency\": \"USD\", \"computed\": {...}, \"errors\": [], \"findings\": []}",
     "install_command": "vericrate add zero-error-financial-reconciler --target claude"
   },
   "payload": {
@@ -65,9 +66,14 @@
     "entrypoint": "SKILL.md",
     "files": [
       "SKILL.md",
-      "verify.py",
+      "examples/fail_ledger.json",
+      "examples/fail_ledger_subtotal.csv",
+      "examples/fail_pnl_narrative_drift.md",
+      "examples/pass_ledger.csv",
       "examples/pass_ledger.json",
-      "examples/fail_ledger.json"
+      "examples/pass_loss_making_pnl.md",
+      "examples/pass_pnl_report.md",
+      "verify.py"
     ]
   },
   "tags": [

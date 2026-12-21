@@ -4,7 +4,7 @@
   "kind": "pack",
   "track": "technical-verification",
   "title": "Zero-Float Algorithm Crossover & Exact Benchmark Auditor",
-  "summary": "Audits theory-to-code algorithm comparisons and crossover claims using exact rational Fraction arithmetic, blocking floating-point rounding drift and unmeasured regime extrapolations.",
+  "summary": "Audits algorithm crossover claims, competitive ratios, and DP/online-algorithm optimality tables in JSON or CSV using exact Fraction and Decimal arithmetic, blocking float drift, NaN/Inf, and bound violations.",
   "languages": [
     "en",
     "ko"
@@ -17,7 +17,7 @@
     "url": "https://github.com/kpcpark"
   },
   "license": "MIT",
-  "bundle_sha256": "4b4a6f10198676abb80f82f61493f90f7e01bb64479a0c519e30ee9ceed342d4",
+  "bundle_sha256": "74a1687d019582c19b8c0e486ddada35811e3d1d64c30c67e19c7f149a8b540c",
   "pricing": {
     "mode": "free",
     "price_usd": 0
@@ -37,27 +37,29 @@
   ],
   "verification": {
     "tier_reached": 1,
-    "verified_at": "2026-12-21T15:52:04Z",
-    "engine_version": "vericrate-cli/0.1.0",
+    "verified_at": "2026-12-21T20:23:20Z",
+    "engine_version": "vericrate-cli/0.1.1",
     "checks": {
       "safety_gate": "pass",
       "schema_valid": "pass",
       "verifier_tests": "pass"
     },
     "metrics": {
-      "test_passed": 2,
+      "test_passed": 6,
       "test_failed": 0,
-      "bundle_files": 5
+      "bundle_files": 9
     }
   },
   "public_spec": {
-    "problem": "Theory-to-code benchmark reports often miscompute exact crossover points due to floating-point rounding or claim asymptotic superiority outside the actually tested input range.",
+    "problem": "Algorithm benchmark reports often silently lose exactness via JSON float rounding, extrapolate crossover points outside measured input sizes, miscompute competitive ratios against non-positive OPT costs, or overclaim optimality and upper bounds.",
     "failure_modes_prevented": [
-      "Floating-point tolerance masking exact operation-count or cost-ratio inequalities",
-      "Claiming an algorithm crossover threshold outside the empirically measured input sizes",
-      "Reported speedup ratios contradicting exact rational ratios of recorded measurements"
+      "JSON floating-point literals or rounding tolerances masking exact cost-ratio and speedup inequalities",
+      "Claiming an algorithm crossover threshold outside the empirically measured input sizes or before persistent dominance",
+      "Declared speedup or competitive ratios contradicting exact rational Fraction arithmetic",
+      "Competitive-ratio upper-bound or optimality claims violated by worst-case instances",
+      "NaN/Infinity values, zero or negative OPT denominators, missing seeds, or duplicate instance IDs"
     ],
-    "sample_interface": "Input: benchmark JSON with trials[] (n, baseline_ops, candidate_ops), claimed_crossover_n, claimed_max_speedup\nVerifier: python verify.py bench.json\nOutput: {\"ok\": true, \"exact_crossover_n\": 64, \"exact_max_speedup\": \"16/5\"}",
+    "sample_interface": "Inputs:\n  1) Crossover JSON: seed, hardware_profile, trials[] (n, baseline_ops, candidate_ops), claimed_crossover_n, claimed_max_speedup\n  2) Competitive-Ratio JSON: seed, hardware_profile, instances[] (instance_id, alg_cost, opt_cost, declared_ratio, upper_bound), claimed_competitive_ratio, claimed_optimal\n  3) Exact Rational CSV: instance_id,alg_cost,opt_cost,declared_ratio,upper_bound (e.g. 7/5, 19/10, 1.4)\nVerifier:\n  python verify.py bench.json\n  python verify.py table.csv\n  python verify.py --self-test\nOutput:\n  {\"ok\": true, \"mode\": \"exact_csv\", \"rows_checked\": 6, \"exact_max_ratio\": \"19/10\", \"exact_min_ratio\": \"1\", \"errors\": []}",
     "install_command": "vericrate add zero-float-algorithm-benchmark --target claude"
   },
   "payload": {
@@ -67,7 +69,11 @@
       "SKILL.md",
       "verify.py",
       "examples/pass_bench.json",
-      "examples/fail_bench.json"
+      "examples/fail_bench.json",
+      "examples/pass_competitive.json",
+      "examples/fail_float_drift.json",
+      "examples/pass_ski_rental.csv",
+      "examples/fail_bound_violation.csv"
     ]
   },
   "tags": [

@@ -5,7 +5,7 @@
   "track": "enterprise-sop",
   "version": "1.0.0",
   "title": "Zero-Error Financial & KPI Table Reconciler",
-  "bundle_sha256": "dba34c886705990f897c8c367d2ca958225d3cb1347ad81eb8d7dabe67a7213d",
+  "bundle_sha256": "f7448d3b3c525989fddb59d7f50af704bbaf7ae0eb1caa36e698e04172a95a37",
   "commit_sha": null,
   "repository_url": null,
   "permissions": {
@@ -16,17 +16,17 @@
   },
   "verification": {
     "tier_reached": 1,
-    "verified_at": "2026-12-21T15:52:04Z",
-    "engine_version": "vericrate-cli/0.1.0",
+    "verified_at": "2026-12-21T20:23:19Z",
+    "engine_version": "vericrate-cli/0.1.1",
     "checks": {
       "safety_gate": "pass",
       "schema_valid": "pass",
       "verifier_tests": "pass"
     },
     "metrics": {
-      "test_passed": 2,
+      "test_passed": 7,
       "test_failed": 0,
-      "bundle_files": 5
+      "bundle_files": 10
     },
     "receipt_path": "/receipts/zero-error-financial-reconciler.json",
     "badge_path": "/badge/zero-error-financial-reconciler.svg"

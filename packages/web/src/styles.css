@@ -367,9 +367,15 @@ pre,
   box-shadow: var(--shadow);
 }
 
-.gated-cta-panel {
-  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
-  background: linear-gradient(135deg, var(--accent-soft), var(--surface));
+.tier-guide-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  margin-bottom: 18px;
+}
+
+.tier-guide-card {
+  padding: 16px 18px;
 }
 
 /* Interactive Workbench */
@@ -710,7 +716,8 @@ pre,
   .ladder-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .detail-grid {
+  .detail-grid,
+  .tier-guide-grid {
     grid-template-columns: 1fr;
   }
 }

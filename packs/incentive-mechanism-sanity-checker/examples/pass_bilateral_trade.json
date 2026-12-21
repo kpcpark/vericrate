@@ -1,0 +1,207 @@
+{
+  "mechanism_name": "Exact-Rational Posted-Price Bilateral Trade (p = 7/3)",
+  "transfer_sign": "to_agent",
+  "budget_rule": "exact",
+  "allocation_sum_cap": "1",
+  "limited_liability": false,
+  "rows": [
+    {
+      "profile": "H_L",
+      "agent": "buyer",
+      "true_type": "high",
+      "reported_type": "high",
+      "allocation": "1",
+      "transfer": "-7/3",
+      "valuation": "13/3",
+      "outside_option": "0"
+    },
+    {
+      "profile": "H_L",
+      "agent": "buyer",
+      "true_type": "high",
+      "reported_type": "low",
+      "allocation": "0",
+      "transfer": "0",
+      "valuation": "13/3",
+      "outside_option": "0"
+    },
+    {
+      "profile": "H_L",
+      "agent": "seller",
+      "true_type": "low_cost",
+      "reported_type": "low_cost",
+      "allocation": "0",
+      "transfer": "7/3",
+      "valuation": "4/3",
+      "outside_option": "4/3"
+    },
+    {
+      "profile": "H_L",
+      "agent": "seller",
+      "true_type": "low_cost",
+      "reported_type": "high_cost",
+      "allocation": "1",
+      "transfer": "0",
+      "valuation": "4/3",
+      "outside_option": "4/3"
+    },
+    {
+      "profile": "H_H",
+      "agent": "buyer",
+      "true_type": "high",
+      "reported_type": "high",
+      "allocation": "0",
+      "transfer": "0",
+      "valuation": "13/3",
+      "outside_option": "0"
+    },
+    {
+      "profile": "H_H",
+      "agent": "buyer",
+      "true_type": "high",
+      "reported_type": "low",
+      "allocation": "0",
+      "transfer": "0",
+      "valuation": "13/3",
+      "outside_option": "0"
+    },
+    {
+      "profile": "H_H",
+      "agent": "seller",
+      "true_type": "high_cost",
+      "reported_type": "high_cost",
+      "allocation": "1",
+      "transfer": "0",
+      "valuation": "17/3",
+      "outside_option": "17/3"
+    },
+    {
+      "profile": "H_H",
+      "agent": "seller",
+      "true_type": "high_cost",
+      "reported_type": "low_cost",
+      "allocation": "0",
+      "transfer": "7/3",
+      "valuation": "17/3",
+      "outside_option": "17/3"
+    },
+    {
+      "profile": "L_L",
+      "agent": "buyer",
+      "true_type": "low",
+      "reported_type": "low",
+      "allocation": "0",
+      "transfer": "0",
+      "valuation": "2/3",
+      "outside_option": "0"
+    },
+    {
+      "profile": "L_L",
+      "agent": "buyer",
+      "true_type": "low",
+      "reported_type": "high",
+      "allocation": "1",
+      "transfer": "-7/3",
+      "valuation": "2/3",
+      "outside_option": "0"
+    },
+    {
+      "profile": "L_L",
+      "agent": "seller",
+      "true_type": "low_cost",
+      "reported_type": "low_cost",
+      "allocation": "1",
+      "transfer": "0",
+      "valuation": "4/3",
+      "outside_option": "4/3"
+    },
+    {
+      "profile": "L_L",
+      "agent": "seller",
+      "true_type": "low_cost",
+      "reported_type": "high_cost",
+      "allocation": "1",
+      "transfer": "0",
+      "valuation": "4/3",
+      "outside_option": "4/3"
+    },
+    {
+      "profile": "L_H",
+      "agent": "buyer",
+      "true_type": "low",
+      "reported_type": "low",
+      "allocation": "0",
+      "transfer": "0",
+      "valuation": "2/3",
+      "outside_option": "0"
+    },
+    {
+      "profile": "L_H",
+      "agent": "buyer",
+      "true_type": "low",
+      "reported_type": "high",
+      "allocation": "0",
+      "transfer": "0",
+      "valuation": "2/3",
+      "outside_option": "0"
+    },
+    {
+      "profile": "L_H",
+      "agent": "seller",
+      "true_type": "high_cost",
+      "reported_type": "high_cost",
+      "allocation": "1",
+      "transfer": "0",
+      "valuation": "17/3",
+      "outside_option": "17/3"
+    },
+    {
+      "profile": "L_H",
+      "agent": "seller",
+      "true_type": "high_cost",
+      "reported_type": "low_cost",
+      "allocation": "1",
+      "transfer": "0",
+      "valuation": "17/3",
+      "outside_option": "17/3"
+    }
+  ],
+  "coalitions": [
+    {
+      "name": "trade_boycott_H_L",
+      "members": ["buyer", "seller"],
+      "truthful_profile": "H_L",
+      "deviation_outcomes": [
+        { "agent": "buyer", "allocation": "0", "transfer": "0" },
+        { "agent": "seller", "allocation": "1", "transfer": "0" }
+      ]
+    },
+    {
+      "name": "forced_trade_H_H",
+      "members": ["buyer", "seller"],
+      "truthful_profile": "H_H",
+      "deviation_outcomes": [
+        { "agent": "buyer", "allocation": "1", "transfer": "-7/3" },
+        { "agent": "seller", "allocation": "0", "transfer": "7/3" }
+      ]
+    },
+    {
+      "name": "forced_trade_L_L",
+      "members": ["buyer", "seller"],
+      "truthful_profile": "L_L",
+      "deviation_outcomes": [
+        { "agent": "buyer", "allocation": "1", "transfer": "-7/3" },
+        { "agent": "seller", "allocation": "0", "transfer": "7/3" }
+      ]
+    },
+    {
+      "name": "forced_trade_L_H",
+      "members": ["buyer", "seller"],
+      "truthful_profile": "L_H",
+      "deviation_outcomes": [
+        { "agent": "buyer", "allocation": "1", "transfer": "-7/3" },
+        { "agent": "seller", "allocation": "0", "transfer": "7/3" }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,90 @@
+{
+  "mechanism_name": "Broken Rebate Auction Failing IR, Budget Balance, Allocation, and Collusion",
+  "transfer_sign": "to_agent",
+  "budget_rule": "no_deficit",
+  "allocation_sum_cap": "1",
+  "limited_liability": false,
+  "rows": [
+    {
+      "profile": "H_L",
+      "agent": "bidder_1",
+      "true_type": "high",
+      "reported_type": "high",
+      "allocation": "1",
+      "transfer": "1/2",
+      "valuation": "3",
+      "outside_option": "0"
+    },
+    {
+      "profile": "H_L",
+      "agent": "bidder_1",
+      "true_type": "high",
+      "reported_type": "low",
+      "allocation": "0",
+      "transfer": "0",
+      "valuation": "3",
+      "outside_option": "0"
+    },
+    {
+      "profile": "H_L",
+      "agent": "bidder_2",
+      "true_type": "low",
+      "reported_type": "low",
+      "allocation": "0",
+      "transfer": "1/4",
+      "valuation": "1",
+      "outside_option": "0"
+    },
+    {
+      "profile": "L_L",
+      "agent": "bidder_1",
+      "true_type": "low",
+      "reported_type": "low",
+      "allocation": "0",
+      "transfer": "-3/2",
+      "valuation": "1",
+      "outside_option": "0"
+    },
+    {
+      "profile": "L_L",
+      "agent": "bidder_2",
+      "true_type": "low",
+      "reported_type": "low",
+      "allocation": "0",
+      "transfer": "0",
+      "valuation": "1",
+      "outside_option": "0"
+    },
+    {
+      "profile": "H_H",
+      "agent": "bidder_1",
+      "true_type": "high",
+      "reported_type": "high",
+      "allocation": "2/3",
+      "transfer": "-4/3",
+      "valuation": "3",
+      "outside_option": "0"
+    },
+    {
+      "profile": "H_H",
+      "agent": "bidder_2",
+      "true_type": "high",
+      "reported_type": "high",
+      "allocation": "2/3",
+      "transfer": "-4/3",
+      "valuation": "3",
+      "outside_option": "0"
+    }
+  ],
+  "coalitions": [
+    {
+      "name": "bidder_ring_H_H",
+      "members": ["bidder_1", "bidder_2"],
+      "truthful_profile": "H_H",
+      "deviation_outcomes": [
+        { "agent": "bidder_1", "allocation": "1", "transfer": "-1/2" },
+        { "agent": "bidder_2", "allocation": "0", "transfer": "0" }
+      ]
+    }
+  ]
+}

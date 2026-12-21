@@ -1,0 +1,39 @@
+{
+  "pr_title": "Update installation guide",
+  "pr_intent": "docs",
+  "head_branch": "main",
+  "max_files": 10,
+  "allowed_prefixes": ["docs/", "src/"],
+  "diff_stats": {
+    "additions": 320,
+    "deletions": 95
+  },
+  "changed_files": [
+    "docs/install.md",
+    ".env.local",
+    ".DS_Store",
+    "Thumbs.db",
+    ".vscode/settings.json",
+    "src/bounds/lower_bound.py.bak",
+    "docs/install.md.orig",
+    "src/bounds/__pycache__/lower_bound.cpython-312.pyc",
+    "node_modules/left-pad/index.js"
+  ],
+  "verification_log": [
+    {
+      "environment": "local",
+      "command": "python -m unittest tests/test_lower_bound.py",
+      "exit_code": 0
+    }
+  ],
+  "pr_description": "Refreshes install guide using local snapshot from C:\\Users\\dev\\repos\\project\\docs\\install.md. Verified locally; remote CI pending.\n\nCo-authored-by: Auto Helper <bot@example.com>",
+  "diff_snippet": "+TOKEN=ghp_1234567890abcdef1234567890abcdef1234",
+  "allow_co_authored_by": false,
+  "claims": [
+    {
+      "statement": "Updates installation commands in docs/install.md.",
+      "scope_bound": "exact",
+      "evidence_file": "docs/install.md"
+    }
+  ]
+}

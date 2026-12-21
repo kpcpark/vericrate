@@ -1,0 +1,15 @@
+section,item,amount,currency
+revenue,Core Platform Licensing,800000.00,USD
+revenue,Managed Services,200000.00,USD
+cogs,US Cloud Hosting,220000.00,USD
+cogs,EU Data Center Hosting,130000.00,EUR
+opex,R&D Engineering,300000.00,USD
+opex,G&A Operations,150000.00,USD
+declared_total,total_revenue,1000000.00,USD
+declared_total,total_cogs,300000.00,USD
+declared_total,gross_profit,700000.00,USD
+declared_total,total_opex,450000.00,USD
+declared_total,operating_income,250000.00,USD
+declared_ratio,gross_margin_pct,70.00%,%
+declared_ratio,operating_margin_pct,25.00%,%
+narrative_claim,operating_income,250000.00,USD

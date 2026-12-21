@@ -4,12 +4,12 @@
   "kind": "pack",
   "track": "technical-verification",
   "title": "Palomar Registry Submission Pre-Flight Auditor",
-  "summary": "Validates formalization.yaml metadata, closed relationship values, Challenge.lean vs Solution.lean separation, and commit/DOI provenance before Palomar Registry submission.",
+  "summary": "Audits real Lean 4 repositories and submission manifests for formalization.yaml, lean-toolchain, Challenge/Solution isolation, theorem parity, and comment-stripped trust-boundary hygiene.",
   "languages": [
     "en",
     "ko"
   ],
-  "version": "1.0.0",
+  "version": "1.1.0",
   "author": {
     "name": "Yoon-Jong Lee",
     "handle": "kpcpark",
@@ -17,7 +17,7 @@
     "url": "https://github.com/kpcpark"
   },
   "license": "MIT",
-  "bundle_sha256": "c9f71bdceaf23805e4344673db9a83d9fc4946c953479c22391018ac5fa0875b",
+  "bundle_sha256": "b595b73751bfaced6e63da914b64ae2f014200130bc72b16188334e2e5d60a7a",
   "pricing": {
     "mode": "free",
     "price_usd": 0
@@ -37,27 +37,28 @@
   ],
   "verification": {
     "tier_reached": 1,
-    "verified_at": "2026-12-21T15:52:03Z",
-    "engine_version": "vericrate-cli/0.1.0",
+    "verified_at": "2026-12-21T20:23:18Z",
+    "engine_version": "vericrate-cli/0.1.1",
     "checks": {
       "safety_gate": "pass",
       "schema_valid": "pass",
       "verifier_tests": "pass"
     },
     "metrics": {
-      "test_passed": 2,
+      "test_passed": 6,
       "test_failed": 0,
-      "bundle_files": 5
+      "bundle_files": 20
     }
   },
   "public_spec": {
-    "problem": "Formalization registry submissions fail triage when formalization.yaml uses non-standard relationship labels, omits commit SHAs, or violates Challenge/Solution separation.",
+    "problem": "Formalization registry submissions fail triage when formalization.yaml uses non-standard relationship labels, omits lean-toolchain or commit SHAs, breaks Challenge/Solution isolation, or leaks sorry/axiom/native_decide/unsafe.",
     "failure_modes_prevented": [
-      "Invalid or non-closed relationship labels inside formalization.yaml",
-      "Challenge.lean importing Solution.lean or Solution.lean retaining sorry/custom axioms",
+      "Invalid or non-closed relationship labels and missing lean-toolchain metadata",
+      "Challenge.lean importing Solution.lean or altered theorem signatures between Challenge and Solution",
+      "Comment-stripped trust-boundary leaks: sorry, custom axiom, native_decide, unsafe, @[implemented_by]",
       "Missing immutable 40-hex commit SHA or archival DOI/arXiv provenance"
     ],
-    "sample_interface": "Input: submission JSON with formalization_yaml, challenge_lean, solution_lean, commit_sha\nVerifier: python verify.py submission.json\nOutput: {\"ok\": true, \"relationship\": \"exact\", \"errors\": []}",
+    "sample_interface": "Input: Lean 4 repository directory (lean-toolchain, formalization.yaml, Challenge.lean, Solution.lean) OR submission JSON\nVerifier: python verify.py ./my-lean4-repo  |  python verify.py submission.json\nOutput: {\"ok\": true, \"mode\": \"lean-repo\", \"relationship\": \"exact\", \"errors\": []}",
     "install_command": "vericrate add palomar-submission-preflight --target claude"
   },
   "payload": {
@@ -66,8 +67,23 @@
     "files": [
       "SKILL.md",
       "verify.py",
-      "examples/pass_submission.json",
-      "examples/fail_submission.json"
+      "examples/fail_isolation_leak_repo/Challenge.lean",
+      "examples/fail_isolation_leak_repo/Solution.lean",
+      "examples/fail_isolation_leak_repo/formalization.yaml",
+      "examples/fail_isolation_leak_repo/lean-toolchain",
+      "examples/fail_missing_metadata_repo/Challenge.lean",
+      "examples/fail_missing_metadata_repo/Solution.lean",
+      "examples/fail_missing_metadata_repo/formalization.yaml",
+      "examples/fail_sorry_and_axiom_repo/Challenge.lean",
+      "examples/fail_sorry_and_axiom_repo/Solution.lean",
+      "examples/fail_sorry_and_axiom_repo/formalization.yaml",
+      "examples/fail_sorry_and_axiom_repo/lean-toolchain",
+      "examples/fail_submission.json",
+      "examples/pass_palomar_repo/Challenge.lean",
+      "examples/pass_palomar_repo/Solution.lean",
+      "examples/pass_palomar_repo/formalization.yaml",
+      "examples/pass_palomar_repo/lean-toolchain",
+      "examples/pass_submission.json"
     ]
   },
   "tags": [

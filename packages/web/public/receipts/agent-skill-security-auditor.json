@@ -5,7 +5,7 @@
   "track": "technical-verification",
   "version": "1.0.0",
   "title": "Third-Party Agent Skill & MCP Security Auditor",
-  "bundle_sha256": "220cec536363effdf6aed2b1418a0f6811b9787722836f4db076027c2c0a8158",
+  "bundle_sha256": "5567464dafb154232a08c4d2dcf0efc64bcf345fdf6b350d5ead7a2188a3a29b",
   "commit_sha": null,
   "repository_url": null,
   "permissions": {
@@ -16,17 +16,17 @@
   },
   "verification": {
     "tier_reached": 1,
-    "verified_at": "2026-12-21T15:52:00Z",
-    "engine_version": "vericrate-cli/0.1.0",
+    "verified_at": "2026-12-21T20:23:11Z",
+    "engine_version": "vericrate-cli/0.1.1",
     "checks": {
       "safety_gate": "pass",
       "schema_valid": "pass",
       "verifier_tests": "pass"
     },
     "metrics": {
-      "test_passed": 2,
+      "test_passed": 11,
       "test_failed": 0,
-      "bundle_files": 5
+      "bundle_files": 11
     },
     "receipt_path": "/receipts/agent-skill-security-auditor.json",
     "badge_path": "/badge/agent-skill-security-auditor.svg"

@@ -1,0 +1,5 @@
+id: bad-isolation-demo
+title: Challenge Solution Leakage Example
+theorem_name: target_bound
+lean_toolchain: leanprover/lean4:v4.36.0
+relationship: exact

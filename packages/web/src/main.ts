@@ -21,7 +21,7 @@ interface AppState {
   route: string;
   theme: "light" | "dark";
   // Workbench state
-  diagMode: "pack" | "citations" | "lean";
+  diagMode: "pack" | "citations" | "lean" | "lean-kernel" | "semantic";
   diagFormat: "cli" | "action";
   diagTarget: string;
   linterMode: "skill" | "manifest" | "lean";
@@ -162,7 +162,56 @@ function generateDiagnosticSnippet(): string {
     if (state.diagMode === "citations") {
       return `# Live arXiv / CrossRef / DataCite Citation & Scope Audit (zero install via uvx)\nuvx vericrate check citations ${target} --scope-terms formal,verification --json`;
     }
+    if (state.diagMode === "lean-kernel") {
+      return `# Tier 2 Lean 4 Kernel Build, #print axioms, Comparator & OIDC Receipt (zero install via uvx)\nuvx vericrate check lean-kernel ${target} --receipt-out tier2-receipt.json --json`;
+    }
+    if (state.diagMode === "semantic") {
+      return `# Tier 3 Model-Neutral BYOK Semantic Audit — Open Rubric v1 (openai | anthropic | gemini)\n# Use --dry-run offline to inspect rubric + prompt_sha256/input_sha256, or set OPENAI_API_KEY / ANTHROPIC_API_KEY / GEMINI_API_KEY\nuvx vericrate check semantic ${target} --provider openai --dry-run --json`;
+    }
     return `# Fast Static Lean 4 / Palomar Pre-Flight — No Mathlib Rebuild (zero install via uvx)\nuvx vericrate check lean ${target} --json`;
+  }
+
+  if (state.diagMode === "lean-kernel") {
+    return `name: VeriCrate Tier 2 Kernel & OIDC Gate
+on: [push, pull_request]
+permissions:
+  contents: read
+  id-token: write
+  attestations: write
+jobs:
+  vericrate-kernel:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: kpcpark/vericrate@v0.1.1
+        with:
+          mode: lean-kernel
+          target: ${target}
+          receipt-out: tier2-receipt.json
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: tier2-receipt.json`;
+  }
+
+  if (state.diagMode === "semantic") {
+    return `name: VeriCrate Tier 3 BYOK Semantic Audit
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  vericrate-semantic:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: kpcpark/vericrate@v0.1.1
+        with:
+          mode: semantic
+          target: ${target}
+          provider: openai # openai | anthropic | gemini
+          min-score: "75"
+          receipt-out: tier3-receipt.json
+        env:
+          OPENAI_API_KEY: \${{ secrets.OPENAI_API_KEY }}`;
   }
 
   const extraWith =
@@ -243,13 +292,7 @@ function renderItemCard(item: CatalogItem): string {
         : `<span class="pill pill-sky">Track B · Tech</span>`
     );
     extraPills.push(`<span class="pill mono">${esc(item.languages.join(" · ").toUpperCase())}</span>`);
-    if (item.payload.gated || item.pricing.mode !== "free") {
-      const priceTag =
-        typeof item.pricing.price_usd === "number" && item.pricing.price_usd > 0
-          ? `$${item.pricing.price_usd}`
-          : "Licensed";
-      extraPills.push(`<span class="pill pill-amber mono">${esc(priceTag)}</span>`);
-    }
+    extraPills.push(`<span class="pill pill-emerald">Free</span>`);
   } else {
     if (item.external_refs?.palomar_id) {
       extraPills.push(`<span class="pill pill-emerald">Palomar Indexed</span>`);
@@ -293,7 +336,19 @@ function renderItemCard(item: CatalogItem): string {
 }
 
 function renderHome(catalog: CatalogDoc): string {
-  const featuredPacks = catalog.items.filter((i) => i.kind === "pack").slice(0, 6);
+  const flagshipSlugs = [
+    "zero-error-financial-reconciler",
+    "contract-clause-risk-auditor",
+    "citation-verified-research-brief",
+    "palomar-submission-preflight",
+    "lean4-statement-spec-isolator",
+    "agent-skill-security-auditor",
+  ];
+  const allPacks = catalog.items.filter((i) => i.kind === "pack");
+  const flagshipFound = flagshipSlugs
+    .map((slug) => allPacks.find((p) => p.id === slug))
+    .filter((p): p is CatalogItem => Boolean(p));
+  const featuredPacks = flagshipFound.length >= 6 ? flagshipFound : allPacks.slice(0, 6);
   const featuredSpecs = catalog.items
     .filter((i) => i.kind === "registry" && i.verification.tier_reached >= 2)
     .slice(0, 4);
@@ -304,33 +359,33 @@ function renderHome(catalog: CatalogDoc): string {
   return `
   <section class="hero">
     <div class="container">
-      <div class="hero-eyebrow">v0.1.1 LIVE · SHA-256 PINNED · ZERO PAY-TO-WIN</div>
+      <div class="hero-eyebrow">100% FREE &amp; OPEN · SHA-256 PINNED · ZERO PAY-TO-WIN</div>
       <h1>The verified registry for formal specs &amp; audit-ready AI agent packs.</h1>
       <p class="hero-sub">
-        One fail-closed verification engine powering <strong>/registry</strong> (Lean 4 formalizations &amp; citation receipts)
-        and <strong>/library</strong> (Tier-0-screened AI operational SOPs &amp; verification skills mountable across Claude Code, Cursor, Codex, Antigravity, and MCP).
+        One open, fail-closed verification engine powering <strong>/registry</strong> (MIT Lean 4 formalizations, kernel/OIDC receipts &amp; citation checks)
+        and <strong>/library</strong> (100% free Tier-0-screened AI operational SOPs &amp; verification skills mountable across Claude Code, Cursor, Codex, Antigravity, and MCP).
       </p>
       <div class="hero-cta-row">
-        <a href="/library" data-nav="/library" class="btn btn-emerald">Explore /library (${catalog.counts.library} Packs)</a>
+        <a href="/library" data-nav="/library" class="btn btn-emerald">Explore /library (${catalog.counts.library} Free Packs)</a>
         <a href="/registry" data-nav="/registry" class="btn btn-primary">Explore /registry (${catalog.counts.registry} Specs)</a>
         <a href="/submit" data-nav="/submit" class="btn">Submit a Repo or Pack</a>
       </div>
       <div class="stats-strip">
         <div class="stat-card">
           <div class="stat-value">${catalog.counts.total}</div>
-          <div class="stat-label">Verified Items (Unified Schema v1.0)</div>
+          <div class="stat-label">Verified Open Items (Schema v1.0)</div>
         </div>
         <div class="stat-card">
           <div class="stat-value">${catalog.counts.library}</div>
-          <div class="stat-label">Audit-Ready AI Packs (EN / KO)</div>
+          <div class="stat-label">Free Audit-Ready Packs (EN / KO)</div>
         </div>
         <div class="stat-card">
           <div class="stat-value">${catalog.counts.registry}</div>
           <div class="stat-label">MIT Lean 4 Specs (0 sorry)</div>
         </div>
         <div class="stat-card">
-          <div class="stat-value">5</div>
-          <div class="stat-label">1-Command Agent Targets</div>
+          <div class="stat-value">T0–T3</div>
+          <div class="stat-label">Safety · Mechanical · Kernel · BYOK</div>
         </div>
       </div>
     </div>
@@ -340,8 +395,8 @@ function renderHome(catalog: CatalogDoc): string {
     <div class="container">
       <div class="section-header">
         <div>
-          <h2>3-in-1 60-Second Pre-Flight Workbench</h2>
-          <p>Generate zero-install CLI / GitHub Action commands or run Tier 0 &amp; Lean 4 static checks live in your browser.</p>
+          <h2>Pre-Flight &amp; Multi-Tier Verification Workbench (Tier 0–3)</h2>
+          <p>Generate zero-install <code class="mono">uvx</code> CLI or GitHub Action gates for packs, live citations, Lean 4 static/kernel+OIDC (Tier 2), and model-neutral BYOK semantic audits (Tier 3).</p>
         </div>
       </div>
 
@@ -349,9 +404,11 @@ function renderHome(catalog: CatalogDoc): string {
         <div class="panel">
           <div style="font-weight:700;margin-bottom:10px;">1. Diagnostic Command &amp; CI Generator</div>
           <div class="tabs">
-            <button type="button" class="tab-btn ${state.diagMode === "pack" ? "active" : ""}" data-diag-mode="pack">AI Pack (Tier 0+1)</button>
-            <button type="button" class="tab-btn ${state.diagMode === "citations" ? "active" : ""}" data-diag-mode="citations">Live Citations (arXiv/DOI)</button>
-            <button type="button" class="tab-btn ${state.diagMode === "lean" ? "active" : ""}" data-diag-mode="lean">Lean 4 / Palomar</button>
+            <button type="button" class="tab-btn ${state.diagMode === "pack" ? "active" : ""}" data-diag-mode="pack">AI Pack (T0+T1)</button>
+            <button type="button" class="tab-btn ${state.diagMode === "citations" ? "active" : ""}" data-diag-mode="citations">Citations (arXiv/DOI)</button>
+            <button type="button" class="tab-btn ${state.diagMode === "lean" ? "active" : ""}" data-diag-mode="lean">Lean Static (T1)</button>
+            <button type="button" class="tab-btn ${state.diagMode === "lean-kernel" ? "active" : ""}" data-diag-mode="lean-kernel">Lean Kernel + OIDC (T2)</button>
+            <button type="button" class="tab-btn ${state.diagMode === "semantic" ? "active" : ""}" data-diag-mode="semantic">Semantic BYOK (T3)</button>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
             <input type="text" id="diag-target" class="input search-input mono" value="${esc(state.diagTarget)}" placeholder="Target file or folder path" />
@@ -427,29 +484,29 @@ function renderHome(catalog: CatalogDoc): string {
       <div class="section-header">
         <div>
           <h2>Verification Ladder &amp; Non-Negotiable Trust Invariants</h2>
-          <p>Zero Pay-to-Win: paid tiers in Phase 1+ never relax any safety, schema, or mechanical pass bar.</p>
+          <p>100% Free &amp; Open · Zero Pay-to-Win: every public pack and formal specification is held to the exact same fail-closed safety, mechanical, kernel, and open-rubric bar.</p>
         </div>
       </div>
       <div class="ladder-grid">
         <div class="panel">
           <span class="pill pill-amber">Tier 0</span>
           <h3 style="margin:10px 0 6px;font-size:15px;">Safety &amp; Schema Gate</h3>
-          <p style="margin:0;font-size:13px;color:var(--ink-muted);">Static AST RCE blocker, hidden Unicode/bidi scan, explicit permissions manifest, immutable SHA-256 pin.</p>
+          <p style="margin:0;font-size:13px;color:var(--ink-muted);">Static AST RCE &amp; obfuscation blocker, extension allowlist, hidden Unicode/bidi scan, least-privilege permissions, immutable SHA-256 pin.</p>
         </div>
         <div class="panel">
           <span class="pill pill-sky">Tier 1</span>
           <h3 style="margin:10px 0 6px;font-size:15px;">Mechanical &amp; Citation Check</h3>
-          <p style="margin:0;font-size:13px;color:var(--ink-muted);">Isolated deterministic verifier self-tests, live arXiv/CrossRef/DataCite citation checks, or Lean static axiom guard.</p>
+          <p style="margin:0;font-size:13px;color:var(--ink-muted);">Isolated deterministic stdlib verifier self-tests, live arXiv/CrossRef/DataCite citation checks, or Lean 4 static axiom guard.</p>
         </div>
         <div class="panel">
           <span class="pill pill-emerald">Tier 2</span>
-          <h3 style="margin:10px 0 6px;font-size:15px;">Kernel / OIDC Attested</h3>
-          <p style="margin:0;font-size:13px;color:var(--ink-muted);">Reproducible CI kernel check or external high-trust registry attestation pinned to exact 40-hex commit SHA.</p>
+          <h3 style="margin:10px 0 6px;font-size:15px;">Lean Kernel &amp; OIDC Receipt</h3>
+          <p style="margin:0;font-size:13px;color:var(--ink-muted);">Real <code class="mono">lake build</code>, <code class="mono">lean4checker</code> / <code class="mono">#print axioms</code> (standard axioms only), Challenge/Solution Comparator, and GitHub OIDC attestation (<code class="mono">mode: lean-kernel</code>).</p>
         </div>
         <div class="panel">
           <span class="pill pill-indigo">Tier 3</span>
-          <h3 style="margin:10px 0 6px;font-size:15px;">Semantic Scope Audited</h3>
-          <p style="margin:0;font-size:13px;color:var(--ink-muted);">Independent Claim-Scope Fidelity audit comparing prose promises against formal statements (Phase 1+).</p>
+          <h3 style="margin:10px 0 6px;font-size:15px;">BYOK Semantic Scope Audit</h3>
+          <p style="margin:0;font-size:13px;color:var(--ink-muted);">Model-neutral BYOK audit (<code class="mono">vericrate check semantic</code>) under Open Rubric v1 across OpenAI, Anthropic, or Gemini with deterministic <code class="mono">prompt_sha256</code> &amp; <code class="mono">input_sha256</code>.</p>
         </div>
       </div>
     </div>
@@ -491,9 +548,9 @@ function renderLibrary(catalog: CatalogDoc): string {
     <div class="container">
       <div class="section-header">
         <div>
-          <span class="pill pill-emerald">Wing 2 · /library</span>
+          <span class="pill pill-emerald">Wing 2 · /library · 100% Free &amp; Open</span>
           <h1 style="margin:8px 0 4px;font-size:30px;letter-spacing:-0.02em;">Audit-Ready AI Manual &amp; Skill Packs</h1>
-          <p>Every pack passes Tier 0 static security screening + Tier 1 deterministic self-tests and mounts across 5 agent runtimes.</p>
+          <p>100% free &amp; MIT-licensed packs screened by Tier 0 static security + Tier 1 deterministic stdlib verifiers, ready to mount across 5 agent runtimes.</p>
         </div>
         <a href="/wanted" data-nav="/wanted" class="btn btn-sm">Request a Pack →</a>
       </div>
@@ -580,11 +637,40 @@ function renderRegistry(catalog: CatalogDoc): string {
     <div class="container">
       <div class="section-header">
         <div>
-          <span class="pill pill-sky">Wing 1 · /registry</span>
+          <span class="pill pill-sky">Wing 1 · /registry · 100% Free &amp; Open</span>
           <h1 style="margin:8px 0 4px;font-size:30px;letter-spacing:-0.02em;">Verified Formal Specification Registry</h1>
           <p>Commit-SHA pinned public MIT Lean 4 repositories with zero sorry, standard axioms only, and Zenodo archival DOIs.</p>
         </div>
         <a href="/submit" data-nav="/submit" class="btn btn-sm">Index Your MIT Repo →</a>
+      </div>
+
+      <div class="tier-guide-grid">
+        <div class="panel tier-guide-card">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+            <span class="pill pill-emerald">Tier 2 · Kernel &amp; OIDC</span>
+            <span class="mono" style="font-size:11.5px;color:var(--ink-subtle);">mode: lean-kernel</span>
+          </div>
+          <p style="margin:0 0 10px;font-size:13px;color:var(--ink-muted);">
+            Replays <code class="mono">lake build</code>, <code class="mono">lean4checker</code> / <code class="mono">#print axioms</code> (strictly <code class="mono">propext</code>, <code class="mono">Classical.choice</code>, <code class="mono">Quot.sound</code>), and Challenge/Solution Comparator, emitting a GitHub OIDC attestation receipt (<code class="mono">actions/attest-build-provenance@v2</code>).
+          </p>
+          <div class="code-block">
+            <button type="button" class="copy-float" data-copy="uvx vericrate check lean-kernel . --receipt-out tier2-receipt.json">Copy</button>
+            <pre>uvx vericrate check lean-kernel . --receipt-out tier2-receipt.json</pre>
+          </div>
+        </div>
+        <div class="panel tier-guide-card">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+            <span class="pill pill-indigo">Tier 3 · Model-Neutral BYOK</span>
+            <span class="mono" style="font-size:11.5px;color:var(--ink-subtle);">vericrate-open-rubric/1.0</span>
+          </div>
+          <p style="margin:0 0 10px;font-size:13px;color:var(--ink-muted);">
+            Audits <code class="mono">formalization.yaml</code>, <code class="mono">README.md</code>, and <code class="mono">*Statement.lean</code> against Open Rubric v1 (vacuous hypotheses, definition gaming, claim-scope inflation, edge cases) using your own OpenAI, Anthropic, or Gemini key.
+          </p>
+          <div class="code-block">
+            <button type="button" class="copy-float" data-copy="uvx vericrate check semantic . --provider openai --dry-run">Copy</button>
+            <pre>uvx vericrate check semantic . --provider openai --dry-run</pre>
+          </div>
+        </div>
       </div>
 
       <div class="filter-bar">
@@ -731,28 +817,22 @@ function renderItemDetail(catalog: CatalogDoc, item: CatalogItem): string {
 
   const targets = ["claude", "cursor", "codex", "antigravity", "mcp"];
   const activeTab = targets.includes(state.installTab) ? state.installTab : "claude";
-  const isGated = Boolean(item.payload.gated);
-  const tokenSuffix = isGated ? " --license-token <YOUR_TOKEN>" : "";
-  const priceLabel =
-    typeof item.pricing.price_usd === "number" && item.pricing.price_usd > 0
-      ? `$${item.pricing.price_usd}`
-      : "Commercial License";
   const mountInfo: Record<string, { path: string; cmd: string }> = {
     claude: {
       path: `.claude/skills/${item.id}/SKILL.md`,
-      cmd: toUvxCommand(item.install_snippets?.claude || `vericrate add ${item.id} --target claude${tokenSuffix}`),
+      cmd: toUvxCommand(`vericrate add ${item.id} --target claude`),
     },
     cursor: {
-      path: `.cursor/rules/${item.id}.mdc`,
-      cmd: toUvxCommand(item.install_snippets?.cursor || `vericrate add ${item.id} --target cursor${tokenSuffix}`),
+      path: `.cursor/rules/${item.id}.mdc (+ .cursor/rules/${item.id}/verify.py)`,
+      cmd: toUvxCommand(`vericrate add ${item.id} --target cursor`),
     },
     codex: {
       path: `.codex/skills/${item.id}/SKILL.md + AGENTS.md managed block`,
-      cmd: toUvxCommand(item.install_snippets?.codex || `vericrate add ${item.id} --target codex${tokenSuffix}`),
+      cmd: toUvxCommand(`vericrate add ${item.id} --target codex`),
     },
     antigravity: {
       path: `.agents/skills/${item.id}/SKILL.md`,
-      cmd: toUvxCommand(item.install_snippets?.antigravity || `vericrate add ${item.id} --target antigravity${tokenSuffix}`),
+      cmd: toUvxCommand(`vericrate add ${item.id} --target antigravity`),
     },
     mcp: {
       path: `.vericrate/mcp-config.json`,
@@ -774,6 +854,8 @@ function renderItemDetail(catalog: CatalogDoc, item: CatalogItem): string {
 
   const metrics = item.verification.metrics || {};
   const cloneVerifyCmd = buildRegistryCloneCommand(item);
+  const tier2KernelCmd = `uvx vericrate check lean-kernel . --receipt-out tier2-receipt.json`;
+  const tier3SemanticCmd = `uvx vericrate check semantic . --provider openai --dry-run`;
   const bibtexSnippet = isPack ? "" : buildBibtex(item, baseUrl);
 
   return `
@@ -799,33 +881,9 @@ function renderItemDetail(catalog: CatalogDoc, item: CatalogItem): string {
           ${
             isPack
               ? `
-          ${
-            isGated
-              ? `
-          <div class="panel gated-cta-panel">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap;">
-              <div>
-                <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:6px;">
-                  <span class="pill pill-amber">Gated Payload · Non-Custodial MoR</span>
-                  <span class="pill pill-emerald">Zero Pay-to-Win · Identical Tier 0+1 Bar</span>
-                </div>
-                <h2 style="margin:0 0 4px;font-size:18px;">Get Verified Pack (${esc(priceLabel)})</h2>
-                <p style="margin:0;font-size:13.5px;color:var(--ink-muted);">
-                  Includes full <code class="mono">SKILL.md</code> instructions, deterministic <code class="mono">verify.py</code> verifier, test fixtures, and signed <code class="mono">--license-token</code> verified locally against <code class="mono">bundle_sha256</code>.
-                </p>
-              </div>
-              ${
-                item.pricing.checkout_url
-                  ? `<a href="${esc(item.pricing.checkout_url)}" target="_blank" rel="noopener" class="btn btn-emerald">Get Verified Pack (${esc(priceLabel)}) ↗</a>`
-                  : `<a href="/submit" data-nav="/submit" class="btn btn-emerald">Request License Access</a>`
-              }
-            </div>
-          </div>`
-              : ""
-          }
           <div class="panel">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
-              <h2 style="margin:0;font-size:17px;">5-Target 1-Click Install${isGated ? " (License Token Required)" : " (Zero-Clone Remote)"}</h2>
+              <h2 style="margin:0;font-size:17px;">5-Target 1-Click Install (100% Free · Zero-Clone Remote)</h2>
               <span class="pill mono">Fail-Closed SHA-256</span>
             </div>
             <div class="tabs">
@@ -854,7 +912,7 @@ function renderItemDetail(catalog: CatalogDoc, item: CatalogItem): string {
               : `
           <div class="panel">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
-              <h2 style="margin:0;font-size:17px;">Clone Pinned Commit &amp; Verify Locally</h2>
+              <h2 style="margin:0;font-size:17px;">Clone Pinned Commit &amp; Verify Locally (Tier 1 → Tier 2 → Tier 3)</h2>
               ${
                 pinnedStatementUrl
                   ? `<a href="${esc(pinnedStatementUrl)}" target="_blank" rel="noopener" class="btn btn-sm btn-emerald">Inspect Pinned Statement.lean ↗</a>`
@@ -864,6 +922,18 @@ function renderItemDetail(catalog: CatalogDoc, item: CatalogItem): string {
             <div class="code-block">
               <button type="button" class="copy-float" data-copy="${esc(cloneVerifyCmd)}">Copy</button>
               <pre>${esc(cloneVerifyCmd)}</pre>
+            </div>
+            <div style="margin-top:10px;display:grid;gap:8px;">
+              <div style="font-size:12.5px;color:var(--ink-subtle);">Tier 2 Kernel Replay (<code class="mono">lake build</code> + <code class="mono">#print axioms</code> + OIDC receipt):</div>
+              <div class="code-block">
+                <button type="button" class="copy-float" data-copy="${esc(tier2KernelCmd)}">Copy</button>
+                <pre>${esc(tier2KernelCmd)}</pre>
+              </div>
+              <div style="font-size:12.5px;color:var(--ink-subtle);">Tier 3 BYOK Semantic Scope Audit (Open Rubric v1 · OpenAI / Anthropic / Gemini):</div>
+              <div class="code-block">
+                <button type="button" class="copy-float" data-copy="${esc(tier3SemanticCmd)}">Copy</button>
+                <pre>${esc(tier3SemanticCmd)}</pre>
+              </div>
             </div>
           </div>`
           }
@@ -891,7 +961,7 @@ function renderItemDetail(catalog: CatalogDoc, item: CatalogItem): string {
               ? `
           <div class="panel">
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:8px;flex-wrap:wrap;">
-              <h2 style="margin:0;font-size:17px;">SKILL.md Preview (Public Free Pack)</h2>
+              <h2 style="margin:0;font-size:17px;">SKILL.md Preview (100% Free &amp; Open)</h2>
               <div style="display:flex;gap:8px;">
                 <a href="/packs/${item.id}/SKILL.md" target="_blank" rel="noopener" class="btn btn-sm mono">Raw SKILL.md</a>
                 ${item.public_preview.has_verifier ? `<a href="/packs/${item.id}/verify.py" target="_blank" rel="noopener" class="btn btn-sm mono">verify.py</a>` : ""}
@@ -899,16 +969,7 @@ function renderItemDetail(catalog: CatalogDoc, item: CatalogItem): string {
             </div>
             <div class="markdown-preview">${esc(item.public_preview.skill_markdown)}</div>
           </div>`
-              : isGated
-                ? `
-          <div class="panel">
-            <h2 style="margin:0 0 8px;font-size:17px;">Public Spec / Gated Payload Boundary</h2>
-            <p style="margin:0;font-size:14px;color:var(--ink-muted);">
-              The problem specification, prevented failure modes, Tier 0 permission card, and immutable SHA-256 verification receipt above are 100% public and audited before listing.
-              The private <code class="mono">SKILL.md</code> playbook, deterministic <code class="mono">verify.py</code> verifier, and test fixtures are delivered through the VeriCrate License Gate once you pass <code class="mono">--license-token</code>.
-            </p>
-          </div>`
-                : ""
+              : ""
           }
 
           ${renderCrossWingPanel(catalog, item)}
@@ -925,7 +986,7 @@ function renderItemDetail(catalog: CatalogDoc, item: CatalogItem): string {
               <tr><th>Shell</th><td>${esc(item.permissions.shell)}</td></tr>
               <tr><th>Filesystem</th><td>${esc(item.permissions.filesystem)}</td></tr>
               <tr><th>Secrets Access</th><td>${item.permissions.secrets_access ? "true (BLOCKED)" : "false (isolated)"}</td></tr>
-              <tr><th>Payload Mode</th><td>${item.payload.gated ? "gated (license required)" : "open / free"}</td></tr>
+              <tr><th>Access</th><td>100% free &amp; open</td></tr>
             </table>
           </div>`
               : `
@@ -1062,7 +1123,7 @@ function renderWanted(): string {
 
 function renderSubmit(catalog: CatalogDoc): string {
   const step1 = `uvx vericrate init ./my-pack-or-repo`;
-  const step2 = `# For AI Agent Packs (Tier 0 Safety + Tier 1 Self-Test)\nuvx vericrate check pack ./my-pack --update-hash\n\n# For Lean 4 Formalizations\nuvx vericrate check lean ./my-lean-repo\n\n# For Papers / Research Briefs\nuvx vericrate check citations ./paper.md`;
+  const step2 = `# Tier 0+1: AI Agent Packs (Safety Gate + Deterministic Self-Tests)\nuvx vericrate check pack ./my-pack --update-hash\n\n# Tier 1 / Tier 2: Lean 4 Formalizations (Static + Kernel/OIDC Receipt)\nuvx vericrate check lean ./my-lean-repo\nuvx vericrate check lean-kernel ./my-lean-repo --receipt-out tier2-receipt.json\n\n# Tier 3: Model-Neutral BYOK Semantic Scope Audit (Open Rubric v1)\nuvx vericrate check semantic ./my-pack-or-repo --provider openai --dry-run\n\n# Live Citations & Scope Audit\nuvx vericrate check citations ./paper.md`;
   const mcpSnippet = JSON.stringify(
     {
       mcpServers: {
@@ -1275,7 +1336,7 @@ function wireEvents(): void {
       const mode = btn.getAttribute("data-diag-mode") as AppState["diagMode"];
       state.diagMode = mode;
       state.diagTarget =
-        mode === "pack"
+        mode === "pack" || mode === "semantic"
           ? "./packs/zero-error-financial-reconciler"
           : mode === "citations"
             ? "./research-brief.md"

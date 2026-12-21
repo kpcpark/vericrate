@@ -5,7 +5,7 @@
   "track": "enterprise-sop",
   "version": "1.0.0",
   "title": "Citation-Verified Research & Executive Brief",
-  "bundle_sha256": "51edc0b42b11e04d358c800a8dba80e7ae7563f254e8234bde3b7e42a8912ba1",
+  "bundle_sha256": "4f7a29cced34c00f7fe4ba3eed7216f246dbce2f1b590b4349d1b450c1858676",
   "commit_sha": null,
   "repository_url": null,
   "permissions": {
@@ -16,8 +16,8 @@
   },
   "verification": {
     "tier_reached": 1,
-    "verified_at": "2026-12-21T15:52:01Z",
-    "engine_version": "vericrate-cli/0.1.0",
+    "verified_at": "2026-12-21T20:23:13Z",
+    "engine_version": "vericrate-cli/0.1.1",
     "checks": {
       "safety_gate": "pass",
       "schema_valid": "pass",
@@ -25,9 +25,9 @@
       "verifier_tests": "pass"
     },
     "metrics": {
-      "test_passed": 2,
+      "test_passed": 7,
       "test_failed": 0,
-      "bundle_files": 5
+      "bundle_files": 10
     },
     "receipt_path": "/receipts/citation-verified-research-brief.json",
     "badge_path": "/badge/citation-verified-research-brief.svg"

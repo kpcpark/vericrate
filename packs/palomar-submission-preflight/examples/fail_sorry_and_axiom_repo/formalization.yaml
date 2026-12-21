@@ -1,0 +1,5 @@
+id: bad-trust-boundary-demo
+title: Trust Boundary Violation Example
+theorem_name: bad_identity
+lean_toolchain: leanprover/lean4:v4.36.0
+relationship: exact

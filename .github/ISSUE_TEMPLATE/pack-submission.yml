@@ -1,0 +1,101 @@
+name: Submit AI Agent Pack (/library)
+description: Submit a Tier-0-screened audit-ready AI agent manual or skill pack (Track A Enterprise SOP or Track B Technical Verification).
+title: "[Pack Submission] "
+labels: ["pack-submission"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Submit an AI agent pack for indexing under [`/library`](https://vericrate.pages.dev/library).
+        Before submitting, run `vericrate init <dir>` and `vericrate check pack <dir> --update-hash --json` locally (or via `uvx vericrate check pack <dir> --json`).
+        All packs follow **Zero Pay-to-Win** and must pass the Tier 0 Safety Gate (`secrets_access: false`) and Tier 1 deterministic `verify.py --self-test`.
+
+  - type: input
+    id: slug
+    attributes:
+      label: Pack Slug
+      description: Lowercase kebab-case identifier (matches `vericrate.json` `id`).
+      placeholder: e.g. kr-pipa-privacy-policy-auditor
+    validations:
+      required: true
+
+  - type: dropdown
+    id: track
+    attributes:
+      label: Pack Track
+      description: Select the primary track for this pack.
+      options:
+        - enterprise-sop (Track A — Enterprise Operational SOP)
+        - technical-verification (Track B — Technical & Verification Pack)
+    validations:
+      required: true
+
+  - type: input
+    id: repo_or_pr
+    attributes:
+      label: Public Repository URL or Pull Request Link
+      description: Link to your public repo, branch, or PR adding `packs/<slug>/`.
+      placeholder: https://github.com/org/repo or https://github.com/kpcpark/vericrate/pull/123
+    validations:
+      required: true
+
+  - type: input
+    id: languages
+    attributes:
+      label: Languages
+      description: Comma-separated ISO 639-1 language codes supported by the pack.
+      placeholder: en, ko
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: targets
+    attributes:
+      label: Supported Agent Runtimes
+      description: Select the agent targets tested with `vericrate add`.
+      options:
+        - label: Claude Code (`claude`)
+        - label: Cursor (`cursor`)
+        - label: Codex (`codex`)
+        - label: Antigravity (`antigravity`)
+        - label: MCP (`mcp`)
+
+  - type: textarea
+    id: problem_and_failure_modes
+    attributes:
+      label: Problem & Failure Modes Prevented
+      description: Describe the workflow risk and specific failure modes blocked by this pack.
+      placeholder: |
+        - Failure mode 1: ...
+        - Failure mode 2: ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: verifier_summary
+    attributes:
+      label: Deterministic Verifier (`verify.py`) & Test Fixtures
+      description: Summarize the pure-stdlib checks enforced by `verify.py` and the passing/failing fixtures under `examples/`.
+    validations:
+      required: true
+
+  - type: textarea
+    id: check_output
+    attributes:
+      label: Pre-Flight Receipt (`vericrate check pack <dir> --json`)
+      description: Paste the JSON output including `ok`, `tier_reached`, and `bundle_sha256`.
+      render: json
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: safety_checklist
+    attributes:
+      label: Tier 0 Safety & Clean-Room Attestation
+      options:
+        - label: "`permissions.secrets_access` is `false` and network/shell/filesystem permissions are least-privilege."
+          required: true
+        - label: "Pack contains zero hidden Unicode/bidi characters, prompt-injection patterns, or banned RCE calls (`subprocess`, `os.system`, `eval`, `exec`)."
+          required: true
+        - label: "Pack is original or appropriately open-licensed (e.g. MIT) with no private third-party proprietary material or implied institutional endorsement."
+          required: true

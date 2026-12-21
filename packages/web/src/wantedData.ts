@@ -115,48 +115,39 @@ export const WANTED_PACKS: WantedPack[] = [
   },
 ];
 
+const ISSUE_NEW_BASE = "https://github.com/kpcpark/vericrate/issues/new";
+
+export function buildPackSubmissionIssueUrl(): string {
+  return `${ISSUE_NEW_BASE}?template=pack-submission.yml`;
+}
+
+export function buildRegistrySubmissionIssueUrl(): string {
+  return `${ISSUE_NEW_BASE}?template=registry-spec-submission.yml`;
+}
+
 export function buildWantedIssueUrl(pack?: WantedPack): string {
-  const base = "https://github.com/kpcpark/vericrate/issues/new";
   const params = new URLSearchParams();
+  params.set("template", "wanted-pack-request.yml");
+  params.set("labels", "wanted-pack");
   if (pack) {
     params.set("title", `[Wanted Pack] ${pack.slug}`);
-    params.set("labels", "wanted-pack");
+    params.set("action_type", "Upvote an existing /wanted pack");
+    params.set("slug", pack.slug);
     params.set(
-      "body",
-      [
-        `## Pack Request / Claim: \`${pack.slug}\``,
-        `- **Track:** \`${pack.track}\``,
-        `- **Languages:** ${pack.languages.join(", ")}`,
-        "",
-        `### Problem`,
-        pack.problem,
-        "",
-        `### Deterministic Checks Needed`,
-        ...pack.requiredChecks.map((c) => `- [ ] ${c}`),
-        "",
-        `### Action`,
-        `Comment whether you are upvoting demand or claiming this pack to build and submit via PR.`,
-      ].join("\n")
+      "track",
+      pack.track === "enterprise-sop"
+        ? "enterprise-sop (Track A — Enterprise Operational SOP)"
+        : "technical-verification (Track B — Technical & Verification Pack)"
+    );
+    params.set("languages", pack.languages.join(", "));
+    params.set("problem", pack.problem);
+    params.set(
+      "deterministic_checks",
+      pack.requiredChecks.map((c) => `- ${c}`).join("\n")
     );
   } else {
-    params.set("title", "[Wanted Pack] <your-pack-slug>");
-    params.set("labels", "wanted-pack");
-    params.set(
-      "body",
-      [
-        "## Propose a New Verified Pack",
-        "- **Wing / Track:** `enterprise-sop` or `technical-verification`",
-        "- **Languages:** e.g. `en`, `ko`",
-        "- **Target Agents:** `claude`, `cursor`, `codex`, `antigravity`, `mcp`",
-        "",
-        "### Failure Modes This Pack Must Prevent",
-        "1. ",
-        "2. ",
-        "",
-        "### Deterministic Verification Check (`verify.py`)",
-        "Describe the exact machine-checkable invariant.",
-      ].join("\n")
-    );
+    params.set("title", "[Wanted Pack] ");
+    params.set("action_type", "Propose a new verified pack");
   }
-  return `${base}?${params.toString()}`;
+  return `${ISSUE_NEW_BASE}?${params.toString()}`;
 }

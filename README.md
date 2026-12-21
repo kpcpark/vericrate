@@ -127,7 +127,13 @@ vericrate/
 ├── docs/
 │   ├── PHASE0_BLUEPRINT.md           # Phase 0 technical blueprint & roadmap
 │   ├── PHASE1A_DISTRIBUTION.md       # Phase 1A distribution checklist & 29-repo badge table
-│   └── PHASE1B_MONETIZATION.md       # Phase 1B non-custodial MoR & R2 License Gate guide
+│   ├── PHASE1B_MONETIZATION.md       # Phase 1B non-custodial MoR & R2 License Gate guide
+│   └── LAUNCH_KIT.md                 # Clean-room, zero-hype async launch post drafts
+├── .github/
+│   ├── ISSUE_TEMPLATE/               # Structured forms for /library, /registry, and /wanted
+│   └── workflows/
+│       ├── ci.yml                    # Automated CI verification, Action test & web build pipeline
+│       └── release.yml               # Zero-secret 4-channel v* release (GitHub, PyPI, npm, MCP Registry)
 ├── schemas/verified-item.schema.json # VerifiedItem v1 JSON Schema (Draft 2020-12)
 ├── packages/
 │   ├── cli/                          # 3-in-1 checker, remote 5-target installer, catalog builder
@@ -138,9 +144,6 @@ vericrate/
 ├── packs/                            # 12 bilingual (EN/KO) first-party audit-ready AI packs
 ├── scripts/                          # Clean-room distribution & badge automation scripts
 ├── tests/                            # Python CLI, Action, Node MCP & Worker automated test suites
-├── .github/workflows/
-│   ├── ci.yml                        # Automated CI verification, Action test & web build pipeline
-│   └── release.yml                   # Zero-secret 4-channel v* release (GitHub, PyPI, npm, MCP Registry)
 └── wrangler.toml                     # Cloudflare Pages build configuration ($0/month)
 ```
 

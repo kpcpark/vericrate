@@ -1,0 +1,88 @@
+name: Submit Formal Specification (/registry)
+description: Index a public open-source Lean 4 formalization (commit-SHA pinned, 0 sorry, standard axioms only).
+title: "[Registry Spec] "
+labels: ["registry-submission"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Submit a public open-source Lean 4 formalization for indexing under [`/registry`](https://vericrate.pages.dev/registry).
+        Before submitting, run `vericrate check lean <repo-dir> --json` (or the `kpcpark/vericrate@v0.1.1` GitHub Action in `mode: lean`).
+        Every `/registry` entry is pinned to an immutable 40-hex commit SHA and generates a verifiable JSON receipt and SVG README badge.
+
+  - type: input
+    id: repo_url
+    attributes:
+      label: Public GitHub Repository URL
+      description: Must be a publicly accessible open-source repository.
+      placeholder: https://github.com/owner/repo
+    validations:
+      required: true
+
+  - type: input
+    id: commit_sha
+    attributes:
+      label: Pinned Commit SHA (40-hex)
+      description: Exact commit SHA (and optional release tag) to bind to the verification receipt.
+      placeholder: 40-character hexadecimal commit hash
+    validations:
+      required: true
+
+  - type: input
+    id: license
+    attributes:
+      label: Open-Source License (SPDX)
+      placeholder: MIT or Apache-2.0
+    validations:
+      required: true
+
+  - type: input
+    id: toolchain
+    attributes:
+      label: Lean Toolchain
+      description: Contents of `lean-toolchain`.
+      placeholder: leanprover/lean4:v4.36.0
+    validations:
+      required: true
+
+  - type: input
+    id: statement_path
+    attributes:
+      label: Proof-Free Statement File Path (Optional)
+      description: Path to proof-free `*Statement.lean` if isolated from proof files.
+      placeholder: e.g. MyProject/Statement.lean
+    validations:
+      required: false
+
+  - type: textarea
+    id: external_refs
+    attributes:
+      label: External Archival & Registry Links (Optional)
+      description: Provide Zenodo DOI, arXiv ID, and/or Palomar Registry ID if available.
+      placeholder: |
+        - Zenodo DOI: 10.5281/zenodo.xxxxxxx
+        - arXiv ID: 26xx.xxxxx
+        - Palomar ID: PALOMAR-YYYY-MM-DD-xxxxxx
+    validations:
+      required: false
+
+  - type: textarea
+    id: check_output
+    attributes:
+      label: Pre-Flight Output (`vericrate check lean <repo-dir> --json`)
+      description: Paste the JSON output from `vericrate check lean`.
+      render: json
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: attestation_checklist
+    attributes:
+      label: Verification & Independence Attestation
+      options:
+        - label: "Repository is publicly accessible under an OSI-approved open-source license."
+          required: true
+        - label: "Checked `0 sorry`, standard axioms only, and no meta-overrides (`native_decide`, `unsafe`, `implemented_by`, `@[extern]`)."
+          required: true
+        - label: "Submission is factual and implies no unauthorized endorsement by any university or external registry."
+          required: true

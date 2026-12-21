@@ -1,0 +1,77 @@
+name: Wanted Pack Request / Claim (/wanted)
+description: Propose a new audit-ready AI agent pack, upvote demand, or claim an existing pack from the /wanted board.
+title: "[Wanted Pack] "
+labels: ["wanted-pack"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this form to propose a new verified AI agent pack for [`/wanted`](https://vericrate.pages.dev/wanted), upvote demand for an existing request, or claim a pack to implement and submit via PR.
+
+  - type: dropdown
+    id: action_type
+    attributes:
+      label: Request Type
+      options:
+        - Propose a new verified pack
+        - Upvote an existing /wanted pack
+        - Claim a /wanted pack to build and submit via PR
+    validations:
+      required: true
+
+  - type: input
+    id: slug
+    attributes:
+      label: Pack Slug
+      description: Existing `/wanted` slug or proposed lowercase kebab-case slug.
+      placeholder: e.g. github-actions-sha-pin-auditor
+    validations:
+      required: true
+
+  - type: dropdown
+    id: track
+    attributes:
+      label: Pack Track
+      options:
+        - enterprise-sop (Track A — Enterprise Operational SOP)
+        - technical-verification (Track B — Technical & Verification Pack)
+    validations:
+      required: true
+
+  - type: input
+    id: languages
+    attributes:
+      label: Languages
+      placeholder: en, ko
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: targets
+    attributes:
+      label: Target Agent Runtimes
+      options:
+        - label: Claude Code (`claude`)
+        - label: Cursor (`cursor`)
+        - label: Codex (`codex`)
+        - label: Antigravity (`antigravity`)
+        - label: MCP (`mcp`)
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Workflow Problem & Failure Modes to Prevent
+      description: Explain what concrete error, omission, or drift this pack must catch before delivery.
+    validations:
+      required: true
+
+  - type: textarea
+    id: deterministic_checks
+    attributes:
+      label: Deterministic Checks Needed (`verify.py`)
+      description: List the exact machine-checkable invariants or structured assertions `verify.py` should enforce.
+      placeholder: |
+        - Check 1: ...
+        - Check 2: ...
+    validations:
+      required: true

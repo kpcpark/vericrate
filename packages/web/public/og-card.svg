@@ -1,0 +1,97 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" role="img" aria-label="VeriCrate — Verified Registry for Formal Specs &amp; Audit-Ready AI Agent Packs">
+  <defs>
+    <linearGradient id="bg-grad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#090e1a" />
+      <stop offset="55%" stop-color="#0d1526" />
+      <stop offset="100%" stop-color="#09101d" />
+    </linearGradient>
+    <radialGradient id="glow-emerald" cx="85%" cy="8%" r="48%">
+      <stop offset="0%" stop-color="#10b981" stop-opacity="0.22" />
+      <stop offset="100%" stop-color="#10b981" stop-opacity="0" />
+    </radialGradient>
+    <radialGradient id="glow-sky" cx="12%" cy="92%" r="46%">
+      <stop offset="0%" stop-color="#0284c7" stop-opacity="0.20" />
+      <stop offset="100%" stop-color="#0284c7" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="headline-accent" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#34d399" />
+      <stop offset="100%" stop-color="#38bdf8" />
+    </linearGradient>
+    <pattern id="subtle-grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#1e293b" stroke-opacity="0.35" stroke-width="1" />
+    </pattern>
+    <clipPath id="card-left-clip">
+      <rect x="72" y="328" width="516" height="164" rx="14" />
+    </clipPath>
+    <clipPath id="card-right-clip">
+      <rect x="612" y="328" width="516" height="164" rx="14" />
+    </clipPath>
+  </defs>
+
+  <!-- Canvas background -->
+  <rect width="1200" height="630" fill="url(#bg-grad)" />
+  <rect width="1200" height="630" fill="url(#subtle-grid)" />
+  <rect width="1200" height="630" fill="url(#glow-emerald)" />
+  <rect width="1200" height="630" fill="url(#glow-sky)" />
+
+  <!-- Outer container frame -->
+  <rect x="28" y="28" width="1144" height="574" rx="20" fill="#0b1220" fill-opacity="0.62" stroke="#1e293b" stroke-width="1.5" />
+
+  <!-- Top Bar: Brand Mark + Wordmark + Version + Trust Pill -->
+  <g>
+    <rect x="72" y="64" width="46" height="46" rx="11" fill="#0b1220" stroke="#10b981" stroke-opacity="0.65" stroke-width="1.8" />
+    <path d="M95 72L108 79.2V94.8L95 102L82 94.8V79.2L95 72Z" fill="none" stroke="#10b981" stroke-width="2.4" />
+    <path d="M89.2 87.6L93.4 91.8L101.5 82.8" fill="none" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
+
+    <text x="134" y="97" fill="#f8fafc" font-family="'Plus Jakarta Sans', 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif" font-size="30" font-weight="800" letter-spacing="-0.6">VeriCrate</text>
+
+    <rect x="292" y="73" width="76" height="28" rx="14" fill="#111827" stroke="#334155" stroke-width="1" />
+    <text x="330" y="92" text-anchor="middle" fill="#94a3b8" font-family="'IBM Plex Mono', 'Cascadia Mono', Consolas, monospace" font-size="13" font-weight="600">v0.1.1</text>
+
+    <rect x="774" y="71" width="354" height="32" rx="16" fill="#064e3b" fill-opacity="0.48" stroke="#10b981" stroke-opacity="0.5" stroke-width="1.2" />
+    <circle cx="794" cy="87" r="4.5" fill="#10b981" />
+    <text x="808" y="92" fill="#6ee7b7" font-family="'IBM Plex Mono', 'Cascadia Mono', Consolas, monospace" font-size="13" font-weight="600" letter-spacing="0.2">SHA-256 PINNED · ZERO PAY-TO-WIN · MIT</text>
+  </g>
+
+  <!-- Hero Headline & Subtitle -->
+  <text x="72" y="186" fill="#f8fafc" font-family="'Plus Jakarta Sans', 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif" font-size="47" font-weight="800" letter-spacing="-1.1">Verified Registry for Formal Specs</text>
+  <text x="72" y="244" font-family="'Plus Jakarta Sans', 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif" font-size="47" font-weight="800" letter-spacing="-1.1">
+    <tspan fill="#94a3b8">&amp; </tspan><tspan fill="url(#headline-accent)">Audit-Ready AI Agent Packs</tspan>
+  </text>
+  <text x="72" y="290" fill="#94a3b8" font-family="'Plus Jakarta Sans', 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif" font-size="20" font-weight="500">One fail-closed verification engine · 3-in-1 CLI &amp; GitHub Action · Read-only MCP server</text>
+
+  <!-- Wing 1 Card: /registry -->
+  <g clip-path="url(#card-left-clip)">
+    <rect x="72" y="328" width="516" height="164" rx="14" fill="#0f172a" />
+    <rect x="72" y="328" width="516" height="4" fill="#38bdf8" />
+  </g>
+  <rect x="72" y="328" width="516" height="164" rx="14" fill="none" stroke="#243047" stroke-width="1.5" />
+  <rect x="96" y="352" width="166" height="26" rx="13" fill="#0c4a6e" fill-opacity="0.55" stroke="#38bdf8" stroke-opacity="0.45" stroke-width="1" />
+  <text x="179" y="369" text-anchor="middle" fill="#7dd3fc" font-family="'IBM Plex Mono', 'Cascadia Mono', Consolas, monospace" font-size="12" font-weight="600">WING 1 · /registry</text>
+  <rect x="466" y="352" width="98" height="26" rx="13" fill="#1e293b" stroke="#334155" stroke-width="1" />
+  <text x="515" y="369" text-anchor="middle" fill="#e0f2fe" font-family="'IBM Plex Mono', 'Cascadia Mono', Consolas, monospace" font-size="12" font-weight="600">29 SPECS</text>
+  <text x="96" y="414" fill="#f8fafc" font-family="'Plus Jakarta Sans', 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif" font-size="23" font-weight="700" letter-spacing="-0.3">MIT Lean 4 Formalizations</text>
+  <text x="96" y="444" fill="#cbd5e1" font-family="'Plus Jakarta Sans', 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif" font-size="15.5" font-weight="500">376,035 lines · 0 sorry · standard axioms only</text>
+  <text x="96" y="471" fill="#7dd3fc" font-family="'IBM Plex Mono', 'Cascadia Mono', Consolas, monospace" font-size="13.5" font-weight="500">Commit-SHA pinned · Zenodo DOIs · Palomar links</text>
+
+  <!-- Wing 2 Card: /library -->
+  <g clip-path="url(#card-right-clip)">
+    <rect x="612" y="328" width="516" height="164" rx="14" fill="#0f172a" />
+    <rect x="612" y="328" width="516" height="4" fill="#10b981" />
+  </g>
+  <rect x="612" y="328" width="516" height="164" rx="14" fill="none" stroke="#243047" stroke-width="1.5" />
+  <rect x="636" y="352" width="160" height="26" rx="13" fill="#064e3b" fill-opacity="0.55" stroke="#10b981" stroke-opacity="0.45" stroke-width="1" />
+  <text x="716" y="369" text-anchor="middle" fill="#6ee7b7" font-family="'IBM Plex Mono', 'Cascadia Mono', Consolas, monospace" font-size="12" font-weight="600">WING 2 · /library</text>
+  <rect x="1006" y="352" width="98" height="26" rx="13" fill="#1e293b" stroke="#334155" stroke-width="1" />
+  <text x="1055" y="369" text-anchor="middle" fill="#d1fae5" font-family="'IBM Plex Mono', 'Cascadia Mono', Consolas, monospace" font-size="12" font-weight="600">12 PACKS</text>
+  <text x="636" y="414" fill="#f8fafc" font-family="'Plus Jakarta Sans', 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif" font-size="23" font-weight="700" letter-spacing="-0.3">Audit-Ready AI Agent Packs</text>
+  <text x="636" y="444" fill="#cbd5e1" font-family="'Plus Jakarta Sans', 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif" font-size="15.5" font-weight="500">Tier 0 AST/bidi safety gate + deterministic verify.py</text>
+  <text x="636" y="471" fill="#6ee7b7" font-family="'IBM Plex Mono', 'Cascadia Mono', Consolas, monospace" font-size="13.5" font-weight="500">Claude · Cursor · Codex · Antigravity · MCP</text>
+
+  <!-- Bottom Terminal Install & Domain Bar -->
+  <rect x="72" y="516" width="1056" height="56" rx="12" fill="#050811" stroke="#243047" stroke-width="1.4" />
+  <text x="98" y="550" font-family="'IBM Plex Mono', 'Cascadia Mono', Consolas, monospace" font-size="16" font-weight="500">
+    <tspan fill="#10b981">$</tspan><tspan fill="#e2e8f0"> uvx vericrate add &lt;slug&gt; --target claude</tspan><tspan fill="#64748b">  # Fail-Closed SHA-256</tspan>
+  </text>
+  <text x="1102" y="550" text-anchor="end" fill="#38bdf8" font-family="'IBM Plex Mono', 'Cascadia Mono', Consolas, monospace" font-size="16" font-weight="600">vericrate.pages.dev</text>
+</svg>

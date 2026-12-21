@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://vericrate.pages.dev/sitemap.xml

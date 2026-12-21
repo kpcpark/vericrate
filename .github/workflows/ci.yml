@@ -83,6 +83,9 @@ jobs:
           test -f packages/web/dist/catalog.json
           test -f packages/web/dist/llms.txt
           test -f packages/web/dist/sitemap.xml
+          test -f packages/web/dist/robots.txt
+          test -f packages/web/dist/og-card.png
+          test -f packages/web/dist/og-card.svg
           test -f packages/web/dist/.well-known/vericrate.json
           test -f packages/web/dist/_redirects
           test -f packages/web/dist/_headers

@@ -6,7 +6,12 @@ import {
   MALICIOUS_SKILL_SAMPLE,
   lintBrowserInput,
 } from "./linter";
-import { WANTED_PACKS, buildWantedIssueUrl } from "./wantedData";
+import {
+  WANTED_PACKS,
+  buildPackSubmissionIssueUrl,
+  buildRegistrySubmissionIssueUrl,
+  buildWantedIssueUrl,
+} from "./wantedData";
 
 interface AppState {
   catalog: CatalogDoc | null;
@@ -233,7 +238,7 @@ function renderHome(catalog: CatalogDoc): string {
   return `
   <section class="hero">
     <div class="container">
-      <div class="hero-eyebrow">PHASE 0 LIVE · SHA-256 PINNED · ZERO PAY-TO-WIN</div>
+      <div class="hero-eyebrow">v0.1.1 LIVE · SHA-256 PINNED · ZERO PAY-TO-WIN</div>
       <h1>The verified registry for formal specs &amp; audit-ready AI agent packs.</h1>
       <p class="hero-sub">
         One fail-closed verification engine powering <strong>/registry</strong> (Lean 4 formalizations &amp; citation receipts)
@@ -807,7 +812,7 @@ function renderSubmit(catalog: CatalogDoc): string {
         <div>
           <span class="pill pill-emerald">Zero-Friction Onboarding · /submit</span>
           <h1 style="margin:8px 0 4px;font-size:30px;letter-spacing:-0.02em;">Submit a Verified Pack or Formal Spec</h1>
-          <p>Phase 0 submissions are 100% free, git-native, and screened automatically by the VeriCrate CI gate.</p>
+          <p>Public submissions are 100% free, git-native, and screened automatically by the VeriCrate CI gate.</p>
         </div>
       </div>
 
@@ -832,11 +837,13 @@ function renderSubmit(catalog: CatalogDoc): string {
           </div>
 
           <div class="panel">
-            <h2 style="margin:0 0 8px;font-size:17px;">Step 3 — Open a Pull Request or Submission Issue</h2>
-            <p style="margin:0 0 14px;font-size:14px;color:var(--ink-muted);">Add your pack under <code class="mono">packs/&lt;slug&gt;/</code> (or formal spec JSON under <code class="mono">registry/&lt;slug&gt;.json</code>) and open a PR. GitHub Actions runs Tier 0+1 checks and publishes your badge and receipt automatically.</p>
+            <h2 style="margin:0 0 8px;font-size:17px;">Step 3 — Open a Pull Request or Structured Submission Issue</h2>
+            <p style="margin:0 0 14px;font-size:14px;color:var(--ink-muted);">Add your pack under <code class="mono">packs/&lt;slug&gt;/</code> (or formal spec JSON under <code class="mono">registry/&lt;slug&gt;.json</code>) and open a PR, or use our structured GitHub Issue forms. GitHub Actions runs Tier 0+1 checks and publishes your badge and receipt automatically.</p>
             <div style="display:flex;gap:10px;flex-wrap:wrap;">
-              <a href="https://github.com/kpcpark/vericrate" target="_blank" rel="noopener" class="btn btn-primary">Open GitHub Repository ↗</a>
-              <a href="${esc(buildWantedIssueUrl())}" target="_blank" rel="noopener" class="btn">Submit via Issue ↗</a>
+              <a href="${esc(buildPackSubmissionIssueUrl())}" target="_blank" rel="noopener" class="btn btn-emerald">Submit AI Pack (/library) ↗</a>
+              <a href="${esc(buildRegistrySubmissionIssueUrl())}" target="_blank" rel="noopener" class="btn btn-primary">Submit Lean 4 Spec (/registry) ↗</a>
+              <a href="${esc(buildWantedIssueUrl())}" target="_blank" rel="noopener" class="btn">Request Wanted Pack ↗</a>
+              <a href="https://github.com/kpcpark/vericrate" target="_blank" rel="noopener" class="btn">Open GitHub PR ↗</a>
             </div>
           </div>
         </div>
@@ -1090,6 +1097,54 @@ function wireEvents(): void {
   });
 }
 
+function updateDocumentMeta(catalog: CatalogDoc): void {
+  const path = state.route.replace(/\/+$/, "") || "/";
+  const baseUrl = catalog.base_url || "https://vericrate.pages.dev";
+  let title = "VeriCrate — Verified Registry for Formal Specs & Audit-Ready AI Agent Packs";
+  let desc =
+    "SHA-256 content-pinned registry for 29 MIT Lean 4 formal specifications (/registry) and 12 Tier-0-screened audit-ready AI agent packs (/library) mountable across Claude Code, Cursor, Codex, Antigravity, and MCP.";
+
+  if (path === "/library") {
+    title = `Audit-Ready AI Agent Packs (${catalog.counts.library}) — VeriCrate /library`;
+    desc =
+      "Tier-0-screened bilingual (EN/KO) AI agent packs with deterministic stdlib verifiers, least-privilege permission cards, and 5-target 1-command install.";
+  } else if (path === "/registry") {
+    title = `Verified Lean 4 Formal Specs (${catalog.counts.registry}) — VeriCrate /registry`;
+    desc =
+      "Commit-SHA pinned public MIT Lean 4 formalizations with zero sorry, standard axioms only, Zenodo DOIs, and verifiable SVG README badges.";
+  } else if (path === "/wanted") {
+    title = "Wanted Verified Packs — VeriCrate /wanted";
+    desc =
+      "Demand-driven roadmap of requested Track A (Enterprise SOP) and Track B (Technical Verification) AI agent packs.";
+  } else if (path === "/submit") {
+    title = "Submit a Pack or Lean 4 Spec — VeriCrate /submit";
+    desc =
+      "Run vericrate init and vericrate check locally and submit verified AI agent packs or MIT Lean 4 repositories via PR or structured GitHub Issue.";
+  } else {
+    const libMatch = path.match(/^\/library\/([a-z0-9-]+)$/);
+    const regMatch = path.match(/^\/registry\/([a-z0-9-]+)$/);
+    const matched = libMatch
+      ? catalog.items.find((i) => i.kind === "pack" && i.id === libMatch[1])
+      : regMatch
+        ? catalog.items.find((i) => i.kind === "registry" && i.id === regMatch[1])
+        : undefined;
+    if (matched) {
+      title = `${matched.title} — VeriCrate`;
+      desc = matched.summary;
+    }
+  }
+
+  document.title = title;
+  const canonicalUrl = `${baseUrl}${path === "/" ? "/" : path}`;
+  document.querySelector('link[rel="canonical"]')?.setAttribute("href", canonicalUrl);
+  document.querySelector('meta[name="description"]')?.setAttribute("content", desc);
+  document.querySelector('meta[property="og:title"]')?.setAttribute("content", title);
+  document.querySelector('meta[property="og:description"]')?.setAttribute("content", desc);
+  document.querySelector('meta[property="og:url"]')?.setAttribute("content", canonicalUrl);
+  document.querySelector('meta[name="twitter:title"]')?.setAttribute("content", title);
+  document.querySelector('meta[name="twitter:description"]')?.setAttribute("content", desc);
+}
+
 function render(): void {
   const root = document.getElementById("app");
   if (!root) return;
@@ -1106,6 +1161,7 @@ function render(): void {
     return;
   }
 
+  updateDocumentMeta(state.catalog);
   root.innerHTML = `${renderHeader(state.catalog.counts)}<main>${renderRouteBody(state.catalog)}</main>${renderFooter(state.catalog)}`;
   wireEvents();
 }

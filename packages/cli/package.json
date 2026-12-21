@@ -29,7 +29,7 @@
   ],
   "readme": "README.md",
   "bin": {
-    "vericrate": "./bin/vericrate.mjs"
+    "vericrate": "bin/vericrate.mjs"
   },
   "files": [
     "bin/",

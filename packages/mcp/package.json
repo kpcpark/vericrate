@@ -30,7 +30,7 @@
   "readme": "README.md",
   "main": "./server.mjs",
   "bin": {
-    "vericrate-mcp": "./server.mjs"
+    "vericrate-mcp": "server.mjs"
   },
   "files": [
     "server.mjs",

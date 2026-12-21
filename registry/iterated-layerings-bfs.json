@@ -1,0 +1,99 @@
+{
+  "schema_version": "1.0",
+  "id": "iterated-layerings-bfs",
+  "kind": "registry",
+  "track": "formal-spec",
+  "title": "Exact Separations, Odd-Minor Maxima, and Edge-Density Thresholds for Iterated Layerings and Iterated BFS",
+  "summary": "Lean 4 formalization (10,883 lines across 10 files, 0 sorry, standard axioms only) in Structural graph theory / combinatorics.",
+  "languages": [
+    "en"
+  ],
+  "version": "1.0.0",
+  "author": {
+    "name": "Yoon-Jong Lee",
+    "handle": "kpcpark",
+    "url": "https://github.com/kpcpark",
+    "orcid": "0009-0003-8085-8815"
+  },
+  "license": "MIT",
+  "repository": {
+    "url": "https://github.com/kpcpark/iterated-layerings-bfs",
+    "commit_sha": "868beec32ede504fac5b97c98a67cdde26a93a88",
+    "tag": "v1.0.0",
+    "statement_path": "IteratedLayerings/IteratedLayeringStatement.lean"
+  },
+  "bundle_sha256": "aa2439c319d3ec13918c085c7d30404d413a1c26e91d985f41ff69a3450cb798",
+  "pricing": {
+    "mode": "free",
+    "price_usd": 0
+  },
+  "permissions": {
+    "network": "none",
+    "shell": "none",
+    "filesystem": "read-only",
+    "secrets_access": false
+  },
+  "targets": [
+    "lean4",
+    "mcp"
+  ],
+  "verification": {
+    "tier_reached": 2,
+    "verified_at": "2026-12-07T00:00:00Z",
+    "engine_version": "vericrate-cli/0.1.0",
+    "toolchain": "leanprover/lean4:v4.36.0",
+    "checks": {
+      "safety_gate": "not_applicable",
+      "schema_valid": "pass",
+      "citation_audit": "pass",
+      "verifier_tests": "not_applicable",
+      "kernel_check": "pass",
+      "oidc_attested": true,
+      "semantic_audit": "not_applicable"
+    },
+    "metrics": {
+      "lean_files": 10,
+      "lean_lines": 10883,
+      "sorry_count": 0,
+      "custom_axioms": 0,
+      "native_decide_count": 0,
+      "standard_axioms_only": true,
+      "leanchecker_ci": true,
+      "review_guide": true,
+      "topic": "Structural graph theory / combinatorics",
+      "statement_lines": 522,
+      "catalog_index": 13
+    },
+    "receipt_path": "/receipts/iterated-layerings-bfs.json",
+    "badge_path": "/badge/iterated-layerings-bfs.svg"
+  },
+  "public_spec": {
+    "problem": "Machine-checked Lean 4 specification and proof for 'Exact Separations, Odd-Minor Maxima, and Edge-Density Thresholds for Iterated Layerings and Iterated BFS' (topic: Structural graph theory / combinatorics, toolchain: leanprover/lean4:v4.36.0).",
+    "failure_modes_prevented": [
+      "Unchecked proof gaps (sorry) or undocumented custom axioms in formal claims",
+      "Floating branch references without commit-SHA and Zenodo DOI archival pinning",
+      "Proof-tactic leakage inside isolated specification file (IteratedLayerings/IteratedLayeringStatement.lean)"
+    ],
+    "sample_interface": "Repository: https://github.com/kpcpark/iterated-layerings-bfs @ v1.0.0 (868beec32ede)\nToolchain: leanprover/lean4:v4.36.0\nStatement: IteratedLayerings/IteratedLayeringStatement.lean (522 lines)",
+    "install_command": "git clone https://github.com/kpcpark/iterated-layerings-bfs.git"
+  },
+  "payload": {
+    "gated": false,
+    "entrypoint": "IteratedLayerings/IteratedLayeringStatement.lean"
+  },
+  "tags": [
+    "lean4",
+    "formal-spec",
+    "mathlib",
+    "proof-free-spec",
+    "combinatorics",
+    "graph-theory"
+  ],
+  "external_refs": {
+    "zenodo_concept_doi": "10.5281/zenodo.24901386",
+    "zenodo_version_doi": "10.5281/zenodo.24901387",
+    "arxiv_ids": [
+      "2612.04784"
+    ]
+  }
+}

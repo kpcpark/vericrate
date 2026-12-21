@@ -1,0 +1,105 @@
+{
+  "schema_version": "1.0",
+  "id": "fault-tolerant-oversight",
+  "kind": "registry",
+  "track": "formal-spec",
+  "title": "Fault-Tolerant Scalable Oversight: Exact Minimax Thresholds, Sycophancy Phase Transitions, and Complexity Boundaries in Prover-Verifier a...",
+  "summary": "Lean 4 formalization (10,951 lines across 12 files, 0 sorry, standard axioms only) in Scalable oversight / algorithmic game theory & query complexity.",
+  "languages": [
+    "en"
+  ],
+  "version": "1.0.0",
+  "author": {
+    "name": "Yoon-Jong Lee",
+    "handle": "kpcpark",
+    "url": "https://github.com/kpcpark",
+    "orcid": "0009-0003-8085-8815"
+  },
+  "license": "MIT",
+  "repository": {
+    "url": "https://github.com/kpcpark/fault-tolerant-oversight",
+    "commit_sha": "a73c45ec936755b6ceab2acd05f5929d5cdbc2d1",
+    "tag": "v1.0.0",
+    "statement_path": "FaultTolerantOversight/Statement.lean"
+  },
+  "bundle_sha256": "41ab98d8ab6df3e8364534f9887ee4ccda22fddb371ba3238894db9b84ada18a",
+  "pricing": {
+    "mode": "free",
+    "price_usd": 0
+  },
+  "permissions": {
+    "network": "none",
+    "shell": "none",
+    "filesystem": "read-only",
+    "secrets_access": false
+  },
+  "targets": [
+    "lean4",
+    "mcp"
+  ],
+  "verification": {
+    "tier_reached": 2,
+    "verified_at": "2026-12-11T00:00:00Z",
+    "engine_version": "vericrate-cli/0.1.0",
+    "toolchain": "leanprover/lean4:v4.36.0",
+    "checks": {
+      "safety_gate": "not_applicable",
+      "schema_valid": "pass",
+      "citation_audit": "pass",
+      "verifier_tests": "not_applicable",
+      "kernel_check": "pass",
+      "oidc_attested": true,
+      "semantic_audit": "not_applicable"
+    },
+    "metrics": {
+      "lean_files": 12,
+      "lean_lines": 10951,
+      "sorry_count": 0,
+      "custom_axioms": 0,
+      "native_decide_count": 0,
+      "standard_axioms_only": true,
+      "leanchecker_ci": true,
+      "review_guide": true,
+      "topic": "Scalable oversight / algorithmic game theory & query complexity",
+      "statement_lines": 645,
+      "catalog_index": 19
+    },
+    "receipt_path": "/receipts/fault-tolerant-oversight.json",
+    "badge_path": "/badge/fault-tolerant-oversight.svg"
+  },
+  "public_spec": {
+    "problem": "Machine-checked Lean 4 specification and proof for 'Fault-Tolerant Scalable Oversight: Exact Minimax Thresholds, Sycophancy Phase Transitions, and Complexity Boundaries in Prover-Verifier and Debate Games' (topic: Scalable oversight / algorithmic game theory & query complexity, toolchain: leanprover/lean4:v4.36.0).",
+    "failure_modes_prevented": [
+      "Unchecked proof gaps (sorry) or undocumented custom axioms in formal claims",
+      "Floating branch references without commit-SHA and Zenodo DOI archival pinning",
+      "Proof-tactic leakage inside isolated specification file (FaultTolerantOversight/Statement.lean)"
+    ],
+    "sample_interface": "Repository: https://github.com/kpcpark/fault-tolerant-oversight @ v1.0.0 (a73c45ec9367)\nToolchain: leanprover/lean4:v4.36.0\nStatement: FaultTolerantOversight/Statement.lean (645 lines)",
+    "install_command": "git clone https://github.com/kpcpark/fault-tolerant-oversight.git"
+  },
+  "payload": {
+    "gated": false,
+    "entrypoint": "FaultTolerantOversight/Statement.lean"
+  },
+  "tags": [
+    "lean4",
+    "formal-spec",
+    "mathlib",
+    "proof-free-spec",
+    "palomar-indexed",
+    "game-theory",
+    "complexity-theory",
+    "scalable-oversight"
+  ],
+  "external_refs": {
+    "zenodo_concept_doi": "10.5281/zenodo.25069274",
+    "zenodo_version_doi": "10.5281/zenodo.25069275",
+    "arxiv_ids": [
+      "2610.02557v1",
+      "2602.08630v1",
+      "2311.14125v1"
+    ],
+    "palomar_id": "PALOMAR-2026-12-14-000002",
+    "palomar_url": "https://palomar-registry.org/entry.html?id=PALOMAR-2026-12-14-000002"
+  }
+}

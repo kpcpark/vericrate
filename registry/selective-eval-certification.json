@@ -1,0 +1,100 @@
+{
+  "schema_version": "1.0",
+  "id": "selective-eval-certification",
+  "kind": "registry",
+  "track": "formal-spec",
+  "title": "Certifiable Black-Box Selective Evaluation: Closing the Evaluator-Mismatch Interactive Gap, Robust Feasibility Polytopes, and Even-Odd Se...",
+  "summary": "Lean 4 formalization (9,988 lines across 12 files, 0 sorry, standard axioms only) in Interactive proofs of proximity / selective risk control & Boolean Fourier analysis.",
+  "languages": [
+    "en"
+  ],
+  "version": "1.0.0",
+  "author": {
+    "name": "Yoon-Jong Lee",
+    "handle": "kpcpark",
+    "url": "https://github.com/kpcpark",
+    "orcid": "0009-0003-8085-8815"
+  },
+  "license": "MIT",
+  "repository": {
+    "url": "https://github.com/kpcpark/selective-eval-certification",
+    "commit_sha": "3bdf07fca03a948691f5a51c7be71edba1b007ee",
+    "tag": "v1.0.0",
+    "statement_path": "SelectiveEval/Statement.lean"
+  },
+  "bundle_sha256": "a09c1b8f7e5529988122a3f6ccadf4c677075dbfed7ab54ddfe628c8c1351fcf",
+  "pricing": {
+    "mode": "free",
+    "price_usd": 0
+  },
+  "permissions": {
+    "network": "none",
+    "shell": "none",
+    "filesystem": "read-only",
+    "secrets_access": false
+  },
+  "targets": [
+    "lean4",
+    "mcp"
+  ],
+  "verification": {
+    "tier_reached": 2,
+    "verified_at": "2026-12-15T00:00:00Z",
+    "engine_version": "vericrate-cli/0.1.0",
+    "toolchain": "leanprover/lean4:v4.36.0",
+    "checks": {
+      "safety_gate": "not_applicable",
+      "schema_valid": "pass",
+      "citation_audit": "pass",
+      "verifier_tests": "not_applicable",
+      "kernel_check": "pass",
+      "oidc_attested": true,
+      "semantic_audit": "not_applicable"
+    },
+    "metrics": {
+      "lean_files": 12,
+      "lean_lines": 9988,
+      "sorry_count": 0,
+      "custom_axioms": 0,
+      "native_decide_count": 0,
+      "standard_axioms_only": true,
+      "leanchecker_ci": true,
+      "review_guide": true,
+      "topic": "Interactive proofs of proximity / selective risk control & Boolean Fourier analysis",
+      "statement_lines": 819,
+      "catalog_index": 23
+    },
+    "receipt_path": "/receipts/selective-eval-certification.json",
+    "badge_path": "/badge/selective-eval-certification.svg"
+  },
+  "public_spec": {
+    "problem": "Machine-checked Lean 4 specification and proof for 'Certifiable Black-Box Selective Evaluation: Closing the Evaluator-Mismatch Interactive Gap, Robust Feasibility Polytopes, and Even-Odd Self-Correction Phase Transitions' (topic: Interactive proofs of proximity / selective risk control & Boolean Fourier analysis, toolchain: leanprover/lean4:v4.36.0).",
+    "failure_modes_prevented": [
+      "Unchecked proof gaps (sorry) or undocumented custom axioms in formal claims",
+      "Floating branch references without commit-SHA and Zenodo DOI archival pinning",
+      "Proof-tactic leakage inside isolated specification file (SelectiveEval/Statement.lean)"
+    ],
+    "sample_interface": "Repository: https://github.com/kpcpark/selective-eval-certification @ v1.0.0 (3bdf07fca03a)\nToolchain: leanprover/lean4:v4.36.0\nStatement: SelectiveEval/Statement.lean (819 lines)",
+    "install_command": "git clone https://github.com/kpcpark/selective-eval-certification.git"
+  },
+  "payload": {
+    "gated": false,
+    "entrypoint": "SelectiveEval/Statement.lean"
+  },
+  "tags": [
+    "lean4",
+    "formal-spec",
+    "mathlib",
+    "proof-free-spec",
+    "interactive-proofs"
+  ],
+  "external_refs": {
+    "zenodo_concept_doi": "10.5281/zenodo.25205775",
+    "zenodo_version_doi": "10.5281/zenodo.25205776",
+    "arxiv_ids": [
+      "2609.32007v2",
+      "2611.10996v1",
+      "2606.29054v3"
+    ]
+  }
+}

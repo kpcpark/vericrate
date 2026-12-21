@@ -1,0 +1,101 @@
+{
+  "schema_version": "1.0",
+  "id": "refresh-cot-transformers",
+  "kind": "registry",
+  "track": "formal-spec",
+  "title": "Refresh-Scheduled and Chain-of-Thought Transformers: Unconditional Multi-Layer CoT Lower Bounds, Exact Schedule Optimality, and Verificat...",
+  "summary": "Lean 4 formalization (10,142 lines across 12 files, 0 sorry, standard axioms only) in Transformer theory / communication complexity & formal verification.",
+  "languages": [
+    "en"
+  ],
+  "version": "1.0.0",
+  "author": {
+    "name": "Yoon-Jong Lee",
+    "handle": "kpcpark",
+    "url": "https://github.com/kpcpark",
+    "orcid": "0009-0003-8085-8815"
+  },
+  "license": "MIT",
+  "repository": {
+    "url": "https://github.com/kpcpark/refresh-cot-transformers",
+    "commit_sha": "33df79b7d57001643859d3442b975ebb1022279b",
+    "tag": "v1.0.0",
+    "statement_path": "RefreshCoT/Statement.lean"
+  },
+  "bundle_sha256": "7ac8d90516ca11723f93eb68529b5c34e92b9ef2847494af9cc77ae5098dd0cf",
+  "pricing": {
+    "mode": "free",
+    "price_usd": 0
+  },
+  "permissions": {
+    "network": "none",
+    "shell": "none",
+    "filesystem": "read-only",
+    "secrets_access": false
+  },
+  "targets": [
+    "lean4",
+    "mcp"
+  ],
+  "verification": {
+    "tier_reached": 2,
+    "verified_at": "2026-12-13T00:00:00Z",
+    "engine_version": "vericrate-cli/0.1.0",
+    "toolchain": "leanprover/lean4:v4.36.0",
+    "checks": {
+      "safety_gate": "not_applicable",
+      "schema_valid": "pass",
+      "citation_audit": "pass",
+      "verifier_tests": "not_applicable",
+      "kernel_check": "pass",
+      "oidc_attested": true,
+      "semantic_audit": "not_applicable"
+    },
+    "metrics": {
+      "lean_files": 12,
+      "lean_lines": 10142,
+      "sorry_count": 0,
+      "custom_axioms": 0,
+      "native_decide_count": 0,
+      "standard_axioms_only": true,
+      "leanchecker_ci": true,
+      "review_guide": true,
+      "topic": "Transformer theory / communication complexity & formal verification",
+      "statement_lines": 923,
+      "catalog_index": 21
+    },
+    "receipt_path": "/receipts/refresh-cot-transformers.json",
+    "badge_path": "/badge/refresh-cot-transformers.svg"
+  },
+  "public_spec": {
+    "problem": "Machine-checked Lean 4 specification and proof for 'Refresh-Scheduled and Chain-of-Thought Transformers: Unconditional Multi-Layer CoT Lower Bounds, Exact Schedule Optimality, and Verification–Generation Phase Transitions' (topic: Transformer theory / communication complexity & formal verification, toolchain: leanprover/lean4:v4.36.0).",
+    "failure_modes_prevented": [
+      "Unchecked proof gaps (sorry) or undocumented custom axioms in formal claims",
+      "Floating branch references without commit-SHA and Zenodo DOI archival pinning",
+      "Proof-tactic leakage inside isolated specification file (RefreshCoT/Statement.lean)"
+    ],
+    "sample_interface": "Repository: https://github.com/kpcpark/refresh-cot-transformers @ v1.0.0 (33df79b7d570)\nToolchain: leanprover/lean4:v4.36.0\nStatement: RefreshCoT/Statement.lean (923 lines)",
+    "install_command": "git clone https://github.com/kpcpark/refresh-cot-transformers.git"
+  },
+  "payload": {
+    "gated": false,
+    "entrypoint": "RefreshCoT/Statement.lean"
+  },
+  "tags": [
+    "lean4",
+    "formal-spec",
+    "mathlib",
+    "proof-free-spec",
+    "complexity-theory",
+    "transformer-theory"
+  ],
+  "external_refs": {
+    "zenodo_concept_doi": "10.5281/zenodo.25143843",
+    "zenodo_version_doi": "10.5281/zenodo.25143844",
+    "arxiv_ids": [
+      "2612.12433v1",
+      "2402.09268v1",
+      "2412.02975v1"
+    ]
+  }
+}

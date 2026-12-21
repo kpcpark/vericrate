@@ -1,0 +1,99 @@
+{
+  "schema_version": "1.0",
+  "id": "infinite-energy-np",
+  "kind": "registry",
+  "track": "formal-spec",
+  "title": "Unconditional NP-Completeness (T ≤ |P|³) and Single-SCC Conjecture 1 for Colorless Infinite Energy",
+  "summary": "Lean 4 formalization (10,302 lines across 10 files, 0 sorry, standard axioms only) in Computational complexity / graph games.",
+  "languages": [
+    "en"
+  ],
+  "version": "1.0.0",
+  "author": {
+    "name": "Yoon-Jong Lee",
+    "handle": "kpcpark",
+    "url": "https://github.com/kpcpark",
+    "orcid": "0009-0003-8085-8815"
+  },
+  "license": "MIT",
+  "repository": {
+    "url": "https://github.com/kpcpark/infinite-energy-np",
+    "commit_sha": "46f0a32639d06954cd14c9abde65a910adf1026f",
+    "tag": "v1.0.0",
+    "statement_path": "InfiniteEnergy/Statement.lean"
+  },
+  "bundle_sha256": "ae6c7d278673694dc017cab44174783b5638feb431f4a9d2442bf1320a7e5d32",
+  "pricing": {
+    "mode": "free",
+    "price_usd": 0
+  },
+  "permissions": {
+    "network": "none",
+    "shell": "none",
+    "filesystem": "read-only",
+    "secrets_access": false
+  },
+  "targets": [
+    "lean4",
+    "mcp"
+  ],
+  "verification": {
+    "tier_reached": 2,
+    "verified_at": "2026-12-04T00:00:00Z",
+    "engine_version": "vericrate-cli/0.1.0",
+    "toolchain": "leanprover/lean4:v4.36.0",
+    "checks": {
+      "safety_gate": "not_applicable",
+      "schema_valid": "pass",
+      "citation_audit": "pass",
+      "verifier_tests": "not_applicable",
+      "kernel_check": "pass",
+      "oidc_attested": true,
+      "semantic_audit": "not_applicable"
+    },
+    "metrics": {
+      "lean_files": 10,
+      "lean_lines": 10302,
+      "sorry_count": 0,
+      "custom_axioms": 0,
+      "native_decide_count": 0,
+      "standard_axioms_only": true,
+      "leanchecker_ci": true,
+      "review_guide": true,
+      "topic": "Computational complexity / graph games",
+      "statement_lines": 345,
+      "catalog_index": 9
+    },
+    "receipt_path": "/receipts/infinite-energy-np.json",
+    "badge_path": "/badge/infinite-energy-np.svg"
+  },
+  "public_spec": {
+    "problem": "Machine-checked Lean 4 specification and proof for 'Unconditional NP-Completeness (T ≤ |P|³) and Single-SCC Conjecture 1 for Colorless Infinite Energy' (topic: Computational complexity / graph games, toolchain: leanprover/lean4:v4.36.0).",
+    "failure_modes_prevented": [
+      "Unchecked proof gaps (sorry) or undocumented custom axioms in formal claims",
+      "Floating branch references without commit-SHA and Zenodo DOI archival pinning",
+      "Proof-tactic leakage inside isolated specification file (InfiniteEnergy/Statement.lean)"
+    ],
+    "sample_interface": "Repository: https://github.com/kpcpark/infinite-energy-np @ v1.0.0 (46f0a32639d0)\nToolchain: leanprover/lean4:v4.36.0\nStatement: InfiniteEnergy/Statement.lean (345 lines)",
+    "install_command": "git clone https://github.com/kpcpark/infinite-energy-np.git"
+  },
+  "payload": {
+    "gated": false,
+    "entrypoint": "InfiniteEnergy/Statement.lean"
+  },
+  "tags": [
+    "lean4",
+    "formal-spec",
+    "mathlib",
+    "proof-free-spec",
+    "graph-theory",
+    "complexity-theory"
+  ],
+  "external_refs": {
+    "zenodo_concept_doi": "10.5281/zenodo.24796340",
+    "zenodo_version_doi": "10.5281/zenodo.24796341",
+    "arxiv_ids": [
+      "2611.24918"
+    ]
+  }
+}

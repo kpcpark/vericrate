@@ -1,0 +1,101 @@
+{
+  "schema_version": "1.0",
+  "id": "multislope-ski-rental",
+  "kind": "registry",
+  "track": "formal-spec",
+  "title": "Multislope Ski Rental and Finite-Universe Online Bidding: Randomized Convergence Rate, Level-Bidding Characterization, and Spectral Struc...",
+  "summary": "Lean 4 formalization (14,054 lines across 14 files, 0 sorry, standard axioms only) in Online algorithms / competitive analysis & nonnegative spectral theory.",
+  "languages": [
+    "en"
+  ],
+  "version": "1.0.0",
+  "author": {
+    "name": "Yoon-Jong Lee",
+    "handle": "kpcpark",
+    "url": "https://github.com/kpcpark",
+    "orcid": "0009-0003-8085-8815"
+  },
+  "license": "MIT",
+  "repository": {
+    "url": "https://github.com/kpcpark/multislope-ski-rental",
+    "commit_sha": "9029075a1b30cbad69ffe3dfa9d2a750b974031d",
+    "tag": "v1.0.0",
+    "statement_path": "MultislopeSki/Statement.lean"
+  },
+  "bundle_sha256": "027497df47edfbe49fbdaaacf0bad140857b4e56970f59fbed29f06a4c2ceb71",
+  "pricing": {
+    "mode": "free",
+    "price_usd": 0
+  },
+  "permissions": {
+    "network": "none",
+    "shell": "none",
+    "filesystem": "read-only",
+    "secrets_access": false
+  },
+  "targets": [
+    "lean4",
+    "mcp"
+  ],
+  "verification": {
+    "tier_reached": 2,
+    "verified_at": "2026-12-11T00:00:00Z",
+    "engine_version": "vericrate-cli/0.1.0",
+    "toolchain": "leanprover/lean4:v4.36.0",
+    "checks": {
+      "safety_gate": "not_applicable",
+      "schema_valid": "pass",
+      "citation_audit": "pass",
+      "verifier_tests": "not_applicable",
+      "kernel_check": "pass",
+      "oidc_attested": true,
+      "semantic_audit": "not_applicable"
+    },
+    "metrics": {
+      "lean_files": 14,
+      "lean_lines": 14054,
+      "sorry_count": 0,
+      "custom_axioms": 0,
+      "native_decide_count": 0,
+      "standard_axioms_only": true,
+      "leanchecker_ci": true,
+      "review_guide": true,
+      "topic": "Online algorithms / competitive analysis & nonnegative spectral theory",
+      "statement_lines": 627,
+      "catalog_index": 20
+    },
+    "receipt_path": "/receipts/multislope-ski-rental.json",
+    "badge_path": "/badge/multislope-ski-rental.svg"
+  },
+  "public_spec": {
+    "problem": "Machine-checked Lean 4 specification and proof for 'Multislope Ski Rental and Finite-Universe Online Bidding: Randomized Convergence Rate, Level-Bidding Characterization, and Spectral Structure' (topic: Online algorithms / competitive analysis & nonnegative spectral theory, toolchain: leanprover/lean4:v4.36.0).",
+    "failure_modes_prevented": [
+      "Unchecked proof gaps (sorry) or undocumented custom axioms in formal claims",
+      "Floating branch references without commit-SHA and Zenodo DOI archival pinning",
+      "Proof-tactic leakage inside isolated specification file (MultislopeSki/Statement.lean)"
+    ],
+    "sample_interface": "Repository: https://github.com/kpcpark/multislope-ski-rental @ v1.0.0 (9029075a1b30)\nToolchain: leanprover/lean4:v4.36.0\nStatement: MultislopeSki/Statement.lean (627 lines)",
+    "install_command": "git clone https://github.com/kpcpark/multislope-ski-rental.git"
+  },
+  "payload": {
+    "gated": false,
+    "entrypoint": "MultislopeSki/Statement.lean"
+  },
+  "tags": [
+    "lean4",
+    "formal-spec",
+    "mathlib",
+    "proof-free-spec",
+    "palomar-indexed",
+    "online-algorithms"
+  ],
+  "external_refs": {
+    "zenodo_concept_doi": "10.5281/zenodo.25092176",
+    "zenodo_version_doi": "10.5281/zenodo.25092177",
+    "arxiv_ids": [
+      "2612.13287v1"
+    ],
+    "palomar_id": "PALOMAR-2026-12-14-000044",
+    "palomar_url": "https://palomar-registry.org/entry.html?id=PALOMAR-2026-12-14-000044"
+  }
+}

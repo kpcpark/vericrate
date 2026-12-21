@@ -1,0 +1,103 @@
+{
+  "schema_version": "1.0",
+  "id": "collusion-resistant-authorization",
+  "kind": "registry",
+  "track": "formal-spec",
+  "title": "Auditable Collusion-Resistant Delegated Authorization: Imperfect-Transfer Cones, Non-Convex Staking Phase Transitions, and Mediated-Equil...",
+  "summary": "Lean 4 formalization (7,327 lines across 10 files, 0 sorry, standard axioms only) in Algorithmic game theory / delegated authorization, imperfect-transfer collusion deterrence & mediated equilibria.",
+  "languages": [
+    "en"
+  ],
+  "version": "1.0.0",
+  "author": {
+    "name": "Yoon-Jong Lee",
+    "handle": "kpcpark",
+    "url": "https://github.com/kpcpark",
+    "orcid": "0009-0003-8085-8815"
+  },
+  "license": "MIT",
+  "repository": {
+    "url": "https://github.com/kpcpark/collusion-resistant-authorization",
+    "commit_sha": "6041a1b01d01654fe27520078e0ccf0eaf3c3ca0",
+    "tag": "v1.0.0",
+    "statement_path": "CollusionAuth/Statement.lean"
+  },
+  "bundle_sha256": "67edaae333ff5243181a84552c77f406f5437da3b5f2203a550cff08b8909ba3",
+  "pricing": {
+    "mode": "free",
+    "price_usd": 0
+  },
+  "permissions": {
+    "network": "none",
+    "shell": "none",
+    "filesystem": "read-only",
+    "secrets_access": false
+  },
+  "targets": [
+    "lean4",
+    "mcp"
+  ],
+  "verification": {
+    "tier_reached": 2,
+    "verified_at": "2026-12-16T00:00:00Z",
+    "engine_version": "vericrate-cli/0.1.0",
+    "toolchain": "leanprover/lean4:v4.36.0",
+    "checks": {
+      "safety_gate": "not_applicable",
+      "schema_valid": "pass",
+      "citation_audit": "pass",
+      "verifier_tests": "not_applicable",
+      "kernel_check": "pass",
+      "oidc_attested": true,
+      "semantic_audit": "not_applicable"
+    },
+    "metrics": {
+      "lean_files": 10,
+      "lean_lines": 7327,
+      "sorry_count": 0,
+      "custom_axioms": 0,
+      "native_decide_count": 0,
+      "standard_axioms_only": true,
+      "leanchecker_ci": true,
+      "review_guide": true,
+      "topic": "Algorithmic game theory / delegated authorization, imperfect-transfer collusion deterrence & mediated equilibria",
+      "statement_lines": 982,
+      "catalog_index": 25
+    },
+    "receipt_path": "/receipts/collusion-resistant-authorization.json",
+    "badge_path": "/badge/collusion-resistant-authorization.svg"
+  },
+  "public_spec": {
+    "problem": "Machine-checked Lean 4 specification and proof for 'Auditable Collusion-Resistant Delegated Authorization: Imperfect-Transfer Cones, Non-Convex Staking Phase Transitions, and Mediated-Equilibrium Separation' (topic: Algorithmic game theory / delegated authorization, imperfect-transfer collusion deterrence & mediated equilibria, toolchain: leanprover/lean4:v4.36.0).",
+    "failure_modes_prevented": [
+      "Unchecked proof gaps (sorry) or undocumented custom axioms in formal claims",
+      "Floating branch references without commit-SHA and Zenodo DOI archival pinning",
+      "Proof-tactic leakage inside isolated specification file (CollusionAuth/Statement.lean)"
+    ],
+    "sample_interface": "Repository: https://github.com/kpcpark/collusion-resistant-authorization @ v1.0.0 (6041a1b01d01)\nToolchain: leanprover/lean4:v4.36.0\nStatement: CollusionAuth/Statement.lean (982 lines)",
+    "install_command": "git clone https://github.com/kpcpark/collusion-resistant-authorization.git"
+  },
+  "payload": {
+    "gated": false,
+    "entrypoint": "CollusionAuth/Statement.lean"
+  },
+  "tags": [
+    "lean4",
+    "formal-spec",
+    "mathlib",
+    "proof-free-spec",
+    "palomar-indexed",
+    "game-theory"
+  ],
+  "external_refs": {
+    "zenodo_concept_doi": "10.5281/zenodo.25260758",
+    "zenodo_version_doi": "10.5281/zenodo.25260759",
+    "arxiv_ids": [
+      "2609.36667v2",
+      "2609.15803v2",
+      "2602.21470v1"
+    ],
+    "palomar_id": "PALOMAR-2026-12-20-000062",
+    "palomar_url": "https://palomar-registry.org/entry.html?id=PALOMAR-2026-12-20-000062"
+  }
+}

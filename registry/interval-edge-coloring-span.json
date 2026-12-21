@@ -1,0 +1,98 @@
+{
+  "schema_version": "1.0",
+  "id": "interval-edge-coloring-span",
+  "kind": "registry",
+  "track": "formal-spec",
+  "title": "Maximum Span of Interval Edge-Colorings: Upper-Quarter Odd Resolution, the Infinite Family 3*2^s - 1, Full-Width Rigidity, M(19) = 31, an...",
+  "summary": "Lean 4 formalization (19,656 lines across 16 files, 0 sorry, standard axioms only) in Extremal graph theory / interval edge-colorings & Takagi function.",
+  "languages": [
+    "en"
+  ],
+  "version": "1.0.0",
+  "author": {
+    "name": "Yoon-Jong Lee",
+    "handle": "kpcpark",
+    "url": "https://github.com/kpcpark",
+    "orcid": "0009-0003-8085-8815"
+  },
+  "license": "MIT",
+  "repository": {
+    "url": "https://github.com/kpcpark/interval-edge-coloring-span",
+    "commit_sha": "7731e3210892a7810f43f80a4d6ae1a659bb32d6",
+    "tag": "v1.0.0",
+    "statement_path": "IntervalSpan/Statement.lean"
+  },
+  "bundle_sha256": "ae643dbd1f9fe9823cc578dca577f43efc49fd4fb668a3969585b8bd470a089e",
+  "pricing": {
+    "mode": "free",
+    "price_usd": 0
+  },
+  "permissions": {
+    "network": "none",
+    "shell": "none",
+    "filesystem": "read-only",
+    "secrets_access": false
+  },
+  "targets": [
+    "lean4",
+    "mcp"
+  ],
+  "verification": {
+    "tier_reached": 2,
+    "verified_at": "2026-12-10T00:00:00Z",
+    "engine_version": "vericrate-cli/0.1.0",
+    "toolchain": "leanprover/lean4:v4.36.0",
+    "checks": {
+      "safety_gate": "not_applicable",
+      "schema_valid": "pass",
+      "citation_audit": "pass",
+      "verifier_tests": "not_applicable",
+      "kernel_check": "pass",
+      "oidc_attested": true,
+      "semantic_audit": "not_applicable"
+    },
+    "metrics": {
+      "lean_files": 16,
+      "lean_lines": 19656,
+      "sorry_count": 0,
+      "custom_axioms": 0,
+      "native_decide_count": 0,
+      "standard_axioms_only": true,
+      "leanchecker_ci": true,
+      "review_guide": true,
+      "topic": "Extremal graph theory / interval edge-colorings & Takagi function",
+      "statement_lines": 384,
+      "catalog_index": 16
+    },
+    "receipt_path": "/receipts/interval-edge-coloring-span.json",
+    "badge_path": "/badge/interval-edge-coloring-span.svg"
+  },
+  "public_spec": {
+    "problem": "Machine-checked Lean 4 specification and proof for 'Maximum Span of Interval Edge-Colorings: Upper-Quarter Odd Resolution, the Infinite Family 3*2^s - 1, Full-Width Rigidity, M(19) = 31, and K_5-Free Graphs' (topic: Extremal graph theory / interval edge-colorings & Takagi function, toolchain: leanprover/lean4:v4.36.0).",
+    "failure_modes_prevented": [
+      "Unchecked proof gaps (sorry) or undocumented custom axioms in formal claims",
+      "Floating branch references without commit-SHA and Zenodo DOI archival pinning",
+      "Proof-tactic leakage inside isolated specification file (IntervalSpan/Statement.lean)"
+    ],
+    "sample_interface": "Repository: https://github.com/kpcpark/interval-edge-coloring-span @ v1.0.0 (7731e3210892)\nToolchain: leanprover/lean4:v4.36.0\nStatement: IntervalSpan/Statement.lean (384 lines)",
+    "install_command": "git clone https://github.com/kpcpark/interval-edge-coloring-span.git"
+  },
+  "payload": {
+    "gated": false,
+    "entrypoint": "IntervalSpan/Statement.lean"
+  },
+  "tags": [
+    "lean4",
+    "formal-spec",
+    "mathlib",
+    "proof-free-spec",
+    "graph-theory"
+  ],
+  "external_refs": {
+    "zenodo_concept_doi": "10.5281/zenodo.25018134",
+    "zenodo_version_doi": "10.5281/zenodo.25018135",
+    "arxiv_ids": [
+      "2612.05310"
+    ]
+  }
+}

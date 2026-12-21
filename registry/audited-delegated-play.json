@@ -1,0 +1,101 @@
+{
+  "schema_version": "1.0",
+  "id": "audited-delegated-play",
+  "kind": "registry",
+  "track": "formal-spec",
+  "title": "Audited and Proof-Carrying Delegated Play: Partial-Verification Trilemma Phase Diagrams, Budget-Capped Frictional Persuasion, and Recipro...",
+  "summary": "Lean 4 formalization (7,616 lines across 12 files, 0 sorry, standard axioms only) in Algorithmic game theory / delegated play, payment commitments, Bayesian persuasion & proof-carrying contracts.",
+  "languages": [
+    "en"
+  ],
+  "version": "1.0.0",
+  "author": {
+    "name": "Yoon-Jong Lee",
+    "handle": "kpcpark",
+    "url": "https://github.com/kpcpark",
+    "orcid": "0009-0003-8085-8815"
+  },
+  "license": "MIT",
+  "repository": {
+    "url": "https://github.com/kpcpark/audited-delegated-play",
+    "commit_sha": "57f50846f4a4c0c9f9c4aa51f6a932d4bde7b675",
+    "tag": "v1.0.0",
+    "statement_path": "DelegatedPlay/Statement.lean"
+  },
+  "bundle_sha256": "54541800511bcfdb65fad3a2d33b3c3a6696c26a9fe0439b2353611273ae6d27",
+  "pricing": {
+    "mode": "free",
+    "price_usd": 0
+  },
+  "permissions": {
+    "network": "none",
+    "shell": "none",
+    "filesystem": "read-only",
+    "secrets_access": false
+  },
+  "targets": [
+    "lean4",
+    "mcp"
+  ],
+  "verification": {
+    "tier_reached": 2,
+    "verified_at": "2026-12-21T00:00:00Z",
+    "engine_version": "vericrate-cli/0.1.0",
+    "toolchain": "leanprover/lean4:v4.36.0",
+    "checks": {
+      "safety_gate": "not_applicable",
+      "schema_valid": "pass",
+      "citation_audit": "pass",
+      "verifier_tests": "not_applicable",
+      "kernel_check": "pass",
+      "oidc_attested": true,
+      "semantic_audit": "not_applicable"
+    },
+    "metrics": {
+      "lean_files": 12,
+      "lean_lines": 7616,
+      "sorry_count": 0,
+      "custom_axioms": 0,
+      "native_decide_count": 0,
+      "standard_axioms_only": true,
+      "leanchecker_ci": true,
+      "review_guide": true,
+      "topic": "Algorithmic game theory / delegated play, payment commitments, Bayesian persuasion & proof-carrying contracts",
+      "statement_lines": 865,
+      "catalog_index": 29
+    },
+    "receipt_path": "/receipts/audited-delegated-play.json",
+    "badge_path": "/badge/audited-delegated-play.svg"
+  },
+  "public_spec": {
+    "problem": "Machine-checked Lean 4 specification and proof for 'Audited and Proof-Carrying Delegated Play: Partial-Verification Trilemma Phase Diagrams, Budget-Capped Frictional Persuasion, and Reciprocal Airlock Safety' (topic: Algorithmic game theory / delegated play, payment commitments, Bayesian persuasion & proof-carrying contracts, toolchain: leanprover/lean4:v4.36.0).",
+    "failure_modes_prevented": [
+      "Unchecked proof gaps (sorry) or undocumented custom axioms in formal claims",
+      "Floating branch references without commit-SHA and Zenodo DOI archival pinning",
+      "Proof-tactic leakage inside isolated specification file (DelegatedPlay/Statement.lean)"
+    ],
+    "sample_interface": "Repository: https://github.com/kpcpark/audited-delegated-play @ v1.0.0 (57f50846f4a4)\nToolchain: leanprover/lean4:v4.36.0\nStatement: DelegatedPlay/Statement.lean (865 lines)",
+    "install_command": "git clone https://github.com/kpcpark/audited-delegated-play.git"
+  },
+  "payload": {
+    "gated": false,
+    "entrypoint": "DelegatedPlay/Statement.lean"
+  },
+  "tags": [
+    "lean4",
+    "formal-spec",
+    "mathlib",
+    "proof-free-spec",
+    "game-theory",
+    "contract-theory"
+  ],
+  "external_refs": {
+    "zenodo_concept_doi": "10.5281/zenodo.25472897",
+    "zenodo_version_doi": "10.5281/zenodo.25472898",
+    "arxiv_ids": [
+      "2607.14357v1",
+      "2610.05588v1",
+      "2610.28484v1"
+    ]
+  }
+}

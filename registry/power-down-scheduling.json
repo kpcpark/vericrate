@@ -1,0 +1,99 @@
+{
+  "schema_version": "1.0",
+  "id": "power-down-scheduling",
+  "kind": "registry",
+  "track": "formal-spec",
+  "title": "Offline Complexity of Parallel Power-Down Scheduling: Strong NP-Completeness, Parameterized Dichotomy, Sharp Single-Flexible Transition,...",
+  "summary": "Lean 4 formalization (16,523 lines across 15 files, 0 sorry, standard axioms only) in Scheduling algorithms / parameterized & computational complexity.",
+  "languages": [
+    "en"
+  ],
+  "version": "1.0.0",
+  "author": {
+    "name": "Yoon-Jong Lee",
+    "handle": "kpcpark",
+    "url": "https://github.com/kpcpark",
+    "orcid": "0009-0003-8085-8815"
+  },
+  "license": "MIT",
+  "repository": {
+    "url": "https://github.com/kpcpark/power-down-scheduling",
+    "commit_sha": "1082cd07cdad8c9f8e8d069f55ec05bf62ce5a9b",
+    "tag": "v1.0.0",
+    "statement_path": "PowerDownScheduling/Statement.lean"
+  },
+  "bundle_sha256": "c241c27e7f7a5a64cb2acec44cf95704032ff5785a1bb955a61802a288d34dea",
+  "pricing": {
+    "mode": "free",
+    "price_usd": 0
+  },
+  "permissions": {
+    "network": "none",
+    "shell": "none",
+    "filesystem": "read-only",
+    "secrets_access": false
+  },
+  "targets": [
+    "lean4",
+    "mcp"
+  ],
+  "verification": {
+    "tier_reached": 2,
+    "verified_at": "2026-12-09T00:00:00Z",
+    "engine_version": "vericrate-cli/0.1.0",
+    "toolchain": "leanprover/lean4:v4.36.0",
+    "checks": {
+      "safety_gate": "not_applicable",
+      "schema_valid": "pass",
+      "citation_audit": "pass",
+      "verifier_tests": "not_applicable",
+      "kernel_check": "pass",
+      "oidc_attested": true,
+      "semantic_audit": "not_applicable"
+    },
+    "metrics": {
+      "lean_files": 15,
+      "lean_lines": 16523,
+      "sorry_count": 0,
+      "custom_axioms": 0,
+      "native_decide_count": 0,
+      "standard_axioms_only": true,
+      "leanchecker_ci": true,
+      "review_guide": true,
+      "topic": "Scheduling algorithms / parameterized & computational complexity",
+      "statement_lines": 845,
+      "catalog_index": 15
+    },
+    "receipt_path": "/receipts/power-down-scheduling.json",
+    "badge_path": "/badge/power-down-scheduling.svg"
+  },
+  "public_spec": {
+    "problem": "Machine-checked Lean 4 specification and proof for 'Offline Complexity of Parallel Power-Down Scheduling: Strong NP-Completeness, Parameterized Dichotomy, Sharp Single-Flexible Transition, and Slab Water-Filling' (topic: Scheduling algorithms / parameterized & computational complexity, toolchain: leanprover/lean4:v4.36.0).",
+    "failure_modes_prevented": [
+      "Unchecked proof gaps (sorry) or undocumented custom axioms in formal claims",
+      "Floating branch references without commit-SHA and Zenodo DOI archival pinning",
+      "Proof-tactic leakage inside isolated specification file (PowerDownScheduling/Statement.lean)"
+    ],
+    "sample_interface": "Repository: https://github.com/kpcpark/power-down-scheduling @ v1.0.0 (1082cd07cdad)\nToolchain: leanprover/lean4:v4.36.0\nStatement: PowerDownScheduling/Statement.lean (845 lines)",
+    "install_command": "git clone https://github.com/kpcpark/power-down-scheduling.git"
+  },
+  "payload": {
+    "gated": false,
+    "entrypoint": "PowerDownScheduling/Statement.lean"
+  },
+  "tags": [
+    "lean4",
+    "formal-spec",
+    "mathlib",
+    "proof-free-spec",
+    "complexity-theory",
+    "scheduling"
+  ],
+  "external_refs": {
+    "zenodo_concept_doi": "10.5281/zenodo.24988361",
+    "zenodo_version_doi": "10.5281/zenodo.24988362",
+    "arxiv_ids": [
+      "2612.08972"
+    ]
+  }
+}

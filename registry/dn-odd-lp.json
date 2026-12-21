@@ -1,0 +1,94 @@
+{
+  "schema_version": "1.0",
+  "id": "dn-odd-lp",
+  "kind": "registry",
+  "track": "formal-spec",
+  "title": "Exact Delsarte Linear Programming Optimum for Odd-Rank, Odd-Distance Dual Polar Schemes D_n(q) and Odd-Parity Erdos-Ko-Rado Bounds",
+  "summary": "Lean 4 formalization (5,869 lines across 6 files, 0 sorry, standard axioms only) in Association schemes / coding theory.",
+  "languages": [
+    "en"
+  ],
+  "version": "1.0.0",
+  "author": {
+    "name": "Yoon-Jong Lee",
+    "handle": "kpcpark",
+    "url": "https://github.com/kpcpark",
+    "orcid": "0009-0003-8085-8815"
+  },
+  "license": "MIT",
+  "repository": {
+    "url": "https://github.com/kpcpark/dn-odd-lp",
+    "commit_sha": "98f53bc60f09271b1be26f0d6001bfcce58e09b7",
+    "tag": "v1.0.0"
+  },
+  "bundle_sha256": "b9d274dd54de7f5983b6c3118f3e93e81ea2d44709f689962e8fd8b9417cf911",
+  "pricing": {
+    "mode": "free",
+    "price_usd": 0
+  },
+  "permissions": {
+    "network": "none",
+    "shell": "none",
+    "filesystem": "read-only",
+    "secrets_access": false
+  },
+  "targets": [
+    "lean4",
+    "mcp"
+  ],
+  "verification": {
+    "tier_reached": 1,
+    "verified_at": "2026-12-02T00:00:00Z",
+    "engine_version": "vericrate-cli/0.1.0",
+    "toolchain": "leanprover/lean4:v4.36.0",
+    "checks": {
+      "safety_gate": "not_applicable",
+      "schema_valid": "pass",
+      "citation_audit": "pass",
+      "verifier_tests": "not_applicable",
+      "kernel_check": "pass",
+      "oidc_attested": false,
+      "semantic_audit": "not_applicable"
+    },
+    "metrics": {
+      "lean_files": 6,
+      "lean_lines": 5869,
+      "sorry_count": 0,
+      "custom_axioms": 0,
+      "native_decide_count": 0,
+      "standard_axioms_only": true,
+      "leanchecker_ci": false,
+      "review_guide": false,
+      "topic": "Association schemes / coding theory",
+      "catalog_index": 6
+    },
+    "receipt_path": "/receipts/dn-odd-lp.json",
+    "badge_path": "/badge/dn-odd-lp.svg"
+  },
+  "public_spec": {
+    "problem": "Machine-checked Lean 4 specification and proof for 'Exact Delsarte Linear Programming Optimum for Odd-Rank, Odd-Distance Dual Polar Schemes D_n(q) and Odd-Parity Erdos-Ko-Rado Bounds' (topic: Association schemes / coding theory, toolchain: leanprover/lean4:v4.36.0).",
+    "failure_modes_prevented": [
+      "Unchecked proof gaps (sorry) or undocumented custom axioms in formal claims",
+      "Floating branch references without commit-SHA and Zenodo DOI archival pinning"
+    ],
+    "sample_interface": "Repository: https://github.com/kpcpark/dn-odd-lp @ v1.0.0 (98f53bc60f09)\nToolchain: leanprover/lean4:v4.36.0",
+    "install_command": "git clone https://github.com/kpcpark/dn-odd-lp.git"
+  },
+  "payload": {
+    "gated": false,
+    "entrypoint": "README.md"
+  },
+  "tags": [
+    "lean4",
+    "formal-spec",
+    "mathlib",
+    "coding-theory"
+  ],
+  "external_refs": {
+    "zenodo_concept_doi": "10.5281/zenodo.24724320",
+    "zenodo_version_doi": "10.5281/zenodo.24724321",
+    "arxiv_ids": [
+      "2508.12806"
+    ]
+  }
+}

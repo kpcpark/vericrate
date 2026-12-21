@@ -1,0 +1,101 @@
+{
+  "schema_version": "1.0",
+  "id": "low-depth-tfnp",
+  "kind": "registry",
+  "track": "formal-spec",
+  "title": "Sharp Locality Dichotomies and Constructive Tractability Thresholds for Low-Depth Total Search Problems in TFNP",
+  "summary": "Lean 4 formalization (16,059 lines across 12 files, 0 sorry, standard axioms only) in Computational complexity / low-depth circuits & TFNP (PPAD, PPA, PLS, PPP).",
+  "languages": [
+    "en"
+  ],
+  "version": "1.0.0",
+  "author": {
+    "name": "Yoon-Jong Lee",
+    "handle": "kpcpark",
+    "url": "https://github.com/kpcpark",
+    "orcid": "0009-0003-8085-8815"
+  },
+  "license": "MIT",
+  "repository": {
+    "url": "https://github.com/kpcpark/low-depth-tfnp",
+    "commit_sha": "34be14024e7e12134e37bdad9662982d2f7010a3",
+    "tag": "v1.0.0",
+    "statement_path": "LowDepthTFNP/Statement.lean"
+  },
+  "bundle_sha256": "33376a4dc06ea84d999ad479c4427509620d704a2494cc8b6c455f19bacce918",
+  "pricing": {
+    "mode": "free",
+    "price_usd": 0
+  },
+  "permissions": {
+    "network": "none",
+    "shell": "none",
+    "filesystem": "read-only",
+    "secrets_access": false
+  },
+  "targets": [
+    "lean4",
+    "mcp"
+  ],
+  "verification": {
+    "tier_reached": 2,
+    "verified_at": "2026-12-16T00:00:00Z",
+    "engine_version": "vericrate-cli/0.1.0",
+    "toolchain": "leanprover/lean4:v4.36.0",
+    "checks": {
+      "safety_gate": "not_applicable",
+      "schema_valid": "pass",
+      "citation_audit": "pass",
+      "verifier_tests": "not_applicable",
+      "kernel_check": "pass",
+      "oidc_attested": true,
+      "semantic_audit": "not_applicable"
+    },
+    "metrics": {
+      "lean_files": 12,
+      "lean_lines": 16059,
+      "sorry_count": 0,
+      "custom_axioms": 0,
+      "native_decide_count": 0,
+      "standard_axioms_only": true,
+      "leanchecker_ci": true,
+      "review_guide": true,
+      "topic": "Computational complexity / low-depth circuits & TFNP (PPAD, PPA, PLS, PPP)",
+      "statement_lines": 985,
+      "catalog_index": 26
+    },
+    "receipt_path": "/receipts/low-depth-tfnp.json",
+    "badge_path": "/badge/low-depth-tfnp.svg"
+  },
+  "public_spec": {
+    "problem": "Machine-checked Lean 4 specification and proof for 'Sharp Locality Dichotomies and Constructive Tractability Thresholds for Low-Depth Total Search Problems in TFNP' (topic: Computational complexity / low-depth circuits & TFNP (PPAD, PPA, PLS, PPP), toolchain: leanprover/lean4:v4.36.0).",
+    "failure_modes_prevented": [
+      "Unchecked proof gaps (sorry) or undocumented custom axioms in formal claims",
+      "Floating branch references without commit-SHA and Zenodo DOI archival pinning",
+      "Proof-tactic leakage inside isolated specification file (LowDepthTFNP/Statement.lean)"
+    ],
+    "sample_interface": "Repository: https://github.com/kpcpark/low-depth-tfnp @ v1.0.0 (34be14024e7e)\nToolchain: leanprover/lean4:v4.36.0\nStatement: LowDepthTFNP/Statement.lean (985 lines)",
+    "install_command": "git clone https://github.com/kpcpark/low-depth-tfnp.git"
+  },
+  "payload": {
+    "gated": false,
+    "entrypoint": "LowDepthTFNP/Statement.lean"
+  },
+  "tags": [
+    "lean4",
+    "formal-spec",
+    "mathlib",
+    "proof-free-spec",
+    "palomar-indexed",
+    "complexity-theory"
+  ],
+  "external_refs": {
+    "zenodo_concept_doi": "10.5281/zenodo.25293697",
+    "zenodo_version_doi": "10.5281/zenodo.25293698",
+    "arxiv_ids": [
+      "2612.13413v1"
+    ],
+    "palomar_id": "PALOMAR-2026-12-20-000059",
+    "palomar_url": "https://palomar-registry.org/entry.html?id=PALOMAR-2026-12-20-000059"
+  }
+}

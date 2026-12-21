@@ -1,0 +1,100 @@
+{
+  "schema_version": "1.0",
+  "id": "preorder-filter-polytopes",
+  "kind": "registry",
+  "track": "formal-spec",
+  "title": "Disproving Magic Positivity and Polymatroid Real-Rootedness Conjectures on Preorder-Filter Polytopes: Sharp Dimensional Thresholds, Rank-...",
+  "summary": "Lean 4 formalization (16,748 lines across 14 files, 0 sorry, standard axioms only) in Ehrhart theory / polytope combinatorics & matroid theory.",
+  "languages": [
+    "en"
+  ],
+  "version": "1.0.0",
+  "author": {
+    "name": "Yoon-Jong Lee",
+    "handle": "kpcpark",
+    "url": "https://github.com/kpcpark",
+    "orcid": "0009-0003-8085-8815"
+  },
+  "license": "MIT",
+  "repository": {
+    "url": "https://github.com/kpcpark/preorder-filter-polytopes",
+    "commit_sha": "e3a19db5af4649218b94200f713fac2cffa063ef",
+    "tag": "v1.0.0",
+    "statement_path": "PreorderFilter/Statement.lean"
+  },
+  "bundle_sha256": "f974927fef852765dd2090fe58a207578b4615716d84186c4abc9b198a0bb682",
+  "pricing": {
+    "mode": "free",
+    "price_usd": 0
+  },
+  "permissions": {
+    "network": "none",
+    "shell": "none",
+    "filesystem": "read-only",
+    "secrets_access": false
+  },
+  "targets": [
+    "lean4",
+    "mcp"
+  ],
+  "verification": {
+    "tier_reached": 2,
+    "verified_at": "2026-12-14T00:00:00Z",
+    "engine_version": "vericrate-cli/0.1.0",
+    "toolchain": "leanprover/lean4:v4.36.0",
+    "checks": {
+      "safety_gate": "not_applicable",
+      "schema_valid": "pass",
+      "citation_audit": "pass",
+      "verifier_tests": "not_applicable",
+      "kernel_check": "pass",
+      "oidc_attested": true,
+      "semantic_audit": "not_applicable"
+    },
+    "metrics": {
+      "lean_files": 14,
+      "lean_lines": 16748,
+      "sorry_count": 0,
+      "custom_axioms": 0,
+      "native_decide_count": 0,
+      "standard_axioms_only": true,
+      "leanchecker_ci": true,
+      "review_guide": true,
+      "topic": "Ehrhart theory / polytope combinatorics & matroid theory",
+      "statement_lines": 576,
+      "catalog_index": 22
+    },
+    "receipt_path": "/receipts/preorder-filter-polytopes.json",
+    "badge_path": "/badge/preorder-filter-polytopes.svg"
+  },
+  "public_spec": {
+    "problem": "Machine-checked Lean 4 specification and proof for 'Disproving Magic Positivity and Polymatroid Real-Rootedness Conjectures on Preorder-Filter Polytopes: Sharp Dimensional Thresholds, Rank-2 Independence-Base Bridges, and Cycle-Colored Permutations' (topic: Ehrhart theory / polytope combinatorics & matroid theory, toolchain: leanprover/lean4:v4.36.0).",
+    "failure_modes_prevented": [
+      "Unchecked proof gaps (sorry) or undocumented custom axioms in formal claims",
+      "Floating branch references without commit-SHA and Zenodo DOI archival pinning",
+      "Proof-tactic leakage inside isolated specification file (PreorderFilter/Statement.lean)"
+    ],
+    "sample_interface": "Repository: https://github.com/kpcpark/preorder-filter-polytopes @ v1.0.0 (e3a19db5af46)\nToolchain: leanprover/lean4:v4.36.0\nStatement: PreorderFilter/Statement.lean (576 lines)",
+    "install_command": "git clone https://github.com/kpcpark/preorder-filter-polytopes.git"
+  },
+  "payload": {
+    "gated": false,
+    "entrypoint": "PreorderFilter/Statement.lean"
+  },
+  "tags": [
+    "lean4",
+    "formal-spec",
+    "mathlib",
+    "proof-free-spec",
+    "combinatorics",
+    "ehrhart-theory",
+    "polytopes"
+  ],
+  "external_refs": {
+    "zenodo_concept_doi": "10.5281/zenodo.25173028",
+    "zenodo_version_doi": "10.5281/zenodo.25173029",
+    "arxiv_ids": [
+      "2612.13314v1"
+    ]
+  }
+}

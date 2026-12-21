@@ -1,0 +1,99 @@
+{
+  "schema_version": "1.0",
+  "id": "cutwidth-twin-cover",
+  "kind": "registry",
+  "track": "formal-spec",
+  "title": "Exact Parameterized Complexity Dichotomy for Cutwidth Parameterized by Twin Cover: W[1]-Hardness, Polynomial Modular-Width Transfer, and...",
+  "summary": "Lean 4 formalization (9,731 lines across 8 files, 0 sorry, standard axioms only) in Parameterized complexity / graph algorithms.",
+  "languages": [
+    "en"
+  ],
+  "version": "1.0.0",
+  "author": {
+    "name": "Yoon-Jong Lee",
+    "handle": "kpcpark",
+    "url": "https://github.com/kpcpark",
+    "orcid": "0009-0003-8085-8815"
+  },
+  "license": "MIT",
+  "repository": {
+    "url": "https://github.com/kpcpark/cutwidth-twin-cover",
+    "commit_sha": "7298d4f54e90dcfd9ea66f91fab118d9fa12cac8",
+    "tag": "v1.0.0",
+    "statement_path": "CutwidthTwinCover/CutwidthTwinCoverStatement.lean"
+  },
+  "bundle_sha256": "cafe1a9ac85118a41b2c6a7ac49ab9b37c84f2e68026af02f70c2c23a9c6945b",
+  "pricing": {
+    "mode": "free",
+    "price_usd": 0
+  },
+  "permissions": {
+    "network": "none",
+    "shell": "none",
+    "filesystem": "read-only",
+    "secrets_access": false
+  },
+  "targets": [
+    "lean4",
+    "mcp"
+  ],
+  "verification": {
+    "tier_reached": 2,
+    "verified_at": "2026-12-06T00:00:00Z",
+    "engine_version": "vericrate-cli/0.1.0",
+    "toolchain": "leanprover/lean4:v4.36.0",
+    "checks": {
+      "safety_gate": "not_applicable",
+      "schema_valid": "pass",
+      "citation_audit": "pass",
+      "verifier_tests": "not_applicable",
+      "kernel_check": "pass",
+      "oidc_attested": true,
+      "semantic_audit": "not_applicable"
+    },
+    "metrics": {
+      "lean_files": 8,
+      "lean_lines": 9731,
+      "sorry_count": 0,
+      "custom_axioms": 0,
+      "native_decide_count": 0,
+      "standard_axioms_only": true,
+      "leanchecker_ci": true,
+      "review_guide": true,
+      "topic": "Parameterized complexity / graph algorithms",
+      "statement_lines": 543,
+      "catalog_index": 12
+    },
+    "receipt_path": "/receipts/cutwidth-twin-cover.json",
+    "badge_path": "/badge/cutwidth-twin-cover.svg"
+  },
+  "public_spec": {
+    "problem": "Machine-checked Lean 4 specification and proof for 'Exact Parameterized Complexity Dichotomy for Cutwidth Parameterized by Twin Cover: W[1]-Hardness, Polynomial Modular-Width Transfer, and a Matching n^{O(k^2)} XP Algorithm' (topic: Parameterized complexity / graph algorithms, toolchain: leanprover/lean4:v4.36.0).",
+    "failure_modes_prevented": [
+      "Unchecked proof gaps (sorry) or undocumented custom axioms in formal claims",
+      "Floating branch references without commit-SHA and Zenodo DOI archival pinning",
+      "Proof-tactic leakage inside isolated specification file (CutwidthTwinCover/CutwidthTwinCoverStatement.lean)"
+    ],
+    "sample_interface": "Repository: https://github.com/kpcpark/cutwidth-twin-cover @ v1.0.0 (7298d4f54e90)\nToolchain: leanprover/lean4:v4.36.0\nStatement: CutwidthTwinCover/CutwidthTwinCoverStatement.lean (543 lines)",
+    "install_command": "git clone https://github.com/kpcpark/cutwidth-twin-cover.git"
+  },
+  "payload": {
+    "gated": false,
+    "entrypoint": "CutwidthTwinCover/CutwidthTwinCoverStatement.lean"
+  },
+  "tags": [
+    "lean4",
+    "formal-spec",
+    "mathlib",
+    "proof-free-spec",
+    "graph-theory",
+    "complexity-theory"
+  ],
+  "external_refs": {
+    "zenodo_concept_doi": "10.5281/zenodo.24873524",
+    "zenodo_version_doi": "10.5281/zenodo.24873525",
+    "arxiv_ids": [
+      "2611.34501"
+    ]
+  }
+}

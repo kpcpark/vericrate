@@ -1,0 +1,95 @@
+{
+  "schema_version": "1.0",
+  "id": "unbounded-fanin-m2",
+  "kind": "registry",
+  "track": "formal-spec",
+  "title": "Exact Unbounded Fan-In Arithmetic Complexity C_inf(M_2) = 7 over Fields of Characteristic != 2",
+  "summary": "Lean 4 formalization (14,422 lines across 8 files, 0 sorry, standard axioms only) in Algebraic complexity.",
+  "languages": [
+    "en"
+  ],
+  "version": "1.1.0",
+  "author": {
+    "name": "Yoon-Jong Lee",
+    "handle": "kpcpark",
+    "url": "https://github.com/kpcpark",
+    "orcid": "0009-0003-8085-8815"
+  },
+  "license": "MIT",
+  "repository": {
+    "url": "https://github.com/kpcpark/unbounded-fanin-m2",
+    "commit_sha": "a41c134df18ca6358981ca8960479729014aa290",
+    "tag": "v1.1.0"
+  },
+  "bundle_sha256": "58ce90f8431d9f0d7f650147f0c9914db88753a9efd15a55159d41de315daa22",
+  "pricing": {
+    "mode": "free",
+    "price_usd": 0
+  },
+  "permissions": {
+    "network": "none",
+    "shell": "none",
+    "filesystem": "read-only",
+    "secrets_access": false
+  },
+  "targets": [
+    "lean4",
+    "mcp"
+  ],
+  "verification": {
+    "tier_reached": 1,
+    "verified_at": "2026-11-30T00:00:00Z",
+    "engine_version": "vericrate-cli/0.1.0",
+    "toolchain": "leanprover/lean4:v4.36.0",
+    "checks": {
+      "safety_gate": "not_applicable",
+      "schema_valid": "pass",
+      "citation_audit": "pass",
+      "verifier_tests": "not_applicable",
+      "kernel_check": "pass",
+      "oidc_attested": false,
+      "semantic_audit": "not_applicable"
+    },
+    "metrics": {
+      "lean_files": 8,
+      "lean_lines": 14422,
+      "sorry_count": 0,
+      "custom_axioms": 0,
+      "native_decide_count": 0,
+      "standard_axioms_only": true,
+      "leanchecker_ci": false,
+      "review_guide": false,
+      "topic": "Algebraic complexity",
+      "catalog_index": 2
+    },
+    "receipt_path": "/receipts/unbounded-fanin-m2.json",
+    "badge_path": "/badge/unbounded-fanin-m2.svg"
+  },
+  "public_spec": {
+    "problem": "Machine-checked Lean 4 specification and proof for 'Exact Unbounded Fan-In Arithmetic Complexity C_inf(M_2) = 7 over Fields of Characteristic != 2' (topic: Algebraic complexity, toolchain: leanprover/lean4:v4.36.0).",
+    "failure_modes_prevented": [
+      "Unchecked proof gaps (sorry) or undocumented custom axioms in formal claims",
+      "Floating branch references without commit-SHA and Zenodo DOI archival pinning"
+    ],
+    "sample_interface": "Repository: https://github.com/kpcpark/unbounded-fanin-m2 @ v1.1.0 (a41c134df18c)\nToolchain: leanprover/lean4:v4.36.0",
+    "install_command": "git clone https://github.com/kpcpark/unbounded-fanin-m2.git"
+  },
+  "payload": {
+    "gated": false,
+    "entrypoint": "README.md"
+  },
+  "tags": [
+    "lean4",
+    "formal-spec",
+    "mathlib",
+    "algebraic-complexity",
+    "complexity-theory"
+  ],
+  "external_refs": {
+    "zenodo_concept_doi": "10.5281/zenodo.24625928",
+    "zenodo_version_doi": "10.5281/zenodo.24657434",
+    "arxiv_ids": [
+      "2611.23622"
+    ]
+  }
+}

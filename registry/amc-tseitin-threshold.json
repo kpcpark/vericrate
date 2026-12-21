@@ -1,0 +1,95 @@
+{
+  "schema_version": "1.0",
+  "id": "amc-tseitin-threshold",
+  "kind": "registry",
+  "track": "formal-spec",
+  "title": "Exact 2^(-Theta(n)) Tseitin Phase Transition and Weak-Parity Nonnegative Rank in Algebraic Monotone Calculus",
+  "summary": "Lean 4 formalization (5,645 lines across 5 files, 0 sorry, standard axioms only) in Proof complexity / algebraic monotone calculus.",
+  "languages": [
+    "en"
+  ],
+  "version": "1.0.0",
+  "author": {
+    "name": "Yoon-Jong Lee",
+    "handle": "kpcpark",
+    "url": "https://github.com/kpcpark",
+    "orcid": "0009-0003-8085-8815"
+  },
+  "license": "MIT",
+  "repository": {
+    "url": "https://github.com/kpcpark/amc-tseitin-threshold",
+    "commit_sha": "2adc10856eae7d191abed05feb7f3e716fe6fbc9",
+    "tag": "v1.0.0"
+  },
+  "bundle_sha256": "0065a4dd0899c22aacbf1357225bd0a8138280ff868232fcb7ac2eeb786a173d",
+  "pricing": {
+    "mode": "free",
+    "price_usd": 0
+  },
+  "permissions": {
+    "network": "none",
+    "shell": "none",
+    "filesystem": "read-only",
+    "secrets_access": false
+  },
+  "targets": [
+    "lean4",
+    "mcp"
+  ],
+  "verification": {
+    "tier_reached": 1,
+    "verified_at": "2026-11-30T00:00:00Z",
+    "engine_version": "vericrate-cli/0.1.0",
+    "toolchain": "leanprover/lean4:v4.36.0",
+    "checks": {
+      "safety_gate": "not_applicable",
+      "schema_valid": "pass",
+      "citation_audit": "pass",
+      "verifier_tests": "not_applicable",
+      "kernel_check": "pass",
+      "oidc_attested": false,
+      "semantic_audit": "not_applicable"
+    },
+    "metrics": {
+      "lean_files": 5,
+      "lean_lines": 5645,
+      "sorry_count": 0,
+      "custom_axioms": 0,
+      "native_decide_count": 0,
+      "standard_axioms_only": true,
+      "leanchecker_ci": false,
+      "review_guide": false,
+      "topic": "Proof complexity / algebraic monotone calculus",
+      "catalog_index": 3
+    },
+    "receipt_path": "/receipts/amc-tseitin-threshold.json",
+    "badge_path": "/badge/amc-tseitin-threshold.svg"
+  },
+  "public_spec": {
+    "problem": "Machine-checked Lean 4 specification and proof for 'Exact 2^(-Theta(n)) Tseitin Phase Transition and Weak-Parity Nonnegative Rank in Algebraic Monotone Calculus' (topic: Proof complexity / algebraic monotone calculus, toolchain: leanprover/lean4:v4.36.0).",
+    "failure_modes_prevented": [
+      "Unchecked proof gaps (sorry) or undocumented custom axioms in formal claims",
+      "Floating branch references without commit-SHA and Zenodo DOI archival pinning"
+    ],
+    "sample_interface": "Repository: https://github.com/kpcpark/amc-tseitin-threshold @ v1.0.0 (2adc10856eae)\nToolchain: leanprover/lean4:v4.36.0",
+    "install_command": "git clone https://github.com/kpcpark/amc-tseitin-threshold.git"
+  },
+  "payload": {
+    "gated": false,
+    "entrypoint": "README.md"
+  },
+  "tags": [
+    "lean4",
+    "formal-spec",
+    "mathlib",
+    "complexity-theory",
+    "proof-complexity"
+  ],
+  "external_refs": {
+    "zenodo_concept_doi": "10.5281/zenodo.24668141",
+    "zenodo_version_doi": "10.5281/zenodo.24668142",
+    "arxiv_ids": [
+      "2611.01055"
+    ]
+  }
+}

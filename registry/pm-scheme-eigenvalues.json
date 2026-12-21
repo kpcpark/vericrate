@@ -1,0 +1,94 @@
+{
+  "schema_version": "1.0",
+  "id": "pm-scheme-eigenvalues",
+  "kind": "registry",
+  "track": "formal-spec",
+  "title": "Elementary Resolution of Conjectures 1.3 and 6.1 for the Perfect Matching Association Scheme",
+  "summary": "Lean 4 formalization (24,377 lines across 7 files, 0 sorry, standard axioms only) in Association schemes / algebraic combinatorics.",
+  "languages": [
+    "en"
+  ],
+  "version": "1.0.1",
+  "author": {
+    "name": "Yoon-Jong Lee",
+    "handle": "kpcpark",
+    "url": "https://github.com/kpcpark",
+    "orcid": "0009-0003-8085-8815"
+  },
+  "license": "MIT",
+  "repository": {
+    "url": "https://github.com/kpcpark/pm-scheme-eigenvalues",
+    "commit_sha": "d881f2410b6eda3ff8f0147388019cb7e8278914",
+    "tag": "v1.0.1"
+  },
+  "bundle_sha256": "48c9e96248c27be486d6fee237cab3054e060d90f89ba9fc0c719b0347d85eb7",
+  "pricing": {
+    "mode": "free",
+    "price_usd": 0
+  },
+  "permissions": {
+    "network": "none",
+    "shell": "none",
+    "filesystem": "read-only",
+    "secrets_access": false
+  },
+  "targets": [
+    "lean4",
+    "mcp"
+  ],
+  "verification": {
+    "tier_reached": 1,
+    "verified_at": "2026-12-03T00:00:00Z",
+    "engine_version": "vericrate-cli/0.1.0",
+    "toolchain": "leanprover/lean4:v4.36.0",
+    "checks": {
+      "safety_gate": "not_applicable",
+      "schema_valid": "pass",
+      "citation_audit": "pass",
+      "verifier_tests": "not_applicable",
+      "kernel_check": "pass",
+      "oidc_attested": false,
+      "semantic_audit": "not_applicable"
+    },
+    "metrics": {
+      "lean_files": 7,
+      "lean_lines": 24377,
+      "sorry_count": 0,
+      "custom_axioms": 0,
+      "native_decide_count": 0,
+      "standard_axioms_only": true,
+      "leanchecker_ci": false,
+      "review_guide": false,
+      "topic": "Association schemes / algebraic combinatorics",
+      "catalog_index": 8
+    },
+    "receipt_path": "/receipts/pm-scheme-eigenvalues.json",
+    "badge_path": "/badge/pm-scheme-eigenvalues.svg"
+  },
+  "public_spec": {
+    "problem": "Machine-checked Lean 4 specification and proof for 'Elementary Resolution of Conjectures 1.3 and 6.1 for the Perfect Matching Association Scheme' (topic: Association schemes / algebraic combinatorics, toolchain: leanprover/lean4:v4.36.0).",
+    "failure_modes_prevented": [
+      "Unchecked proof gaps (sorry) or undocumented custom axioms in formal claims",
+      "Floating branch references without commit-SHA and Zenodo DOI archival pinning"
+    ],
+    "sample_interface": "Repository: https://github.com/kpcpark/pm-scheme-eigenvalues @ v1.0.1 (d881f2410b6e)\nToolchain: leanprover/lean4:v4.36.0",
+    "install_command": "git clone https://github.com/kpcpark/pm-scheme-eigenvalues.git"
+  },
+  "payload": {
+    "gated": false,
+    "entrypoint": "README.md"
+  },
+  "tags": [
+    "lean4",
+    "formal-spec",
+    "mathlib",
+    "combinatorics"
+  ],
+  "external_refs": {
+    "zenodo_concept_doi": "10.5281/zenodo.24773722",
+    "zenodo_version_doi": "10.5281/zenodo.24777887",
+    "arxiv_ids": [
+      "2510.17135"
+    ]
+  }
+}

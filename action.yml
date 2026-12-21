@@ -1,6 +1,6 @@
 name: "VeriCrate 3-in-1 Pre-Flight Gate"
 author: "Yoon-Jong Lee (@kpcpark)"
-description: "Zero-dependency 60-second pre-flight diagnostics for AI agent packs (Tier 0+1), live arXiv/DOI citations, and Lean 4/Palomar repos."
+description: "Zero-dep 60s pre-flight gate for AI agent packs (Tier 0+1), live arXiv/DOI citations, and Lean 4/Palomar repos."
 branding:
   icon: "shield"
   color: "green"

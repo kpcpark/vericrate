@@ -141,6 +141,12 @@ class TestActionRunner(unittest.TestCase):
             )
             self.assertEqual(code3, 1)
 
+    def test_action_yml_marketplace_description_under_125_chars(self) -> None:
+        text = (ROOT / "action.yml").read_text(encoding="utf-8")
+        desc_line = next(line for line in text.splitlines() if line.startswith("description:"))
+        desc = desc_line.split(":", 1)[1].strip().strip('"').strip("'")
+        self.assertLess(len(desc), 125, f"action.yml description too long ({len(desc)} chars): {desc}")
+
 
 if __name__ == "__main__":
     unittest.main()

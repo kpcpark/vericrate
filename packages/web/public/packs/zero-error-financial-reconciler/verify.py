@@ -27,9 +27,15 @@ CURRENCY_SYMBOLS: dict[str, str] = {
     "€": "EUR",
     "£": "GBP",
     "¥": "JPY",
+    "₩": "KRW",
+    "₹": "INR",
 }
 
-CURRENCY_CODES: frozenset[str] = frozenset({"USD", "EUR", "GBP", "JPY"})
+CURRENCY_CODES: frozenset[str] = frozenset(
+    {"USD", "EUR", "GBP", "JPY", "CAD", "AUD", "CHF", "CNY", "KRW", "INR", "SGD"}
+)
+_CURRENCY_CODE_ALT: str = "|".join(sorted(CURRENCY_CODES))
+_CURRENCY_SYM_CLASS: str = r"[$\u20ac\u00a3\u00a5\u20a9\u20b9]"
 
 SCALE_SUFFIXES: dict[str, Decimal] = {
     "K": Decimal("1000"),
@@ -54,13 +60,25 @@ _MD_TABLE_SEP_RE = re.compile(r"^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\
 # Money token requires a currency symbol/code so plain years or counts are never misread as currency.
 _MONEY_PROSE_PAT = (
     r"(?:"
-    r"\(\s*[$\u20ac\u00a3\u00a5]\s*\d[\d,]*(?:\.\d+)?(?:\s*[KMBkmb])?\s*\)"
-    r"|[$\u20ac\u00a3\u00a5]\s*\(\s*\d[\d,]*(?:\.\d+)?(?:\s*[KMBkmb])?\s*\)"
-    r"|[+\-\u2212]?\s*[$\u20ac\u00a3\u00a5]\s*\d[\d,]*(?:\.\d+)?(?:\s*[KMBkmb])?"
-    r"|[$\u20ac\u00a3\u00a5]\s*[+\-\u2212]\s*\d[\d,]*(?:\.\d+)?(?:\s*[KMBkmb])?"
-    r"|(?:USD|EUR|GBP|JPY)\s*[+\-\u2212]?\s*\d[\d,]*(?:\.\d+)?(?:\s*[KMBkmb])?"
-    r"|[+\-\u2212]?\d[\d,]*(?:\.\d+)?(?:\s*[KMBkmb])?\s*(?:USD|EUR|GBP|JPY)\b"
-    r")"
+    + r"\(\s*"
+    + _CURRENCY_SYM_CLASS
+    + r"\s*\d[\d,]*(?:\.\d+)?(?:\s*[KMBkmb])?\s*\)"
+    + r"|"
+    + _CURRENCY_SYM_CLASS
+    + r"\s*\(\s*\d[\d,]*(?:\.\d+)?(?:\s*[KMBkmb])?\s*\)"
+    + r"|[+\-\u2212]?\s*"
+    + _CURRENCY_SYM_CLASS
+    + r"\s*\d[\d,]*(?:\.\d+)?(?:\s*[KMBkmb])?"
+    + r"|"
+    + _CURRENCY_SYM_CLASS
+    + r"\s*[+\-\u2212]\s*\d[\d,]*(?:\.\d+)?(?:\s*[KMBkmb])?"
+    + r"|(?:(?:"
+    + _CURRENCY_CODE_ALT
+    + r")\s*[+\-\u2212]?\s*\d[\d,]*(?:\.\d+)?(?:\s*[KMBkmb])?)"
+    + r"|(?:[+\-\u2212]?\d[\d,]*(?:\.\d+)?(?:\s*[KMBkmb])?\s*(?:"
+    + _CURRENCY_CODE_ALT
+    + r")\b)"
+    + r")"
 )
 _PCT_PROSE_PAT = (
     r"(?:"
@@ -252,12 +270,12 @@ def _strip_md(text: str) -> str:
 
 
 def _detect_currency_from_text(text: str) -> str | None:
-    for sym, code in CURRENCY_SYMBOLS.items():
-        if sym in text:
-            return code
     upper = text.upper()
     for code in sorted(CURRENCY_CODES):
         if re.search(rf"\b{code}\b", upper):
+            return code
+    for sym, code in CURRENCY_SYMBOLS.items():
+        if sym in text:
             return code
     return None
 
@@ -274,7 +292,7 @@ def _detect_scale_from_header(header: str) -> Decimal:
 
 
 def _parse_money(raw: Any, default_scale: Decimal = Decimal("1")) -> tuple[Decimal | None, str | None, str | None]:
-    """Parse exact financial currency value supporting $, €, £, ¥, commas, (negatives), K/M/B."""
+    """Parse exact financial currency value supporting global ISO 4217 codes/symbols, commas, (negatives), K/M/B."""
     text = _strip_md(str(raw)).replace("\u2212", "-").strip()
     if not text:
         return None, None, "empty"
@@ -320,8 +338,8 @@ def _parse_money(raw: Any, default_scale: Decimal = Decimal("1")) -> tuple[Decim
             text = text[: -len(sym)].strip()
             break
 
-    # Leading or trailing ISO currency code
-    m_lead = re.match(r"^(USD|EUR|GBP|JPY)\b\s*(.+)$", text, re.IGNORECASE)
+    # Leading or trailing ISO 4217 currency code
+    m_lead = re.match(rf"^({_CURRENCY_CODE_ALT})\b\s*(.+)$", text, re.IGNORECASE)
     if m_lead:
         code = m_lead.group(1).upper()
         if currency and currency != code:
@@ -329,7 +347,7 @@ def _parse_money(raw: Any, default_scale: Decimal = Decimal("1")) -> tuple[Decim
         currency = code
         text = m_lead.group(2).strip()
     else:
-        m_trail = re.match(r"^(.+?)\s*\b(USD|EUR|GBP|JPY)$", text, re.IGNORECASE)
+        m_trail = re.match(rf"^(.+?)\s*\b({_CURRENCY_CODE_ALT})$", text, re.IGNORECASE)
         if m_trail:
             code = m_trail.group(2).upper()
             if currency and currency != code:

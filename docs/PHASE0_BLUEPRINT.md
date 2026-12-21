@@ -66,7 +66,7 @@ Implement as a clean, zero-dependency (pure Python 3 stdlib via `uv` or Node.js 
 
 Every pack lives under `packs/<slug>/` with `vericrate.json`, `SKILL.md`, `verify.py` (pure Python stdlib deterministic checker), and `examples/` (passing + failing test fixtures), passing `vericrate check pack` with **0 errors**:
 
-#### Track A — Audit-Ready Enterprise Operational SOPs (6 Packs, `languages: ["en", "ko"]`)
+#### Track A — Audit-Ready Enterprise Operational SOPs (6 Seed Packs, `languages: ["en"]`; schema open to standard BCP-47 tags)
 1. `citation-verified-research-brief` — Research & executive brief workflow with mandatory live arXiv/DOI citation verification before delivery.
 2. `contract-clause-risk-auditor` — Commercial contract & policy checklist auditor enforcing structured JSON risk output and clause-omission checks.
 3. `zero-error-financial-reconciler` — Financial/KPI table & narrative reconciler backed by exact `Decimal`/`Fraction` arithmetic consistency checks.
@@ -74,7 +74,7 @@ Every pack lives under `packs/<slug>/` with `vericrate.json`, `SKILL.md`, `verif
 5. `b2b-vendor-security-triage` — Security questionnaire & vendor evidence mapper blocking unsupported claims without source document anchors.
 6. `async-technical-comms-hygiene` — Asynchronous technical/client email & PR reply hygiene checker (verifies zero unapproved promises, privacy hygiene, and structured 1:1 answers).
 
-#### Track B — Technical & Verification Packs (6 Packs, `languages: ["en", "ko"]`)
+#### Track B — Technical & Verification Packs (6 Seed Packs, `languages: ["en"]`; schema open to standard BCP-47 tags)
 7. `lean4-statement-spec-isolator` — Proof-free `Statement.lean` design, review-guide SHA-256 pinning, and axiom/meta-override hygiene workflow.
 8. `palomar-submission-preflight` — Palomar Registry `formalization.yaml`, `Challenge`/`Solution` separation, and provenance pre-flight pack.
 9. `external-oss-pr-guardian` — External OSS PR discipline pack (live citation verification, Claim-Scope Fidelity, Local-vs-CI labeling, stacked-PR diff hygiene).

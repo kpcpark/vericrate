@@ -19,11 +19,11 @@ Invoke this pack before publishing or sharing ANY executive, board, or audit-fac
    - Optional keys: `currency`, `period`, `prior_totals`, `declared_ratios` (`gross_margin_pct`, `operating_margin_pct`, `yoy_revenue_growth_pct`, `yoy_operating_income_growth_pct`), `narrative_claims[]`.
 2. **Real Markdown Financial Report (`.md`)**
    - Parses 2-column (`| Line Item | Amount |`) and multi-column (`Category | Line Item | Current | Prior | YoY (%)`) GFM pipe tables.
-   - Supports `$`, `€`, `£`, `¥`, ISO codes (`USD`/`EUR`/`GBP`/`JPY`), thousands commas, accounting parentheses (`$(125,000.00)`, `(14.71%)`), and Unicode minus (`−`).
+   - Supports `$`, `€`, `£`, `¥`, `₩`, `₹`, major ISO 4217 codes (`USD`, `EUR`, `GBP`, `JPY`, `CAD`, `AUD`, `CHF`, `CNY`, `KRW`, `INR`, `SGD`), thousands commas, accounting parentheses (`$(125,000.00)`, `(14.71%)`), and Unicode minus (`−`).
    - Extracts executive narrative prose claims above and below the table (including `"operating loss of $X"`) and audits exact agreement with reconciled table metrics.
 3. **Structured CSV Ledger (`.csv`)**
    - Required columns: `section` (or `category`) in `{revenue, cogs, opex, declared_total, declared_ratio, narrative_claim}`, `item` (or `metric`), and `amount` (or `value`).
-   - Optional columns: `currency`, `prior_amount`, `yoy_pct`. Reconciles subtotals, prior-period totals, margins, YoY deltas, currency uniformity (`USD`, `EUR`, `GBP`, `JPY`), and narrative claims.
+   - Optional columns: `currency`, `prior_amount`, `yoy_pct`. Reconciles subtotals, prior-period totals, margins, YoY deltas, currency uniformity across supported ISO 4217 codes (`USD`, `EUR`, `GBP`, `JPY`, `CAD`, `AUD`, `CHF`, `CNY`, `KRW`, `INR`, `SGD`), and narrative claims.
 
 ### Canonical Layout Quick Reference
 
@@ -46,7 +46,7 @@ narrative_claim,operating_income,480000.00,,USD,
 
 - **Expense Sign Modes:** Both positive-expense tables (`Total COGS: $300,000.00`) and outflow-negative tables (`Total COGS: $(300,000.00)`) are reconciled automatically. Contra-revenue rows (e.g., `Sales Discounts: $(15,000.00)`) reduce `total_revenue` directly.
 - **Operating Loss Prose:** Phrases like `"operating loss of $125,000.00"` map to `-125000.00` without double-negating `$(125,000.00)`.
-- **Canonical Labels & Currencies:** Recognizes standard P&L headings (`Total Revenue`, `Gross Profit`, `Gross Margin (%)`, `Operating Income`, `Operating Margin (%)`), with full support for `USD`, `EUR`, `GBP`, and `JPY`.
+- **Canonical Labels & Currencies:** Recognizes standard P&L headings (`Total Revenue`, `Gross Profit`, `Gross Margin (%)`, `Operating Income`, `Operating Margin (%)`), with uniform support for major global ISO 4217 currencies (`USD`, `EUR`, `GBP`, `JPY`, `CAD`, `AUD`, `CHF`, `CNY`, `KRW`, `INR`, `SGD`).
 
 ## 4. Step-by-Step Verification Protocol
 
@@ -86,7 +86,7 @@ Always attach this compact verification receipt to finalized deliverables:
 
 ```markdown
 ### Financial Reconciliation Receipt
-- **Status:** PASS (`ok: true`, exit `0`) | **Format:** `<json|markdown|csv>` | **Currency:** `<USD|EUR|GBP|JPY>`
+- **Status:** PASS (`ok: true`, exit `0`) | **Format:** `<json|markdown|csv>` | **Currency:** `<ISO-4217>`
 - **Reconciled Totals:** Revenue `<val>` | COGS `<val>` | Gross Profit `<val>` (`<gm>%`) | OpEx `<val>` | Operating Income `<val>` (`<om>%`)
 - **Checks Executed:** `ratios_checked=<N>`, `narrative_claims_checked=<M>`, `errors=0`
 - **Verifier Command:** `python verify.py <target_file>`

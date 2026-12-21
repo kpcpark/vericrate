@@ -69,6 +69,33 @@ class TestSchemaAndYaml(unittest.TestCase):
         errors = validate_verified_item(sample_valid_pack_manifest())
         self.assertEqual(errors, [])
 
+    def test_bcp47_language_tags_validation(self) -> None:
+        valid_tags = [
+            "en",
+            "de",
+            "pt-BR",
+            "zh-Hans",
+            "zh-Hant",
+            "zh-Hans-CN",
+            "es-419",
+            "sr-Cyrl",
+            "fil",
+            "yue",
+        ]
+        manifest = sample_valid_pack_manifest()
+        manifest["languages"] = valid_tags
+        self.assertEqual(validate_verified_item(manifest), [])
+
+        invalid_tags = ["EN", "english", "en_US", "en-us", "zh-hans", "123", "en-", "e"]
+        for bad_tag in invalid_tags:
+            bad = sample_valid_pack_manifest()
+            bad["languages"] = [bad_tag]
+            errs = validate_verified_item(bad)
+            self.assertTrue(
+                any("$.languages[0]" in e for e in errs),
+                f"Expected schema rejection for invalid BCP-47 tag {bad_tag!r}, got {errs}",
+            )
+
     def test_rejects_additional_property_and_bad_formats(self) -> None:
         bad = sample_valid_pack_manifest()
         bad["unexpected_field"] = True

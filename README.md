@@ -4,7 +4,7 @@
 
 VeriCrate is **100% free and open-source (MIT)**, built on a single `VerifiedItem` v1 schema ([`schemas/verified-item.schema.json`](schemas/verified-item.schema.json)), a fail-closed SHA-256 content-pinned verification engine (5 check modes), one `/llms.txt`, and one read-only MCP discovery server (`$0/month` static Cloudflare Pages):
 
-- **`/library` — Verified AI Agent Packs (12 curated seed packs, open to any BCP-47 language via PR):** 6 Enterprise SOP packs + 6 Technical Verification packs in English, verified by the mandatory **Tier 0 Safety Gate** + **Tier 1 deterministic Python stdlib `verify.py`** (Markdown tables, CSV, raw commercial contracts, Lean 4 repos, `SKILL.md`/MCP configs), and mountable across **Claude Code, Cursor, Codex, Antigravity, and MCP** with one command. Community packs in any BCP-47 language (`en`, `es`, `fr`, `de`, `ja`, `ko`, `zh`, etc.) are supported and welcome via PR.
+- **`/library` — Verified AI Agent Packs (12 curated seed packs):** 6 Enterprise SOP packs + 6 Technical Verification packs in English, verified by the mandatory **Tier 0 Safety Gate** + **Tier 1 deterministic Python stdlib `verify.py`** (Markdown tables, CSV, raw commercial contracts, Lean 4 repos, `SKILL.md`/MCP configs), and mountable across **Claude Code, Cursor, Codex, Antigravity, and MCP** with one command. Community packs in any language (BCP-47 tagged) are welcome via PR.
 - **`/registry` — Verified Lean 4 Formal Specs (29 public MIT formalizations):** Commit-SHA pinned Lean 4 repositories (`leanprover/lean4:v4.36.0`, **376,035** lines across **331** files, `0 sorry`, standard axioms only), Zenodo DOIs, proof-free `*Statement.lean` isolation, live Palomar Registry links, and copy-paste README SVG badges.
 
 ---
@@ -16,7 +16,7 @@ VeriCrate is **100% free and open-source (MIT)**, built on a single `VerifiedIte
 Drop the zero-dependency composite GitHub Action into any repository (posts a structured audit summary to `$GITHUB_STEP_SUMMARY` and outputs `ok`, `tier-reached`, `bundle-sha256`, `receipt-json`, and `receipt-path`):
 
 ```yaml
-- uses: kpcpark/vericrate@v0.2.0
+- uses: kpcpark/vericrate@v0.2.1
   with:
     mode: pack # pack | citations | lean | lean-kernel | semantic
     target: ./my-pack
@@ -123,6 +123,8 @@ AI agent packs and Lean 4 formal specifications use purpose-built verification g
 | **Tier 2 · Lean Kernel & OIDC Attested** | `/registry` Lean 4 Specs | Reproducible `lake build`, `lean4checker`, `#print axioms` (strictly standard Lean axioms only), Challenge/Solution comparator, and `actions/attest-build-provenance` OIDC receipt pinned to exact 40-hex commit SHA (`check lean-kernel`) |
 | **Tier 3 · Optional BYOK Semantic Audit** | Optional (Both) | Published Open Rubric v1 (`vacuous_hypothesis`, `definition_gaming`, `claim_scope_inflation`, `untested_edge_cases`) across OpenAI (and OpenAI-compatible `--base-url`), Anthropic, and Gemini with deterministic `prompt_sha256` & `input_sha256` and fail-closed JSON validation (`check semantic`) |
 
+> **Multilingual Tier 0 scope:** Language-agnostic invariants — file-extension allowlist, path-traversal guards, Python AST blocking, Trojan Source Unicode/bidi controls, permission isolation (`secrets_access: false`), and canonical SHA-256 pinning — are enforced uniformly on every pack regardless of language. Static `SKILL.md` prompt-injection regexes currently cover English baseline patterns and complement these structural controls.
+
 ---
 
 ## Repository Structure
@@ -130,7 +132,7 @@ AI agent packs and Lean 4 formal specifications use purpose-built verification g
 ```text
 vericrate/
 ├── AGENTS.md                         # Standalone clean-room rules & safety invariants
-├── action.yml                        # Reusable composite GitHub Action (kpcpark/vericrate@v0.2.0)
+├── action.yml                        # Reusable composite GitHub Action (kpcpark/vericrate@v0.2.1)
 ├── server.json                       # Official MCP Registry manifest (io.github.kpcpark/vericrate)
 ├── glama.json                        # Glama MCP directory ownership manifest
 ├── smithery.yaml                     # Smithery stdio MCP manifest
@@ -152,7 +154,7 @@ vericrate/
 │   ├── web/                          # Static catalog & workbench web app (Vite + TypeScript -> Cloudflare Pages)
 │   └── worker/                       # Optional non-custodial Cloudflare Worker reference implementation
 ├── registry/                         # 29 commit-pinned public MIT Lean 4 formalizations
-├── packs/                            # 12 production audit-ready AI packs (English seed catalog; any BCP-47 language welcome via PR)
+├── packs/                            # 12 production audit-ready AI packs (English seed catalog; community packs in any language welcome via PR)
 ├── scripts/                          # Clean-room distribution & badge automation scripts
 ├── tests/                            # Python CLI, adversarial security, Action, Node MCP & Worker tests
 └── wrangler.toml                     # Cloudflare Pages build configuration ($0/month)

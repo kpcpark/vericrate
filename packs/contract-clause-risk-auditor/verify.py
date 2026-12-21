@@ -335,10 +335,6 @@ def verify_contract_review(data: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _detect_language(text: str) -> str:
-    return "en"
-
-
 def _parse_heading(line: str) -> str | None:
     stripped = line.strip()
     if not stripped:
@@ -479,7 +475,6 @@ def _first_non_empty_line(text: str) -> str:
 def verify_contract_text(text: str, filename: str = "<contract>") -> dict[str, Any]:
     """Deterministically audit a .md or .txt commercial contract for omissions and toxic clauses."""
     sections = extract_sections(text)
-    lang = _detect_language(text)
     findings: list[dict[str, Any]] = []
     seen_finding_keys: set[tuple[str, int]] = set()
 
@@ -607,7 +602,7 @@ def verify_contract_text(text: str, filename: str = "<contract>") -> dict[str, A
         "ok": len(findings) == 0,
         "mode": "contract_text",
         "file": filename,
-        "language_detected": lang,
+        "language_profile": "en",
         "clauses_extracted": len(sections),
         "mandatory_clauses": mandatory_status,
         "summary": {

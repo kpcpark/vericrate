@@ -335,7 +335,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: kpcpark/vericrate@v0.2.0
+      - uses: kpcpark/vericrate@v0.2.1
         with:
           mode: lean-kernel
           target: ${target}
@@ -355,7 +355,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: kpcpark/vericrate@v0.2.0
+      - uses: kpcpark/vericrate@v0.2.1
         with:
           mode: semantic
           target: ${target}
@@ -380,7 +380,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: kpcpark/vericrate@v0.2.0
+      - uses: kpcpark/vericrate@v0.2.1
         with:
           mode: ${state.diagMode}
           target: ${target}${extraWith}`;
@@ -575,7 +575,7 @@ function renderHome(catalog: CatalogDoc): string {
         </div>
         <div class="stat-card">
           <div class="stat-value">100% Free</div>
-          <div class="stat-label">Open for PRs · Any BCP-47 Language</div>
+          <div class="stat-label">MIT · Zero Pay-to-Win · Open for PRs</div>
         </div>
       </div>
     </div>
@@ -785,7 +785,7 @@ function renderLibrary(catalog: CatalogDoc): string {
         <div>
           <span class="pill pill-emerald">Verified AI Agent Packs · /library</span>
           <h1 style="margin:8px 0 4px;font-size:30px;letter-spacing:-0.02em;">Verified AI Agent Packs</h1>
-          <p>100% free, MIT-licensed skill packs verified by Tier 0 static security + Tier 1 deterministic Python verifiers, mountable across Claude Code, Cursor, Codex, Antigravity, and MCP. Seed packs ship in English; community packs in any BCP-47 language are welcome via PR.</p>
+          <p>100% free, MIT-licensed skill packs verified by Tier 0 static security + Tier 1 deterministic Python verifiers, mountable across Claude Code, Cursor, Codex, Antigravity, and MCP. Seed packs ship in English; community packs in any language are welcome via PR.</p>
         </div>
         <a href="/wanted" data-nav="/wanted" class="btn btn-sm">Request a Pack →</a>
       </div>
@@ -1350,6 +1350,7 @@ function renderItemDetail(catalog: CatalogDoc, item: CatalogItem): string {
               <tr><th>Shell</th><td>${esc(item.permissions.shell)}</td></tr>
               <tr><th>Filesystem</th><td>${esc(item.permissions.filesystem)}</td></tr>
               <tr><th>Secrets Access</th><td>${item.permissions.secrets_access ? "true (BLOCKED)" : "false (isolated)"}</td></tr>
+              <tr><th>Languages</th><td>${esc((item.languages || ["en"]).map(formatLanguageLabel).join(", "))}</td></tr>
               <tr><th>Access</th><td>100% free &amp; open</td></tr>
             </table>
           </div>`
@@ -1516,7 +1517,7 @@ function renderSubmit(catalog: CatalogDoc): string {
         <div>
           <span class="pill pill-emerald">Open for Pull Requests · /submit</span>
           <h1 style="margin:8px 0 4px;font-size:30px;letter-spacing:-0.02em;">Submit a Verified Pack or Lean 4 Spec</h1>
-          <p>Public submissions are 100% free, git-native, open to packs in any BCP-47 language, and screened automatically by the VeriCrate CI gate.</p>
+          <p>Public submissions are 100% free, git-native, open to packs in any language (BCP-47 tagged), and screened automatically by the VeriCrate CI gate.</p>
         </div>
       </div>
 

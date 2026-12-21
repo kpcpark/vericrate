@@ -9,7 +9,7 @@
 - **브랜드:** **VeriCrate** (`vericrate`) — *The verified registry and package manager for formal specifications and audit-ready AI agent packs.*
 - **Dual-Wing 단일 코어 구조 (`VerifiedItem` v1, [`schemas/verified-item.schema.json`](schemas/verified-item.schema.json)):**
   - **Wing 1 (`/registry`):** 학술 Lean 4 · 형식 명세 · 라이브 인용 검증 레지스트리(초고속 기계 검증 + GitHub OIDC 서명 + Palomar 호환 사전진단).
-  - **Wing 2 (`/library`):** 전문가·기업 실무자 및 AI 에이전트용 **즉시 장착형 검증 AI 매뉴얼·스킬 팩 마켓** — **Track A (Audit-Ready 기업 실무 SOP 50%) + Track B (기술·검증 팩 50%)**, 판매자 언어 자유(EN/KO 등 다국어 태그).
+  - **Wing 2 (`/library`):** 전문가·기업 실무자 및 AI 에이전트용 **즉시 장착형 검증 AI 매뉴얼·스킬 팩 마켓** — **Track A (Audit-Ready 기업 실무 SOP 50%) + Track B (기술·검증 팩 50%)**, 영어 시드 카탈로그 + 판매자·기여자 언어 자유(표준 BCP-47 다국어 태그 지원).
   - **공통 진입 자석 (3-in-1 60초 무료 사전진단 CLI/Action):** ① Lean/Palomar 사전진단, ② 라이브 인용·스코프 감사기(arXiv/CrossRef/DataCite), ③ `SKILL.md`/AI 팩 보안·스키마 린터.
 - **초저비용 스택 (`$0/월` 시작):** Cloudflare Pages + Workers + R2 (Phase 0 정적 사이트·CLI·MCP 우선 → Phase 1 Supabase Auth/DB·비수탁 MoR/웹훅 결제·BYOK/크레딧 패스트트랙 확장).
 - **설계 정본:** [`docs/PHASE0_BLUEPRINT.md`](docs/PHASE0_BLUEPRINT.md).

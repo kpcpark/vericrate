@@ -1,6 +1,6 @@
 {
   "name": "@vericrate/worker",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "description": "VeriCrate non-custodial MoR webhook receiver and R2 License Gate Cloudflare Worker ($0/month fixed cost).",
   "type": "module",

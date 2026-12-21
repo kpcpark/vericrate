@@ -4,8 +4,8 @@
   "kind": "registry",
   "track": "formal-spec",
   "version": "1.0.0",
-  "title": "Exact Attainment Phase Transition, Star Suboptimality, and Non-Adjacent Carry Resolution for Partial-Sum Lifted Treewidth in Sparse Polyn...",
-  "bundle_sha256": "0ce84d81e776b232b3c91e1461947af2d904925a00f77a513a1b6995feaf8069",
+  "title": "Exact Attainment Transition, Star Suboptimality, and Carry Resolution for Partial-Sum Lifted Treewidth in Sparse Polynomial Optimization",
+  "bundle_sha256": "5c905c5efb811d82ccdf949ef5f21ad594aa19795778696cc298f4c4f1c2cc4d",
   "commit_sha": "c5e22e0b05468317f48ed129775c1a1c4acbfcb9",
   "repository_url": "https://github.com/kpcpark/lifted-treewidth",
   "permissions": {

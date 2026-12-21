@@ -3,7 +3,7 @@
   "id": "selective-eval-certification",
   "kind": "registry",
   "track": "formal-spec",
-  "title": "Certifiable Black-Box Selective Evaluation: Closing the Evaluator-Mismatch Interactive Gap, Robust Feasibility Polytopes, and Even-Odd Se...",
+  "title": "Certifiable Black-Box Selective Evaluation: Evaluator-Mismatch Interactive Gap, Feasibility Polytopes, and Even-Odd Self-Correction",
   "summary": "Lean 4 formalization (9,988 lines across 12 files, 0 sorry, standard axioms only) in Interactive proofs of proximity / selective risk control & Boolean Fourier analysis.",
   "languages": [
     "en"
@@ -22,7 +22,7 @@
     "tag": "v1.0.0",
     "statement_path": "SelectiveEval/Statement.lean"
   },
-  "bundle_sha256": "a09c1b8f7e5529988122a3f6ccadf4c677075dbfed7ab54ddfe628c8c1351fcf",
+  "bundle_sha256": "b1fde47101b4d510a204800a86d1e533162695e7bc3f7d976517a4e0cbb74506",
   "pricing": {
     "mode": "free",
     "price_usd": 0

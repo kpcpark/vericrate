@@ -3,7 +3,7 @@
   "id": "power-down-scheduling",
   "kind": "registry",
   "track": "formal-spec",
-  "title": "Offline Complexity of Parallel Power-Down Scheduling: Strong NP-Completeness, Parameterized Dichotomy, Sharp Single-Flexible Transition,...",
+  "title": "Offline Parallel Power-Down Scheduling: Strong NP-Completeness, Parameterized Dichotomy, Single-Flexible Transition, and Slab Water-Filling",
   "summary": "Lean 4 formalization (16,523 lines across 15 files, 0 sorry, standard axioms only) in Scheduling algorithms / parameterized & computational complexity.",
   "languages": [
     "en"
@@ -22,7 +22,7 @@
     "tag": "v1.0.0",
     "statement_path": "PowerDownScheduling/Statement.lean"
   },
-  "bundle_sha256": "c241c27e7f7a5a64cb2acec44cf95704032ff5785a1bb955a61802a288d34dea",
+  "bundle_sha256": "65cee77624a2d07f870999285266ce41fe2cbd2e34a4b92cf5801bb60060d98e",
   "pricing": {
     "mode": "free",
     "price_usd": 0

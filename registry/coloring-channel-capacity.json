@@ -3,7 +3,7 @@
   "id": "coloring-channel-capacity",
   "kind": "registry",
   "track": "formal-spec",
-  "title": "Extremal Capacity of Coloring Channels: Full Resolution of the t = 4 Sunflower Conjecture, Fixed-c Asymptotic Optimality via Coloring-Tel...",
+  "title": "Extremal Capacity of Coloring Channels: t = 4 Sunflower Resolution, Split-Shearer Asymptotic Optimality, and Uniform-Path Spectral Theory",
   "summary": "Lean 4 formalization (11,918 lines across 11 files, 0 sorry, standard axioms only) in Information theory & combinatorics / coloring-channel capacity, trace monoids, uniform sunflowers, Shearer local lemma & Handelman certificates.",
   "languages": [
     "en"
@@ -22,7 +22,7 @@
     "tag": "v1.0.0",
     "statement_path": "ColoringChannels/Statement.lean"
   },
-  "bundle_sha256": "93b6d250a3821f6af4b4fc82aa8591648d97d09da5eec843a226dfb0efec630b",
+  "bundle_sha256": "dcd81b34e0acb705b26b5de131157594aecebaafa816c858e4bf43fbc214c592",
   "pricing": {
     "mode": "free",
     "price_usd": 0

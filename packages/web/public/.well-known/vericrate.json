@@ -2,7 +2,7 @@
   "name": "VeriCrate",
   "version": "1.0",
   "engine_version": "vericrate-cli/0.2.0",
-  "generated_at": "2026-12-21T20:36:07Z",
+  "generated_at": "2026-12-21T21:19:16Z",
   "base_url": "https://vericrate.pages.dev",
   "endpoints": {
     "catalog": "https://vericrate.pages.dev/catalog.json",

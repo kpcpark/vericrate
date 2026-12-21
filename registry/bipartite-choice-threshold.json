@@ -3,7 +3,7 @@
   "id": "bipartite-choice-threshold",
   "kind": "registry",
   "track": "formal-spec",
-  "title": "Resolution of the Deficit-2 Choice-Number Threshold Conjecture (Γ₂ = (1 − e⁻¹)²), Exact Ω_T = (11/16)(1 − e⁻¹) and Global Type T Sharp Ad...",
+  "title": "Deficit-2 Choice-Number Threshold (Γ₂ = (1 − e⁻¹)²), Exact Ω_T Sharp Adjunction, and Ω_S Bounds for Complete Bipartite Graphs",
   "summary": "Lean 4 formalization (14,789 lines across 22 files, 0 sorry, standard axioms only) in Extremal & probabilistic combinatorics.",
   "languages": [
     "en"
@@ -22,7 +22,7 @@
     "tag": "v1.0.0",
     "statement_path": "BipartiteChoice/Statement.lean"
   },
-  "bundle_sha256": "8bdc41e6d6f07486f96696d5834ce0e3928ef9cb1dad8f1e008061f82905b659",
+  "bundle_sha256": "0dc7bc1daee49a4db460b906534f73ddf1eebe6240a04a55749bc0026598e88d",
   "pricing": {
     "mode": "free",
     "price_usd": 0

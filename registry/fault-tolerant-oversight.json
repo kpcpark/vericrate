@@ -3,7 +3,7 @@
   "id": "fault-tolerant-oversight",
   "kind": "registry",
   "track": "formal-spec",
-  "title": "Fault-Tolerant Scalable Oversight: Exact Minimax Thresholds, Sycophancy Phase Transitions, and Complexity Boundaries in Prover-Verifier a...",
+  "title": "Fault-Tolerant Scalable Oversight: Minimax Thresholds, Sycophancy Transitions, and Complexity in Prover-Verifier and Debate Games",
   "summary": "Lean 4 formalization (10,951 lines across 12 files, 0 sorry, standard axioms only) in Scalable oversight / algorithmic game theory & query complexity.",
   "languages": [
     "en"
@@ -22,7 +22,7 @@
     "tag": "v1.0.0",
     "statement_path": "FaultTolerantOversight/Statement.lean"
   },
-  "bundle_sha256": "41ab98d8ab6df3e8364534f9887ee4ccda22fddb371ba3238894db9b84ada18a",
+  "bundle_sha256": "3d75a76b4685a0f2c50843c78b89be50f174656f7c7a279eaa8a193f059e67ed",
   "pricing": {
     "mode": "free",
     "price_usd": 0

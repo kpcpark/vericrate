@@ -134,7 +134,7 @@ test("MCP stdio server handles initialize, tools/list, and all 3 discovery tools
 
   const installPayload = JSON.parse(responses[4].result.content[0].text);
   assert.equal(installPayload.ok, true);
-  assert.equal(installPayload.commands.cursor, "vericrate add zero-error-financial-reconciler --target cursor");
+  assert.equal(installPayload.commands.cursor, "uvx vericrate add zero-error-financial-reconciler --target cursor");
   assert.equal(installPayload.mount_paths.cursor, ".cursor/rules/zero-error-financial-reconciler.mdc");
 });
 

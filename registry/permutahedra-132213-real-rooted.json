@@ -3,7 +3,7 @@
   "id": "permutahedra-132213-real-rooted",
   "kind": "registry",
   "track": "formal-spec",
-  "title": "Unconditional Real-Rootedness, Simplicity, Strict Interlacing, and Disproof of the Single-Repair Route for Ehrhart h*-Polynomials of (132...",
+  "title": "Real-Rootedness, Simplicity, Interlacing, and Single-Repair Disproof for Ehrhart h*-Polynomials of (132, 213)-Avoiding Permutahedra",
   "summary": "Lean 4 formalization (30,697 lines across 23 files, 0 sorry, standard axioms only) in Ehrhart theory / analytic & algebraic combinatorics.",
   "languages": [
     "en"
@@ -22,7 +22,7 @@
     "tag": "v1.0.1",
     "statement_path": "Permutahedra132213/Permutahedra132213Statement.lean"
   },
-  "bundle_sha256": "8f56bc6849d4f2cb101c86c09d01f2c18cc3b9e42a2c09cf54c35a52b8fb03a6",
+  "bundle_sha256": "f66957f8c8dbd8ea605f078a1ea4f937603c144a64ea5a8d04925bbb203cf8b9",
   "pricing": {
     "mode": "free",
     "price_usd": 0

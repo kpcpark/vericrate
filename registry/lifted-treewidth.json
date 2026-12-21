@@ -3,7 +3,7 @@
   "id": "lifted-treewidth",
   "kind": "registry",
   "track": "formal-spec",
-  "title": "Exact Attainment Phase Transition, Star Suboptimality, and Non-Adjacent Carry Resolution for Partial-Sum Lifted Treewidth in Sparse Polyn...",
+  "title": "Exact Attainment Transition, Star Suboptimality, and Carry Resolution for Partial-Sum Lifted Treewidth in Sparse Polynomial Optimization",
   "summary": "Lean 4 formalization (25,544 lines across 16 files, 0 sorry, standard axioms only) in Sparse polynomial optimization / treewidth & graph minors.",
   "languages": [
     "en"
@@ -22,7 +22,7 @@
     "tag": "v1.0.0",
     "statement_path": "LiftedTreewidth/Statement.lean"
   },
-  "bundle_sha256": "0ce84d81e776b232b3c91e1461947af2d904925a00f77a513a1b6995feaf8069",
+  "bundle_sha256": "5c905c5efb811d82ccdf949ef5f21ad594aa19795778696cc298f4c4f1c2cc4d",
   "pricing": {
     "mode": "free",
     "price_usd": 0

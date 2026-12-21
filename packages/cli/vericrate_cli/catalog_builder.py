@@ -76,18 +76,27 @@ def render_badge_svg(item: dict[str, Any]) -> str:
 def _install_snippets_for_item(item: dict[str, Any]) -> dict[str, str]:
     slug = item["id"]
     if item["kind"] == "registry":
-        repo_url = (item.get("repository") or {}).get("url", f"https://github.com/kpcpark/{slug}")
+        repo = item.get("repository") or {}
+        repo_url = str(repo.get("url") or f"https://github.com/kpcpark/{slug}").rstrip("/")
+        commit_sha = repo.get("commit_sha")
+        if commit_sha:
+            lean4_cmd = (
+                f"git clone {repo_url}.git && cd {slug} && "
+                f"git checkout {commit_sha} && uvx vericrate check lean ."
+            )
+        else:
+            lean4_cmd = f"git clone {repo_url}.git && cd {slug} && uvx vericrate check lean ."
         return {
-            "lean4": f"git clone {repo_url}.git && cd {slug} && vericrate check lean .",
-            "mcp": f"vericrate add {slug} --target mcp",
+            "lean4": lean4_cmd,
+            "mcp": f"uvx vericrate add {slug} --target mcp",
         }
     token_flag = " --license-token <YOUR_TOKEN>" if item.get("payload", {}).get("gated") else ""
     return {
-        "claude": f"vericrate add {slug} --target claude{token_flag}",
-        "cursor": f"vericrate add {slug} --target cursor{token_flag}",
-        "codex": f"vericrate add {slug} --target codex{token_flag}",
-        "antigravity": f"vericrate add {slug} --target antigravity{token_flag}",
-        "mcp": f"vericrate add {slug} --target mcp",
+        "claude": f"uvx vericrate add {slug} --target claude{token_flag}",
+        "cursor": f"uvx vericrate add {slug} --target cursor{token_flag}",
+        "codex": f"uvx vericrate add {slug} --target codex{token_flag}",
+        "antigravity": f"uvx vericrate add {slug} --target antigravity{token_flag}",
+        "mcp": f"uvx vericrate add {slug} --target mcp",
     }
 
 
@@ -111,14 +120,19 @@ def _render_llms_txt(
         f"- Engine: {ENGINE_VERSION}",
         f"- Total Verified Items: {len(items)} ({len(reg_items)} /registry formal specs + {len(pack_items)} /library AI agent packs)",
         "",
-        "## 3-in-1 Pre-Flight Diagnostic CLI",
+        "## Verification CLI (5 Check Modes) & Package Manager",
         "",
-        "- `vericrate check pack <dir>` — Tier 0 Safety Gate (AST scan, hidden Unicode/bidi, prompt injection, permissions, SHA-256) + Tier 1 deterministic self-tests",
-        "- `vericrate check citations <file>` — Live arXiv / CrossRef / DataCite citation & scope auditor",
-        "- `vericrate check lean <repo-dir>` — Static Lean 4 / Palomar proof-free Statement.lean & axiom hygiene pre-flight",
-        "- `vericrate check lean-kernel <repo-dir>` — Tier 2 Lean 4 `lake build`, `lean4checker` / `#print axioms`, Comparator & OIDC receipt",
-        "- `vericrate check semantic <target> --provider openai|anthropic|gemini` — Tier 3 model-neutral BYOK semantic scope audit (Open Rubric v1)",
-        "- `vericrate add <slug> --target claude|cursor|codex|antigravity|mcp` — Mount any verified pack into 5 agent runtimes",
+        "Run zero-install via `uvx vericrate ...` (or `vericrate ...` after `pip install vericrate` / `npm i -g vericrate`):",
+        "",
+        "- `uvx vericrate check pack <dir>` — Tier 0 Safety Gate (AST scan, hidden Unicode/bidi, prompt injection, permissions, SHA-256) + Tier 1 deterministic self-tests",
+        "- `uvx vericrate check citations <file>` — Live arXiv / CrossRef / DataCite citation & scope auditor",
+        "- `uvx vericrate check lean <repo-dir>` — Static Lean 4 / Palomar proof-free Statement.lean & axiom hygiene pre-flight",
+        "- `uvx vericrate check lean-kernel <repo-dir>` — Tier 2 Lean 4 `lake build`, `lean4checker` / `#print axioms`, Comparator & OIDC receipt",
+        "- `uvx vericrate check semantic <target> --provider openai|anthropic|gemini` — Tier 3 model-neutral BYOK semantic scope audit (Open Rubric v1)",
+        "- `uvx vericrate list [--kind pack|registry] [--query <text>]` — List or search verified catalog items",
+        "- `uvx vericrate info <slug>` — Inspect summary, permissions, tier, pinned SHA-256, and install commands",
+        "- `uvx vericrate add <slug> --target claude|cursor|codex|antigravity|mcp` — Mount any verified pack into 5 agent runtimes",
+        "- `uvx vericrate remove <slug> --target claude|cursor|codex|antigravity|mcp` — Remove a mounted pack and its managed blocks",
         "",
         "## Wing 2: /library — Audit-Ready AI Agent Packs",
         "",
@@ -127,12 +141,13 @@ def _render_llms_txt(
     for item in pack_items:
         perms = item["permissions"]
         langs = ",".join(item["languages"])
+        install_cmd = (item.get("install_snippets") or {}).get("claude") or item["public_spec"]["install_command"]
         lines.append(
             f"- [{item['title']}]({base_url}/library/{item['id']}): "
             f"`{item['id']}` (track={item['track']}, tier={item['verification']['tier_reached']}, "
             f"lang={langs}, net={perms['network']}, shell={perms['shell']}, fs={perms['filesystem']}, "
             f"secrets={perms['secrets_access']}) — {item['summary']} "
-            f"| Install: `{item['public_spec']['install_command']}`"
+            f"| Install: `{install_cmd}`"
         )
 
     lines.extend(["", "## Wing 1: /registry — Verified Formal Specifications", ""])
@@ -141,10 +156,12 @@ def _render_llms_txt(
         pin = (repo.get("commit_sha") or item["bundle_sha256"])[:10]
         ext = item.get("external_refs") or {}
         doi_str = f", doi={ext['zenodo_version_doi']}" if ext.get("zenodo_version_doi") else ""
+        verify_cmd = (item.get("install_snippets") or {}).get("lean4")
+        verify_str = f" | Verify: `{verify_cmd}`" if verify_cmd else ""
         lines.append(
             f"- [{item['title']}]({base_url}/registry/{item['id']}): "
             f"`{item['id']}` (tier={item['verification']['tier_reached']}, pin={pin}{doi_str}) "
-            f"— {item['summary']}"
+            f"— {item['summary']}{verify_str}"
         )
 
     lines.append("")
@@ -265,11 +282,16 @@ def build_catalog(
 
             if not manifest["payload"]["gated"]:
                 enriched["public_files"] = included_files
-                entry_path = pack_dir / manifest["payload"]["entrypoint"]
+                entrypoint_rel = str(manifest["payload"]["entrypoint"]).lstrip("/")
+                entry_path = pack_dir / entrypoint_rel
+                example_files = [
+                    rel for rel in included_files if rel.startswith("examples/")
+                ]
                 if entry_path.is_file():
                     enriched["public_preview"] = {
-                        "skill_markdown": entry_path.read_text(encoding="utf-8"),
+                        "skill_path": f"/packs/{item_id}/{entrypoint_rel}",
                         "has_verifier": (pack_dir / "verify.py").is_file(),
+                        "example_files": example_files,
                     }
             catalog_items.append(enriched)
 

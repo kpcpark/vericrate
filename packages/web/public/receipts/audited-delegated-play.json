@@ -4,8 +4,8 @@
   "kind": "registry",
   "track": "formal-spec",
   "version": "1.0.0",
-  "title": "Audited and Proof-Carrying Delegated Play: Partial-Verification Trilemma Phase Diagrams, Budget-Capped Frictional Persuasion, and Recipro...",
-  "bundle_sha256": "54541800511bcfdb65fad3a2d33b3c3a6696c26a9fe0439b2353611273ae6d27",
+  "title": "Audited and Proof-Carrying Delegated Play: Partial-Verification Trilemma, Budget-Capped Persuasion, and Reciprocal Airlock Safety",
+  "bundle_sha256": "7c3267c633407401031c03e3ace82ea0a4691a093b58d7ec883c987a870b7007",
   "commit_sha": "57f50846f4a4c0c9f9c4aa51f6a932d4bde7b675",
   "repository_url": "https://github.com/kpcpark/audited-delegated-play",
   "permissions": {

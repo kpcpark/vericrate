@@ -4,8 +4,8 @@
   "kind": "registry",
   "track": "formal-spec",
   "version": "1.0.0",
-  "title": "Disproving Magic Positivity and Polymatroid Real-Rootedness Conjectures on Preorder-Filter Polytopes: Sharp Dimensional Thresholds, Rank-...",
-  "bundle_sha256": "f974927fef852765dd2090fe58a207578b4615716d84186c4abc9b198a0bb682",
+  "title": "Disproving Magic Positivity and Polymatroid Real-Rootedness on Preorder-Filter Polytopes: Thresholds, Rank-2 Bridges, and Permutations",
+  "bundle_sha256": "3b21ba45bae4694bb29c3c8e3edfc79523a6b6e25a4b3bf2994de46f84abe3de",
   "commit_sha": "e3a19db5af4649218b94200f713fac2cffa063ef",
   "repository_url": "https://github.com/kpcpark/preorder-filter-polytopes",
   "permissions": {

@@ -1,18 +1,18 @@
 # Palomar Registry Submission Pre-Flight Auditor (`palomar-submission-preflight`)
 
 > **EN:** Production pre-flight auditor for Lean 4 formalization repositories targeting public formal-math registries. Validates `formalization.yaml`, `lean-toolchain`, `Challenge.lean` ↔ `Solution.lean` isolation, theorem signature parity, and trust-boundary hygiene (`sorry`, custom `axiom`, `native_decide`, `unsafe`, `@[implemented_by]`) after stripping Lean 4 comments and strings.
-> **KO:** 공개 형식 수학 레지스트리(Palomar 호환) 제출용 Lean 4 저장소를 사전 감사하는 실전 매뉴얼입니다. Lean 4 주석(`--`, 중첩 `/- ... -/`)과 문자열을 제거한 뒤 `formalization.yaml`, `lean-toolchain`, `Challenge.lean` ↔ `Solution.lean` 격리, 정리 시그니처 일치 여부 및 신뢰 경계 위반을 결정론적으로 점검합니다.
+> **KO:** 공개 형식 수학 레지스트리(Palomar 호환) 제출용 Lean 4 저장소의 `formalization.yaml`, `lean-toolchain`, `Challenge.lean` ↔ `Solution.lean` 격리, 정리 시그니처 일치 및 신뢰 경계 위반을 사전 감사하는 매뉴얼입니다.
 
 ---
 
-## 1. When to Use / 적용 시점
+## 1. When to Use
 
 - Before opening a PR or submitting a Lean 4 formalization repository to a public registry.
 - After modifying `formalization.yaml`, `lean-toolchain`, `Challenge.lean`, or `Solution.lean`.
 - In CI pipelines as a zero-rebuild pre-flight gate before running full `lake build` and `lean4checker`.
 - **Independent Notice:** This pack is an independent community pre-flight tool and implies no official endorsement by or affiliation with any external registry or university.
 
-## 2. Supported Input Formats / 지원 입력 형식
+## 2. Supported Input Formats
 
 | Input Mode | Command | What Is Audited |
 |---|---|---|
@@ -22,7 +22,7 @@
 
 ---
 
-## 3. Step-by-Step Verification Protocol / 단계별 검증 프로토콜
+## 3. Step-by-Step Verification Protocol
 
 1. **Pin Toolchain & Metadata (`lean-toolchain` + `formalization.yaml`)**
    - Confirm `lean-toolchain` exists at repository root and matches `leanprover/lean4:<tag>` (e.g. `leanprover/lean4:v4.36.0`).
@@ -43,7 +43,7 @@
 
 ---
 
-## 4. Failure-Code Self-Repair Loop / 실패 코드별 자가 수정 루프
+## 4. Failure-Code Self-Repair Loop
 
 When `verify.py` exits with code `1`, apply the exact fix below and re-run until `"ok": true`:
 
@@ -64,7 +64,7 @@ When `verify.py` exits with code `1`, apply the exact fix below and re-run until
 
 ---
 
-## 5. Structured Output Template / 출력 보고서 템플릿
+## 5. Structured Output Template
 
 ```markdown
 ## Palomar Pre-Flight Audit Summary
@@ -82,7 +82,7 @@ When `verify.py` exits with code `1`, apply the exact fix below and re-run until
 
 ---
 
-## 6. Hard Prohibitions / 금지 사항
+## 6. Hard Prohibitions
 
 - **Never** mask `sorry`, custom `axiom`, `native_decide`, or `unsafe` behind macros, compiler attributes, or altered `Challenge.lean` signatures.
 - **Never** claim Tier 2 kernel verification without actually running `lake build` and `#print axioms` / `lean4checker`.

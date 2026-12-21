@@ -400,7 +400,7 @@ export function handleToolCall(name, args = {}, catalog) {
       codex: `.codex/skills/${slug}/SKILL.md (+ AGENTS.md managed block)`,
       antigravity: `.agents/skills/${slug}/SKILL.md`,
       mcp: `.vericrate/mcp-config.json`,
-      lean4: `git clone + vericrate check lean .`,
+      lean4: `git clone + git checkout <commit_sha> + uvx vericrate check lean .`,
     };
 
     const selected = target ? { [target]: snippets[target] } : snippets;

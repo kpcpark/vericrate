@@ -4,8 +4,8 @@
   "kind": "registry",
   "track": "formal-spec",
   "version": "1.0.0",
-  "title": "Multislope Ski Rental and Finite-Universe Online Bidding: Randomized Convergence Rate, Level-Bidding Characterization, and Spectral Struc...",
-  "bundle_sha256": "027497df47edfbe49fbdaaacf0bad140857b4e56970f59fbed29f06a4c2ceb71",
+  "title": "Multislope Ski Rental and Finite-Universe Online Bidding: Randomized Convergence, Level-Bidding Characterization, and Spectral Structure",
+  "bundle_sha256": "a6e9362bcc5434ee2c3f1b7526d3077e3dd50b928d664f16cb336cd14b942220",
   "commit_sha": "9029075a1b30cbad69ffe3dfa9d2a750b974031d",
   "repository_url": "https://github.com/kpcpark/multislope-ski-rental",
   "permissions": {

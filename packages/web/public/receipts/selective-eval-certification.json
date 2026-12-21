@@ -4,8 +4,8 @@
   "kind": "registry",
   "track": "formal-spec",
   "version": "1.0.0",
-  "title": "Certifiable Black-Box Selective Evaluation: Closing the Evaluator-Mismatch Interactive Gap, Robust Feasibility Polytopes, and Even-Odd Se...",
-  "bundle_sha256": "a09c1b8f7e5529988122a3f6ccadf4c677075dbfed7ab54ddfe628c8c1351fcf",
+  "title": "Certifiable Black-Box Selective Evaluation: Evaluator-Mismatch Interactive Gap, Feasibility Polytopes, and Even-Odd Self-Correction",
+  "bundle_sha256": "b1fde47101b4d510a204800a86d1e533162695e7bc3f7d976517a4e0cbb74506",
   "commit_sha": "3bdf07fca03a948691f5a51c7be71edba1b007ee",
   "repository_url": "https://github.com/kpcpark/selective-eval-certification",
   "permissions": {

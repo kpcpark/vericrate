@@ -2,30 +2,30 @@ import type { WantedPack } from "./types";
 
 export const WANTED_PACKS: WantedPack[] = [
   {
-    slug: "kr-pipa-privacy-policy-auditor",
-    title: "Korea PIPA & GDPR Privacy Policy Diff Auditor",
-    track: "enterprise-sop",
-    languages: ["ko", "en"],
+    slug: "github-actions-sha-pin-auditor",
+    title: "GitHub Actions Workflow SHA-Pin & Least-Privilege Auditor",
+    track: "technical-verification",
+    languages: ["en", "ko"],
     problem:
-      "Check Korean PIPA and GDPR privacy notices against mandatory retention, cross-border transfer, and DPO disclosure fields before shipping web/app releases.",
+      "Audit `.github/workflows/*.yml` to block unpinned mutable action tags (`@v4`), overly broad `permissions: write-all`, and `pull_request_target` script injection.",
     requiredChecks: [
-      "Mandatory disclosure checklist coverage",
-      "Cross-border transfer processor table validation",
-      "Before/after policy notice diff anchoring",
+      "40-hex commit SHA enforcement on third-party uses:",
+      "Explicit least-privilege top-level permissions check",
+      "Untrusted PR title/body interpolation blocker",
     ],
     demandLevel: "High",
   },
   {
-    slug: "iso27001-annex-a-evidence-mapper",
-    title: "ISO/IEC 27001:2022 Annex A Control Evidence Mapper",
-    track: "enterprise-sop",
+    slug: "api-breaking-change-contract-gate",
+    title: "OpenAPI / JSON Schema Breaking-Change Gate",
+    track: "technical-verification",
     languages: ["en", "ko"],
     problem:
-      "Map internal engineering SOPs and ticket logs directly to ISO 27001:2022 Annex A controls while flagging expired or unowned evidence.",
+      "Deterministically detect backward-incompatible schema removals, tightened patterns, and required-field additions before publishing SDK releases.",
     requiredChecks: [
-      "93-control coverage index",
-      "Evidence freshness date validation",
-      "Owner & auditor sign-off verification",
+      "Removed field & narrowed enum detection",
+      "SemVer major-bump enforcement on breaking diffs",
+      "Machine-readable JSON diff receipt",
     ],
     demandLevel: "High",
   },
@@ -44,30 +44,16 @@ export const WANTED_PACKS: WantedPack[] = [
     demandLevel: "High",
   },
   {
-    slug: "rfp-proposal-requirement-tracer",
-    title: "Enterprise RFP Requirement Traceability Matrix Verifier",
+    slug: "iso27001-annex-a-evidence-mapper",
+    title: "ISO/IEC 27001:2022 Annex A Control Evidence Mapper",
     track: "enterprise-sop",
     languages: ["en", "ko"],
     problem:
-      "Guarantee 1:1 coverage of every mandatory RFP requirement without fabricating unsupported product SLA commitments.",
+      "Map internal engineering SOPs and ticket logs directly to ISO 27001:2022 Annex A controls while flagging expired or unowned evidence.",
     requiredChecks: [
-      "100% mandatory RFP requirement ID mapping",
-      "Unsupported SLA / certification phrase blocker",
-      "Pricing table exact arithmetic check",
-    ],
-    demandLevel: "Medium",
-  },
-  {
-    slug: "github-actions-sha-pin-auditor",
-    title: "GitHub Actions Workflow SHA-Pin & Least-Privilege Auditor",
-    track: "technical-verification",
-    languages: ["en", "ko"],
-    problem:
-      "Audit `.github/workflows/*.yml` to block unpinned mutable action tags (`@v4`), overly broad `permissions: write-all`, and `pull_request_target` script injection.",
-    requiredChecks: [
-      "40-hex commit SHA enforcement on third-party uses:",
-      "Explicit least-privilege top-level permissions check",
-      "Untrusted PR title/body interpolation blocker",
+      "93-control coverage index",
+      "Evidence freshness date validation",
+      "Owner & auditor sign-off verification",
     ],
     demandLevel: "High",
   },
@@ -86,6 +72,20 @@ export const WANTED_PACKS: WantedPack[] = [
     demandLevel: "High",
   },
   {
+    slug: "rfp-proposal-requirement-tracer",
+    title: "Enterprise RFP Requirement Traceability Matrix Verifier",
+    track: "enterprise-sop",
+    languages: ["en", "ko"],
+    problem:
+      "Guarantee 1:1 coverage of every mandatory RFP requirement without fabricating unsupported product SLA commitments.",
+    requiredChecks: [
+      "100% mandatory RFP requirement ID mapping",
+      "Unsupported SLA / certification phrase blocker",
+      "Pricing table exact arithmetic check",
+    ],
+    demandLevel: "Medium",
+  },
+  {
     slug: "smtlib-unsat-certificate-checker",
     title: "SMT-LIB2 Unsat Proof & Benchmark Provenance Pack",
     track: "technical-verification",
@@ -100,16 +100,16 @@ export const WANTED_PACKS: WantedPack[] = [
     demandLevel: "Medium",
   },
   {
-    slug: "api-breaking-change-contract-gate",
-    title: "OpenAPI / JSON Schema Breaking-Change Gate",
-    track: "technical-verification",
-    languages: ["en", "ko"],
+    slug: "kr-pipa-privacy-policy-auditor",
+    title: "Korea PIPA & GDPR Privacy Policy Diff Auditor",
+    track: "enterprise-sop",
+    languages: ["ko", "en"],
     problem:
-      "Deterministically detect backward-incompatible schema removals, tightened patterns, and required-field additions before publishing SDK releases.",
+      "Check Korean PIPA and GDPR privacy notices against mandatory retention, cross-border transfer, and DPO disclosure fields before shipping web/app releases.",
     requiredChecks: [
-      "Removed field & narrowed enum detection",
-      "SemVer major-bump enforcement on breaking diffs",
-      "Machine-readable JSON diff receipt",
+      "Mandatory disclosure checklist coverage",
+      "Cross-border transfer processor table validation",
+      "Before/after policy notice diff anchoring",
     ],
     demandLevel: "High",
   },

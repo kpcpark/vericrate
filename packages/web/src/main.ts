@@ -8,6 +8,7 @@ import {
   THREAT_LEAN_SAMPLE,
   lintBrowserInput,
 } from "./linter";
+import { renderSafeMarkdown } from "./markdown";
 import {
   WANTED_PACKS,
   buildPackSubmissionIssueUrl,
@@ -22,10 +23,11 @@ interface AppState {
   theme: "light" | "dark";
   // Workbench state
   diagMode: "pack" | "citations" | "lean" | "lean-kernel" | "semantic";
-  diagFormat: "cli" | "action";
+  diagFormat: "uvx" | "npx" | "action";
   diagTarget: string;
   linterMode: "skill" | "manifest" | "lean";
   linterText: string;
+  leanProofFree: boolean;
   // Filter states
   regQuery: string;
   regTier: string;
@@ -38,18 +40,29 @@ interface AppState {
   libTarget: string;
   wantedTrack: string;
   installTab: string;
+  installRunner: "uvx" | "npx";
+}
+
+function getInitialTheme(): "light" | "dark" {
+  const saved = localStorage.getItem("vericrate-theme");
+  if (saved === "light" || saved === "dark") return saved;
+  if (typeof window !== "undefined" && window.matchMedia?.("(prefers-color-scheme: dark)").matches) {
+    return "dark";
+  }
+  return "light";
 }
 
 const state: AppState = {
   catalog: null,
   error: null,
   route: window.location.pathname || "/",
-  theme: (localStorage.getItem("vericrate-theme") as "light" | "dark") || "light",
+  theme: getInitialTheme(),
   diagMode: "pack",
-  diagFormat: "cli",
-  diagTarget: "./packs/zero-error-financial-reconciler",
+  diagFormat: "uvx",
+  diagTarget: "./my-pack",
   linterMode: "skill",
   linterText: CLEAN_SKILL_SAMPLE,
+  leanProofFree: false,
   regQuery: "",
   regTier: "all",
   regSort: "tier",
@@ -61,7 +74,11 @@ const state: AppState = {
   libTarget: "all",
   wantedTrack: "all",
   installTab: "claude",
+  installRunner: "uvx",
 };
+
+const textCache = new Map<string, string>();
+const selectedFailFixtureByPack = new Map<string, string>();
 
 function esc(value: unknown): string {
   return String(value ?? "")
@@ -72,12 +89,67 @@ function esc(value: unknown): string {
     .replace(/'/g, "&#39;");
 }
 
-function toUvxCommand(cmd: string): string {
-  const trimmed = cmd.trim();
-  if (trimmed.startsWith("vericrate ")) {
-    return `uvx ${trimmed}`;
+function syncFiltersFromUrl(pathname: string, search: string): void {
+  const path = pathname.replace(/\/+$/, "") || "/";
+  const params = new URLSearchParams(search);
+  if (path === "/library") {
+    state.libQuery = params.get("q") || "";
+    const track = params.get("track");
+    state.libTrack =
+      track === "enterprise-sop" || track === "technical-verification" ? track : "all";
+    state.libLang = params.get("lang") || "all";
+    state.libTarget = params.get("target") || "all";
+  } else if (path === "/registry") {
+    state.regQuery = params.get("q") || "";
+    const tier = params.get("tier");
+    state.regTier = tier === "1" || tier === "2" ? tier : "all";
+    const sort = params.get("sort");
+    state.regSort = sort === "lines" || sort === "az" ? sort : "tier";
+    state.regPalomarOnly = params.get("palomar") === "1";
+    state.regStatementOnly = params.get("statement") === "1";
   }
-  return trimmed;
+}
+
+function pushFilterQueryToUrl(wing: "library" | "registry"): void {
+  const params = new URLSearchParams();
+  if (wing === "library") {
+    if (state.libQuery.trim()) params.set("q", state.libQuery.trim());
+    if (state.libTrack !== "all") params.set("track", state.libTrack);
+    if (state.libLang !== "all") params.set("lang", state.libLang);
+    if (state.libTarget !== "all") params.set("target", state.libTarget);
+  } else {
+    if (state.regQuery.trim()) params.set("q", state.regQuery.trim());
+    if (state.regTier !== "all") params.set("tier", state.regTier);
+    if (state.regSort !== "tier") params.set("sort", state.regSort);
+    if (state.regPalomarOnly) params.set("palomar", "1");
+    if (state.regStatementOnly) params.set("statement", "1");
+  }
+  const qs = params.toString();
+  const basePath = wing === "library" ? "/library" : "/registry";
+  const nextUrl = qs ? `${basePath}?${qs}` : basePath;
+  const currentUrl = `${window.location.pathname}${window.location.search}`;
+  if (nextUrl !== currentUrl) {
+    window.history.replaceState({}, "", nextUrl);
+  }
+}
+
+function hasActiveLibFilters(): boolean {
+  return Boolean(
+    state.libQuery.trim() ||
+      state.libTrack !== "all" ||
+      state.libLang !== "all" ||
+      state.libTarget !== "all"
+  );
+}
+
+function hasActiveRegFilters(): boolean {
+  return Boolean(
+    state.regQuery.trim() ||
+      state.regTier !== "all" ||
+      state.regSort !== "tier" ||
+      state.regPalomarOnly ||
+      state.regStatementOnly
+  );
 }
 
 function buildPinnedStatementUrl(item: CatalogItem): string | null {
@@ -119,7 +191,9 @@ function buildBibtex(item: CatalogItem, baseUrl: string): string {
   }
   lines.push(`  url          = {${url}},`);
   if (shortSha) {
-    lines.push(`  note         = {Lean 4 formalization pinned to commit ${shortSha} (0 sorry, standard axioms only)}`);
+    lines.push(
+      `  note         = {Lean 4 formalization pinned to commit ${shortSha} (0 sorry, standard axioms only)}`
+    );
   } else {
     lines.push(`  note         = {VeriCrate verified formal specification}`);
   }
@@ -127,48 +201,126 @@ function buildBibtex(item: CatalogItem, baseUrl: string): string {
   return lines.join("\n");
 }
 
-function tierPill(tier: number): string {
-  if (tier >= 3) return `<span class="pill pill-indigo">Tier 3 Audited</span>`;
-  if (tier === 2) return `<span class="pill pill-emerald">Tier 2 Kernel</span>`;
-  if (tier === 1) return `<span class="pill pill-sky">Tier 1 Verified</span>`;
+function tierPill(item: CatalogItem): string {
+  const tier = item.verification.tier_reached;
+  if (item.kind === "pack") {
+    if (tier >= 3) return `<span class="pill pill-indigo">T0+T1 · BYOK Audited</span>`;
+    if (tier >= 1) return `<span class="pill pill-emerald">T0+T1 Verified</span>`;
+    return `<span class="pill pill-amber">Tier 0 Safety</span>`;
+  }
+  if (tier >= 3) return `<span class="pill pill-indigo">Tier 3 · BYOK Audited</span>`;
+  if (tier === 2) return `<span class="pill pill-emerald">Tier 2 · Lean Kernel</span>`;
+  if (tier === 1) return `<span class="pill pill-sky">Tier 1 · Static Check</span>`;
   return `<span class="pill pill-amber">Tier 0 Safety</span>`;
 }
 
-function trackLabel(track: CatalogItem["track"]): string {
-  if (track === "enterprise-sop") return "Track A · Enterprise SOP";
-  if (track === "technical-verification") return "Track B · Technical Verification";
-  return "Formal Spec · Lean 4";
+function categoryLabel(track: CatalogItem["track"]): string {
+  if (track === "enterprise-sop") return "Enterprise SOP";
+  if (track === "technical-verification") return "Technical Verification";
+  return "Lean 4 Formal Spec";
 }
 
-function navigate(path: string): void {
-  if (path === state.route) return;
-  window.history.pushState({}, "", path);
-  state.route = path;
+const FORMAT_ORDER = ["Lean 4", "CSV", "MD", "MDC", "YAML", "TXT", "JSON"];
+const EXT_TO_FORMAT: Record<string, string> = {
+  ".lean": "Lean 4",
+  ".csv": "CSV",
+  ".md": "MD",
+  ".mdc": "MDC",
+  ".yaml": "YAML",
+  ".yml": "YAML",
+  ".txt": "TXT",
+  ".json": "JSON",
+};
+
+function getPackExampleFiles(item: CatalogItem): string[] {
+  const fromPreview = item.public_preview?.example_files;
+  if (fromPreview && fromPreview.length) return fromPreview;
+  return (item.public_files || []).filter((f) => f.startsWith("examples/"));
+}
+
+function extractPackFormats(item: CatalogItem): string[] {
+  const found = new Set<string>();
+  for (const rel of getPackExampleFiles(item)) {
+    const dot = rel.lastIndexOf(".");
+    if (dot !== -1) {
+      const label = EXT_TO_FORMAT[rel.slice(dot).toLowerCase()];
+      if (label) found.add(label);
+    }
+  }
+  return FORMAT_ORDER.filter((f) => found.has(f));
+}
+
+function splitFixtures(files: string[]): { pass: string[]; fail: string[] } {
+  const pass: string[] = [];
+  const fail: string[] = [];
+  for (const rel of files) {
+    const lower = rel.toLowerCase();
+    if (lower.startsWith("examples/fail_") || lower.includes("/fail_")) {
+      fail.push(rel);
+    } else if (lower.startsWith("examples/pass_") || lower.includes("/pass_")) {
+      pass.push(rel);
+    }
+  }
+  return { pass, fail };
+}
+
+function pickPrimaryFailFixture(failFiles: string[]): string | null {
+  if (!failFiles.length) return null;
+  const score = (rel: string): number => {
+    const lower = rel.toLowerCase();
+    if (lower.endsWith(".md")) return 0;
+    if (lower.endsWith(".lean")) return 1;
+    if (lower.endsWith(".csv")) return 2;
+    if (lower.endsWith(".mdc")) return 3;
+    if (lower.endsWith(".txt")) return 4;
+    if (lower.endsWith(".yaml") || lower.endsWith(".yml")) return 5;
+    return 6;
+  };
+  return [...failFiles].sort((a, b) => score(a) - score(b) || a.localeCompare(b))[0];
+}
+
+function navigate(rawPath: string): void {
+  const url = new URL(rawPath, window.location.origin);
+  const nextFull = `${url.pathname}${url.search}`;
+  const currentFull = `${window.location.pathname}${window.location.search}`;
+  if (nextFull === currentFull) return;
+  window.history.pushState({}, "", nextFull);
+  state.route = url.pathname || "/";
+  syncFiltersFromUrl(state.route, url.search);
   window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
   render();
 }
 
-function applyTheme(): void {
+function applyTheme(persist = false): void {
   document.documentElement.setAttribute("data-theme", state.theme);
-  localStorage.setItem("vericrate-theme", state.theme);
+  if (persist) {
+    localStorage.setItem("vericrate-theme", state.theme);
+  }
+}
+
+function defaultDiagTarget(mode: AppState["diagMode"]): string {
+  if (mode === "citations") return "./paper.md";
+  if (mode === "lean" || mode === "lean-kernel") return "./my-lean-repo";
+  return "./my-pack";
 }
 
 function generateDiagnosticSnippet(): string {
   const target = state.diagTarget.trim() || ".";
-  if (state.diagFormat === "cli") {
+  if (state.diagFormat === "uvx" || state.diagFormat === "npx") {
+    const runner = state.diagFormat;
     if (state.diagMode === "pack") {
-      return `# Tier 0 Safety Gate + Tier 1 Verifier + SHA-256 Digest (zero install via uvx)\nuvx vericrate check pack ${target} --json`;
+      return `# Tier 0 Safety Gate + Tier 1 Verifier + SHA-256 Digest (${runner})\n${runner} vericrate check pack ${target} --json`;
     }
     if (state.diagMode === "citations") {
-      return `# Live arXiv / CrossRef / DataCite Citation & Scope Audit (zero install via uvx)\nuvx vericrate check citations ${target} --scope-terms formal,verification --json`;
+      return `# Live arXiv / CrossRef / DataCite Citation & Scope Audit (${runner})\n${runner} vericrate check citations ${target} --scope-terms formal,verification --json`;
     }
     if (state.diagMode === "lean-kernel") {
-      return `# Tier 2 Lean 4 Kernel Build, #print axioms, Comparator & OIDC Receipt (zero install via uvx)\nuvx vericrate check lean-kernel ${target} --receipt-out tier2-receipt.json --json`;
+      return `# Tier 2 Lean 4 Kernel Build, #print axioms, Comparator & OIDC Receipt (${runner})\n${runner} vericrate check lean-kernel ${target} --receipt-out tier2-receipt.json --json`;
     }
     if (state.diagMode === "semantic") {
-      return `# Tier 3 Model-Neutral BYOK Semantic Audit — Open Rubric v1 (openai | anthropic | gemini)\n# Use --dry-run offline to inspect rubric + prompt_sha256/input_sha256, or set OPENAI_API_KEY / ANTHROPIC_API_KEY / GEMINI_API_KEY\nuvx vericrate check semantic ${target} --provider openai --dry-run --json`;
+      return `# Tier 3 Model-Neutral BYOK Semantic Audit — Open Rubric v1 (openai | anthropic | gemini)\n# Run --dry-run offline to inspect rubric + prompt_sha256/input_sha256, or set OPENAI_API_KEY / ANTHROPIC_API_KEY / GEMINI_API_KEY\n${runner} vericrate check semantic ${target} --provider openai --dry-run --json`;
     }
-    return `# Fast Static Lean 4 / Palomar Pre-Flight — No Mathlib Rebuild (zero install via uvx)\nuvx vericrate check lean ${target} --json`;
+    return `# Fast Static Lean 4 / Palomar Pre-Flight — No Mathlib Rebuild (${runner})\n${runner} vericrate check lean ${target} --json`;
   }
 
   if (state.diagMode === "lean-kernel") {
@@ -234,11 +386,35 @@ jobs:
           target: ${target}${extraWith}`;
 }
 
-function linterPassHint(mode: AppState["linterMode"]): string {
+function linterPassHint(mode: AppState["linterMode"], proofFree: boolean): string {
   if (mode === "lean") {
-    return "Checked hidden Unicode/bidi, sorry, custom axioms, native_decide, unsafe, @[implemented_by]/@[extern]/@[csimp], partial def, IO., run_cmd, and proof-free Statement.lean isolation.";
+    return proofFree
+      ? "Checked hidden Unicode/bidi, sorry, custom axioms, native_decide, unsafe, @[implemented_by]/@[extern]/@[csimp], partial def, IO., run_cmd, and proof-free *Statement.lean isolation."
+      : "Checked hidden Unicode/bidi, sorry, custom axioms, native_decide, unsafe, @[implemented_by]/@[extern]/@[csimp], partial def, IO., and run_cmd.";
   }
-  return "Checked hidden Unicode/bidi, prompt overrides, pipe-to-shell exfil, and external host declarations.";
+  return "Checked hidden Unicode/bidi, prompt overrides, pipe-to-shell exfil, and external host notices.";
+}
+
+function renderFindingBoxInner(
+  res: ReturnType<typeof lintBrowserInput>,
+  mode: AppState["linterMode"],
+  proofFree: boolean
+): string {
+  if (!res.findings.length) {
+    return `<div style="font-weight:700;">${esc(res.summary)}</div><div style="margin-top:4px;font-size:12.5px;">${esc(linterPassHint(mode, proofFree))}</div>`;
+  }
+  return `<div style="font-weight:700;">${esc(res.summary)}</div><ul class="finding-list">${res.findings
+    .map(
+      (f) =>
+        `<li><span class="finding-tag ${f.severity}">${f.severity === "warn" ? "WARN" : "ERR"}</span> <span class="mono">L${f.line} [${esc(f.code)}]</span> ${esc(f.message)}</li>`
+    )
+    .join("")}</ul>`;
+}
+
+function findingBoxClass(res: ReturnType<typeof lintBrowserInput>): string {
+  if (!res.ok) return "finding-box fail";
+  if (res.findings.length > 0) return "finding-box warn";
+  return "finding-box pass";
 }
 
 function renderHeader(counts?: CatalogDoc["counts"]): string {
@@ -261,17 +437,17 @@ function renderHeader(counts?: CatalogDoc["counts"]): string {
       <nav class="nav-links" aria-label="Primary">
         <a href="/" data-nav="/" class="nav-link ${active("/") ? "active" : ""}">Overview</a>
         <a href="/library" data-nav="/library" class="nav-link ${active("/library") ? "active" : ""}">
-          Library<span class="nav-count">${counts?.library ?? 12}</span>
+          AI Packs<span class="nav-count">${counts?.library ?? 12}</span>
         </a>
         <a href="/registry" data-nav="/registry" class="nav-link ${active("/registry") ? "active" : ""}">
-          Registry<span class="nav-count">${counts?.registry ?? 29}</span>
+          Lean 4 Specs<span class="nav-count">${counts?.registry ?? 29}</span>
         </a>
         <a href="/wanted" data-nav="/wanted" class="nav-link ${active("/wanted") ? "active" : ""}">Wanted</a>
         <a href="/submit" data-nav="/submit" class="nav-link ${active("/submit") ? "active" : ""}">Submit</a>
       </nav>
       <div class="header-actions">
         <a href="/llms.txt" class="btn btn-sm mono" target="_blank" rel="noopener">/llms.txt</a>
-        <button type="button" id="theme-toggle" class="btn btn-sm" aria-label="Toggle theme">
+        <button type="button" id="theme-toggle" class="btn btn-sm" aria-label="Toggle color theme">
           ${state.theme === "dark" ? "Light" : "Dark"}
         </button>
       </div>
@@ -284,50 +460,63 @@ function renderItemCard(item: CatalogItem): string {
   const metrics = item.verification.metrics || {};
   const pin = (item.repository?.commit_sha || item.bundle_sha256).slice(0, 10);
 
-  const extraPills: string[] = [];
   if (item.kind === "pack") {
-    extraPills.push(
-      item.track === "enterprise-sop"
-        ? `<span class="pill pill-indigo">Track A · SOP</span>`
-        : `<span class="pill pill-sky">Track B · Tech</span>`
-    );
-    extraPills.push(`<span class="pill mono">${esc(item.languages.join(" · ").toUpperCase())}</span>`);
-    extraPills.push(`<span class="pill pill-emerald">Free</span>`);
-  } else {
-    if (item.external_refs?.palomar_id) {
-      extraPills.push(`<span class="pill pill-emerald">Palomar Indexed</span>`);
+    const formats = extractPackFormats(item);
+    const testCount = Number(metrics.test_passed || 0);
+    const metaChips: string[] = [];
+    if (formats.length) {
+      metaChips.push(`<span class="perm-kv">${esc(formats.join(" · "))}</span>`);
     }
-    if (item.repository?.statement_path) {
-      extraPills.push(`<span class="pill pill-sky">Proof-Free Spec</span>`);
+    if (testCount > 0) {
+      metaChips.push(`<span class="perm-kv">${testCount} self-tests</span>`);
     }
+    if (item.permissions.network === "read-only-public-apis") {
+      metaChips.push(`<span class="perm-kv perm-kv-accent">net:public-apis</span>`);
+    } else if (item.permissions.network !== "none") {
+      metaChips.push(`<span class="perm-kv perm-kv-accent">net:${esc(item.permissions.network)}</span>`);
+    }
+    if (item.permissions.secrets_access) {
+      metaChips.push(`<span class="perm-kv perm-kv-danger">secrets:yes</span>`);
+    }
+
+    return `
+  <a href="${href}" data-nav="${href}" class="item-card item-card-pack">
+    <div class="item-card-top">
+      <span class="pill ${item.track === "enterprise-sop" ? "pill-indigo" : "pill-sky"}">${esc(categoryLabel(item.track))}</span>
+      ${tierPill(item)}
+    </div>
+    <h3 class="item-title" title="${esc(item.title)}">${esc(item.title)}</h3>
+    <p class="item-summary">${esc(item.summary)}</p>
+    <div class="perm-strip">${metaChips.join("")}</div>
+    <div class="item-footer">
+      <span class="mono">${esc(item.id)}</span>
+      <span class="mono">v${esc(item.version)} · ${esc(item.license)}</span>
+    </div>
+  </a>`;
   }
 
-  const bottomMeta =
-    item.kind === "pack"
-      ? `
-      <div class="perm-strip">
-        <span class="perm-kv">net:${esc(item.permissions.network)}</span>
-        <span class="perm-kv">shell:${esc(item.permissions.shell)}</span>
-        <span class="perm-kv">fs:${esc(item.permissions.filesystem)}</span>
-        <span class="perm-kv">secrets:${item.permissions.secrets_access ? "yes" : "no"}</span>
-      </div>`
-      : `
-      <div class="perm-strip">
-        <span class="perm-kv">${Number(metrics.lean_lines || 0).toLocaleString()} Lean lines</span>
-        <span class="perm-kv">0 sorry</span>
-        <span class="perm-kv">std axioms</span>
-        <span class="perm-kv">pin:${esc(pin)}</span>
-      </div>`;
+  const extraPills: string[] = [];
+  if (item.external_refs?.palomar_id) {
+    extraPills.push(`<span class="pill pill-emerald">Palomar</span>`);
+  }
+  if (item.repository?.statement_path) {
+    extraPills.push(`<span class="pill pill-sky">Statement.lean</span>`);
+  }
 
   return `
   <a href="${href}" data-nav="${href}" class="item-card">
     <div class="item-card-top">
-      ${tierPill(item.verification.tier_reached)}
+      ${tierPill(item)}
       <div style="display:flex;gap:5px;flex-wrap:wrap;">${extraPills.join("")}</div>
     </div>
-    <h3 class="item-title">${esc(item.title)}</h3>
+    <h3 class="item-title" title="${esc(item.title)}">${esc(item.title)}</h3>
     <p class="item-summary">${esc(item.summary)}</p>
-    ${bottomMeta}
+    <div class="perm-strip">
+      <span class="perm-kv">${Number(metrics.lean_lines || 0).toLocaleString()} Lean lines</span>
+      <span class="perm-kv">0 sorry</span>
+      ${item.verification.checks.oidc_attested ? `<span class="perm-kv perm-kv-accent">OIDC</span>` : ""}
+      <span class="perm-kv">pin:${esc(pin)}</span>
+    </div>
     <div class="item-footer">
       <span class="mono">${esc(item.id)}</span>
       <span class="mono">v${esc(item.version)} · ${esc(item.license)}</span>
@@ -354,38 +543,39 @@ function renderHome(catalog: CatalogDoc): string {
     .slice(0, 4);
 
   const diagCode = generateDiagnosticSnippet();
-  const lintRes = lintBrowserInput(state.linterText, state.linterMode);
+  const lintRes = lintBrowserInput(state.linterText, state.linterMode, {
+    enforceProofFree: state.leanProofFree,
+  });
 
   return `
   <section class="hero">
     <div class="container">
-      <div class="hero-eyebrow">100% FREE &amp; OPEN · SHA-256 PINNED · ZERO PAY-TO-WIN</div>
-      <h1>The verified registry for formal specs &amp; audit-ready AI agent packs.</h1>
+      <div class="hero-eyebrow">CURATED SEED CATALOG · OPEN FOR PRS · SHA-256 PINNED</div>
+      <h1>Verified AI Agent Packs &amp; Lean 4 Formal Specs</h1>
       <p class="hero-sub">
-        One open, fail-closed verification engine powering <strong>/registry</strong> (MIT Lean 4 formalizations, kernel/OIDC receipts &amp; citation checks)
-        and <strong>/library</strong> (100% free Tier-0-screened AI operational SOPs &amp; verification skills mountable across Claude Code, Cursor, Codex, Antigravity, and MCP).
+        Install SHA-256-pinned AI agent packs with deterministic Python verifiers (<strong>/library</strong>) or inspect commit-pinned MIT Lean 4 formalizations (<strong>/registry</strong>) — 100% free, open-source, and ready for Claude Code, Cursor, Codex, Antigravity, and MCP.
       </p>
       <div class="hero-cta-row">
-        <a href="/library" data-nav="/library" class="btn btn-emerald">Explore /library (${catalog.counts.library} Free Packs)</a>
-        <a href="/registry" data-nav="/registry" class="btn btn-primary">Explore /registry (${catalog.counts.registry} Specs)</a>
-        <a href="/submit" data-nav="/submit" class="btn">Submit a Repo or Pack</a>
+        <a href="/library" data-nav="/library" class="btn btn-emerald">Browse Verified AI Agent Packs (${catalog.counts.library})</a>
+        <a href="/registry" data-nav="/registry" class="btn btn-primary">Browse Lean 4 Formal Specs (${catalog.counts.registry})</a>
+        <a href="/submit" data-nav="/submit" class="btn">Submit via PR</a>
       </div>
       <div class="stats-strip">
         <div class="stat-card">
-          <div class="stat-value">${catalog.counts.total}</div>
-          <div class="stat-label">Verified Open Items (Schema v1.0)</div>
-        </div>
-        <div class="stat-card">
           <div class="stat-value">${catalog.counts.library}</div>
-          <div class="stat-label">Free Audit-Ready Packs (EN / KO)</div>
+          <div class="stat-label">Verified AI Agent Packs (T0+T1)</div>
         </div>
         <div class="stat-card">
           <div class="stat-value">${catalog.counts.registry}</div>
-          <div class="stat-label">MIT Lean 4 Specs (0 sorry)</div>
+          <div class="stat-label">MIT Lean 4 Formal Specs (0 sorry)</div>
         </div>
         <div class="stat-card">
-          <div class="stat-value">T0–T3</div>
-          <div class="stat-label">Safety · Mechanical · Kernel · BYOK</div>
+          <div class="stat-value">5 Runtimes</div>
+          <div class="stat-label">Claude · Cursor · Codex · Antigravity · MCP</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-value">100% Free</div>
+          <div class="stat-label">Curated Seed Catalog · Open for PRs</div>
         </div>
       </div>
     </div>
@@ -395,8 +585,34 @@ function renderHome(catalog: CatalogDoc): string {
     <div class="container">
       <div class="section-header">
         <div>
-          <h2>Pre-Flight &amp; Multi-Tier Verification Workbench (Tier 0–3)</h2>
-          <p>Generate zero-install <code class="mono">uvx</code> CLI or GitHub Action gates for packs, live citations, Lean 4 static/kernel+OIDC (Tier 2), and model-neutral BYOK semantic audits (Tier 3).</p>
+          <h2>Verified AI Agent Packs</h2>
+          <p>Deterministic Python stdlib verifiers, least-privilege permission cards, and 1-command install across 5 agent runtimes.</p>
+        </div>
+        <a href="/library" data-nav="/library" class="btn btn-sm">View all ${catalog.counts.library} packs →</a>
+      </div>
+      <div class="card-grid">${featuredPacks.map(renderItemCard).join("")}</div>
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:10px;">
+    <div class="container">
+      <div class="section-header">
+        <div>
+          <h2>Verified Lean 4 Formal Specs</h2>
+          <p>Commit-SHA pinned public MIT Lean 4 formalizations with zero sorry, standard axioms only, Zenodo DOIs, and proof-free specs.</p>
+        </div>
+        <a href="/registry" data-nav="/registry" class="btn btn-sm">View all ${catalog.counts.registry} specs →</a>
+      </div>
+      <div class="card-grid">${featuredSpecs.map(renderItemCard).join("")}</div>
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:10px;">
+    <div class="container">
+      <div class="section-header">
+        <div>
+          <h2>Pre-Flight Workbench</h2>
+          <p>Generate zero-install CLI (<code class="mono">uvx</code> / <code class="mono">npx</code>) or GitHub Action checks, or lint <code class="mono">SKILL.md</code>, <code class="mono">vericrate.json</code>, and Lean 4 code directly in your browser.</p>
         </div>
       </div>
 
@@ -411,19 +627,20 @@ function renderHome(catalog: CatalogDoc): string {
             <button type="button" class="tab-btn ${state.diagMode === "semantic" ? "active" : ""}" data-diag-mode="semantic">Semantic BYOK (T3)</button>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
-            <input type="text" id="diag-target" class="input search-input mono" value="${esc(state.diagTarget)}" placeholder="Target file or folder path" />
-            <button type="button" class="btn btn-sm ${state.diagFormat === "cli" ? "btn-primary" : ""}" data-diag-fmt="cli">CLI (uvx)</button>
+            <input type="text" id="diag-target" class="input search-input mono" value="${esc(state.diagTarget)}" aria-label="Target file or folder path" placeholder="Target file or folder path" />
+            <button type="button" class="btn btn-sm ${state.diagFormat === "uvx" ? "btn-primary" : ""}" data-diag-fmt="uvx">CLI (uvx)</button>
+            <button type="button" class="btn btn-sm ${state.diagFormat === "npx" ? "btn-primary" : ""}" data-diag-fmt="npx">CLI (npx)</button>
             <button type="button" class="btn btn-sm ${state.diagFormat === "action" ? "btn-primary" : ""}" data-diag-fmt="action">GitHub Action</button>
           </div>
           <div class="code-block">
-            <button type="button" class="copy-float" data-copy="${esc(diagCode)}">Copy</button>
-            <pre>${esc(diagCode)}</pre>
+            <button type="button" id="diag-copy-btn" class="copy-float" data-copy="${esc(diagCode)}" data-copy-label="Copy">Copy</button>
+            <pre id="diag-code-pre">${esc(diagCode)}</pre>
           </div>
         </div>
 
         <div class="panel">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
-            <span style="font-weight:700;">2. Live Browser Quick Linter (Both Wings)</span>
+            <span style="font-weight:700;">2. Live Browser Quick Linter</span>
             <div style="display:flex;gap:6px;">
               <button type="button" class="btn btn-sm" id="load-clean-sample">Clean Sample</button>
               <button type="button" class="btn btn-sm" id="load-bad-sample">Threat Sample</button>
@@ -434,19 +651,17 @@ function renderHome(catalog: CatalogDoc): string {
             <button type="button" class="tab-btn ${state.linterMode === "manifest" ? "active" : ""}" data-linter-mode="manifest">vericrate.json</button>
             <button type="button" class="tab-btn ${state.linterMode === "lean" ? "active" : ""}" data-linter-mode="lean">Lean 4 (.lean)</button>
           </div>
+          ${
+            state.linterMode === "lean"
+              ? `<label class="linter-option">
+                  <input type="checkbox" id="linter-proof-free" ${state.leanProofFree ? "checked" : ""} />
+                  <span>Enforce proof-free <code class="mono">*Statement.lean</code> (disallow <code class="mono">:= by</code>)</span>
+                </label>`
+              : ""
+          }
           <textarea id="linter-textarea" class="textarea" aria-label="Live quick linter input">${esc(state.linterText)}</textarea>
-          <div class="finding-box ${lintRes.ok ? "pass" : "fail"}">
-            <div style="font-weight:700;">${esc(lintRes.summary)}</div>
-            ${
-              lintRes.findings.length
-                ? `<ul style="margin:8px 0 0;padding-left:18px;">${lintRes.findings
-                    .map(
-                      (f) =>
-                        `<li><span class="mono">L${f.line} [${esc(f.code)}]</span> ${esc(f.message)}</li>`
-                    )
-                    .join("")}</ul>`
-                : `<div style="margin-top:4px;font-size:12.5px;">${esc(linterPassHint(state.linterMode))}</div>`
-            }
+          <div id="linter-finding-box" class="${findingBoxClass(lintRes)}">
+            ${renderFindingBoxInner(lintRes, state.linterMode, state.leanProofFree)}
           </div>
         </div>
       </div>
@@ -457,56 +672,42 @@ function renderHome(catalog: CatalogDoc): string {
     <div class="container">
       <div class="section-header">
         <div>
-          <h2>Wing 2: Featured Audit-Ready AI Agent Packs (/library)</h2>
-          <p>Deterministic Python stdlib verifiers, bilingual EN/KO workflows, least-privilege permission cards, 5-target install.</p>
-        </div>
-        <a href="/library" data-nav="/library" class="btn btn-sm">View all ${catalog.counts.library} packs →</a>
-      </div>
-      <div class="card-grid">${featuredPacks.map(renderItemCard).join("")}</div>
-    </div>
-  </section>
-
-  <section class="section" style="padding-top:10px;">
-    <div class="container">
-      <div class="section-header">
-        <div>
-          <h2>Wing 1: Tier 2 Kernel-Verified Formal Specs (/registry)</h2>
-          <p>Commit-SHA pinned public MIT Lean 4 formalizations with Zenodo DOIs, proof-free specs, and Palomar Registry links.</p>
-        </div>
-        <a href="/registry" data-nav="/registry" class="btn btn-sm">View all ${catalog.counts.registry} specs →</a>
-      </div>
-      <div class="card-grid">${featuredSpecs.map(renderItemCard).join("")}</div>
-    </div>
-  </section>
-
-  <section class="section" style="padding-top:10px;">
-    <div class="container">
-      <div class="section-header">
-        <div>
-          <h2>Verification Ladder &amp; Non-Negotiable Trust Invariants</h2>
-          <p>100% Free &amp; Open · Zero Pay-to-Win: every public pack and formal specification is held to the exact same fail-closed safety, mechanical, kernel, and open-rubric bar.</p>
+          <h2>Verification Model</h2>
+          <p>AI agent packs and Lean 4 formal specifications use purpose-built verification gates — not a single linear ladder — plus an optional BYOK semantic audit.</p>
         </div>
       </div>
-      <div class="ladder-grid">
+      <div class="model-grid">
         <div class="panel">
-          <span class="pill pill-amber">Tier 0</span>
-          <h3 style="margin:10px 0 6px;font-size:15px;">Safety &amp; Schema Gate</h3>
-          <p style="margin:0;font-size:13px;color:var(--ink-muted);">Static AST RCE &amp; obfuscation blocker, extension allowlist, hidden Unicode/bidi scan, least-privilege permissions, immutable SHA-256 pin.</p>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+            <span class="pill pill-emerald">AI Agent Packs · /library</span>
+            <span class="mono" style="font-size:11.5px;color:var(--ink-subtle);">Tier 0 + Tier 1 (Complete)</span>
+          </div>
+          <h3 style="margin:0 0 8px;font-size:16px;">Safety Gate + Deterministic Verifier</h3>
+          <p style="margin:0;font-size:13.5px;color:var(--ink-muted);">
+            <strong>Tier 0 Safety Gate:</strong> static Python AST RCE &amp; obfuscation blocker, file-extension allowlist, hidden Unicode/bidi &amp; prompt-injection scan, least-privilege permission card (<code class="mono">secrets_access: false</code>), and immutable SHA-256 bundle pin.<br />
+            <strong>Tier 1 Deterministic Verifier:</strong> isolated <code class="mono">verify.py --self-test</code> against bundled pass/fail fixtures (plus live arXiv/DOI checks where declared).
+          </p>
         </div>
         <div class="panel">
-          <span class="pill pill-sky">Tier 1</span>
-          <h3 style="margin:10px 0 6px;font-size:15px;">Mechanical &amp; Citation Check</h3>
-          <p style="margin:0;font-size:13px;color:var(--ink-muted);">Isolated deterministic stdlib verifier self-tests, live arXiv/CrossRef/DataCite citation checks, or Lean 4 static axiom guard.</p>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+            <span class="pill pill-sky">Lean 4 Formal Specs · /registry</span>
+            <span class="mono" style="font-size:11.5px;color:var(--ink-subtle);">Tier 1 + Tier 2 Kernel/OIDC</span>
+          </div>
+          <h3 style="margin:0 0 8px;font-size:16px;">Static Pre-Flight + Kernel &amp; OIDC Receipt</h3>
+          <p style="margin:0;font-size:13.5px;color:var(--ink-muted);">
+            <strong>Tier 1 Static Guard:</strong> comment-aware scan confirming <code class="mono">0 sorry</code>, zero custom axioms/meta-overrides, and proof-free <code class="mono">*Statement.lean</code> isolation.<br />
+            <strong>Tier 2 Kernel &amp; OIDC:</strong> reproducible <code class="mono">lake build</code>, <code class="mono">lean4checker</code> / <code class="mono">#print axioms</code> (standard axioms only), Challenge/Solution comparator, and GitHub OIDC provenance (<code class="mono">mode: lean-kernel</code>).
+          </p>
         </div>
         <div class="panel">
-          <span class="pill pill-emerald">Tier 2</span>
-          <h3 style="margin:10px 0 6px;font-size:15px;">Lean Kernel &amp; OIDC Receipt</h3>
-          <p style="margin:0;font-size:13px;color:var(--ink-muted);">Real <code class="mono">lake build</code>, <code class="mono">lean4checker</code> / <code class="mono">#print axioms</code> (standard axioms only), Challenge/Solution Comparator, and GitHub OIDC attestation (<code class="mono">mode: lean-kernel</code>).</p>
-        </div>
-        <div class="panel">
-          <span class="pill pill-indigo">Tier 3</span>
-          <h3 style="margin:10px 0 6px;font-size:15px;">BYOK Semantic Scope Audit</h3>
-          <p style="margin:0;font-size:13px;color:var(--ink-muted);">Model-neutral BYOK audit (<code class="mono">vericrate check semantic</code>) under Open Rubric v1 across OpenAI, Anthropic, or Gemini with deterministic <code class="mono">prompt_sha256</code> &amp; <code class="mono">input_sha256</code>.</p>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+            <span class="pill pill-indigo">Optional · Both Catalogs</span>
+            <span class="mono" style="font-size:11.5px;color:var(--ink-subtle);">Tier 3 BYOK Open Rubric</span>
+          </div>
+          <h3 style="margin:0 0 8px;font-size:16px;">Model-Neutral BYOK Semantic Audit</h3>
+          <p style="margin:0;font-size:13.5px;color:var(--ink-muted);">
+            Optional deep review (<code class="mono">vericrate check semantic</code>) under published Open Rubric v1 checking vacuous hypotheses, definition gaming, claim-scope inflation, and edge cases using your own OpenAI, Anthropic, or Gemini key with pinned <code class="mono">prompt_sha256</code> &amp; <code class="mono">input_sha256</code>.
+          </p>
         </div>
       </div>
     </div>
@@ -554,59 +755,93 @@ function renderLibraryResults(catalog: CatalogDoc): string {
     if (state.libLang !== "all" && !item.languages.includes(state.libLang)) return false;
     if (state.libTarget !== "all" && !item.targets.includes(state.libTarget)) return false;
     if (q) {
-      const hay = `${item.id} ${item.title} ${item.summary} ${item.tags.join(" ")} ${item.public_spec.problem} ${item.public_preview?.skill_markdown || ""}`.toLowerCase();
+      const hay = `${item.id} ${item.title} ${item.summary} ${item.tags.join(" ")} ${item.public_spec.problem} ${item.public_spec.failure_modes_prevented.join(" ")}`.toLowerCase();
       if (!matchesSearchTokens(hay, q)) return false;
     }
     return true;
   });
 
   return `
-      <div style="margin-bottom:14px;font-size:13px;color:var(--ink-subtle);">
-        Showing <strong>${filtered.length}</strong> of ${allPacks.length} verified packs
+      <div class="results-meta">
+        <span>Showing <strong>${filtered.length}</strong> of ${allPacks.length} verified AI agent packs</span>
       </div>
 
       ${
         filtered.length
           ? `<div class="card-grid">${filtered.map(renderItemCard).join("")}</div>`
-          : `<div class="panel">No packs match your current filter. <a href="/wanted" data-nav="/wanted" style="color:var(--accent);font-weight:600;">Request it on /wanted →</a></div>`
+          : `<div class="panel">No packs match your current filter. <button type="button" class="btn btn-sm" data-reset-lib="1" style="margin-left:8px;">Reset filters</button> <a href="/wanted" data-nav="/wanted" style="color:var(--accent-ink);font-weight:600;margin-left:10px;text-decoration:underline;">Request a pack on /wanted →</a></div>`
       }`;
 }
 
 function renderLibrary(catalog: CatalogDoc): string {
   const allPacks = catalog.items.filter((i) => i.kind === "pack");
 
+  // Only render Language / Target filters when items actually vary (avoid dead filters)
+  const langSignatures = new Set(allPacks.map((p) => [...p.languages].sort().join(",")));
+  const targetSignatures = new Set(allPacks.map((p) => [...p.targets].sort().join(",")));
+  const showLangFilter = langSignatures.size >= 2;
+  const showTargetFilter = targetSignatures.size >= 2;
+
+  const uniqueLangs = [...new Set(allPacks.flatMap((p) => p.languages))].sort();
+  const uniqueTargets = [...new Set(allPacks.flatMap((p) => p.targets))].sort();
+  const targetNames: Record<string, string> = {
+    claude: "Claude Code",
+    cursor: "Cursor",
+    codex: "Codex",
+    antigravity: "Antigravity",
+    mcp: "MCP",
+  };
+  const langNames: Record<string, string> = {
+    en: "English (en)",
+    ko: "한국어 (ko)",
+  };
+
   return `
   <section class="section">
     <div class="container">
       <div class="section-header">
         <div>
-          <span class="pill pill-emerald">Wing 2 · /library · 100% Free &amp; Open</span>
-          <h1 style="margin:8px 0 4px;font-size:30px;letter-spacing:-0.02em;">Audit-Ready AI Manual &amp; Skill Packs</h1>
-          <p>100% free &amp; MIT-licensed packs screened by Tier 0 static security + Tier 1 deterministic stdlib verifiers, ready to mount across 5 agent runtimes.</p>
+          <span class="pill pill-emerald">Verified AI Agent Packs · /library</span>
+          <h1 style="margin:8px 0 4px;font-size:30px;letter-spacing:-0.02em;">Verified AI Agent Packs</h1>
+          <p>100% free, MIT-licensed skill packs verified by Tier 0 static security + Tier 1 deterministic Python verifiers, mountable across Claude Code, Cursor, Codex, Antigravity, and MCP.</p>
         </div>
         <a href="/wanted" data-nav="/wanted" class="btn btn-sm">Request a Pack →</a>
       </div>
 
       <div class="filter-bar">
-        <input id="lib-search" class="input search-input" type="search" value="${esc(state.libQuery)}" placeholder="Search packs in English or 한국어 (e.g. financial, 계약, palomar, 보안)..." />
-        <select id="lib-track" class="select" aria-label="Track">
-          <option value="all" ${state.libTrack === "all" ? "selected" : ""}>All Tracks (${allPacks.length})</option>
-          <option value="enterprise-sop" ${state.libTrack === "enterprise-sop" ? "selected" : ""}>Track A: Enterprise SOP (${catalog.counts.enterprise_sop})</option>
-          <option value="technical-verification" ${state.libTrack === "technical-verification" ? "selected" : ""}>Track B: Technical Verification (${catalog.counts.technical_verification})</option>
+        <input id="lib-search" class="input search-input" type="search" value="${esc(state.libQuery)}" aria-label="Search AI agent packs" placeholder="Search packs (e.g. financial, contract, citations, lean, security)..." />
+        <select id="lib-track" class="select" aria-label="Category">
+          <option value="all" ${state.libTrack === "all" ? "selected" : ""}>All Categories (${allPacks.length})</option>
+          <option value="enterprise-sop" ${state.libTrack === "enterprise-sop" ? "selected" : ""}>Enterprise SOP (${catalog.counts.enterprise_sop})</option>
+          <option value="technical-verification" ${state.libTrack === "technical-verification" ? "selected" : ""}>Technical Verification (${catalog.counts.technical_verification})</option>
         </select>
-        <select id="lib-lang" class="select" aria-label="Language">
-          <option value="all" ${state.libLang === "all" ? "selected" : ""}>All Languages</option>
-          <option value="en" ${state.libLang === "en" ? "selected" : ""}>English (en)</option>
-          <option value="ko" ${state.libLang === "ko" ? "selected" : ""}>한국어 (ko)</option>
-        </select>
-        <select id="lib-target" class="select" aria-label="Target Agent">
-          <option value="all" ${state.libTarget === "all" ? "selected" : ""}>All Targets</option>
-          <option value="claude" ${state.libTarget === "claude" ? "selected" : ""}>Claude Code</option>
-          <option value="cursor" ${state.libTarget === "cursor" ? "selected" : ""}>Cursor</option>
-          <option value="codex" ${state.libTarget === "codex" ? "selected" : ""}>Codex</option>
-          <option value="antigravity" ${state.libTarget === "antigravity" ? "selected" : ""}>Antigravity</option>
-          <option value="mcp" ${state.libTarget === "mcp" ? "selected" : ""}>MCP</option>
-        </select>
+        ${
+          showLangFilter
+            ? `<select id="lib-lang" class="select" aria-label="Language">
+                <option value="all" ${state.libLang === "all" ? "selected" : ""}>All Languages</option>
+                ${uniqueLangs
+                  .map(
+                    (lang) =>
+                      `<option value="${esc(lang)}" ${state.libLang === lang ? "selected" : ""}>${esc(langNames[lang] || lang.toUpperCase())}</option>`
+                  )
+                  .join("")}
+              </select>`
+            : ""
+        }
+        ${
+          showTargetFilter
+            ? `<select id="lib-target" class="select" aria-label="Target Agent">
+                <option value="all" ${state.libTarget === "all" ? "selected" : ""}>All Targets</option>
+                ${uniqueTargets
+                  .map(
+                    (t) =>
+                      `<option value="${esc(t)}" ${state.libTarget === t ? "selected" : ""}>${esc(targetNames[t] || t)}</option>`
+                  )
+                  .join("")}
+              </select>`
+            : ""
+        }
+        <button type="button" id="lib-reset" class="btn btn-sm" ${hasActiveLibFilters() ? "" : "hidden"}>Reset filters</button>
       </div>
 
       <div id="lib-results">${renderLibraryResults(catalog)}</div>
@@ -641,7 +876,6 @@ function renderRegistryResults(catalog: CatalogDoc): string {
     if (state.regSort === "az") {
       return a.id.localeCompare(b.id);
     }
-    // Default "tier": Tier desc -> Palomar indexed first -> Lean lines desc -> A-Z
     const tierDiff = b.verification.tier_reached - a.verification.tier_reached;
     if (tierDiff !== 0) return tierDiff;
     const palDiff = Number(Boolean(b.external_refs?.palomar_id)) - Number(Boolean(a.external_refs?.palomar_id));
@@ -650,14 +884,14 @@ function renderRegistryResults(catalog: CatalogDoc): string {
   });
 
   return `
-      <div style="margin-bottom:14px;font-size:13px;color:var(--ink-subtle);">
-        Showing <strong>${sorted.length}</strong> of ${allSpecs.length} formal specifications
+      <div class="results-meta">
+        <span>Showing <strong>${sorted.length}</strong> of ${allSpecs.length} formal specifications</span>
       </div>
 
       ${
         sorted.length
           ? `<div class="card-grid">${sorted.map(renderItemCard).join("")}</div>`
-          : `<div class="panel">No formal specifications match your current filter. <a href="/submit" data-nav="/submit" style="color:var(--accent);font-weight:600;">Submit a Lean 4 repository →</a></div>`
+          : `<div class="panel">No formal specifications match your current filter. <button type="button" class="btn btn-sm" data-reset-reg="1" style="margin-left:8px;">Reset filters</button> <a href="/submit" data-nav="/submit" style="color:var(--accent-ink);font-weight:600;margin-left:10px;text-decoration:underline;">Submit a Lean 4 repository →</a></div>`
       }`;
 }
 
@@ -669,48 +903,54 @@ function renderRegistry(catalog: CatalogDoc): string {
     <div class="container">
       <div class="section-header">
         <div>
-          <span class="pill pill-sky">Wing 1 · /registry · 100% Free &amp; Open</span>
-          <h1 style="margin:8px 0 4px;font-size:30px;letter-spacing:-0.02em;">Verified Formal Specification Registry</h1>
+          <span class="pill pill-sky">Verified Lean 4 Formal Specs · /registry</span>
+          <h1 style="margin:8px 0 4px;font-size:30px;letter-spacing:-0.02em;">Verified Lean 4 Formal Specs</h1>
           <p>Commit-SHA pinned public MIT Lean 4 repositories with zero sorry, standard axioms only, and Zenodo archival DOIs.</p>
         </div>
         <a href="/submit" data-nav="/submit" class="btn btn-sm">Index Your MIT Repo →</a>
       </div>
 
-      <div class="tier-guide-grid">
-        <div class="panel tier-guide-card">
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
-            <span class="pill pill-emerald">Tier 2 · Kernel &amp; OIDC</span>
-            <span class="mono" style="font-size:11.5px;color:var(--ink-subtle);">mode: lean-kernel</span>
+      <details class="tier-banner">
+        <summary class="tier-banner-summary">
+          <span><strong>Reproduce locally:</strong> Tier 2 Kernel &amp; OIDC (<code class="mono">lake build</code> + <code class="mono">#print axioms</code>) &amp; Tier 3 BYOK Semantic Audit</span>
+          <span class="pill mono" style="font-size:11px;">CLI commands</span>
+        </summary>
+        <div class="tier-guide-grid" style="margin-top:12px;margin-bottom:0;">
+          <div class="tier-guide-card-inner">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+              <span class="pill pill-emerald">Tier 2 · Kernel &amp; OIDC</span>
+              <span class="mono" style="font-size:11.5px;color:var(--ink-subtle);">mode: lean-kernel</span>
+            </div>
+            <p style="margin:0 0 8px;font-size:13px;color:var(--ink-muted);">
+              Replays <code class="mono">lake build</code>, <code class="mono">lean4checker</code> / <code class="mono">#print axioms</code> (standard axioms only), and comparator, emitting a GitHub OIDC provenance receipt.
+            </p>
+            <div class="code-block">
+              <button type="button" class="copy-float" data-copy="uvx vericrate check lean-kernel . --receipt-out tier2-receipt.json" data-copy-label="Copy">Copy</button>
+              <pre>uvx vericrate check lean-kernel . --receipt-out tier2-receipt.json</pre>
+            </div>
           </div>
-          <p style="margin:0 0 10px;font-size:13px;color:var(--ink-muted);">
-            Replays <code class="mono">lake build</code>, <code class="mono">lean4checker</code> / <code class="mono">#print axioms</code> (strictly <code class="mono">propext</code>, <code class="mono">Classical.choice</code>, <code class="mono">Quot.sound</code>), and Challenge/Solution Comparator, emitting a GitHub OIDC attestation receipt (<code class="mono">actions/attest-build-provenance@v2</code>).
-          </p>
-          <div class="code-block">
-            <button type="button" class="copy-float" data-copy="uvx vericrate check lean-kernel . --receipt-out tier2-receipt.json">Copy</button>
-            <pre>uvx vericrate check lean-kernel . --receipt-out tier2-receipt.json</pre>
+          <div class="tier-guide-card-inner">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+              <span class="pill pill-indigo">Tier 3 · Model-Neutral BYOK</span>
+              <span class="mono" style="font-size:11.5px;color:var(--ink-subtle);">vericrate-open-rubric/1.0</span>
+            </div>
+            <p style="margin:0 0 8px;font-size:13px;color:var(--ink-muted);">
+              Audits <code class="mono">formalization.yaml</code>, <code class="mono">README.md</code>, and <code class="mono">*Statement.lean</code> against Open Rubric v1 using your own OpenAI, Anthropic, or Gemini key.
+            </p>
+            <div class="code-block">
+              <button type="button" class="copy-float" data-copy="uvx vericrate check semantic . --provider openai --dry-run" data-copy-label="Copy">Copy</button>
+              <pre>uvx vericrate check semantic . --provider openai --dry-run</pre>
+            </div>
           </div>
         </div>
-        <div class="panel tier-guide-card">
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
-            <span class="pill pill-indigo">Tier 3 · Model-Neutral BYOK</span>
-            <span class="mono" style="font-size:11.5px;color:var(--ink-subtle);">vericrate-open-rubric/1.0</span>
-          </div>
-          <p style="margin:0 0 10px;font-size:13px;color:var(--ink-muted);">
-            Audits <code class="mono">formalization.yaml</code>, <code class="mono">README.md</code>, and <code class="mono">*Statement.lean</code> against Open Rubric v1 (vacuous hypotheses, definition gaming, claim-scope inflation, edge cases) using your own OpenAI, Anthropic, or Gemini key.
-          </p>
-          <div class="code-block">
-            <button type="button" class="copy-float" data-copy="uvx vericrate check semantic . --provider openai --dry-run">Copy</button>
-            <pre>uvx vericrate check semantic . --provider openai --dry-run</pre>
-          </div>
-        </div>
-      </div>
+      </details>
 
       <div class="filter-bar">
-        <input id="reg-search" class="input search-input" type="search" value="${esc(state.regQuery)}" placeholder="Search theorems, topics, Palomar IDs, arXiv IDs, or tags..." />
+        <input id="reg-search" class="input search-input" type="search" value="${esc(state.regQuery)}" aria-label="Search Lean 4 specifications" placeholder="Search theorems, topics, Palomar IDs, arXiv IDs, or tags..." />
         <select id="reg-tier" class="select" aria-label="Verification Tier">
           <option value="all" ${state.regTier === "all" ? "selected" : ""}>All Tiers (${allSpecs.length})</option>
           <option value="2" ${state.regTier === "2" ? "selected" : ""}>Tier 2 Kernel / Indexed</option>
-          <option value="1" ${state.regTier === "1" ? "selected" : ""}>Tier 1 Mechanical Check</option>
+          <option value="1" ${state.regTier === "1" ? "selected" : ""}>Tier 1 Static Check</option>
         </select>
         <select id="reg-sort" class="select" aria-label="Sort specifications">
           <option value="tier" ${state.regSort === "tier" ? "selected" : ""}>Sort: Tier &amp; Palomar</option>
@@ -723,6 +963,7 @@ function renderRegistry(catalog: CatalogDoc): string {
         <label class="btn btn-sm" style="gap:6px;">
           <input type="checkbox" id="reg-statement" ${state.regStatementOnly ? "checked" : ""} /> Proof-Free Statement.lean
         </label>
+        <button type="button" id="reg-reset" class="btn btn-sm" ${hasActiveRegFilters() ? "" : "hidden"}>Reset filters</button>
       </div>
 
       <div id="reg-results">${renderRegistryResults(catalog)}</div>
@@ -744,8 +985,8 @@ function renderCrossWingPanel(catalog: CatalogDoc, item: CatalogItem): string {
     return `
           <div class="panel">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
-              <h2 style="margin:0;font-size:17px;">Pair with Verified AI Agent Packs (/library)</h2>
-              <span class="pill pill-emerald">Dual-Wing Bridge</span>
+              <h2 style="margin:0;font-size:17px;">Related AI Agent Packs (/library)</h2>
+              <span class="pill pill-emerald">Companion Tools</span>
             </div>
             <p style="margin:0 0 12px;font-size:13.5px;color:var(--ink-muted);">
               Reuse the exact pre-flight workflows behind this registry entry in Claude Code, Cursor, Codex, or Antigravity via <code class="mono">uvx vericrate add</code>:
@@ -767,7 +1008,6 @@ function renderCrossWingPanel(catalog: CatalogDoc, item: CatalogItem): string {
           </div>`;
   }
 
-  // Wing 2 -> Wing 1 links for verification / formal-methods / research packs
   const packToRegistryMap: Record<string, string[]> = {
     "lean4-statement-spec-isolator": [
       "audited-multitask-contracts",
@@ -812,7 +1052,7 @@ function renderCrossWingPanel(catalog: CatalogDoc, item: CatalogItem): string {
           <div class="panel">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
               <h2 style="margin:0;font-size:17px;">Live Audited Examples in /registry</h2>
-              <span class="pill pill-sky">Dual-Wing Bridge</span>
+              <span class="pill pill-sky">Lean 4 Specs</span>
             </div>
             <p style="margin:0 0 12px;font-size:13.5px;color:var(--ink-muted);">
               Inspect commit-SHA pinned MIT Lean 4 formalizations verified under these exact standards:
@@ -836,6 +1076,95 @@ function renderCrossWingPanel(catalog: CatalogDoc, item: CatalogItem): string {
           </div>`;
 }
 
+function renderFixturesPanel(item: CatalogItem): string {
+  const examples = getPackExampleFiles(item);
+  if (!examples.length) return "";
+  const { pass, fail } = splitFixtures(examples);
+  const selectedFail =
+    selectedFailFixtureByPack.get(item.id) || pickPrimaryFailFixture(fail) || fail[0] || "";
+  const selectedFailUrl = selectedFail ? `/packs/${item.id}/${selectedFail}` : "";
+  const cachedFail = selectedFailUrl ? textCache.get(selectedFailUrl) : undefined;
+  const shortName = (rel: string) => rel.replace(/^examples\//, "");
+
+  return `
+          <div class="panel">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+              <h2 style="margin:0;font-size:17px;">Bundled Pass / Fail Fixtures (${examples.length} files)</h2>
+              ${item.public_preview?.has_verifier ? `<a href="/packs/${esc(item.id)}/verify.py" target="_blank" rel="noopener" class="btn btn-sm mono">Inspect verify.py ↗</a>` : ""}
+            </div>
+            <p style="margin:0 0 12px;font-size:13.5px;color:var(--ink-muted);">
+              Every fixture below is bundled inside the SHA-256-pinned pack and executed by <code class="mono">python verify.py --self-test</code>.
+            </p>
+            <div class="fixture-groups">
+              ${
+                pass.length
+                  ? `<div>
+                      <div class="fixture-group-label">Pass fixtures (${pass.length})</div>
+                      <div class="fixture-chips">
+                        ${pass
+                          .map(
+                            (rel) =>
+                              `<a href="/packs/${esc(item.id)}/${esc(rel)}" target="_blank" rel="noopener" class="fixture-chip fixture-pass mono">✓ ${esc(shortName(rel))} ↗</a>`
+                          )
+                          .join("")}
+                      </div>
+                    </div>`
+                  : ""
+              }
+              ${
+                fail.length
+                  ? `<div>
+                      <div class="fixture-group-label">Fail fixtures (${fail.length})</div>
+                      <div class="fixture-chips">
+                        ${fail
+                          .map(
+                            (rel) =>
+                              `<a href="/packs/${esc(item.id)}/${esc(rel)}" target="_blank" rel="noopener" class="fixture-chip fixture-fail mono">✕ ${esc(shortName(rel))} ↗</a>`
+                          )
+                          .join("")}
+                      </div>
+                    </div>`
+                  : ""
+              }
+            </div>
+
+            ${
+              selectedFail
+                ? `
+            <details class="catches-details" id="catches-details" data-pack-id="${esc(item.id)}" data-fixture-url="${esc(selectedFailUrl)}">
+              <summary class="catches-summary">
+                <span><strong>What <code class="mono">verify.py</code> catches</strong> — preview failing fixture (<code class="mono">${esc(shortName(selectedFail))}</code>)</span>
+                <span class="pill pill-danger" style="font-size:11px;">Fails verification</span>
+              </summary>
+              <div class="catches-body">
+                ${
+                  fail.length > 1
+                    ? `<div class="catches-switcher">
+                        <span style="font-size:12px;color:var(--ink-subtle);">Inspect failing fixture:</span>
+                        ${fail
+                          .slice(0, 5)
+                          .map(
+                            (rel) =>
+                              `<button type="button" class="btn btn-sm mono ${rel === selectedFail ? "btn-primary" : ""}" data-fail-select="${esc(rel)}" data-pack-id="${esc(item.id)}">${esc(shortName(rel))}</button>`
+                          )
+                          .join("")}
+                      </div>`
+                    : ""
+                }
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;font-size:12.5px;color:var(--ink-subtle);">
+                  <span>Reproduce: <code id="fail-fixture-cmd" class="mono">python verify.py ${esc(selectedFail)}</code> (exits non-zero with structured JSON findings)</span>
+                  <a id="fail-fixture-raw-link" href="${esc(selectedFailUrl)}" target="_blank" rel="noopener" class="mono" style="color:var(--accent-ink);text-decoration:underline;">Open raw file ↗</a>
+                </div>
+                <div class="code-block" style="padding-right:16px;">
+                  <pre id="fail-fixture-preview">${cachedFail !== undefined ? esc(cachedFail) : "Loading failing fixture preview…"}</pre>
+                </div>
+              </div>
+            </details>`
+                : ""
+            }
+          </div>`;
+}
+
 function renderItemDetail(catalog: CatalogDoc, item: CatalogItem): string {
   const isPack = item.kind === "pack";
   const backPath = isPack ? "/library" : "/registry";
@@ -849,32 +1178,32 @@ function renderItemDetail(catalog: CatalogDoc, item: CatalogItem): string {
 
   const targets = ["claude", "cursor", "codex", "antigravity", "mcp"];
   const activeTab = targets.includes(state.installTab) ? state.installTab : "claude";
+  const runner = state.installRunner;
   const mountInfo: Record<string, { path: string; cmd: string }> = {
     claude: {
       path: `.claude/skills/${item.id}/SKILL.md`,
-      cmd: toUvxCommand(`vericrate add ${item.id} --target claude`),
+      cmd: `${runner} vericrate add ${item.id} --target claude`,
     },
     cursor: {
       path: `.cursor/rules/${item.id}.mdc (+ .cursor/rules/${item.id}/verify.py)`,
-      cmd: toUvxCommand(`vericrate add ${item.id} --target cursor`),
+      cmd: `${runner} vericrate add ${item.id} --target cursor`,
     },
     codex: {
       path: `.codex/skills/${item.id}/SKILL.md + AGENTS.md managed block`,
-      cmd: toUvxCommand(`vericrate add ${item.id} --target codex`),
+      cmd: `${runner} vericrate add ${item.id} --target codex`,
     },
     antigravity: {
       path: `.agents/skills/${item.id}/SKILL.md`,
-      cmd: toUvxCommand(`vericrate add ${item.id} --target antigravity`),
+      cmd: `${runner} vericrate add ${item.id} --target antigravity`,
     },
     mcp: {
-      path: `.vericrate/mcp-config.json`,
+      path: `.mcp.json (Claude Code) or .cursor/mcp.json (Cursor)`,
       cmd: JSON.stringify(
         {
           mcpServers: {
             vericrate: {
               command: "npx",
               args: ["-y", "@vericrate/mcp", "--catalog-url", "https://vericrate.pages.dev/catalog.json"],
-              env: { VERICRATE_DEFAULT_ITEM: item.id },
             },
           },
         },
@@ -890,6 +1219,12 @@ function renderItemDetail(catalog: CatalogDoc, item: CatalogItem): string {
   const tier3SemanticCmd = `uvx vericrate check semantic . --provider openai --dry-run`;
   const bibtexSnippet = isPack ? "" : buildBibtex(item, baseUrl);
 
+  const skillPath =
+    item.public_preview?.skill_path || (isPack ? `/packs/${item.id}/SKILL.md` : null);
+  const inlineSkill = item.public_preview?.skill_markdown;
+  const cachedSkill = skillPath ? textCache.get(skillPath) : undefined;
+  const initialSkillMd = inlineSkill || cachedSkill;
+
   return `
   <section class="section">
     <div class="container">
@@ -898,8 +1233,8 @@ function renderItemDetail(catalog: CatalogDoc, item: CatalogItem): string {
       </div>
 
       <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
-        ${tierPill(item.verification.tier_reached)}
-        <span class="pill">${esc(trackLabel(item.track))}</span>
+        ${tierPill(item)}
+        <span class="pill">${esc(categoryLabel(item.track))}</span>
         <span class="pill mono">v${esc(item.version)}</span>
         <span class="pill mono">${esc(item.license)}</span>
         <img src="${badgeSvgPath}" alt="VeriCrate Badge" height="20" style="vertical-align:middle;" />
@@ -915,8 +1250,12 @@ function renderItemDetail(catalog: CatalogDoc, item: CatalogItem): string {
               ? `
           <div class="panel">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
-              <h2 style="margin:0;font-size:17px;">5-Target 1-Click Install (100% Free · Zero-Clone Remote)</h2>
-              <span class="pill mono">Fail-Closed SHA-256</span>
+              <h2 style="margin:0;font-size:17px;">1-Command Install (5 Agent Runtimes)</h2>
+              <div style="display:flex;align-items:center;gap:6px;">
+                <span style="font-size:12px;color:var(--ink-subtle);">Runner:</span>
+                <button type="button" class="btn btn-sm mono ${runner === "uvx" ? "btn-primary" : ""}" data-install-runner="uvx">uvx</button>
+                <button type="button" class="btn btn-sm mono ${runner === "npx" ? "btn-primary" : ""}" data-install-runner="npx">npx</button>
+              </div>
             </div>
             <div class="tabs">
               ${targets
@@ -933,18 +1272,21 @@ function renderItemDetail(catalog: CatalogDoc, item: CatalogItem): string {
                 .join("")}
             </div>
             <div style="font-size:12.5px;color:var(--ink-subtle);margin-bottom:8px;">
-              Mount layout: <code class="mono">${esc(mountInfo[activeTab].path)}</code>
-              ${activeTab !== "mcp" ? ` · Or drop <code class="mono">uvx</code> after <code class="mono">pip install vericrate</code> / <code class="mono">npm i -g vericrate</code>` : ""}
+              ${
+                activeTab === "mcp"
+                  ? `Paste into <code class="mono">.mcp.json</code> (Claude Code) or <code class="mono">.cursor/mcp.json</code> (Cursor), or generate <code class="mono">.vericrate/mcp-config.json</code> via <code class="mono">${runner} vericrate add ${esc(item.id)} --target mcp</code>.`
+                  : `Mount layout: <code class="mono">${esc(mountInfo[activeTab].path)}</code> · Remove anytime with <code class="mono">${runner} vericrate remove ${esc(item.id)} --target ${activeTab}</code>.`
+              }
             </div>
             <div class="code-block">
-              <button type="button" class="copy-float" data-copy="${esc(mountInfo[activeTab].cmd)}">Copy</button>
+              <button type="button" class="copy-float" data-copy="${esc(mountInfo[activeTab].cmd)}" data-copy-label="Copy">Copy</button>
               <pre>${esc(mountInfo[activeTab].cmd)}</pre>
             </div>
           </div>`
               : `
           <div class="panel">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
-              <h2 style="margin:0;font-size:17px;">Clone Pinned Commit &amp; Verify Locally (Tier 1 → Tier 2 → Tier 3)</h2>
+              <h2 style="margin:0;font-size:17px;">Clone Pinned Commit &amp; Verify Locally</h2>
               ${
                 pinnedStatementUrl
                   ? `<a href="${esc(pinnedStatementUrl)}" target="_blank" rel="noopener" class="btn btn-sm btn-emerald">Inspect Pinned Statement.lean ↗</a>`
@@ -952,18 +1294,18 @@ function renderItemDetail(catalog: CatalogDoc, item: CatalogItem): string {
               }
             </div>
             <div class="code-block">
-              <button type="button" class="copy-float" data-copy="${esc(cloneVerifyCmd)}">Copy</button>
+              <button type="button" class="copy-float" data-copy="${esc(cloneVerifyCmd)}" data-copy-label="Copy">Copy</button>
               <pre>${esc(cloneVerifyCmd)}</pre>
             </div>
             <div style="margin-top:10px;display:grid;gap:8px;">
               <div style="font-size:12.5px;color:var(--ink-subtle);">Tier 2 Kernel Replay (<code class="mono">lake build</code> + <code class="mono">#print axioms</code> + OIDC receipt):</div>
               <div class="code-block">
-                <button type="button" class="copy-float" data-copy="${esc(tier2KernelCmd)}">Copy</button>
+                <button type="button" class="copy-float" data-copy="${esc(tier2KernelCmd)}" data-copy-label="Copy">Copy</button>
                 <pre>${esc(tier2KernelCmd)}</pre>
               </div>
               <div style="font-size:12.5px;color:var(--ink-subtle);">Tier 3 BYOK Semantic Scope Audit (Open Rubric v1 · OpenAI / Anthropic / Gemini):</div>
               <div class="code-block">
-                <button type="button" class="copy-float" data-copy="${esc(tier3SemanticCmd)}">Copy</button>
+                <button type="button" class="copy-float" data-copy="${esc(tier3SemanticCmd)}" data-copy-label="Copy">Copy</button>
                 <pre>${esc(tier3SemanticCmd)}</pre>
               </div>
             </div>
@@ -977,29 +1319,37 @@ function renderItemDetail(catalog: CatalogDoc, item: CatalogItem): string {
               ${item.public_spec.failure_modes_prevented
                 .map(
                   (fm) =>
-                    `<li><span style="color:var(--accent);font-weight:700;">✓</span><span>${esc(fm)}</span></li>`
+                    `<li><span style="color:var(--accent-ink);font-weight:700;">✓</span><span>${esc(fm)}</span></li>`
                 )
                 .join("")}
             </ul>
             ${
               item.public_spec.sample_interface
-                ? `<div style="margin-top:14px;"><div style="font-size:12.5px;font-weight:600;color:var(--ink-subtle);margin-bottom:6px;">Interface / Pin Summary</div><div class="code-block"><pre>${esc(item.public_spec.sample_interface)}</pre></div></div>`
+                ? `<div style="margin-top:14px;"><div style="font-size:12.5px;font-weight:600;color:var(--ink-subtle);margin-bottom:6px;">Interface / Pin Summary</div><div class="code-block" style="padding-right:16px;"><pre>${esc(item.public_spec.sample_interface)}</pre></div></div>`
                 : ""
             }
           </div>
 
+          ${isPack ? renderFixturesPanel(item) : ""}
+
           ${
-            item.public_preview?.skill_markdown
+            isPack && skillPath
               ? `
           <div class="panel">
-            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:8px;flex-wrap:wrap;">
-              <h2 style="margin:0;font-size:17px;">SKILL.md Preview (100% Free &amp; Open)</h2>
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;gap:8px;flex-wrap:wrap;">
+              <h2 style="margin:0;font-size:17px;">SKILL.md Manual (Free &amp; Open)</h2>
               <div style="display:flex;gap:8px;">
-                <a href="/packs/${item.id}/SKILL.md" target="_blank" rel="noopener" class="btn btn-sm mono">Raw SKILL.md</a>
-                ${item.public_preview.has_verifier ? `<a href="/packs/${item.id}/verify.py" target="_blank" rel="noopener" class="btn btn-sm mono">verify.py</a>` : ""}
+                <a href="${esc(skillPath)}" target="_blank" rel="noopener" class="btn btn-sm mono">Raw SKILL.md ↗</a>
+                ${item.public_preview?.has_verifier ? `<a href="/packs/${esc(item.id)}/verify.py" target="_blank" rel="noopener" class="btn btn-sm mono">verify.py ↗</a>` : ""}
               </div>
             </div>
-            <div class="markdown-preview">${esc(item.public_preview.skill_markdown)}</div>
+            <div id="skill-preview-body" class="markdown-rendered" data-skill-path="${esc(skillPath)}">
+              ${
+                initialSkillMd !== undefined
+                  ? renderSafeMarkdown(initialSkillMd)
+                  : `<p class="md-p" style="color:var(--ink-subtle);">Loading <code class="mono">SKILL.md</code>…</p>`
+              }
+            </div>
           </div>`
               : ""
           }
@@ -1033,7 +1383,7 @@ function renderItemDetail(catalog: CatalogDoc, item: CatalogItem): string {
                 item.repository?.statement_path
                   ? `<tr><th>Statement Spec</th><td>${
                       pinnedStatementUrl
-                        ? `<a href="${esc(pinnedStatementUrl)}" target="_blank" rel="noopener" style="color:var(--accent);text-decoration:underline;">${esc(item.repository.statement_path)}</a>`
+                        ? `<a href="${esc(pinnedStatementUrl)}" target="_blank" rel="noopener" style="color:var(--accent-ink);text-decoration:underline;">${esc(item.repository.statement_path)}</a>`
                         : esc(item.repository.statement_path)
                     }${metrics.statement_lines ? ` (${Number(metrics.statement_lines).toLocaleString()} lines)` : ""}</td></tr>`
                   : ""
@@ -1055,8 +1405,18 @@ function renderItemDetail(catalog: CatalogDoc, item: CatalogItem): string {
               <tr><th>Engine</th><td>${esc(item.verification.engine_version)}</td></tr>
               ${isPack ? `<tr><th>Safety Gate</th><td>${esc(item.verification.checks.safety_gate)}</td></tr>` : ""}
               <tr><th>Schema Valid</th><td>${esc(item.verification.checks.schema_valid)}</td></tr>
-              ${item.verification.checks.verifier_tests && item.verification.checks.verifier_tests !== "not_applicable" ? `<tr><th>Verifier Tests</th><td>${esc(item.verification.checks.verifier_tests)}</td></tr>` : ""}
+              ${
+                item.verification.checks.verifier_tests &&
+                item.verification.checks.verifier_tests !== "not_applicable"
+                  ? `<tr><th>Verifier Tests</th><td>${esc(item.verification.checks.verifier_tests)}${metrics.test_passed ? ` (${Number(metrics.test_passed)} self-tests)` : ""}</td></tr>`
+                  : ""
+              }
               ${item.verification.checks.kernel_check ? `<tr><th>Kernel Check</th><td>${esc(item.verification.checks.kernel_check)}</td></tr>` : ""}
+              ${
+                !isPack
+                  ? `<tr><th>OIDC Attested</th><td>${item.verification.checks.oidc_attested ? "yes (GitHub OIDC)" : "no (static / local receipt)"}</td></tr>`
+                  : ""
+              }
               ${item.external_refs?.palomar_id ? `<tr><th>Palomar ID</th><td>${esc(item.external_refs.palomar_id)}</td></tr>` : ""}
             </table>
             <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;">
@@ -1080,7 +1440,7 @@ function renderItemDetail(catalog: CatalogDoc, item: CatalogItem): string {
               <img src="${badgeSvgPath}" alt="VeriCrate Badge" height="20" />
             </div>
             <div class="code-block">
-              <button type="button" class="copy-float" data-copy="${esc(badgeMarkdown)}">Copy</button>
+              <button type="button" class="copy-float" data-copy="${esc(badgeMarkdown)}" data-copy-label="Copy">Copy</button>
               <pre>${esc(badgeMarkdown)}</pre>
             </div>
           </div>
@@ -1091,7 +1451,7 @@ function renderItemDetail(catalog: CatalogDoc, item: CatalogItem): string {
           <div class="panel">
             <h2 style="margin:0 0 10px;font-size:16px;">Cite This Formalization (BibTeX)</h2>
             <div class="code-block">
-              <button type="button" class="copy-float" data-copy="${esc(bibtexSnippet)}">Copy</button>
+              <button type="button" class="copy-float" data-copy="${esc(bibtexSnippet)}" data-copy-label="Copy">Copy</button>
               <pre>${esc(bibtexSnippet)}</pre>
             </div>
           </div>`
@@ -1112,17 +1472,17 @@ function renderWanted(): string {
     <div class="container">
       <div class="section-header">
         <div>
-          <span class="pill pill-indigo">Demand-Driven Roadmap · /wanted</span>
+          <span class="pill pill-indigo">Community Roadmap · /wanted</span>
           <h1 style="margin:8px 0 4px;font-size:30px;letter-spacing:-0.02em;">Wanted Verified Packs</h1>
-          <p>High-demand Track A (Enterprise SOP) &amp; Track B (Technical Verification) workflows requested by teams. Claim one or propose a new pack via GitHub Issue.</p>
+          <p>High-demand Enterprise SOP &amp; Technical Verification workflows requested by teams. Claim one to build via PR or propose a new pack via GitHub Issue.</p>
         </div>
         <a href="${esc(buildWantedIssueUrl())}" target="_blank" rel="noopener" class="btn btn-emerald">+ Propose New Pack (GitHub Issue)</a>
       </div>
 
       <div class="filter-bar">
         <button type="button" class="btn btn-sm ${state.wantedTrack === "all" ? "btn-primary" : ""}" data-wanted-track="all">All (${WANTED_PACKS.length})</button>
-        <button type="button" class="btn btn-sm ${state.wantedTrack === "enterprise-sop" ? "btn-primary" : ""}" data-wanted-track="enterprise-sop">Track A: Enterprise SOP</button>
-        <button type="button" class="btn btn-sm ${state.wantedTrack === "technical-verification" ? "btn-primary" : ""}" data-wanted-track="technical-verification">Track B: Technical Verification</button>
+        <button type="button" class="btn btn-sm ${state.wantedTrack === "enterprise-sop" ? "btn-primary" : ""}" data-wanted-track="enterprise-sop">Enterprise SOP</button>
+        <button type="button" class="btn btn-sm ${state.wantedTrack === "technical-verification" ? "btn-primary" : ""}" data-wanted-track="technical-verification">Technical Verification</button>
       </div>
 
       <div class="card-grid">
@@ -1131,15 +1491,13 @@ function renderWanted(): string {
             (w) => `
           <div class="item-card">
             <div class="item-card-top">
-              <span class="pill ${w.track === "enterprise-sop" ? "pill-indigo" : "pill-sky"}">${
-                w.track === "enterprise-sop" ? "Track A · SOP" : "Track B · Tech"
-              }</span>
+              <span class="pill ${w.track === "enterprise-sop" ? "pill-indigo" : "pill-sky"}">${esc(categoryLabel(w.track))}</span>
               <span class="pill ${w.demandLevel === "High" ? "pill-emerald" : ""}">${esc(w.demandLevel)} Demand</span>
             </div>
-            <h3 class="item-title">${esc(w.title)}</h3>
+            <h3 class="item-title" title="${esc(w.title)}">${esc(w.title)}</h3>
             <p class="item-summary">${esc(w.problem)}</p>
             <ul class="check-list" style="font-size:13px;">
-              ${w.requiredChecks.map((c) => `<li><span style="color:var(--sky);">•</span><span>${esc(c)}</span></li>`).join("")}
+              ${w.requiredChecks.map((c) => `<li><span style="color:var(--sky-ink);">•</span><span>${esc(c)}</span></li>`).join("")}
             </ul>
             <div class="item-footer">
               <span class="mono">${esc(w.slug)}</span>
@@ -1154,8 +1512,8 @@ function renderWanted(): string {
 }
 
 function renderSubmit(catalog: CatalogDoc): string {
-  const step1 = `uvx vericrate init ./my-pack-or-repo`;
-  const step2 = `# Tier 0+1: AI Agent Packs (Safety Gate + Deterministic Self-Tests)\nuvx vericrate check pack ./my-pack --update-hash\n\n# Tier 1 / Tier 2: Lean 4 Formalizations (Static + Kernel/OIDC Receipt)\nuvx vericrate check lean ./my-lean-repo\nuvx vericrate check lean-kernel ./my-lean-repo --receipt-out tier2-receipt.json\n\n# Tier 3: Model-Neutral BYOK Semantic Scope Audit (Open Rubric v1)\nuvx vericrate check semantic ./my-pack-or-repo --provider openai --dry-run\n\n# Live Citations & Scope Audit\nuvx vericrate check citations ./paper.md`;
+  const step1 = `uvx vericrate init ./my-pack`;
+  const step2 = `# Tier 0+1: AI Agent Packs (Safety Gate + Deterministic Self-Tests)\nuvx vericrate check pack ./my-pack --update-hash\n\n# Tier 1 / Tier 2: Lean 4 Formalizations (Static + Kernel/OIDC Receipt)\nuvx vericrate check lean ./my-lean-repo\nuvx vericrate check lean-kernel ./my-lean-repo --receipt-out tier2-receipt.json\n\n# Tier 3: Model-Neutral BYOK Semantic Scope Audit (Open Rubric v1)\nuvx vericrate check semantic ./my-pack --provider openai --dry-run\n\n# Live Citations & Scope Audit\nuvx vericrate check citations ./paper.md`;
   const mcpSnippet = JSON.stringify(
     {
       mcpServers: {
@@ -1174,8 +1532,8 @@ function renderSubmit(catalog: CatalogDoc): string {
     <div class="container">
       <div class="section-header">
         <div>
-          <span class="pill pill-emerald">Zero-Friction Onboarding · /submit</span>
-          <h1 style="margin:8px 0 4px;font-size:30px;letter-spacing:-0.02em;">Submit a Verified Pack or Formal Spec</h1>
+          <span class="pill pill-emerald">Open for Pull Requests · /submit</span>
+          <h1 style="margin:8px 0 4px;font-size:30px;letter-spacing:-0.02em;">Submit a Verified Pack or Lean 4 Spec</h1>
           <p>Public submissions are 100% free, git-native, and screened automatically by the VeriCrate CI gate.</p>
         </div>
       </div>
@@ -1184,9 +1542,9 @@ function renderSubmit(catalog: CatalogDoc): string {
         <div style="display:grid;gap:16px;">
           <div class="panel">
             <h2 style="margin:0 0 8px;font-size:17px;">Step 1 — Initialize Manifest (<span class="mono">vericrate.json</span>)</h2>
-            <p style="margin:0 0 12px;font-size:14px;color:var(--ink-muted);">Auto-detects <code class="mono">SKILL.md</code>, <code class="mono">*Statement.lean</code>, <code class="mono">formalization.yaml</code>, and <code class="mono">LICENSE</code>. Works immediately via <code class="mono">uvx</code> (or after <code class="mono">pip install vericrate</code> / <code class="mono">npm i -g vericrate</code>).</p>
+            <p style="margin:0 0 12px;font-size:14px;color:var(--ink-muted);">Auto-detects <code class="mono">SKILL.md</code>, <code class="mono">*Statement.lean</code>, <code class="mono">formalization.yaml</code>, and <code class="mono">LICENSE</code>. Works immediately via <code class="mono">uvx</code> or <code class="mono">npx</code> (or after <code class="mono">pip install vericrate</code> / <code class="mono">npm i -g vericrate</code>).</p>
             <div class="code-block">
-              <button type="button" class="copy-float" data-copy="${esc(step1)}">Copy</button>
+              <button type="button" class="copy-float" data-copy="${esc(step1)}" data-copy-label="Copy">Copy</button>
               <pre>${esc(step1)}</pre>
             </div>
           </div>
@@ -1195,14 +1553,14 @@ function renderSubmit(catalog: CatalogDoc): string {
             <h2 style="margin:0 0 8px;font-size:17px;">Step 2 — Pass Deterministic Pre-Flight &amp; Seal SHA-256</h2>
             <p style="margin:0 0 12px;font-size:14px;color:var(--ink-muted);">All packs must declare <code class="mono">permissions.secrets_access: false</code>, pass static AST + Unicode checks, and pass <code class="mono">verify.py --self-test</code>.</p>
             <div class="code-block">
-              <button type="button" class="copy-float" data-copy="${esc(step2)}">Copy</button>
+              <button type="button" class="copy-float" data-copy="${esc(step2)}" data-copy-label="Copy">Copy</button>
               <pre>${esc(step2)}</pre>
             </div>
           </div>
 
           <div class="panel">
             <h2 style="margin:0 0 8px;font-size:17px;">Step 3 — Open a Pull Request or Structured Submission Issue</h2>
-            <p style="margin:0 0 14px;font-size:14px;color:var(--ink-muted);">Add your pack under <code class="mono">packs/&lt;slug&gt;/</code> (or formal spec JSON under <code class="mono">registry/&lt;slug&gt;.json</code>) and open a PR, or use our structured GitHub Issue forms. GitHub Actions runs Tier 0+1 checks and publishes your badge and receipt automatically.</p>
+            <p style="margin:0 0 14px;font-size:14px;color:var(--ink-muted);">Add your pack under <code class="mono">packs/&lt;slug&gt;/</code> (or formal spec JSON under <code class="mono">registry/&lt;slug&gt;.json</code>) and open a PR, or use our structured GitHub Issue forms. GitHub Actions runs automated verification and publishes your badge and receipt.</p>
             <div style="display:flex;gap:10px;flex-wrap:wrap;">
               <a href="${esc(buildPackSubmissionIssueUrl())}" target="_blank" rel="noopener" class="btn btn-emerald">Submit AI Pack (/library) ↗</a>
               <a href="${esc(buildRegistrySubmissionIssueUrl())}" target="_blank" rel="noopener" class="btn btn-primary">Submit Lean 4 Spec (/registry) ↗</a>
@@ -1216,18 +1574,19 @@ function renderSubmit(catalog: CatalogDoc): string {
           <div class="panel">
             <h2 style="margin:0 0 10px;font-size:16px;">Machine-Readable Endpoints</h2>
             <table class="meta-table">
-              <tr><th>Unified Catalog</th><td><a href="/catalog.json" target="_blank" rel="noopener" style="color:var(--accent);">/catalog.json</a></td></tr>
-              <tr><th>LLM Index</th><td><a href="/llms.txt" target="_blank" rel="noopener" style="color:var(--accent);">/llms.txt</a></td></tr>
-              <tr><th>Discovery</th><td><a href="/.well-known/vericrate.json" target="_blank" rel="noopener" style="color:var(--accent);">/.well-known/vericrate.json</a></td></tr>
-              <tr><th>Sitemap</th><td><a href="/sitemap.xml" target="_blank" rel="noopener" style="color:var(--accent);">/sitemap.xml</a></td></tr>
+              <tr><th>Unified Catalog</th><td><a href="/catalog.json" target="_blank" rel="noopener" style="color:var(--accent-ink);text-decoration:underline;">/catalog.json</a></td></tr>
+              <tr><th>LLM Index</th><td><a href="/llms.txt" target="_blank" rel="noopener" style="color:var(--accent-ink);text-decoration:underline;">/llms.txt</a></td></tr>
+              <tr><th>Discovery</th><td><a href="/.well-known/vericrate.json" target="_blank" rel="noopener" style="color:var(--accent-ink);text-decoration:underline;">/.well-known/vericrate.json</a></td></tr>
+              <tr><th>Sitemap</th><td><a href="/sitemap.xml" target="_blank" rel="noopener" style="color:var(--accent-ink);text-decoration:underline;">/sitemap.xml</a></td></tr>
               <tr><th>Total Indexed</th><td>${catalog.counts.total} items</td></tr>
             </table>
           </div>
 
           <div class="panel">
             <h2 style="margin:0 0 10px;font-size:16px;">Connect via Read-Only MCP</h2>
+            <p style="margin:0 0 10px;font-size:13px;color:var(--ink-muted);">Add to <code class="mono">.mcp.json</code> (Claude Code) or <code class="mono">.cursor/mcp.json</code> (Cursor):</p>
             <div class="code-block">
-              <button type="button" class="copy-float" data-copy="${esc(mcpSnippet)}">Copy</button>
+              <button type="button" class="copy-float" data-copy="${esc(mcpSnippet)}" data-copy-label="Copy">Copy</button>
               <pre>${esc(mcpSnippet)}</pre>
             </div>
           </div>
@@ -1320,45 +1679,160 @@ function defaultLinterSample(mode: AppState["linterMode"], threat: boolean): str
   return threat ? MALICIOUS_SKILL_SAMPLE : CLEAN_SKILL_SAMPLE;
 }
 
+function resetLibFilters(): void {
+  state.libQuery = "";
+  state.libTrack = "all";
+  state.libLang = "all";
+  state.libTarget = "all";
+  pushFilterQueryToUrl("library");
+  render();
+}
+
+function resetRegFilters(): void {
+  state.regQuery = "";
+  state.regTier = "all";
+  state.regSort = "tier";
+  state.regPalomarOnly = false;
+  state.regStatementOnly = false;
+  pushFilterQueryToUrl("registry");
+  render();
+}
+
 function updateLibraryResultsPartial(): void {
+  pushFilterQueryToUrl("library");
+  const resetBtn = document.getElementById("lib-reset");
+  if (resetBtn) {
+    resetBtn.hidden = !hasActiveLibFilters();
+  }
   const container = document.getElementById("lib-results");
   if (!container || !state.catalog) return;
   container.innerHTML = renderLibraryResults(state.catalog);
   wireNavLinks(container);
+  container.querySelectorAll<HTMLButtonElement>("[data-reset-lib]").forEach((btn) => {
+    btn.addEventListener("click", resetLibFilters);
+  });
 }
 
 function updateRegistryResultsPartial(): void {
+  pushFilterQueryToUrl("registry");
+  const resetBtn = document.getElementById("reg-reset");
+  if (resetBtn) {
+    resetBtn.hidden = !hasActiveRegFilters();
+  }
   const container = document.getElementById("reg-results");
   if (!container || !state.catalog) return;
   container.innerHTML = renderRegistryResults(state.catalog);
   wireNavLinks(container);
+  container.querySelectorAll<HTMLButtonElement>("[data-reset-reg]").forEach((btn) => {
+    btn.addEventListener("click", resetRegFilters);
+  });
+}
+
+async function fetchTextCached(url: string): Promise<string> {
+  const existing = textCache.get(url);
+  if (existing !== undefined) return existing;
+  const resp = await fetch(url);
+  if (!resp.ok) throw new Error(`HTTP ${resp.status} loading ${url}`);
+  const text = await resp.text();
+  textCache.set(url, text);
+  return text;
+}
+
+function hydrateSkillPreview(): void {
+  const el = document.getElementById("skill-preview-body");
+  if (!el) return;
+  const skillPath = el.getAttribute("data-skill-path");
+  if (!skillPath || textCache.has(skillPath)) return;
+  const expectedRoute = state.route;
+  fetchTextCached(skillPath)
+    .then((md) => {
+      if (state.route !== expectedRoute) return;
+      const target = document.getElementById("skill-preview-body");
+      if (target && target.getAttribute("data-skill-path") === skillPath) {
+        target.innerHTML = renderSafeMarkdown(md);
+      }
+    })
+    .catch((err) => {
+      if (state.route !== expectedRoute) return;
+      const target = document.getElementById("skill-preview-body");
+      if (target) {
+        target.innerHTML = `<p class="md-p" style="color:var(--danger-ink);">Could not load <code class="mono">${esc(skillPath)}</code> (${esc(err instanceof Error ? err.message : String(err))}).</p>`;
+      }
+    });
+}
+
+function loadFailFixtureIntoPreview(fixtureUrl: string): void {
+  const pre = document.getElementById("fail-fixture-preview");
+  if (!pre || !fixtureUrl) return;
+  const cached = textCache.get(fixtureUrl);
+  if (cached !== undefined) {
+    pre.textContent = cached;
+    return;
+  }
+  pre.textContent = "Loading failing fixture preview…";
+  const expectedRoute = state.route;
+  fetchTextCached(fixtureUrl)
+    .then((txt) => {
+      if (state.route !== expectedRoute) return;
+      const target = document.getElementById("fail-fixture-preview");
+      const details = document.getElementById("catches-details");
+      if (target && details?.getAttribute("data-fixture-url") === fixtureUrl) {
+        target.textContent = txt;
+      }
+    })
+    .catch((err) => {
+      if (state.route !== expectedRoute) return;
+      const target = document.getElementById("fail-fixture-preview");
+      if (target) {
+        target.textContent = `Could not load ${fixtureUrl}: ${err instanceof Error ? err.message : String(err)}`;
+      }
+    });
+}
+
+function refreshLinterOutput(): void {
+  const res = lintBrowserInput(state.linterText, state.linterMode, {
+    enforceProofFree: state.leanProofFree,
+  });
+  const box = document.getElementById("linter-finding-box");
+  if (box) {
+    box.className = findingBoxClass(res);
+    box.innerHTML = renderFindingBoxInner(res, state.linterMode, state.leanProofFree);
+  }
 }
 
 function wireEvents(): void {
   // SPA navigation links
   wireNavLinks(document);
 
-  // Theme toggle
+  // Theme toggle (explicitly persisted)
   document.getElementById("theme-toggle")?.addEventListener("click", () => {
     state.theme = state.theme === "dark" ? "light" : "dark";
-    applyTheme();
+    applyTheme(true);
     render();
   });
 
-  // Copy buttons
+  // Copy buttons (fixed rapid-click label stickiness via data-copy-label + cleared timer)
   document.querySelectorAll<HTMLButtonElement>("button[data-copy]").forEach((btn) => {
+    if (!btn.dataset.copyLabel) {
+      btn.dataset.copyLabel = (btn.textContent || "Copy").trim() || "Copy";
+    }
     btn.addEventListener("click", async () => {
       const text = btn.getAttribute("data-copy") || "";
+      const originalLabel = btn.dataset.copyLabel || "Copy";
+      const prevTimer = Number(btn.dataset.copyTimer || "0");
+      if (prevTimer) window.clearTimeout(prevTimer);
+
       try {
         await navigator.clipboard.writeText(text);
-        const old = btn.textContent;
         btn.textContent = "Copied!";
-        setTimeout(() => {
-          btn.textContent = old;
-        }, 1400);
       } catch {
         btn.textContent = "Select & Copy";
       }
+      const nextTimer = window.setTimeout(() => {
+        btn.textContent = originalLabel;
+        delete btn.dataset.copyTimer;
+      }, 1400);
+      btn.dataset.copyTimer = String(nextTimer);
     });
   });
 
@@ -1367,12 +1841,7 @@ function wireEvents(): void {
     btn.addEventListener("click", () => {
       const mode = btn.getAttribute("data-diag-mode") as AppState["diagMode"];
       state.diagMode = mode;
-      state.diagTarget =
-        mode === "pack" || mode === "semantic"
-          ? "./packs/zero-error-financial-reconciler"
-          : mode === "citations"
-            ? "./research-brief.md"
-            : "./my-lean4-repo";
+      state.diagTarget = defaultDiagTarget(mode);
       render();
     });
   });
@@ -1386,8 +1855,8 @@ function wireEvents(): void {
 
   document.getElementById("diag-target")?.addEventListener("input", (e) => {
     state.diagTarget = (e.target as HTMLInputElement).value;
-    const pre = document.querySelector(".detail-grid .panel:first-child pre");
-    const copyBtn = document.querySelector<HTMLButtonElement>(".detail-grid .panel:first-child button[data-copy]");
+    const pre = document.getElementById("diag-code-pre");
+    const copyBtn = document.getElementById("diag-copy-btn");
     const snippet = generateDiagnosticSnippet();
     if (pre) pre.textContent = snippet;
     if (copyBtn) copyBtn.setAttribute("data-copy", snippet);
@@ -1399,6 +1868,11 @@ function wireEvents(): void {
       state.linterText = defaultLinterSample(state.linterMode, false);
       render();
     });
+  });
+
+  document.getElementById("linter-proof-free")?.addEventListener("change", (e) => {
+    state.leanProofFree = (e.target as HTMLInputElement).checked;
+    refreshLinterOutput();
   });
 
   document.getElementById("load-clean-sample")?.addEventListener("click", () => {
@@ -1413,18 +1887,7 @@ function wireEvents(): void {
 
   document.getElementById("linter-textarea")?.addEventListener("input", (e) => {
     state.linterText = (e.target as HTMLTextAreaElement).value;
-    const res = lintBrowserInput(state.linterText, state.linterMode);
-    const box = document.querySelector(".finding-box");
-    if (box) {
-      box.className = `finding-box ${res.ok ? "pass" : "fail"}`;
-      box.innerHTML = `<div style="font-weight:700;">${esc(res.summary)}</div>${
-        res.findings.length
-          ? `<ul style="margin:8px 0 0;padding-left:18px;">${res.findings
-              .map((f) => `<li><span class="mono">L${f.line} [${esc(f.code)}]</span> ${esc(f.message)}</li>`)
-              .join("")}</ul>`
-          : `<div style="margin-top:4px;font-size:12.5px;">${esc(linterPassHint(state.linterMode))}</div>`
-      }`;
-    }
+    refreshLinterOutput();
   });
 
   // Library filters (partial results update preserves IME composition for Korean/CJK search)
@@ -1443,6 +1906,10 @@ function wireEvents(): void {
   document.getElementById("lib-target")?.addEventListener("change", (e) => {
     state.libTarget = (e.target as HTMLSelectElement).value;
     updateLibraryResultsPartial();
+  });
+  document.getElementById("lib-reset")?.addEventListener("click", resetLibFilters);
+  document.querySelectorAll<HTMLButtonElement>("[data-reset-lib]").forEach((btn) => {
+    btn.addEventListener("click", resetLibFilters);
   });
 
   // Registry filters (partial results update preserves IME composition)
@@ -1466,12 +1933,62 @@ function wireEvents(): void {
     state.regStatementOnly = (e.target as HTMLInputElement).checked;
     updateRegistryResultsPartial();
   });
+  document.getElementById("reg-reset")?.addEventListener("click", resetRegFilters);
+  document.querySelectorAll<HTMLButtonElement>("[data-reset-reg]").forEach((btn) => {
+    btn.addEventListener("click", resetRegFilters);
+  });
 
-  // Install tabs on detail page
+  // Install tabs & runner toggle on detail page
   document.querySelectorAll<HTMLButtonElement>("[data-install-tab]").forEach((btn) => {
     btn.addEventListener("click", () => {
       state.installTab = btn.getAttribute("data-install-tab") || "claude";
       render();
+    });
+  });
+
+  document.querySelectorAll<HTMLButtonElement>("[data-install-runner]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.installRunner = (btn.getAttribute("data-install-runner") as "uvx" | "npx") || "uvx";
+      render();
+    });
+  });
+
+  // Lazy-load failing fixture preview when "What verify.py catches" is opened or switched
+  const catchesDetails = document.getElementById("catches-details") as HTMLDetailsElement | null;
+  if (catchesDetails) {
+    catchesDetails.addEventListener("toggle", () => {
+      if (catchesDetails.open) {
+        const url = catchesDetails.getAttribute("data-fixture-url") || "";
+        loadFailFixtureIntoPreview(url);
+      }
+    });
+  }
+
+  document.querySelectorAll<HTMLButtonElement>("[data-fail-select]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const rel = btn.getAttribute("data-fail-select") || "";
+      const packId = btn.getAttribute("data-pack-id") || "";
+      if (!rel || !packId) return;
+      selectedFailFixtureByPack.set(packId, rel);
+      const nextUrl = `/packs/${packId}/${rel}`;
+      const details = document.getElementById("catches-details") as HTMLDetailsElement | null;
+      if (details) {
+        details.setAttribute("data-fixture-url", nextUrl);
+        details.open = true;
+      }
+      const rawLink = document.getElementById("fail-fixture-raw-link") as HTMLAnchorElement | null;
+      if (rawLink) rawLink.href = nextUrl;
+      // Update active switcher button state + summary filename without losing details.open
+      document.querySelectorAll<HTMLButtonElement>("[data-fail-select]").forEach((b) => {
+        b.classList.toggle("btn-primary", b.getAttribute("data-fail-select") === rel);
+      });
+      const summaryCode = details?.querySelector(".catches-summary code:last-of-type");
+      if (summaryCode) summaryCode.textContent = rel.replace(/^examples\//, "");
+      const reproduceCode = document.getElementById("fail-fixture-cmd");
+      if (reproduceCode) {
+        reproduceCode.textContent = `python verify.py ${rel}`;
+      }
+      loadFailFixtureIntoPreview(nextUrl);
     });
   });
 
@@ -1482,19 +1999,22 @@ function wireEvents(): void {
       render();
     });
   });
+
+  // Lazy-fetch SKILL.md on pack detail pages
+  hydrateSkillPreview();
 }
 
 function updateDocumentMeta(catalog: CatalogDoc): void {
   const path = state.route.replace(/\/+$/, "") || "/";
   const baseUrl = catalog.base_url || "https://vericrate.pages.dev";
-  let title = "VeriCrate — Verified Registry for Formal Specs & Audit-Ready AI Agent Packs";
+  let title = "VeriCrate — Verified AI Agent Packs & Lean 4 Formal Specs";
   let desc =
-    "SHA-256 content-pinned registry for 29 MIT Lean 4 formal specifications (/registry) and 12 Tier-0-screened audit-ready AI agent packs (/library) mountable across Claude Code, Cursor, Codex, Antigravity, and MCP.";
+    "SHA-256 content-pinned registry for 12 verified AI agent packs (/library) and 29 MIT Lean 4 formal specifications (/registry) mountable across Claude Code, Cursor, Codex, Antigravity, and MCP.";
 
   if (path === "/library") {
-    title = `Audit-Ready AI Agent Packs (${catalog.counts.library}) — VeriCrate /library`;
+    title = `Verified AI Agent Packs (${catalog.counts.library}) — VeriCrate /library`;
     desc =
-      "Tier-0-screened bilingual (EN/KO) AI agent packs with deterministic stdlib verifiers, least-privilege permission cards, and 5-target 1-command install.";
+      "Tier-0-screened AI agent packs with deterministic Python verifiers, least-privilege permission cards, and 1-command install across 5 agent runtimes.";
   } else if (path === "/registry") {
     title = `Verified Lean 4 Formal Specs (${catalog.counts.registry}) — VeriCrate /registry`;
     desc =
@@ -1502,7 +2022,7 @@ function updateDocumentMeta(catalog: CatalogDoc): void {
   } else if (path === "/wanted") {
     title = "Wanted Verified Packs — VeriCrate /wanted";
     desc =
-      "Demand-driven roadmap of requested Track A (Enterprise SOP) and Track B (Technical Verification) AI agent packs.";
+      "Community roadmap of requested Enterprise SOP and Technical Verification AI agent packs.";
   } else if (path === "/submit") {
     title = "Submit a Pack or Lean 4 Spec — VeriCrate /submit";
     desc =
@@ -1535,7 +2055,7 @@ function updateDocumentMeta(catalog: CatalogDoc): void {
 function render(): void {
   const root = document.getElementById("app");
   if (!root) return;
-  applyTheme();
+  applyTheme(false);
 
   if (state.error) {
     root.innerHTML = `${renderHeader()}<main class="section"><div class="container"><div class="panel"><h2>Failed to load VeriCrate catalog</h2><p class="mono">${esc(state.error)}</p></div></div></main>${renderFooter(null)}`;
@@ -1555,14 +2075,16 @@ function render(): void {
 
 window.addEventListener("popstate", () => {
   state.route = window.location.pathname || "/";
+  syncFiltersFromUrl(state.route, window.location.search);
   render();
 });
 
 async function boot(): Promise<void> {
-  applyTheme();
+  syncFiltersFromUrl(state.route, window.location.search);
+  applyTheme(false);
   render();
   try {
-    const resp = await fetch("/catalog.json", { cache: "no-cache" });
+    const resp = await fetch("/catalog.json");
     if (!resp.ok) throw new Error(`HTTP ${resp.status} loading /catalog.json`);
     state.catalog = (await resp.json()) as CatalogDoc;
   } catch (err) {

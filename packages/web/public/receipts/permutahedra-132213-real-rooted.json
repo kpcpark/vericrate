@@ -4,8 +4,8 @@
   "kind": "registry",
   "track": "formal-spec",
   "version": "1.0.1",
-  "title": "Unconditional Real-Rootedness, Simplicity, Strict Interlacing, and Disproof of the Single-Repair Route for Ehrhart h*-Polynomials of (132...",
-  "bundle_sha256": "8f56bc6849d4f2cb101c86c09d01f2c18cc3b9e42a2c09cf54c35a52b8fb03a6",
+  "title": "Real-Rootedness, Simplicity, Interlacing, and Single-Repair Disproof for Ehrhart h*-Polynomials of (132, 213)-Avoiding Permutahedra",
+  "bundle_sha256": "f66957f8c8dbd8ea605f078a1ea4f937603c144a64ea5a8d04925bbb203cf8b9",
   "commit_sha": "48fb457756a52e548b63e0d70b1666424939ca4c",
   "repository_url": "https://github.com/kpcpark/permutahedra-132213-real-rooted",
   "permissions": {

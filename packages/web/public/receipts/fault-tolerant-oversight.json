@@ -4,8 +4,8 @@
   "kind": "registry",
   "track": "formal-spec",
   "version": "1.0.0",
-  "title": "Fault-Tolerant Scalable Oversight: Exact Minimax Thresholds, Sycophancy Phase Transitions, and Complexity Boundaries in Prover-Verifier a...",
-  "bundle_sha256": "41ab98d8ab6df3e8364534f9887ee4ccda22fddb371ba3238894db9b84ada18a",
+  "title": "Fault-Tolerant Scalable Oversight: Minimax Thresholds, Sycophancy Transitions, and Complexity in Prover-Verifier and Debate Games",
+  "bundle_sha256": "3d75a76b4685a0f2c50843c78b89be50f174656f7c7a279eaa8a193f059e67ed",
   "commit_sha": "a73c45ec936755b6ceab2acd05f5929d5cdbc2d1",
   "repository_url": "https://github.com/kpcpark/fault-tolerant-oversight",
   "permissions": {

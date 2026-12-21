@@ -4,8 +4,8 @@
   "kind": "registry",
   "track": "formal-spec",
   "version": "1.0.0",
-  "title": "Exact Parameterized Complexity Dichotomy for Cutwidth Parameterized by Twin Cover: W[1]-Hardness, Polynomial Modular-Width Transfer, and...",
-  "bundle_sha256": "cafe1a9ac85118a41b2c6a7ac49ab9b37c84f2e68026af02f70c2c23a9c6945b",
+  "title": "Parameterized Complexity Dichotomy for Cutwidth by Twin Cover: W[1]-Hardness, Modular-Width Transfer, and n^{O(k^2)} XP Algorithm",
+  "bundle_sha256": "ba7bdda179e715b1ebd8c5ebacfc5c95ef05552ea2693e927fce92fcc599f1fb",
   "commit_sha": "7298d4f54e90dcfd9ea66f91fab118d9fa12cac8",
   "repository_url": "https://github.com/kpcpark/cutwidth-twin-cover",
   "permissions": {

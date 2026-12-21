@@ -3,7 +3,7 @@
   "id": "audited-delegated-play",
   "kind": "registry",
   "track": "formal-spec",
-  "title": "Audited and Proof-Carrying Delegated Play: Partial-Verification Trilemma Phase Diagrams, Budget-Capped Frictional Persuasion, and Recipro...",
+  "title": "Audited and Proof-Carrying Delegated Play: Partial-Verification Trilemma, Budget-Capped Persuasion, and Reciprocal Airlock Safety",
   "summary": "Lean 4 formalization (7,616 lines across 12 files, 0 sorry, standard axioms only) in Algorithmic game theory / delegated play, payment commitments, Bayesian persuasion & proof-carrying contracts.",
   "languages": [
     "en"
@@ -22,7 +22,7 @@
     "tag": "v1.0.0",
     "statement_path": "DelegatedPlay/Statement.lean"
   },
-  "bundle_sha256": "54541800511bcfdb65fad3a2d33b3c3a6696c26a9fe0439b2353611273ae6d27",
+  "bundle_sha256": "7c3267c633407401031c03e3ace82ea0a4691a093b58d7ec883c987a870b7007",
   "pricing": {
     "mode": "free",
     "price_usd": 0

@@ -75,8 +75,10 @@ export interface CatalogItem {
   install_snippets?: Record<string, string>;
   public_files?: string[];
   public_preview?: {
-    skill_markdown: string;
+    skill_path?: string;
+    skill_markdown?: string;
     has_verifier: boolean;
+    example_files?: string[];
   };
 }
 
@@ -112,4 +114,8 @@ export interface LintFinding {
   code: string;
   message: string;
   line: number;
+}
+
+export interface LintOptions {
+  enforceProofFree?: boolean;
 }

@@ -4,8 +4,8 @@
   "kind": "registry",
   "track": "formal-spec",
   "version": "1.0.0",
-  "title": "Real-Rootedness and Strict Consecutive Interlacing for Pattern-Avoiding Big-Descent Polynomials: Resolution of Elizalde-Rivera-Zhuang Con...",
-  "bundle_sha256": "fbb018d25093dd28e09b6da84308766d82b523b49672e7e514cd1741cc839e13",
+  "title": "Real-Rootedness and Strict Interlacing for Pattern-Avoiding Big-Descent Polynomials: Resolving Elizalde-Rivera-Zhuang Conjecture 4.4",
+  "bundle_sha256": "0e5f5b0881d0bf254623b1f72597278cd4b9367ce45eb0512cff5297d64b17e7",
   "commit_sha": "bfe4cde4e7b32bea00632372f8ba068dd31efd44",
   "repository_url": "https://github.com/kpcpark/big-descents-real-rooted",
   "permissions": {

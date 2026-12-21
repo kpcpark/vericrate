@@ -4,8 +4,8 @@
   "kind": "registry",
   "track": "formal-spec",
   "version": "1.0.0",
-  "title": "Offline Complexity of Parallel Power-Down Scheduling: Strong NP-Completeness, Parameterized Dichotomy, Sharp Single-Flexible Transition,...",
-  "bundle_sha256": "c241c27e7f7a5a64cb2acec44cf95704032ff5785a1bb955a61802a288d34dea",
+  "title": "Offline Parallel Power-Down Scheduling: Strong NP-Completeness, Parameterized Dichotomy, Single-Flexible Transition, and Slab Water-Filling",
+  "bundle_sha256": "65cee77624a2d07f870999285266ce41fe2cbd2e34a4b92cf5801bb60060d98e",
   "commit_sha": "1082cd07cdad8c9f8e8d069f55ec05bf62ce5a9b",
   "repository_url": "https://github.com/kpcpark/power-down-scheduling",
   "permissions": {

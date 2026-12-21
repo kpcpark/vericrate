@@ -12,7 +12,13 @@ from . import ENGINE_VERSION, __version__
 from .catalog_builder import build_catalog
 from .citation_checker import check_citations
 from .init_cmd import init_manifest
-from .installer import SUPPORTED_TARGETS, install_pack
+from .installer import (
+    SUPPORTED_TARGETS,
+    get_item_info,
+    install_pack,
+    list_catalog_items,
+    remove_pack,
+)
 from .lean_checker import check_lean_repo
 from .lean_kernel_checker import check_lean_kernel
 from .pack_checker import check_pack
@@ -109,6 +115,51 @@ def _print_result(data: dict[str, Any], as_json: bool, kind: str) -> None:
             print(f"  + {p}")
         if data.get("target") == "mcp":
             print(json.dumps(data.get("mcp_config"), indent=2, ensure_ascii=False))
+        next_step = data.get("next_step")
+        if next_step:
+            print(f"  Next step:     {next_step}")
+
+    elif kind == "list":
+        items = data.get("items") or []
+        print(f"  Source:        {data.get('source', 'local')} | Matches: {data.get('total', len(items))}")
+        if not items:
+            print("  (no matching items)")
+            return
+        print(f"  {'SLUG':<40} {'KIND':<9} {'TIER':<5} {'TRACK':<23} TITLE")
+        for item in items:
+            tier_tag = f"T{item.get('tier_reached', 0)}"
+            print(
+                f"  {item['id']:<40} {item['kind']:<9} {tier_tag:<5} "
+                f"{item['track']:<23} {item['title']}"
+            )
+
+    elif kind == "info":
+        perms = data.get("permissions") or {}
+        langs = ", ".join(data.get("languages") or []) or "-"
+        targets = ", ".join(data.get("targets") or []) or "-"
+        print(f"  ID:            {data.get('id')} (v{data.get('version')})")
+        print(f"  Title:         {data.get('title')}")
+        print(f"  Kind / Track:  {data.get('kind')} / {data.get('track')} (languages: {langs})")
+        print(f"  Tier Reached:  Tier {data.get('tier_reached')} (verified_at: {data.get('verified_at') or '-'})")
+        print(f"  Bundle SHA256: {data.get('bundle_sha256')}")
+        print(f"  Summary:       {data.get('summary')}")
+        print(
+            f"  Permissions:   network={perms.get('network')} | shell={perms.get('shell')} | "
+            f"filesystem={perms.get('filesystem')} | secrets_access={perms.get('secrets_access')}"
+        )
+        print(f"  Targets:       {targets}")
+        if data.get("gated"):
+            checkout = (data.get("pricing") or {}).get("checkout_url")
+            suffix = f" ({checkout})" if checkout else ""
+            print(f"  Access:        gated (license token required){suffix}")
+        print(f"  Install:       {data.get('install_command')}")
+
+    elif kind == "remove":
+        print(f"  Pack:          {data.get('slug')} <- target={data.get('target')}")
+        for p in data.get("removed_paths", []):
+            print(f"  - removed:     {p}")
+        for p in data.get("updated_files", []):
+            print(f"  ~ updated:     {p} (removed VeriCrate managed block)")
 
     elif kind == "build-catalog":
         if data.get("ok"):
@@ -125,14 +176,14 @@ def _print_result(data: dict[str, Any], as_json: bool, kind: str) -> None:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="vericrate",
-        description="VeriCrate — 3-in-1 pre-flight diagnostics, 5-target installer, and catalog builder.",
+        description="VeriCrate — Verification CLI (5 check modes), 5-target AI agent pack manager, and catalog builder.",
     )
     parser.add_argument("--version", action="version", version=f"vericrate {__version__}")
 
     sub = parser.add_subparsers(dest="command", required=True)
 
     # `vericrate check ...`
-    p_check = sub.add_parser("check", help="Run 3-in-1 pre-flight diagnostics")
+    p_check = sub.add_parser("check", help="Run verification diagnostics (pack, citations, lean, lean-kernel, semantic)")
     check_sub = p_check.add_subparsers(dest="check_kind", required=True)
 
     p_pack = check_sub.add_parser("pack", help="Run Tier 0 Safety Gate + Tier 1 verifier on a pack")
@@ -235,6 +286,43 @@ def build_parser() -> argparse.ArgumentParser:
         help="License token for gated packs (or set env VERICRATE_LICENSE_TOKEN)",
     )
     p_add.add_argument("--json", action="store_true", help="Emit JSON output")
+
+    # `vericrate list`
+    p_list = sub.add_parser("list", help="List or search verified items in local or remote catalog.json")
+    p_list.add_argument(
+        "--kind",
+        choices=["pack", "registry"],
+        help="Filter by wing ('pack' or 'registry')",
+    )
+    p_list.add_argument("--query", default="", help="Free-text search over slug, title, summary, problem, and tags")
+    p_list.add_argument("--source", type=Path, help="Optional local catalog.json file or VeriCrate repo root")
+    p_list.add_argument(
+        "--catalog-url",
+        help="Remote VeriCrate catalog.json URL (default: env VERICRATE_CATALOG_URL or https://vericrate.pages.dev/catalog.json)",
+    )
+    p_list.add_argument("--json", action="store_true", help="Emit JSON output")
+
+    # `vericrate info`
+    p_info = sub.add_parser("info", help="Show summary, permissions, tier, SHA-256, and install command for a slug")
+    p_info.add_argument("slug", help="VeriCrate item slug")
+    p_info.add_argument("--source", type=Path, help="Optional local catalog.json file or VeriCrate repo root")
+    p_info.add_argument(
+        "--catalog-url",
+        help="Remote VeriCrate catalog.json URL (default: env VERICRATE_CATALOG_URL or https://vericrate.pages.dev/catalog.json)",
+    )
+    p_info.add_argument("--json", action="store_true", help="Emit JSON output")
+
+    # `vericrate remove`
+    p_remove = sub.add_parser("remove", help="Remove an installed pack from an agent runtime target")
+    p_remove.add_argument("slug", help="VeriCrate item slug")
+    p_remove.add_argument(
+        "--target",
+        required=True,
+        choices=list(SUPPORTED_TARGETS),
+        help="Target agent format to remove from",
+    )
+    p_remove.add_argument("--dest", type=Path, default=Path.cwd(), help="Target project directory")
+    p_remove.add_argument("--json", action="store_true", help="Emit JSON output")
 
     # `vericrate build-catalog`
     p_build = sub.add_parser("build-catalog", help="Validate registry + packs and build static web catalog")
@@ -362,6 +450,34 @@ def main(argv: list[str] | None = None) -> int:
                 gate_url=args.gate_url,
             )
             _print_result(result, args.json, "add")
+            return 0 if result["ok"] else 1
+
+        elif args.command == "list":
+            result = list_catalog_items(
+                kind=args.kind,
+                query=args.query,
+                source_root=args.source,
+                catalog_url=args.catalog_url,
+            )
+            _print_result(result, args.json, "list")
+            return 0 if result["ok"] else 1
+
+        elif args.command == "info":
+            result = get_item_info(
+                args.slug,
+                source_root=args.source,
+                catalog_url=args.catalog_url,
+            )
+            _print_result(result, args.json, "info")
+            return 0 if result["ok"] else 1
+
+        elif args.command == "remove":
+            result = remove_pack(
+                args.slug,
+                args.target,
+                dest_dir=args.dest,
+            )
+            _print_result(result, args.json, "remove")
             return 0 if result["ok"] else 1
 
         elif args.command == "build-catalog":

@@ -15,7 +15,7 @@ body:
     attributes:
       label: Pack Slug
       description: Lowercase kebab-case identifier (matches `vericrate.json` `id`).
-      placeholder: e.g. kr-pipa-privacy-policy-auditor
+      placeholder: e.g. github-actions-sha-pin-auditor
     validations:
       required: true
 

@@ -5,7 +5,7 @@
   "track": "technical-verification",
   "version": "1.1.0",
   "title": "Palomar Registry Submission Pre-Flight Auditor",
-  "bundle_sha256": "b595b73751bfaced6e63da914b64ae2f014200130bc72b16188334e2e5d60a7a",
+  "bundle_sha256": "e4c9c24a3c9b0f9e70b94f2c6cbf8ee39b506ac673578dcba5bb026519e4832d",
   "commit_sha": null,
   "repository_url": null,
   "permissions": {
@@ -16,7 +16,7 @@
   },
   "verification": {
     "tier_reached": 1,
-    "verified_at": "2026-12-21T20:36:06Z",
+    "verified_at": "2026-12-21T21:19:07Z",
     "engine_version": "vericrate-cli/0.2.0",
     "checks": {
       "safety_gate": "pass",

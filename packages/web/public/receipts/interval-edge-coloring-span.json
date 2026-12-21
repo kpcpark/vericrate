@@ -4,8 +4,8 @@
   "kind": "registry",
   "track": "formal-spec",
   "version": "1.0.0",
-  "title": "Maximum Span of Interval Edge-Colorings: Upper-Quarter Odd Resolution, the Infinite Family 3*2^s - 1, Full-Width Rigidity, M(19) = 31, an...",
-  "bundle_sha256": "ae643dbd1f9fe9823cc578dca577f43efc49fd4fb668a3969585b8bd470a089e",
+  "title": "Maximum Span of Interval Edge-Colorings: Upper-Quarter Odd Cases, 3*2^s - 1 Family, Full-Width Rigidity, M(19) = 31, and K_5-Free Graphs",
+  "bundle_sha256": "9b1310cf1fbae8a4b68f3cb46c533e29fc8f9a4cfdeb44b85d6f052612e95cf3",
   "commit_sha": "7731e3210892a7810f43f80a4d6ae1a659bb32d6",
   "repository_url": "https://github.com/kpcpark/interval-edge-coloring-span",
   "permissions": {

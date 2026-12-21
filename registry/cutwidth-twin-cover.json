@@ -3,7 +3,7 @@
   "id": "cutwidth-twin-cover",
   "kind": "registry",
   "track": "formal-spec",
-  "title": "Exact Parameterized Complexity Dichotomy for Cutwidth Parameterized by Twin Cover: W[1]-Hardness, Polynomial Modular-Width Transfer, and...",
+  "title": "Parameterized Complexity Dichotomy for Cutwidth by Twin Cover: W[1]-Hardness, Modular-Width Transfer, and n^{O(k^2)} XP Algorithm",
   "summary": "Lean 4 formalization (9,731 lines across 8 files, 0 sorry, standard axioms only) in Parameterized complexity / graph algorithms.",
   "languages": [
     "en"
@@ -22,7 +22,7 @@
     "tag": "v1.0.0",
     "statement_path": "CutwidthTwinCover/CutwidthTwinCoverStatement.lean"
   },
-  "bundle_sha256": "cafe1a9ac85118a41b2c6a7ac49ab9b37c84f2e68026af02f70c2c23a9c6945b",
+  "bundle_sha256": "ba7bdda179e715b1ebd8c5ebacfc5c95ef05552ea2693e927fce92fcc599f1fb",
   "pricing": {
     "mode": "free",
     "price_usd": 0

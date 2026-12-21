@@ -3,7 +3,7 @@
   "id": "collusion-resistant-authorization",
   "kind": "registry",
   "track": "formal-spec",
-  "title": "Auditable Collusion-Resistant Delegated Authorization: Imperfect-Transfer Cones, Non-Convex Staking Phase Transitions, and Mediated-Equil...",
+  "title": "Auditable Collusion-Resistant Delegated Authorization: Imperfect-Transfer Cones, Non-Convex Staking, and Mediated-Equilibrium Separation",
   "summary": "Lean 4 formalization (7,327 lines across 10 files, 0 sorry, standard axioms only) in Algorithmic game theory / delegated authorization, imperfect-transfer collusion deterrence & mediated equilibria.",
   "languages": [
     "en"
@@ -22,7 +22,7 @@
     "tag": "v1.0.0",
     "statement_path": "CollusionAuth/Statement.lean"
   },
-  "bundle_sha256": "67edaae333ff5243181a84552c77f406f5437da3b5f2203a550cff08b8909ba3",
+  "bundle_sha256": "173b591ddb5798b2fef187b9c74dcc4788a0d0c29a9daa751d7f4e732d6c313c",
   "pricing": {
     "mode": "free",
     "price_usd": 0

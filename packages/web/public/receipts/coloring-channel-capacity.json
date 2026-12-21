@@ -4,8 +4,8 @@
   "kind": "registry",
   "track": "formal-spec",
   "version": "1.0.0",
-  "title": "Extremal Capacity of Coloring Channels: Full Resolution of the t = 4 Sunflower Conjecture, Fixed-c Asymptotic Optimality via Coloring-Tel...",
-  "bundle_sha256": "93b6d250a3821f6af4b4fc82aa8591648d97d09da5eec843a226dfb0efec630b",
+  "title": "Extremal Capacity of Coloring Channels: t = 4 Sunflower Resolution, Split-Shearer Asymptotic Optimality, and Uniform-Path Spectral Theory",
+  "bundle_sha256": "dcd81b34e0acb705b26b5de131157594aecebaafa816c858e4bf43fbc214c592",
   "commit_sha": "0bd40f3b186ea9a621293bd1dec3c661cc7c9d98",
   "repository_url": "https://github.com/kpcpark/coloring-channel-capacity",
   "permissions": {

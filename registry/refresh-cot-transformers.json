@@ -3,7 +3,7 @@
   "id": "refresh-cot-transformers",
   "kind": "registry",
   "track": "formal-spec",
-  "title": "Refresh-Scheduled and Chain-of-Thought Transformers: Unconditional Multi-Layer CoT Lower Bounds, Exact Schedule Optimality, and Verificat...",
+  "title": "Refresh-Scheduled and Chain-of-Thought Transformers: Multi-Layer Lower Bounds, Schedule Optimality, and Verification-Generation Transitions",
   "summary": "Lean 4 formalization (10,142 lines across 12 files, 0 sorry, standard axioms only) in Transformer theory / communication complexity & formal verification.",
   "languages": [
     "en"
@@ -22,7 +22,7 @@
     "tag": "v1.0.0",
     "statement_path": "RefreshCoT/Statement.lean"
   },
-  "bundle_sha256": "7ac8d90516ca11723f93eb68529b5c34e92b9ef2847494af9cc77ae5098dd0cf",
+  "bundle_sha256": "d3a70340a8aa1d3467af697bfb4cf405e4286a5a5e0c95dd0c5fe68729f549bc",
   "pricing": {
     "mode": "free",
     "price_usd": 0

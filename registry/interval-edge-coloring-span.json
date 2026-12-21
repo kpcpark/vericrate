@@ -3,7 +3,7 @@
   "id": "interval-edge-coloring-span",
   "kind": "registry",
   "track": "formal-spec",
-  "title": "Maximum Span of Interval Edge-Colorings: Upper-Quarter Odd Resolution, the Infinite Family 3*2^s - 1, Full-Width Rigidity, M(19) = 31, an...",
+  "title": "Maximum Span of Interval Edge-Colorings: Upper-Quarter Odd Cases, 3*2^s - 1 Family, Full-Width Rigidity, M(19) = 31, and K_5-Free Graphs",
   "summary": "Lean 4 formalization (19,656 lines across 16 files, 0 sorry, standard axioms only) in Extremal graph theory / interval edge-colorings & Takagi function.",
   "languages": [
     "en"
@@ -22,7 +22,7 @@
     "tag": "v1.0.0",
     "statement_path": "IntervalSpan/Statement.lean"
   },
-  "bundle_sha256": "ae643dbd1f9fe9823cc578dca577f43efc49fd4fb668a3969585b8bd470a089e",
+  "bundle_sha256": "9b1310cf1fbae8a4b68f3cb46c533e29fc8f9a4cfdeb44b85d6f052612e95cf3",
   "pricing": {
     "mode": "free",
     "price_usd": 0

@@ -1,14 +1,13 @@
 # Compliance & SOP Change Diff Impact Reviewer (`compliance-change-diff-reviewer`)
 
 > **EN:** Audit regulatory and internal SOP revisions with verbatim before/after obligation diffs, control mappings, ISO remediation deadlines, and sign-off verification across JSON and Markdown change logs.
-> **KO:** 사내 SOP 및 규제 개정안 검토 시 조항별 개정 전/후 원문 대조(Diff), 영향 통제 매핑, ISO 이행 기한, 승인 매트릭스 및 증빙 참조를 JSON·Markdown 형식으로 결정론적으로 검증합니다.
+> **KO:** 사내 SOP 및 규제 개정안 검토 시 조항별 개정 전/후 원문 대조(Diff), 영향 통제 매핑, ISO 이행 기한, 승인 매트릭스를 JSON·Markdown 형식으로 결정론적 검증합니다.
 
-## 1. When to Apply / 적용 시점
+## 1. When to Apply
 
-- **EN:** Activate whenever reviewing SOP updates, security or privacy policy revisions, regulatory amendments (SOC 2, ISO 27001, GDPR, PIPA), or vendor compliance change notices prior to CAB approval or production rollout.
-- **KO:** SOP 개정, 보안·개인정보 정책 변경, 규제(SOC 2·ISO 27001·개인정보보호법 등) 개정 영향도 분석, 변경승인위원회(CAB) 승인 및 배포 전 감사 메모 작성 시 즉시 적용합니다.
+Activate whenever reviewing SOP updates, security or privacy policy revisions, regulatory amendments (SOC 2, ISO 27001, GDPR, PIPA), or vendor compliance change notices prior to CAB approval or production rollout.
 
-## 2. Accepted Input Formats / 지원 입력 형식
+## 2. Accepted Input Formats
 
 1. **JSON Diff Manifest (`.json`):**
    - Required top-level fields: `baseline_version`, `target_version` (distinct), `changes[]`, `signoff_matrix[]`; optional `effective_date` (`YYYY-MM-DD`).
@@ -33,19 +32,19 @@
 - **Evidence Ref:** CAB-2027-108
 ```
 
-## 3. Step-by-Step Compliance Diff Protocol / 단계별 검증 프로토콜
+## 3. Step-by-Step Compliance Diff Protocol
 
-1. **Pin Version Bounds (버전 경계 고정):** Record non-empty, distinct `baseline_version` and `target_version` (and a valid ISO `effective_date` when announced).
-2. **Enforce Unique Clause Deltas (조항 중복 방지):** Assign a globally unique `change_id` and unique `clause_ref`/`clause_id` to every changed clause; consolidate split edits targeting the same clause into one canonical diff.
-3. **Quote Verbatim Before/After Text (원문 대조):**
+1. **Pin Version Bounds:** Record non-empty, distinct `baseline_version` and `target_version` (and a valid ISO `effective_date` when announced).
+2. **Enforce Unique Clause Deltas:** Assign a globally unique `change_id` and unique `clause_ref`/`clause_id` to every changed clause; consolidate split edits targeting the same clause into one canonical diff.
+3. **Quote Verbatim Before/After Text:**
    - `modified`: both `before_text` and `after_text` MUST be non-empty, non-placeholder, and substantively distinct (whitespace-only edits fail as no-ops).
    - `added`: `after_text` MUST be non-empty. `removed`: `before_text` MUST be non-empty.
-4. **Classify Impact Direction & Controls (영향 방향 및 통제 매핑):**
+4. **Classify Impact Direction & Controls:**
    - **High-Impact (`strictened`, `new_obligation`, `breaking`):** Tightens an SLA/threshold, adds a net-new mandate, or breaks existing workflows — MUST have named non-placeholder `owner`, real ISO `due_date` (`YYYY-MM-DD`), explicit `sign_off` / `evidence_ref`, and matching valid `signoff_matrix` status.
    - **Standard (`neutral`, `relaxed`):** Clarifications or obligation reductions — still require verbatim diffs and concrete `affected_controls[]`; if a `due_date` is provided, it must be valid ISO `YYYY-MM-DD`.
-5. **Run Deterministic Verifier (결정론적 검증 실행):** Run `python verify.py <review.json|review.md>` (and `python verify.py --self-test` for health checks) and confirm `"ok": true` before publishing.
+5. **Run Deterministic Verifier:** Run `python verify.py <review.json|review.md>` (and `python verify.py --self-test` for health checks) and confirm `"ok": true` before publishing.
 
-## 4. Failure-Code Self-Repair Loop / 실패 코드 자가 수정 루프
+## 4. Failure-Code Self-Repair Loop
 
 When `verify.py` returns `"ok": false`, fix EVERY code listed in `errors[]` and re-run until `errors` is empty:
 
@@ -58,7 +57,7 @@ When `verify.py` returns `"ok": false`, fix EVERY code listed in `errors[]` and 
 - `*:*_invalid_remediation_due` / `invalid_effective_date` -> Replace placeholders (`TBD`, `Q2`) or impossible calendar dates (`2027-02-30`) with valid `YYYY-MM-DD` dates.
 - `*:*_missing_sign_off*` / `*:*_invalid_sign_off` / `*:*_invalid_evidence_ref` / `invalid_signoff_matrix_status:*` -> Provide an explicit approver sign-off or CAB/ticket evidence reference and remove `pending`/`rejected` statuses.
 
-## 5. Output Audit Table Template / 감사 출력 테이블 템플릿
+## 5. Output Audit Table Template
 
 Deliver the human-readable review summary in this exact structure alongside the verified `.json` or `.md` artifact:
 
@@ -66,7 +65,9 @@ Deliver the human-readable review summary in this exact structure alongside the 
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | CHG-1 | Section 4.3 | modified | strictened | Escalation window 72h -> 24h | IR-02, SOC2-CC7.4 | Security Lead | 2027-01-31 | Security Lead (approved) / CAB-2027-01 |
 
-## 6. Prohibitions / 금지 사항
+## 6. Prohibitions
 
-- **EN:** NEVER issue high-level thematic summaries without verbatim before/after clause diffs; NEVER fabricate sign-offs, placeholder deadlines (`TBD`, `ASAP`), or unverified control IDs; NEVER downgrade `strictened`, `new_obligation`, or `breaking` obligations to `neutral` to evade deadlines; NEVER publish a policy diff memo while `verify.py` returns `"ok": false`.
-- **KO:** 조항별 전/후 원문 대조 없는 추상적 요약 금지; 가짜 승인·임시 기한(`TBD`, `추후 확정`)·허위 통제 코드 기입 금지; 이행 기한 회피를 위해 강화·신규·호환성 파괴 의무를 `neutral`로 축소 분류 금지; `verify.py` 검증 통과(`"ok": true`) 전 감사 메모 배포 금지.
+- NEVER issue high-level thematic summaries without verbatim before/after clause diffs.
+- NEVER fabricate sign-offs, placeholder deadlines (`TBD`, `ASAP`), or unverified control IDs.
+- NEVER downgrade `strictened`, `new_obligation`, or `breaking` obligations to `neutral` to evade deadlines.
+- NEVER publish a policy diff memo while `verify.py` returns `"ok": false`.

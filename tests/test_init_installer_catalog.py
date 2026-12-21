@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import functools
+import io
 import json
 import os
 import subprocess
@@ -21,7 +23,14 @@ from vericrate_cli.catalog_builder import build_catalog
 from vericrate_cli.cli import main as cli_main
 from vericrate_cli.hashing import compute_bundle_sha256
 from vericrate_cli.init_cmd import init_manifest
-from vericrate_cli.installer import SUPPORTED_TARGETS, install_pack
+from vericrate_cli.installer import (
+    SUPPORTED_TARGETS,
+    build_mcp_config_snippet,
+    get_item_info,
+    install_pack,
+    list_catalog_items,
+    remove_pack,
+)
 
 from test_pack_checker import _create_clean_pack
 
@@ -178,10 +187,60 @@ class TestInitInstallerAndCatalog(unittest.TestCase):
             cursor_mdc = (dest / ".cursor" / "rules" / "demo-safety-pack.mdc").read_text(encoding="utf-8")
             self.assertIn("python .cursor/rules/demo-safety-pack/verify.py --self-test", cursor_mdc)
 
+            for target_name, rel_skill, expected_cmd in [
+                (
+                    "claude",
+                    dest / ".claude" / "skills" / "demo-safety-pack" / "SKILL.md",
+                    "python3 .claude/skills/demo-safety-pack/verify.py --self-test",
+                ),
+                (
+                    "codex",
+                    dest / ".codex" / "skills" / "demo-safety-pack" / "SKILL.md",
+                    "python3 .codex/skills/demo-safety-pack/verify.py --self-test",
+                ),
+                (
+                    "antigravity",
+                    dest / ".agents" / "skills" / "demo-safety-pack" / "SKILL.md",
+                    "python3 .agents/skills/demo-safety-pack/verify.py --self-test",
+                ),
+            ]:
+                with self.subTest(skill_header=target_name):
+                    txt = rel_skill.read_text(encoding="utf-8")
+                    self.assertTrue(txt.startswith("---\nname: demo-safety-pack\ndescription: "))
+                    self.assertIn("<!-- VeriCrate pinned bundle_sha256:", txt)
+                    self.assertIn(expected_cmd, txt)
+                    self.assertEqual(txt.count("\nname: demo-safety-pack\n"), 1)
+
             # Re-running codex install must update managed block idempotently (no duplication)
             install_pack("demo-safety-pack", "codex", dest_dir=dest, source_root=src_root)
             agents_text = (dest / "AGENTS.md").read_text(encoding="utf-8")
             self.assertEqual(agents_text.count("<!-- vericrate:start:demo-safety-pack -->"), 1)
+
+    def test_add_deduplicates_existing_skill_frontmatter_for_claude_codex_antigravity(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            src_root = Path(tmp) / "src"
+            pack_dir = _create_clean_pack(src_root)
+            (pack_dir / "SKILL.md").write_text(
+                "---\nname: demo-safety-pack\ndescription: Old frontmatter\n---\n\n# Demo Body\nContent line.\n",
+                encoding="utf-8",
+            )
+            mpath = pack_dir / "vericrate.json"
+            manifest = json.loads(mpath.read_text(encoding="utf-8"))
+            manifest["bundle_sha256"] = compute_bundle_sha256(pack_dir)[0]
+            mpath.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+
+            dest = Path(tmp) / "proj"
+            dest.mkdir()
+            for target_name, rel_path in [
+                ("claude", dest / ".claude" / "skills" / "demo-safety-pack" / "SKILL.md"),
+                ("codex", dest / ".codex" / "skills" / "demo-safety-pack" / "SKILL.md"),
+                ("antigravity", dest / ".agents" / "skills" / "demo-safety-pack" / "SKILL.md"),
+            ]:
+                install_pack("demo-safety-pack", target_name, dest_dir=dest, source_root=src_root)
+                text = rel_path.read_text(encoding="utf-8")
+                self.assertEqual(text.count("name: demo-safety-pack"), 1)
+                self.assertNotIn("Old frontmatter", text)
+                self.assertIn("# Demo Body", text)
 
     def test_add_all_five_targets_and_execute_installed_verifiers(self) -> None:
         slug = "zero-error-financial-reconciler"
@@ -199,10 +258,15 @@ class TestInitInstallerAndCatalog(unittest.TestCase):
                 self.assertTrue(res["ok"], res)
                 self.assertEqual(res["source"], "local")
 
-            # Verify MCP target config
-            mcp_cfg = json.loads((dest / ".vericrate" / "mcp-config.json").read_text(encoding="utf-8"))
-            self.assertEqual(mcp_cfg["item"]["id"], slug)
+            # Verify MCP target config is clean standard mcpServers JSON without dead env vars
+            mcp_raw = (dest / ".vericrate" / "mcp-config.json").read_text(encoding="utf-8")
+            self.assertNotIn("VERICRATE_DEFAULT_ITEM", mcp_raw)
+            mcp_cfg = json.loads(mcp_raw)
+            self.assertEqual(set(mcp_cfg.keys()), {"mcpServers"})
             self.assertIn("vericrate", mcp_cfg["mcpServers"])
+            self.assertNotIn("env", mcp_cfg["mcpServers"]["vericrate"])
+            self.assertEqual(mcp_cfg["mcpServers"]["vericrate"]["command"], "npx")
+            self.assertIn("@vericrate/mcp", mcp_cfg["mcpServers"]["vericrate"]["args"])
 
             # Verify Cursor .mdc contract + co-located assets directory & guidance
             cursor_mdc_path = dest / ".cursor" / "rules" / f"{slug}.mdc"
@@ -284,9 +348,20 @@ class TestInitInstallerAndCatalog(unittest.TestCase):
             free_entry = next(i for i in catalog["items"] if i["id"] == "free-pack")
             gated_entry = next(i for i in catalog["items"] if i["id"] == "gated-pro-pack")
             self.assertIn("examples/pass_case.json", free_entry["public_files"])
+            self.assertIn("public_preview", free_entry)
+            self.assertNotIn("skill_markdown", free_entry["public_preview"])
+            self.assertEqual(free_entry["public_preview"]["skill_path"], "/packs/free-pack/SKILL.md")
+            self.assertTrue(free_entry["public_preview"]["has_verifier"])
+            self.assertIn("examples/pass_case.json", free_entry["public_preview"]["example_files"])
             self.assertNotIn("public_files", gated_entry)
             self.assertNotIn("public_preview", gated_entry)
             self.assertIn("--license-token", gated_entry["install_snippets"]["claude"])
+            self.assertTrue(free_entry["install_snippets"]["claude"].startswith("uvx vericrate add "))
+
+            llms_txt = (out_dir / "llms.txt").read_text(encoding="utf-8")
+            self.assertNotIn("3-in-1", llms_txt)
+            self.assertIn("5 Check Modes", llms_txt)
+            self.assertIn("uvx vericrate add free-pack --target claude", llms_txt)
 
     def test_remote_free_install_all_targets_with_exact_sha256(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -526,6 +601,143 @@ class TestInitInstallerAndCatalog(unittest.TestCase):
                 static_srv.server_close()
                 gate_srv.shutdown()
                 gate_srv.server_close()
+
+    def test_cli_add_prints_next_step_and_mcp_copy_guidance(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            src_root = Path(tmp) / "src"
+            _create_clean_pack(src_root)
+            dest = Path(tmp) / "proj"
+            dest.mkdir()
+
+            buf_claude = io.StringIO()
+            with contextlib.redirect_stdout(buf_claude):
+                rc = cli_main(
+                    ["add", "demo-safety-pack", "--target", "claude", "--dest", str(dest), "--source", str(src_root)]
+                )
+            self.assertEqual(rc, 0)
+            out_claude = buf_claude.getvalue()
+            self.assertIn("Next step:", out_claude)
+            self.assertIn("python3 .claude/skills/demo-safety-pack/verify.py --self-test", out_claude)
+
+            buf_mcp = io.StringIO()
+            with contextlib.redirect_stdout(buf_mcp):
+                rc_mcp = cli_main(
+                    ["add", "demo-safety-pack", "--target", "mcp", "--dest", str(dest), "--source", str(src_root)]
+                )
+            self.assertEqual(rc_mcp, 0)
+            out_mcp = buf_mcp.getvalue()
+            self.assertNotIn("VERICRATE_DEFAULT_ITEM", out_mcp)
+            self.assertIn(".mcp.json", out_mcp)
+            self.assertIn(".cursor/mcp.json", out_mcp)
+            self.assertEqual(set(build_mcp_config_snippet().keys()), {"mcpServers"})
+
+    def test_cli_list_and_info_local_and_remote_catalog(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_repo = Path(tmp) / "repo"
+            _create_clean_pack_with_examples(fake_repo / "packs", slug="alpha-audit-pack", gated=False)
+            _create_clean_pack_with_examples(fake_repo / "packs", slug="beta-pro-pack", gated=True)
+            out_dir = fake_repo / "public"
+            build_res = build_catalog(
+                fake_repo,
+                out_dir=out_dir,
+                schema_path=ROOT / "schemas" / "verified-item.schema.json",
+            )
+            self.assertTrue(build_res["ok"], build_res)
+
+            # Local source filtering via Python API & CLI
+            all_res = list_catalog_items(source_root=out_dir)
+            self.assertEqual(all_res["source"], "local")
+            self.assertEqual(all_res["total"], 2)
+
+            filtered = list_catalog_items(kind="pack", query="alpha", source_root=out_dir)
+            self.assertEqual([i["id"] for i in filtered["items"]], ["alpha-audit-pack"])
+
+            reg_only = list_catalog_items(kind="registry", source_root=out_dir)
+            self.assertEqual(reg_only["total"], 0)
+
+            info_res = get_item_info("alpha-audit-pack", source_root=out_dir)
+            self.assertTrue(info_res["ok"])
+            self.assertEqual(info_res["tier_reached"], 1)
+            self.assertEqual(info_res["permissions"]["secrets_access"], False)
+            self.assertIn("uvx vericrate add alpha-audit-pack --target claude", info_res["install_command"])
+
+            # Remote HTTP catalog via CLI `list` & `info`
+            srv, base_url = _start_static_server(out_dir)
+            try:
+                cat_url = f"{base_url}/catalog.json"
+
+                buf_list = io.StringIO()
+                with contextlib.redirect_stdout(buf_list):
+                    rc_list = cli_main(["list", "--kind", "pack", "--query", "beta", "--catalog-url", cat_url, "--json"])
+                self.assertEqual(rc_list, 0)
+                list_json = json.loads(buf_list.getvalue())
+                self.assertEqual(list_json["source"], "remote")
+                self.assertEqual([i["id"] for i in list_json["items"]], ["beta-pro-pack"])
+
+                buf_info = io.StringIO()
+                with contextlib.redirect_stdout(buf_info):
+                    rc_info = cli_main(["info", "beta-pro-pack", "--catalog-url", cat_url])
+                self.assertEqual(rc_info, 0)
+                info_text = buf_info.getvalue()
+                self.assertIn("beta-pro-pack", info_text)
+                self.assertIn("Tier 1", info_text)
+                self.assertIn("Bundle SHA256:", info_text)
+                self.assertIn("Permissions:", info_text)
+                self.assertIn("--license-token", info_text)
+
+                buf_missing = io.StringIO()
+                with contextlib.redirect_stdout(buf_missing):
+                    rc_missing = cli_main(["info", "does-not-exist", "--catalog-url", cat_url, "--json"])
+                self.assertEqual(rc_missing, 1)
+                self.assertFalse(json.loads(buf_missing.getvalue())["ok"])
+            finally:
+                srv.shutdown()
+                srv.server_close()
+
+    def test_remove_pack_all_five_targets_and_safe_codex_agents_md_block_removal(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            src_root = Path(tmp) / "src"
+            _create_clean_pack_with_examples(src_root, slug="pack-one", gated=False)
+            _create_clean_pack_with_examples(src_root, slug="pack-two", gated=False)
+
+            dest = Path(tmp) / "workspace"
+            dest.mkdir()
+            agents_md = dest / "AGENTS.md"
+            agents_md.write_text("# Custom Team Rules\n\nKeep tests deterministic.\n", encoding="utf-8")
+
+            # Install pack-one across all 5 targets, plus pack-two on codex
+            for target in SUPPORTED_TARGETS:
+                install_pack("pack-one", target, dest_dir=dest, source_root=src_root)
+            install_pack("pack-two", "codex", dest_dir=dest, source_root=src_root)
+
+            # Remove pack-one from all 5 targets via CLI / API
+            for target in SUPPORTED_TARGETS:
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    rc = cli_main(["remove", "pack-one", "--target", target, "--dest", str(dest), "--json"])
+                self.assertEqual(rc, 0, buf.getvalue())
+                payload = json.loads(buf.getvalue())
+                self.assertTrue(payload["ok"])
+
+            self.assertFalse((dest / ".claude" / "skills" / "pack-one").exists())
+            self.assertFalse((dest / ".cursor" / "rules" / "pack-one.mdc").exists())
+            self.assertFalse((dest / ".cursor" / "rules" / "pack-one").exists())
+            self.assertFalse((dest / ".codex" / "skills" / "pack-one").exists())
+            self.assertFalse((dest / ".agents" / "skills" / "pack-one").exists())
+            self.assertFalse((dest / ".vericrate" / "mcp-config.json").exists())
+
+            # AGENTS.md must preserve custom team text AND pack-two block while removing pack-one cleanly
+            remaining_agents = agents_md.read_text(encoding="utf-8")
+            self.assertIn("# Custom Team Rules", remaining_agents)
+            self.assertIn("Keep tests deterministic.", remaining_agents)
+            self.assertNotIn("vericrate:start:pack-one", remaining_agents)
+            self.assertNotIn("vericrate:end:pack-one", remaining_agents)
+            self.assertIn("<!-- vericrate:start:pack-two -->", remaining_agents)
+            self.assertIn("<!-- vericrate:end:pack-two -->", remaining_agents)
+
+            # Removing an already-removed pack fails cleanly
+            with self.assertRaises(FileNotFoundError):
+                remove_pack("pack-one", "claude", dest_dir=dest)
 
 
 if __name__ == "__main__":

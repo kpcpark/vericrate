@@ -4,8 +4,8 @@
   "kind": "registry",
   "track": "formal-spec",
   "version": "1.0.0",
-  "title": "Auditable Collusion-Resistant Delegated Authorization: Imperfect-Transfer Cones, Non-Convex Staking Phase Transitions, and Mediated-Equil...",
-  "bundle_sha256": "67edaae333ff5243181a84552c77f406f5437da3b5f2203a550cff08b8909ba3",
+  "title": "Auditable Collusion-Resistant Delegated Authorization: Imperfect-Transfer Cones, Non-Convex Staking, and Mediated-Equilibrium Separation",
+  "bundle_sha256": "173b591ddb5798b2fef187b9c74dcc4788a0d0c29a9daa751d7f4e732d6c313c",
   "commit_sha": "6041a1b01d01654fe27520078e0ccf0eaf3c3ca0",
   "repository_url": "https://github.com/kpcpark/collusion-resistant-authorization",
   "permissions": {

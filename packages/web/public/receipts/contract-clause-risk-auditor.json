@@ -5,7 +5,7 @@
   "track": "enterprise-sop",
   "version": "1.0.0",
   "title": "Contract Clause Risk & Omission Auditor",
-  "bundle_sha256": "761d8f4e91213212e0997248180e403ff072216c5662fb3a3879c518eadf33d8",
+  "bundle_sha256": "5e9de474bb7c10fb0cbe7a048ed4c9f183e1af9b01beb35720e4cd6d3256a1b2",
   "commit_sha": null,
   "repository_url": null,
   "permissions": {
@@ -16,7 +16,7 @@
   },
   "verification": {
     "tier_reached": 1,
-    "verified_at": "2026-12-21T20:36:05Z",
+    "verified_at": "2026-12-21T21:19:05Z",
     "engine_version": "vericrate-cli/0.2.0",
     "checks": {
       "safety_gate": "pass",

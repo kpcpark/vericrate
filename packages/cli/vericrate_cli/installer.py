@@ -124,11 +124,16 @@ def _http_get_bytes(
         raise RuntimeError(f"Network error fetching {url}: {exc.reason}") from exc
 
 
+_FRONTMATTER_RE = re.compile(
+    r"\A---[ \t]*\r?\n(?:.*?\r?\n)?---[ \t]*(?:\r?\n|$)",
+    re.DOTALL,
+)
+
+
 def _strip_frontmatter(md_text: str) -> str:
-    if md_text.startswith("---"):
-        parts = md_text.split("---", 2)
-        if len(parts) == 3:
-            return parts[2].lstrip("\r\n")
+    match = _FRONTMATTER_RE.match(md_text)
+    if match:
+        return md_text[match.end() :].lstrip("\r\n")
     return md_text
 
 
@@ -404,16 +409,54 @@ def _render_cursor_mdc(
     return header + assets_note + skill_body.strip() + "\n"
 
 
-def _render_antigravity_skill(manifest: dict[str, Any], skill_body: str) -> str:
-    desc = manifest["summary"].replace('"', "'")
+def _yaml_safe_description(summary: str) -> str:
+    return " ".join(str(summary).split()).replace("\\", "\\\\").replace('"', "'")
+
+
+def _render_agent_skill(
+    manifest: dict[str, Any],
+    skill_body: str,
+    *,
+    target_dir_rel: str,
+    has_verifier: bool = True,
+    has_examples: bool = False,
+) -> str:
+    desc = _yaml_safe_description(manifest["summary"])
     header = (
         "---\n"
         f'name: {manifest["id"]}\n'
         f'description: "{desc}"\n'
         "---\n\n"
-        f"<!-- VeriCrate pinned bundle_sha256: {manifest['bundle_sha256']} (v{manifest['version']}) -->\n\n"
     )
-    return header + skill_body.strip() + "\n"
+    asset_lines = [
+        f"<!-- VeriCrate pinned bundle_sha256: {manifest['bundle_sha256']} (v{manifest['version']}) -->",
+        f"> **VeriCrate Skill Assets Directory:** `{target_dir_rel}/` (`vericrate.json`"
+        + (", `verify.py`" if has_verifier else "")
+        + (", `examples/`" if has_examples else "")
+        + ")",
+    ]
+    if has_verifier:
+        asset_lines.append(
+            f"> **Run deterministic verifier:** `python3 {target_dir_rel}/verify.py --self-test`"
+        )
+    assets_note = "\n".join(asset_lines) + "\n\n"
+    return header + assets_note + skill_body.strip() + "\n"
+
+
+def _render_antigravity_skill(
+    manifest: dict[str, Any],
+    skill_body: str,
+    *,
+    has_verifier: bool = True,
+    has_examples: bool = False,
+) -> str:
+    return _render_agent_skill(
+        manifest,
+        skill_body,
+        target_dir_rel=f".agents/skills/{manifest['id']}",
+        has_verifier=has_verifier,
+        has_examples=has_examples,
+    )
 
 
 def _render_codex_agents_snippet(manifest: dict[str, Any]) -> str:
@@ -429,19 +472,20 @@ def _render_codex_agents_snippet(manifest: dict[str, Any]) -> str:
         f"- **Permissions:** network=`{perms['network']}`, shell=`{perms['shell']}`, "
         f"filesystem=`{perms['filesystem']}`, secrets_access=`{perms['secrets_access']}`\n"
         f"- **Skill Instructions:** `.codex/skills/{slug}/SKILL.md`\n"
-        f"- **Verifier:** `.codex/skills/{slug}/verify.py` (run with `--self-test` or input JSON)\n"
+        f"- **Verifier:** `python3 .codex/skills/{slug}/verify.py --self-test` (or pass an input file)\n"
         f"{end_marker}\n"
     )
     return body
 
 
 def build_mcp_config_snippet(
-    slug: str,
-    manifest: dict[str, Any],
+    slug: str | None = None,
+    manifest: dict[str, Any] | None = None,
     *,
     catalog_url: str = DEFAULT_CATALOG_URL,
 ) -> dict[str, Any]:
-    """Generate a drop-in MCP client config JSON snippet for VeriCrate discovery."""
+    """Generate a standard drop-in MCP client config (`mcpServers`) for VeriCrate discovery."""
+    del slug, manifest  # Server config is catalog-scoped; no unused per-item env vars
     return {
         "mcpServers": {
             "vericrate": {
@@ -452,17 +496,8 @@ def build_mcp_config_snippet(
                     "--catalog-url",
                     catalog_url,
                 ],
-                "env": {
-                    "VERICRATE_DEFAULT_ITEM": slug,
-                },
             }
-        },
-        "item": {
-            "id": manifest["id"],
-            "version": manifest["version"],
-            "bundle_sha256": manifest["bundle_sha256"],
-            "tier_reached": manifest["verification"]["tier_reached"],
-        },
+        }
     }
 
 
@@ -480,6 +515,42 @@ def _upsert_managed_block(agents_md: Path, slug: str, snippet: str) -> None:
     else:
         updated = "# Project Agent Instructions\n\n" + snippet
     agents_md.write_text(updated, encoding="utf-8")
+
+
+def _remove_managed_block(agents_md: Path, slug: str) -> tuple[bool, bool]:
+    """Safely remove a single VeriCrate managed block from AGENTS.md.
+
+    Returns (block_removed, file_deleted).
+    """
+    if not agents_md.is_file():
+        return False, False
+    start_marker = f"<!-- vericrate:start:{slug} -->"
+    end_marker = f"<!-- vericrate:end:{slug} -->"
+    existing = agents_md.read_text(encoding="utf-8")
+    start_idx = existing.find(start_marker)
+    if start_idx == -1:
+        return False, False
+    end_idx = existing.find(end_marker, start_idx + len(start_marker))
+    if end_idx == -1:
+        return False, False
+
+    before = existing[:start_idx].rstrip("\r\n")
+    after = existing[end_idx + len(end_marker) :].lstrip("\r\n")
+    if before and after:
+        updated = before + "\n\n" + after
+    elif before:
+        updated = before + "\n"
+    elif after:
+        updated = after
+    else:
+        updated = ""
+
+    if not updated.strip():
+        agents_md.unlink()
+        return True, True
+
+    agents_md.write_text(updated, encoding="utf-8")
+    return True, False
 
 
 def _copy_pack_assets(pack_dir: Path, target_dir: Path) -> list[str]:
@@ -625,6 +696,10 @@ def install_pack(
                     json.dumps(snippet, indent=2, ensure_ascii=False) + "\n",
                     encoding="utf-8",
                 )
+            next_step = (
+                "Copy the `mcpServers` block into Claude Code (`.mcp.json`) or "
+                "Cursor (`.cursor/mcp.json`), then restart your client."
+            )
             return {
                 "ok": True,
                 "slug": slug,
@@ -634,6 +709,7 @@ def install_pack(
                 "bundle_sha256": manifest["bundle_sha256"],
                 "written_files": [] if dry_run else [str(out_file)],
                 "mcp_config": snippet,
+                "next_step": next_step,
                 "dry_run": dry_run,
             }
 
@@ -653,19 +729,34 @@ def install_pack(
             raise FileNotFoundError(f"Pack entrypoint not found: {skill_path}")
         raw_skill = skill_path.read_text(encoding="utf-8")
         skill_body = _strip_frontmatter(raw_skill)
+        has_verifier = (pack_dir / "verify.py").is_file()
+        has_examples = (pack_dir / "examples").is_dir()
 
         written_files: list[str] = []
+        next_step = ""
 
         if target == "claude":
             out_dir = dest / ".claude" / "skills" / slug
             skill_dst = out_dir / "SKILL.md"
+            claude_content = _render_agent_skill(
+                manifest,
+                skill_body,
+                target_dir_rel=f".claude/skills/{slug}",
+                has_verifier=has_verifier,
+                has_examples=has_examples,
+            )
             if not dry_run:
                 out_dir.mkdir(parents=True, exist_ok=True)
-                skill_dst.write_text(raw_skill, encoding="utf-8")
+                skill_dst.write_text(claude_content, encoding="utf-8")
                 written_files.append(str(skill_dst))
                 written_files.extend(_copy_pack_assets(pack_dir, out_dir))
             else:
                 written_files.append(str(skill_dst))
+            next_step = (
+                f"python3 .claude/skills/{slug}/verify.py --self-test"
+                if has_verifier
+                else f"Inspect .claude/skills/{slug}/SKILL.md"
+            )
 
         elif target == "cursor":
             rules_dir = dest / ".cursor" / "rules"
@@ -674,8 +765,8 @@ def install_pack(
             mdc_content = _render_cursor_mdc(
                 manifest,
                 skill_body,
-                has_verifier=(pack_dir / "verify.py").is_file(),
-                has_examples=(pack_dir / "examples").is_dir(),
+                has_verifier=has_verifier,
+                has_examples=has_examples,
             )
             if not dry_run:
                 rules_dir.mkdir(parents=True, exist_ok=True)
@@ -684,26 +775,48 @@ def install_pack(
                 written_files.extend(_copy_pack_assets(pack_dir, assets_dir))
             else:
                 written_files.append(str(mdc_dst))
+            next_step = (
+                f"python3 .cursor/rules/{slug}/verify.py --self-test"
+                if has_verifier
+                else f"Inspect .cursor/rules/{slug}.mdc"
+            )
 
         elif target == "codex":
             out_dir = dest / ".codex" / "skills" / slug
             skill_dst = out_dir / "SKILL.md"
             agents_md = dest / "AGENTS.md"
+            codex_content = _render_agent_skill(
+                manifest,
+                skill_body,
+                target_dir_rel=f".codex/skills/{slug}",
+                has_verifier=has_verifier,
+                has_examples=has_examples,
+            )
             snippet = _render_codex_agents_snippet(manifest)
             if not dry_run:
                 out_dir.mkdir(parents=True, exist_ok=True)
-                skill_dst.write_text(raw_skill, encoding="utf-8")
+                skill_dst.write_text(codex_content, encoding="utf-8")
                 written_files.append(str(skill_dst))
                 written_files.extend(_copy_pack_assets(pack_dir, out_dir))
                 _upsert_managed_block(agents_md, slug, snippet)
                 written_files.append(str(agents_md))
             else:
                 written_files.extend([str(skill_dst), str(agents_md)])
+            next_step = (
+                f"python3 .codex/skills/{slug}/verify.py --self-test"
+                if has_verifier
+                else f"Inspect .codex/skills/{slug}/SKILL.md"
+            )
 
         elif target == "antigravity":
             out_dir = dest / ".agents" / "skills" / slug
             skill_dst = out_dir / "SKILL.md"
-            ag_content = _render_antigravity_skill(manifest, skill_body)
+            ag_content = _render_antigravity_skill(
+                manifest,
+                skill_body,
+                has_verifier=has_verifier,
+                has_examples=has_examples,
+            )
             if not dry_run:
                 out_dir.mkdir(parents=True, exist_ok=True)
                 skill_dst.write_text(ag_content, encoding="utf-8")
@@ -711,6 +824,11 @@ def install_pack(
                 written_files.extend(_copy_pack_assets(pack_dir, out_dir))
             else:
                 written_files.append(str(skill_dst))
+            next_step = (
+                f"python3 .agents/skills/{slug}/verify.py --self-test"
+                if has_verifier
+                else f"Inspect .agents/skills/{slug}/SKILL.md"
+            )
 
         return {
             "ok": True,
@@ -720,5 +838,294 @@ def install_pack(
             "version": manifest["version"],
             "bundle_sha256": manifest["bundle_sha256"],
             "written_files": written_files,
+            "next_step": next_step,
             "dry_run": dry_run,
         }
+
+
+def remove_pack(
+    slug: str,
+    target: str,
+    *,
+    dest_dir: Path | None = None,
+) -> dict[str, Any]:
+    """Remove an installed VeriCrate pack from one of the 5 supported agent targets."""
+    _validate_slug(slug)
+    if target not in SUPPORTED_TARGETS:
+        raise ValueError(
+            f"Unsupported target {target!r}; choose from {', '.join(SUPPORTED_TARGETS)}"
+        )
+
+    dest = (dest_dir or Path.cwd()).resolve()
+    removed_paths: list[str] = []
+    updated_files: list[str] = []
+
+    if target == "claude":
+        out_dir = dest / ".claude" / "skills" / slug
+        if out_dir.exists():
+            shutil.rmtree(out_dir)
+            removed_paths.append(str(out_dir))
+
+    elif target == "cursor":
+        rules_dir = dest / ".cursor" / "rules"
+        mdc_dst = rules_dir / f"{slug}.mdc"
+        assets_dir = rules_dir / slug
+        if mdc_dst.is_file():
+            mdc_dst.unlink()
+            removed_paths.append(str(mdc_dst))
+        if assets_dir.exists():
+            shutil.rmtree(assets_dir)
+            removed_paths.append(str(assets_dir))
+
+    elif target == "codex":
+        out_dir = dest / ".codex" / "skills" / slug
+        if out_dir.exists():
+            shutil.rmtree(out_dir)
+            removed_paths.append(str(out_dir))
+        agents_md = dest / "AGENTS.md"
+        block_removed, file_deleted = _remove_managed_block(agents_md, slug)
+        if file_deleted:
+            removed_paths.append(str(agents_md))
+        elif block_removed:
+            updated_files.append(str(agents_md))
+
+    elif target == "antigravity":
+        out_dir = dest / ".agents" / "skills" / slug
+        if out_dir.exists():
+            shutil.rmtree(out_dir)
+            removed_paths.append(str(out_dir))
+
+    elif target == "mcp":
+        cfg_file = dest / ".vericrate" / "mcp-config.json"
+        if cfg_file.is_file():
+            cfg_file.unlink()
+            removed_paths.append(str(cfg_file))
+            try:
+                cfg_file.parent.rmdir()
+            except OSError:
+                pass
+
+    if not removed_paths and not updated_files:
+        raise FileNotFoundError(
+            f"No installed VeriCrate files found for {slug!r} (target={target}) under {dest}"
+        )
+
+    return {
+        "ok": True,
+        "engine_version": ENGINE_VERSION,
+        "slug": slug,
+        "target": target,
+        "removed_paths": removed_paths,
+        "updated_files": updated_files,
+    }
+
+
+def _scan_local_manifests(root: Path) -> list[dict[str, Any]]:
+    items: list[dict[str, Any]] = []
+    packs_dirs = [root / "packs"] if (root / "packs").is_dir() else [root]
+    seen: set[str] = set()
+    for pdir in packs_dirs:
+        if not pdir.is_dir():
+            continue
+        for child in sorted(pdir.iterdir()):
+            mpath = child / "vericrate.json"
+            if child.is_dir() and mpath.is_file():
+                data = json.loads(mpath.read_text(encoding="utf-8"))
+                item_id = data.get("id")
+                if item_id and item_id not in seen:
+                    seen.add(item_id)
+                    items.append(data)
+    reg_dirs = [root / "registry"] if (root / "registry").is_dir() else []
+    for rdir in reg_dirs:
+        for reg_file in sorted(rdir.glob("*.json")):
+            data = json.loads(reg_file.read_text(encoding="utf-8"))
+            item_id = data.get("id")
+            if item_id and item_id not in seen:
+                seen.add(item_id)
+                items.append(data)
+    track_order = {"enterprise-sop": 0, "technical-verification": 1, "formal-spec": 2}
+    items.sort(key=lambda i: (track_order.get(i.get("track", ""), 9), str(i.get("id", ""))))
+    return items
+
+
+def load_catalog(
+    *,
+    source_root: Path | None = None,
+    catalog_url: str | None = None,
+    timeout: int = 20,
+) -> tuple[dict[str, Any], str]:
+    """Load catalog.json from an explicit source, local monorepo, or remote URL."""
+    env_catalog_url = os.environ.get("VERICRATE_CATALOG_URL") or None
+    explicit_remote_url = catalog_url or env_catalog_url
+    effective_catalog_url = explicit_remote_url or DEFAULT_CATALOG_URL
+
+    if source_root is not None:
+        sr = source_root.resolve()
+        if sr.is_file():
+            doc = json.loads(sr.read_text(encoding="utf-8"))
+            if not isinstance(doc, dict) or not isinstance(doc.get("items"), list):
+                raise ValueError(f"Malformed VeriCrate catalog file: {sr}")
+            return doc, "local"
+        for candidate in (sr / "catalog.json", sr / "packages" / "web" / "public" / "catalog.json"):
+            if candidate.is_file():
+                doc = json.loads(candidate.read_text(encoding="utf-8"))
+                if not isinstance(doc, dict) or not isinstance(doc.get("items"), list):
+                    raise ValueError(f"Malformed VeriCrate catalog file: {candidate}")
+                return doc, "local"
+        scanned = _scan_local_manifests(sr)
+        if scanned:
+            return {"items": scanned}, "local"
+        raise FileNotFoundError(f"No VeriCrate catalog or manifests found under {sr}")
+
+    if explicit_remote_url is None:
+        repo_root = _find_repo_root()
+        if repo_root is not None:
+            local_catalog = repo_root / "packages" / "web" / "public" / "catalog.json"
+            if local_catalog.is_file():
+                doc = json.loads(local_catalog.read_text(encoding="utf-8"))
+                if isinstance(doc, dict) and isinstance(doc.get("items"), list):
+                    return doc, "local"
+            scanned = _scan_local_manifests(repo_root)
+            if scanned:
+                return {"items": scanned}, "local"
+
+    return _fetch_remote_catalog(effective_catalog_url, timeout=timeout), "remote"
+
+
+def list_catalog_items(
+    *,
+    kind: str | None = None,
+    query: str | None = None,
+    source_root: Path | None = None,
+    catalog_url: str | None = None,
+    timeout: int = 20,
+) -> dict[str, Any]:
+    """List and filter verified VeriCrate items from local or remote catalog.json."""
+    if kind is not None and kind not in ("pack", "registry"):
+        raise ValueError(f"Unsupported kind {kind!r}; choose from 'pack', 'registry'")
+
+    doc, source_mode = load_catalog(
+        source_root=source_root,
+        catalog_url=catalog_url,
+        timeout=timeout,
+    )
+    items = doc.get("items") or []
+    tokens = [tok for tok in (query or "").strip().lower().split() if tok]
+
+    matched: list[dict[str, Any]] = []
+    for item in items:
+        if kind and item.get("kind") != kind:
+            continue
+        if tokens:
+            hay = " ".join(
+                [
+                    str(item.get("id", "")),
+                    str(item.get("title", "")),
+                    str(item.get("summary", "")),
+                    str(item.get("track", "")),
+                    str((item.get("public_spec") or {}).get("problem", "")),
+                    " ".join(str(t) for t in (item.get("tags") or [])),
+                ]
+            ).lower()
+            if not all(tok in hay for tok in tokens):
+                continue
+        matched.append(
+            {
+                "id": item["id"],
+                "kind": item["kind"],
+                "track": item["track"],
+                "version": item["version"],
+                "title": item["title"],
+                "summary": item["summary"],
+                "tier_reached": int((item.get("verification") or {}).get("tier_reached", 0)),
+                "languages": list(item.get("languages") or []),
+                "gated": bool((item.get("payload") or {}).get("gated", False)),
+                "bundle_sha256": item["bundle_sha256"],
+            }
+        )
+
+    return {
+        "ok": True,
+        "engine_version": ENGINE_VERSION,
+        "source": source_mode,
+        "kind": kind,
+        "query": query or "",
+        "total": len(matched),
+        "items": matched,
+    }
+
+
+def _fallback_install_snippets(item: dict[str, Any]) -> dict[str, str]:
+    slug = item["id"]
+    if item.get("kind") == "registry":
+        repo = item.get("repository") or {}
+        repo_url = str(repo.get("url") or f"https://github.com/kpcpark/{slug}").rstrip("/")
+        commit_sha = repo.get("commit_sha")
+        lean4_cmd = (
+            f"git clone {repo_url}.git && cd {slug} && git checkout {commit_sha} && uvx vericrate check lean ."
+            if commit_sha
+            else f"git clone {repo_url}.git && cd {slug} && uvx vericrate check lean ."
+        )
+        return {"lean4": lean4_cmd, "mcp": f"uvx vericrate add {slug} --target mcp"}
+    token_flag = " --license-token <YOUR_TOKEN>" if (item.get("payload") or {}).get("gated") else ""
+    return {
+        "claude": f"uvx vericrate add {slug} --target claude{token_flag}",
+        "cursor": f"uvx vericrate add {slug} --target cursor{token_flag}",
+        "codex": f"uvx vericrate add {slug} --target codex{token_flag}",
+        "antigravity": f"uvx vericrate add {slug} --target antigravity{token_flag}",
+        "mcp": f"uvx vericrate add {slug} --target mcp",
+    }
+
+
+def get_item_info(
+    slug: str,
+    *,
+    source_root: Path | None = None,
+    catalog_url: str | None = None,
+    timeout: int = 20,
+) -> dict[str, Any]:
+    """Return pre-install metadata, permissions, tier, SHA-256, and install commands for a slug."""
+    _validate_slug(slug)
+    doc, source_mode = load_catalog(
+        source_root=source_root,
+        catalog_url=catalog_url,
+        timeout=timeout,
+    )
+    item = next((entry for entry in (doc.get("items") or []) if entry.get("id") == slug), None)
+    if item is None:
+        raise FileNotFoundError(f"Unknown VeriCrate item slug: {slug!r}")
+
+    verification = item.get("verification") or {}
+    public_spec = item.get("public_spec") or {}
+    snippets = item.get("install_snippets") or _fallback_install_snippets(item)
+    primary_install = (
+        snippets.get("lean4")
+        if item.get("kind") == "registry"
+        else snippets.get("claude")
+    ) or public_spec.get("install_command", "")
+
+    return {
+        "ok": True,
+        "engine_version": ENGINE_VERSION,
+        "source": source_mode,
+        "id": item["id"],
+        "kind": item["kind"],
+        "track": item["track"],
+        "version": item["version"],
+        "title": item["title"],
+        "summary": item["summary"],
+        "languages": list(item.get("languages") or []),
+        "license": item.get("license"),
+        "tier_reached": int(verification.get("tier_reached", 0)),
+        "verified_at": verification.get("verified_at"),
+        "bundle_sha256": item["bundle_sha256"],
+        "permissions": item["permissions"],
+        "targets": list(item.get("targets") or []),
+        "gated": bool((item.get("payload") or {}).get("gated", False)),
+        "pricing": item.get("pricing") or {},
+        "public_spec": public_spec,
+        "install_command": primary_install,
+        "install_snippets": snippets,
+        "repository": item.get("repository"),
+        "external_refs": item.get("external_refs"),
+    }

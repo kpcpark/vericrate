@@ -3,7 +3,7 @@
   "id": "audited-persuasive-calibration",
   "kind": "registry",
   "track": "formal-spec",
-  "title": "Audited Persuasive Calibration: Quadratic Manipulation under Swap-Regret Audits, Multi-Receiver Decision-Calibration Breakdown, and Skept...",
+  "title": "Audited Persuasive Calibration: Quadratic Swap-Regret Manipulation, Multi-Receiver Breakdown, and Skepticism-Induced Epistemic Blackouts",
   "summary": "Lean 4 formalization (10,006 lines across 9 files, 0 sorry, standard axioms only) in Algorithmic game theory / persuasive calibration, swap-regret audits, multi-receiver decision calibration & Hurwicz ambiguity.",
   "languages": [
     "en"
@@ -22,7 +22,7 @@
     "tag": "v1.0.0",
     "statement_path": "PersuasiveCal/Statement.lean"
   },
-  "bundle_sha256": "97a90a8ba86ac86e75a77cbaaf9ed4756df4746f85d305518bd7edce213daa63",
+  "bundle_sha256": "6b1b88ad5b7e82ef33a639fe97fa5bc633e6031d6bce4a48b415c135d7f4824d",
   "pricing": {
     "mode": "free",
     "price_usd": 0

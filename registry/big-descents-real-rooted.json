@@ -3,7 +3,7 @@
   "id": "big-descents-real-rooted",
   "kind": "registry",
   "track": "formal-spec",
-  "title": "Real-Rootedness and Strict Consecutive Interlacing for Pattern-Avoiding Big-Descent Polynomials: Resolution of Elizalde-Rivera-Zhuang Con...",
+  "title": "Real-Rootedness and Strict Interlacing for Pattern-Avoiding Big-Descent Polynomials: Resolving Elizalde-Rivera-Zhuang Conjecture 4.4",
   "summary": "Lean 4 formalization (21,680 lines across 16 files, 0 sorry, standard axioms only) in Enumerative & analytic combinatorics.",
   "languages": [
     "en"
@@ -22,7 +22,7 @@
     "tag": "v1.0.0",
     "statement_path": "BigDescents/BigDescentStatement.lean"
   },
-  "bundle_sha256": "fbb018d25093dd28e09b6da84308766d82b523b49672e7e514cd1741cc839e13",
+  "bundle_sha256": "0e5f5b0881d0bf254623b1f72597278cd4b9367ce45eb0512cff5297d64b17e7",
   "pricing": {
     "mode": "free",
     "price_usd": 0

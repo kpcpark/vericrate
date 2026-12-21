@@ -5,7 +5,7 @@
   "track": "enterprise-sop",
   "version": "1.0.0",
   "title": "Compliance & SOP Change Diff Impact Reviewer",
-  "bundle_sha256": "42387471d1f64ec74c69ffb742e5929a6b2343475a004c1a00dc9872ad6e8a90",
+  "bundle_sha256": "f2f463e3728a9dfa1a8e3f015efa2c85209d9339681bb98b82ab18c78d188881",
   "commit_sha": null,
   "repository_url": null,
   "permissions": {
@@ -16,7 +16,7 @@
   },
   "verification": {
     "tier_reached": 1,
-    "verified_at": "2026-12-21T20:36:05Z",
+    "verified_at": "2026-12-21T21:19:05Z",
     "engine_version": "vericrate-cli/0.2.0",
     "checks": {
       "safety_gate": "pass",

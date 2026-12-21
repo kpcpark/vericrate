@@ -29,18 +29,23 @@ vericrate check lean ./my-lean4-repo --json
 
 ## Write Once, Mount Everywhere (`vericrate add`)
 
+Works anywhere outside the VeriCrate repository (downloads remote assets from `https://vericrate.pages.dev` and verifies exact `bundle_sha256` Fail-Closed before writing any file):
+
 ```bash
-vericrate add zero-error-financial-reconciler --target claude
+uvx vericrate add zero-error-financial-reconciler --target claude
 vericrate add zero-error-financial-reconciler --target cursor
 vericrate add zero-error-financial-reconciler --target codex
 vericrate add zero-error-financial-reconciler --target antigravity
 vericrate add zero-error-financial-reconciler --target mcp
+
+# Gated/paid packs via non-custodial License Gate:
+vericrate add <gated-slug> --target claude --license-token vc1.<payload>.<sig>
 ```
 
 ## 1-Step GitHub Action
 
 ```yaml
-- uses: kpcpark/vericrate@v0.1.0
+- uses: kpcpark/vericrate@v0.1.1
   with:
     mode: pack # pack | citations | lean
     target: ./packs/zero-error-financial-reconciler

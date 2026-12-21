@@ -73,6 +73,7 @@ export interface CatalogItem {
   };
   tags: string[];
   install_snippets?: Record<string, string>;
+  public_files?: string[];
   public_preview?: {
     skill_markdown: string;
     has_verifier: boolean;
@@ -84,6 +85,7 @@ export interface CatalogDoc {
   generated_at: string;
   engine_version: string;
   base_url: string;
+  gate_url?: string;
   counts: {
     total: number;
     registry: number;

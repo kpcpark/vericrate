@@ -1,0 +1,31 @@
+{
+  "currency": "USD",
+  "period": "2026-Q4",
+  "revenue_items": [
+    { "name": "Enterprise Subscriptions", "amount": "1250000.50" },
+    { "name": "Verification Fast-Track Credits", "amount": "249999.50" }
+  ],
+  "cogs_items": [
+    { "name": "Cloud Compute & Storage", "amount": "180000.00" },
+    { "name": "Support Engineering", "amount": "120000.00" }
+  ],
+  "opex_items": [
+    { "name": "R&D Engineering", "amount": "450000.00" },
+    { "name": "G&A and Compliance", "amount": "150000.00" }
+  ],
+  "declared_totals": {
+    "total_revenue": "1500000.00",
+    "total_cogs": "300000.00",
+    "gross_profit": "1200000.00",
+    "total_opex": "600000.00",
+    "operating_income": "600000.00"
+  },
+  "declared_ratios": {
+    "gross_margin_pct": "80.00",
+    "operating_margin_pct": "40.00"
+  },
+  "narrative_claims": [
+    { "metric_key": "total_revenue", "quoted_value": "1500000.00" },
+    { "metric_key": "gross_margin_pct", "quoted_value": "80.00" }
+  ]
+}

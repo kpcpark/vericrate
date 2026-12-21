@@ -61,6 +61,18 @@ PUBLIC_API_HOSTS: frozenset[str] = frozenset(
     }
 )
 
+# Approved Merchant-of-Record checkout hosts allowed strictly in manifest metadata (not SKILL.md / verify.py)
+SAFE_CHECKOUT_HOSTS: frozenset[str] = frozenset(
+    {
+        "polar.sh",
+        "buy.polar.sh",
+        "sandbox.polar.sh",
+        "paddle.com",
+        "checkout.paddle.com",
+        "lemonsqueezy.com",
+    }
+)
+
 SHELL_EXFIL_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("pipe_to_shell", re.compile(r"\b(curl|wget)\b[^\n|]{0,180}\|\s*(sh|bash|zsh|pwsh|powershell)\b", re.IGNORECASE)),
     ("powershell_encoded", re.compile(r"\bpowershell(?:\.exe)?\b[^\n]{0,80}\s-enc(?:odedcommand)?\b", re.IGNORECASE)),
@@ -267,6 +279,8 @@ def scan_text_file(
             if isinstance(h, str)
         }
         allowed_hosts = set(SAFE_DOC_HOSTS) | declared_hosts
+        if rel_posix in ("vericrate.json", "pack.json", "pack.yaml", "pack.yml"):
+            allowed_hosts |= SAFE_CHECKOUT_HOSTS
         if network_mode == "read-only-public-apis":
             allowed_hosts |= PUBLIC_API_HOSTS
 

@@ -1,15 +1,17 @@
 {
   "name": "VeriCrate",
   "version": "1.0",
-  "engine_version": "vericrate-cli/0.1.0",
-  "generated_at": "2026-12-21T16:26:01Z",
+  "engine_version": "vericrate-cli/0.1.1",
+  "generated_at": "2026-12-21T17:33:41Z",
   "base_url": "https://vericrate.pages.dev",
   "endpoints": {
     "catalog": "https://vericrate.pages.dev/catalog.json",
     "llms_txt": "https://vericrate.pages.dev/llms.txt",
     "sitemap": "https://vericrate.pages.dev/sitemap.xml",
     "badge_template": "https://vericrate.pages.dev/badge/{slug}.svg",
-    "receipt_template": "https://vericrate.pages.dev/receipts/{slug}.json"
+    "receipt_template": "https://vericrate.pages.dev/receipts/{slug}.json",
+    "public_pack_template": "https://vericrate.pages.dev/packs/{slug}/",
+    "license_gate": "https://vericrate-gate.kpcpark.workers.dev"
   },
   "supported_targets": [
     "claude",

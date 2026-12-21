@@ -1,0 +1,21 @@
+{
+  "title": "Uncited Draft Brief",
+  "decision_scope": "General review of market benchmarks.",
+  "references": [
+    {
+      "id": "R1",
+      "title": "Malformed Reference",
+      "authors": [],
+      "doi": "not-a-doi"
+    }
+  ],
+  "claims": [
+    {
+      "id": "C1",
+      "statement": "Our method is 10x faster in all enterprise deployments.",
+      "source_ids": [],
+      "scope_note": "",
+      "confidence": "certain"
+    }
+  ]
+}

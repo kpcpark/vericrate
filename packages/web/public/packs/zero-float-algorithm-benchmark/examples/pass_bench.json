@@ -1,0 +1,13 @@
+{
+  "benchmark_name": "Exact Matrix Multiplication Crossover",
+  "seed": 42,
+  "hardware_profile": "x86_64-single-cpu-16gb",
+  "trials": [
+    { "n": 16, "baseline_ops": "4096", "candidate_ops": "5120" },
+    { "n": 32, "baseline_ops": "32768", "candidate_ops": "32768" },
+    { "n": 64, "baseline_ops": "262144", "candidate_ops": "163840" },
+    { "n": 128, "baseline_ops": "2097152", "candidate_ops": "655360" }
+  ],
+  "claimed_crossover_n": 32,
+  "claimed_max_speedup": "16/5"
+}

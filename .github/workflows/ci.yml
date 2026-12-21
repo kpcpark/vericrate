@@ -68,6 +68,9 @@ jobs:
       - name: Run MCP discovery server stdio & boundary tests
         run: node --test tests/test_mcp_server.mjs
 
+      - name: Run MoR webhook & License Gate Worker end-to-end tests
+        run: node --test tests/test_worker.mjs
+
       - name: Install and build Cloudflare Pages static app (packages/web)
         working-directory: packages/web
         run: |

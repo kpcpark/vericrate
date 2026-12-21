@@ -367,6 +367,11 @@ pre,
   box-shadow: var(--shadow);
 }
 
+.gated-cta-panel {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  background: linear-gradient(135deg, var(--accent-soft), var(--surface));
+}
+
 /* Interactive Workbench */
 .tabs {
   display: flex;

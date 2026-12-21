@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from . import ENGINE_VERSION
+from . import ENGINE_VERSION, __version__
 from .hashing import compute_bundle_sha256, compute_record_sha256
 from .schema_validator import validate_verified_item
 from .yaml_lite import parse_yaml_lite
@@ -78,7 +78,7 @@ def _init_from_github_url(url: str) -> dict[str, Any]:
     req = urllib.request.Request(
         api_url,
         headers={
-            "User-Agent": f"VeriCrate-CLI/0.1.0 ({ENGINE_VERSION})",
+            "User-Agent": f"VeriCrate-CLI/{__version__} ({ENGINE_VERSION})",
             "Accept": "application/vnd.github+json",
         },
     )
@@ -90,7 +90,7 @@ def _init_from_github_url(url: str) -> dict[str, Any]:
     commit_req = urllib.request.Request(
         commit_url,
         headers={
-            "User-Agent": f"VeriCrate-CLI/0.1.0 ({ENGINE_VERSION})",
+            "User-Agent": f"VeriCrate-CLI/{__version__} ({ENGINE_VERSION})",
             "Accept": "application/vnd.github+json",
         },
     )

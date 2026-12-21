@@ -10,8 +10,11 @@ from pathlib import Path
 from typing import Any
 
 from . import ENGINE_VERSION
+from .hashing import compute_bundle_sha256
 from .pack_checker import check_pack
 from .schema_validator import validate_verified_item
+
+DEFAULT_GATE_URL = "https://vericrate-gate.kpcpark.workers.dev"
 
 TIER_COLORS: dict[int, str] = {
     0: "#d97706",  # Amber — Tier 0 Safety Gate
@@ -78,11 +81,12 @@ def _install_snippets_for_item(item: dict[str, Any]) -> dict[str, str]:
             "lean4": f"git clone {repo_url}.git && cd {slug} && vericrate check lean .",
             "mcp": f"vericrate add {slug} --target mcp",
         }
+    token_flag = " --license-token <YOUR_TOKEN>" if item.get("payload", {}).get("gated") else ""
     return {
-        "claude": f"vericrate add {slug} --target claude",
-        "cursor": f"vericrate add {slug} --target cursor",
-        "codex": f"vericrate add {slug} --target codex",
-        "antigravity": f"vericrate add {slug} --target antigravity",
+        "claude": f"vericrate add {slug} --target claude{token_flag}",
+        "cursor": f"vericrate add {slug} --target cursor{token_flag}",
+        "codex": f"vericrate add {slug} --target codex{token_flag}",
+        "antigravity": f"vericrate add {slug} --target antigravity{token_flag}",
         "mcp": f"vericrate add {slug} --target mcp",
     }
 
@@ -174,12 +178,14 @@ def build_catalog(
     *,
     out_dir: Path | None = None,
     base_url: str = "https://vericrate.pages.dev",
+    gate_url: str = DEFAULT_GATE_URL,
     schema_path: Path | None = None,
 ) -> dict[str, Any]:
     """Validate all registry/ and packs/ items and generate deterministic static artifacts."""
     repo_root = repo_root.resolve()
     out_root = (out_dir or (repo_root / "packages" / "web" / "public")).resolve()
     base_url = base_url.rstrip("/")
+    gate_url = gate_url.rstrip("/")
     now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     registry_dir = repo_root / "registry"
@@ -242,7 +248,21 @@ def build_catalog(
             enriched["install_snippets"] = _install_snippets_for_item(manifest)
 
             # Respect Public Spec / Gated Payload separation strictly
+            computed_sha, included_files = compute_bundle_sha256(pack_dir)
+            if computed_sha != manifest.get("bundle_sha256"):
+                errors.append(
+                    {
+                        "pack": pack_dir.name,
+                        "error": (
+                            f"bundle_sha256 mismatch during catalog build: "
+                            f"expected {manifest.get('bundle_sha256')}, computed {computed_sha}"
+                        ),
+                    }
+                )
+                continue
+
             if not manifest["payload"]["gated"]:
+                enriched["public_files"] = included_files
                 entry_path = pack_dir / manifest["payload"]["entrypoint"]
                 if entry_path.is_file():
                     enriched["public_preview"] = {
@@ -296,16 +316,30 @@ def build_catalog(
             encoding="utf-8",
         )
 
-        # Export non-gated free packs so static download & remote inspection work cleanly
+        # Export ALL canonical bundle_sha256 files for non-gated free packs (including examples/)
         if slug in pack_sources and not item["payload"]["gated"]:
             src = pack_sources[slug]
             dst = public_packs_dir / slug
             if dst.exists():
                 shutil.rmtree(dst)
             dst.mkdir(parents=True, exist_ok=True)
-            for fname in ("vericrate.json", "SKILL.md", "verify.py"):
-                if (src / fname).is_file():
-                    shutil.copy2(src / fname, dst / fname)
+            _, included_files = compute_bundle_sha256(src)
+            for rel_posix in included_files:
+                src_file = src / rel_posix
+                dst_file = dst / rel_posix
+                dst_file.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src_file, dst_file)
+            exported_sha, _ = compute_bundle_sha256(dst)
+            if exported_sha != item["bundle_sha256"]:
+                raise RuntimeError(
+                    f"Exported static pack {slug!r} failed Fail-Closed SHA-256 verification: "
+                    f"expected {item['bundle_sha256']}, got {exported_sha}"
+                )
+        elif slug in pack_sources and item["payload"]["gated"]:
+            # Ensure no stale public directory exists for gated packs
+            stale_dst = public_packs_dir / slug
+            if stale_dst.exists():
+                shutil.rmtree(stale_dst)
 
     counts = {
         "total": len(catalog_items),
@@ -323,6 +357,7 @@ def build_catalog(
         "generated_at": now_iso,
         "engine_version": ENGINE_VERSION,
         "base_url": base_url,
+        "gate_url": gate_url,
         "counts": counts,
         "items": catalog_items,
     }
@@ -353,6 +388,8 @@ def build_catalog(
             "sitemap": f"{base_url}/sitemap.xml",
             "badge_template": f"{base_url}/badge/{{slug}}.svg",
             "receipt_template": f"{base_url}/receipts/{{slug}}.json",
+            "public_pack_template": f"{base_url}/packs/{{slug}}/",
+            "license_gate": gate_url,
         },
         "supported_targets": ["claude", "cursor", "codex", "antigravity", "mcp", "lean4"],
         "counts": counts,

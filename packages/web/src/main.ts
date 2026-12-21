@@ -115,7 +115,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: kpcpark/vericrate@v0.1.0
+      - uses: kpcpark/vericrate@v0.1.1
         with:
           mode: ${state.diagMode}
           target: ${target}${extraWith}`;
@@ -172,6 +172,13 @@ function renderItemCard(item: CatalogItem): string {
         : `<span class="pill pill-sky">Track B · Tech</span>`
     );
     extraPills.push(`<span class="pill mono">${esc(item.languages.join(" · ").toUpperCase())}</span>`);
+    if (item.payload.gated || item.pricing.mode !== "free") {
+      const priceTag =
+        typeof item.pricing.price_usd === "number" && item.pricing.price_usd > 0
+          ? `$${item.pricing.price_usd}`
+          : "Licensed";
+      extraPills.push(`<span class="pill pill-amber mono">${esc(priceTag)}</span>`);
+    }
   } else {
     if (item.external_refs?.palomar_id) {
       extraPills.push(`<span class="pill pill-emerald">Palomar Indexed</span>`);
@@ -502,22 +509,28 @@ function renderItemDetail(catalog: CatalogDoc, item: CatalogItem): string {
 
   const targets = ["claude", "cursor", "codex", "antigravity", "mcp"];
   const activeTab = targets.includes(state.installTab) ? state.installTab : "claude";
+  const isGated = Boolean(item.payload.gated);
+  const tokenSuffix = isGated ? " --license-token <YOUR_TOKEN>" : "";
+  const priceLabel =
+    typeof item.pricing.price_usd === "number" && item.pricing.price_usd > 0
+      ? `$${item.pricing.price_usd}`
+      : "Commercial License";
   const mountInfo: Record<string, { path: string; cmd: string }> = {
     claude: {
       path: `.claude/skills/${item.id}/SKILL.md`,
-      cmd: item.install_snippets?.claude || `vericrate add ${item.id} --target claude`,
+      cmd: item.install_snippets?.claude || `vericrate add ${item.id} --target claude${tokenSuffix}`,
     },
     cursor: {
       path: `.cursor/rules/${item.id}.mdc`,
-      cmd: item.install_snippets?.cursor || `vericrate add ${item.id} --target cursor`,
+      cmd: item.install_snippets?.cursor || `vericrate add ${item.id} --target cursor${tokenSuffix}`,
     },
     codex: {
       path: `.codex/skills/${item.id}/SKILL.md + AGENTS.md managed block`,
-      cmd: item.install_snippets?.codex || `vericrate add ${item.id} --target codex`,
+      cmd: item.install_snippets?.codex || `vericrate add ${item.id} --target codex${tokenSuffix}`,
     },
     antigravity: {
       path: `.agents/skills/${item.id}/SKILL.md`,
-      cmd: item.install_snippets?.antigravity || `vericrate add ${item.id} --target antigravity`,
+      cmd: item.install_snippets?.antigravity || `vericrate add ${item.id} --target antigravity${tokenSuffix}`,
     },
     mcp: {
       path: `.vericrate/mcp-config.json`,
@@ -562,8 +575,35 @@ function renderItemDetail(catalog: CatalogDoc, item: CatalogItem): string {
           ${
             isPack
               ? `
+          ${
+            isGated
+              ? `
+          <div class="panel gated-cta-panel">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap;">
+              <div>
+                <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:6px;">
+                  <span class="pill pill-amber">Gated Payload · Non-Custodial MoR</span>
+                  <span class="pill pill-emerald">Zero Pay-to-Win · Identical Tier 0+1 Bar</span>
+                </div>
+                <h2 style="margin:0 0 4px;font-size:18px;">Get Verified Pack (${esc(priceLabel)})</h2>
+                <p style="margin:0;font-size:13.5px;color:var(--ink-muted);">
+                  Includes full <code class="mono">SKILL.md</code> instructions, deterministic <code class="mono">verify.py</code> verifier, test fixtures, and signed <code class="mono">--license-token</code> verified locally against <code class="mono">bundle_sha256</code>.
+                </p>
+              </div>
+              ${
+                item.pricing.checkout_url
+                  ? `<a href="${esc(item.pricing.checkout_url)}" target="_blank" rel="noopener" class="btn btn-emerald">Get Verified Pack (${esc(priceLabel)}) ↗</a>`
+                  : `<a href="/submit" data-nav="/submit" class="btn btn-emerald">Request License Access</a>`
+              }
+            </div>
+          </div>`
+              : ""
+          }
           <div class="panel">
-            <h2 style="margin:0 0 12px;font-size:17px;">5-Target 1-Click Install</h2>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
+              <h2 style="margin:0;font-size:17px;">5-Target 1-Click Install${isGated ? " (License Token Required)" : " (Zero-Clone Remote)"}</h2>
+              <span class="pill mono">Fail-Closed SHA-256</span>
+            </div>
             <div class="tabs">
               ${targets
                 .map(
@@ -580,6 +620,7 @@ function renderItemDetail(catalog: CatalogDoc, item: CatalogItem): string {
             </div>
             <div style="font-size:12.5px;color:var(--ink-subtle);margin-bottom:8px;">
               Mount layout: <code class="mono">${esc(mountInfo[activeTab].path)}</code>
+              ${activeTab !== "mcp" ? ` · Or run ephemerally with <code class="mono">uvx ${esc(mountInfo[activeTab].cmd)}</code>` : ""}
             </div>
             <div class="code-block">
               <button type="button" class="copy-float" data-copy="${esc(mountInfo[activeTab].cmd)}">Copy</button>
@@ -627,7 +668,16 @@ function renderItemDetail(catalog: CatalogDoc, item: CatalogItem): string {
             </div>
             <div class="markdown-preview">${esc(item.public_preview.skill_markdown)}</div>
           </div>`
-              : ""
+              : isGated
+                ? `
+          <div class="panel">
+            <h2 style="margin:0 0 8px;font-size:17px;">Public Spec / Gated Payload Boundary</h2>
+            <p style="margin:0;font-size:14px;color:var(--ink-muted);">
+              The problem specification, prevented failure modes, Tier 0 permission card, and immutable SHA-256 verification receipt above are 100% public and audited before listing.
+              The private <code class="mono">SKILL.md</code> playbook, deterministic <code class="mono">verify.py</code> verifier, and test fixtures are delivered through the VeriCrate License Gate once you pass <code class="mono">--license-token</code>.
+            </p>
+          </div>`
+                : ""
           }
         </div>
 

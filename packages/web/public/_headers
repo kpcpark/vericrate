@@ -19,3 +19,11 @@
 /.well-known/vericrate.json
   Cache-Control: public, max-age=300
   Access-Control-Allow-Origin: *
+
+/receipts/*
+  Cache-Control: public, max-age=300
+  Access-Control-Allow-Origin: *
+
+/packs/*
+  Cache-Control: public, max-age=300
+  Access-Control-Allow-Origin: *

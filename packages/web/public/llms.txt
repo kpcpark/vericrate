@@ -5,8 +5,8 @@
 - Canonical URL: https://vericrate.pages.dev
 - Machine Catalog JSON: https://vericrate.pages.dev/catalog.json
 - Discovery Metadata: https://vericrate.pages.dev/.well-known/vericrate.json
-- Generated At: 2026-12-21T16:26:01Z
-- Engine: vericrate-cli/0.1.0
+- Generated At: 2026-12-21T17:33:41Z
+- Engine: vericrate-cli/0.1.1
 - Total Verified Items: 41 (29 /registry formal specs + 12 /library AI agent packs)
 
 ## 3-in-1 Pre-Flight Diagnostic CLI

@@ -1,0 +1,32 @@
+name = "vericrate-gate"
+main = "src/index.mjs"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[vars]
+CATALOG_BASE_URL = "https://vericrate.pages.dev"
+MOR_PROVIDER = "polar"
+TOKEN_ISSUER = "vericrate-gate"
+
+# Private R2 bucket storing gated pack bundles at: packs/<slug>/latest.json
+# Create once on Cloudflare Free Tier ($0/month, 10GB storage, $0 egress):
+#   npx.cmd wrangler r2 bucket create vericrate-gated-bundles
+[[r2_buckets]]
+binding = "PACK_BUNDLES"
+bucket_name = "vericrate-gated-bundles"
+
+# Optional Cloudflare KV namespace for webhook idempotency & instant refund revocation.
+# Stateless HMAC license tokens work even before KV is attached; uncomment after running:
+#   npx.cmd wrangler kv namespace create VERICRATE_LICENSES
+# [[kv_namespaces]]
+# binding = "LICENSES"
+# id = "REPLACE_WITH_KV_NAMESPACE_ID"
+
+# Configure cryptographic secrets via Wrangler (NEVER commit secrets):
+#   npx.cmd wrangler secret put LICENSE_SIGNING_SECRET
+#   npx.cmd wrangler secret put POLAR_WEBHOOK_SECRET
+#   # Optional fallback MoR secrets:
+#   npx.cmd wrangler secret put PADDLE_WEBHOOK_SECRET
+#   npx.cmd wrangler secret put LEMONSQUEEZY_WEBHOOK_SECRET
+#   # Optional admin endpoint secret for issuing test/manual licenses:
+#   npx.cmd wrangler secret put ADMIN_API_KEY

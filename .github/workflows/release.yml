@@ -30,6 +30,47 @@ jobs:
           cache: "npm"
           cache-dependency-path: packages/web/package-lock.json
 
+      - name: Verify version parity across all packages and server.json
+        env:
+          GITHUB_REF: ${{ github.ref }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+        run: |
+          python - <<'PY'
+          import json, os, re, tomllib
+          from pathlib import Path
+
+          py_ver = tomllib.loads(Path("packages/cli/pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+          init_text = Path("packages/cli/vericrate_cli/__init__.py").read_text(encoding="utf-8")
+          init_ver = re.search(r'__version__\s*=\s*"([^"]+)"', init_text).group(1)
+          cli_npm_ver = json.loads(Path("packages/cli/package.json").read_text(encoding="utf-8"))["version"]
+          mcp_npm_ver = json.loads(Path("packages/mcp/package.json").read_text(encoding="utf-8"))["version"]
+          mcp_srv_text = Path("packages/mcp/server.mjs").read_text(encoding="utf-8")
+          mcp_srv_ver = re.search(r'version:\s*"([^"]+)"', mcp_srv_text).group(1)
+          srv_json = json.loads(Path("server.json").read_text(encoding="utf-8"))
+          srv_ver = srv_json["version"]
+          srv_pkg_ver = srv_json["packages"][0]["version"]
+
+          versions = {
+              "packages/cli/pyproject.toml": py_ver,
+              "packages/cli/vericrate_cli/__init__.py": init_ver,
+              "packages/cli/package.json": cli_npm_ver,
+              "packages/mcp/package.json": mcp_npm_ver,
+              "packages/mcp/server.mjs": mcp_srv_ver,
+              "server.json (version)": srv_ver,
+              "server.json (packages[0].version)": srv_pkg_ver,
+          }
+          unique = set(versions.values())
+          assert len(unique) == 1, f"Version mismatch across manifests: {versions}"
+          ver = next(iter(unique))
+
+          ref = os.environ.get("GITHUB_REF", "")
+          ref_name = os.environ.get("GITHUB_REF_NAME", "")
+          if ref.startswith("refs/tags/v"):
+              tag_ver = ref_name.lstrip("v")
+              assert ver == tag_ver, f"Git tag {ref_name} does not match manifest version {ver}"
+          print(f"Verified consistent release version: {ver}")
+          PY
+
       - name: Run full verification suite before packaging
         env:
           PYTHONPATH: packages/cli
@@ -37,6 +78,7 @@ jobs:
           python -m unittest discover -s tests -v
           python -m vericrate_cli build-catalog --root . --out packages/web/public
           node --test tests/test_mcp_server.mjs
+          node --test tests/test_worker.mjs
 
       - name: Build Python sdist & wheel (vericrate)
         run: |
@@ -83,39 +125,6 @@ jobs:
               --generate-notes
           fi
 
-  publish-npm:
-    needs: build-and-release
-    if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      id-token: write
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Set up Node.js 22
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          registry-url: "https://registry.npmjs.org"
-
-      - name: Publish vericrate and @vericrate/mcp to npm (skipped if NPM_TOKEN unset)
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: |
-          if [ -z "${NODE_AUTH_TOKEN:-}" ]; then
-            {
-              echo "### npm Publish Skipped"
-              echo ""
-              echo "\`NPM_TOKEN\` repository secret is not configured yet. Configure \`NPM_TOKEN\` (or npm Trusted Publishing) and re-run or cut a new tag to publish \`vericrate\` and \`@vericrate/mcp\`."
-            } >> "$GITHUB_STEP_SUMMARY"
-            echo "Skipping npm publish: NPM_TOKEN secret not configured."
-            exit 0
-          fi
-          (cd packages/cli && npm publish --access public --provenance)
-          (cd packages/mcp && npm publish --access public --provenance)
-
   publish-pypi:
     needs: build-and-release
     if: startsWith(github.ref, 'refs/tags/v')
@@ -145,7 +154,7 @@ jobs:
             {
               echo "### PyPI Publish Skipped"
               echo ""
-              echo "Neither \`vars.ENABLE_PYPI_TRUSTED_PUBLISHING=true\` (OIDC Trusted Publishing) nor \`secrets.PYPI_API_TOKEN\` is configured yet. Release artifacts remain attached to the GitHub Release."
+              echo "Neither \`vars.ENABLE_PYPI_TRUSTED_PUBLISHING=true\` (OIDC Trusted Publishing) nor \`secrets.PYPI_API_TOKEN\` is configured."
             } >> "$GITHUB_STEP_SUMMARY"
             echo "Skipping PyPI publish: neither OIDC nor PYPI_API_TOKEN configured."
           fi
@@ -162,3 +171,133 @@ jobs:
         with:
           password: ${{ secrets.PYPI_API_TOKEN }}
           packages-dir: release-artifacts/pypi/
+
+  publish-npm:
+    needs: build-and-release
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      published: ${{ steps.npm-publish.outputs.published }}
+      mode: ${{ steps.check-npm.outputs.mode }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Determine npm publish mode (OIDC Trusted Publishing preferred)
+        id: check-npm
+        env:
+          NPM_TOKEN_PRESENT: ${{ secrets.NPM_TOKEN != '' }}
+          ENABLE_OIDC: ${{ vars.ENABLE_NPM_TRUSTED_PUBLISHING }}
+        run: |
+          if [ "${ENABLE_OIDC:-}" = "true" ]; then
+            echo "mode=oidc" >> "$GITHUB_OUTPUT"
+          elif [ "${NPM_TOKEN_PRESENT:-}" = "true" ]; then
+            echo "mode=token" >> "$GITHUB_OUTPUT"
+          else
+            echo "mode=skip" >> "$GITHUB_OUTPUT"
+            {
+              echo "### npm Publish Skipped"
+              echo ""
+              echo "Neither \`vars.ENABLE_NPM_TRUSTED_PUBLISHING=true\` (npm OIDC Trusted Publishing) nor \`secrets.NPM_TOKEN\` is configured."
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "Skipping npm publish: neither OIDC nor NPM_TOKEN configured."
+          fi
+
+      - name: Upgrade npm CLI (>= 11.5.1 required for OIDC Trusted Publishing)
+        if: steps.check-npm.outputs.mode == 'oidc'
+        run: |
+          npm install -g npm@latest
+          npm --version
+
+      - name: Publish vericrate and @vericrate/mcp via npm OIDC Trusted Publishing
+        id: npm-publish
+        if: steps.check-npm.outputs.mode != 'skip'
+        env:
+          PUBLISH_MODE: ${{ steps.check-npm.outputs.mode }}
+          FALLBACK_NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ "$PUBLISH_MODE" = "oidc" ]; then
+            # Zero-secret OIDC mode: ensure NODE_AUTH_TOKEN is completely unset
+            unset NODE_AUTH_TOKEN || true
+            rm -f ~/.npmrc || true
+            (cd packages/cli && npm publish --access public --provenance)
+            (cd packages/mcp && npm publish --access public --provenance)
+          else
+            printf '//registry.npmjs.org/:_authToken=%s\n' "$FALLBACK_NPM_TOKEN" > ~/.npmrc
+            (cd packages/cli && npm publish --access public --provenance)
+            (cd packages/mcp && npm publish --access public --provenance)
+            rm -f ~/.npmrc
+          fi
+          echo "published=true" >> "$GITHUB_OUTPUT"
+
+  publish-mcp-registry:
+    needs: [build-and-release, publish-npm]
+    if: startsWith(github.ref, 'refs/tags/v') && needs.publish-npm.outputs.published == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify server.json version matches git tag and @vericrate/mcp
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+
+          tag_ver = os.environ["TAG_NAME"].lstrip("v")
+          pkg = json.loads(Path("packages/mcp/package.json").read_text(encoding="utf-8"))
+          srv = json.loads(Path("server.json").read_text(encoding="utf-8"))
+          assert pkg["version"] == tag_ver, f"packages/mcp/package.json ({pkg['version']}) != {tag_ver}"
+          assert srv["version"] == tag_ver, f"server.json version ({srv['version']}) != {tag_ver}"
+          assert srv["packages"][0]["version"] == tag_ver, f"server.json packages[0].version != {tag_ver}"
+          print(f"Verified server.json & @vericrate/mcp parity for v{tag_ver}")
+          PY
+
+      - name: Wait for @vericrate/mcp version propagation on npm registry
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          VER="${TAG_NAME#v}"
+          URL="https://registry.npmjs.org/@vericrate%2Fmcp/${VER}"
+          for i in $(seq 1 18); do
+            if curl -fsSL "$URL" >/dev/null 2>&1; then
+              echo "Confirmed @vericrate/mcp@${VER} is live on npm registry."
+              exit 0
+            fi
+            echo "Waiting for npm propagation (${i}/18)..."
+            sleep 5
+          done
+          echo "::error::Timed out waiting for @vericrate/mcp@${VER} on npm registry"
+          exit 1
+
+      - name: Install mcp-publisher CLI
+        run: |
+          set -euo pipefail
+          curl -fsSL "https://github.com/modelcontextprotocol/registry/releases/latest/download/mcp-publisher_linux_amd64.tar.gz" \
+            | tar -xz mcp-publisher
+          chmod +x ./mcp-publisher
+          ./mcp-publisher --version || ./mcp-publisher --help | head -n 5
+
+      - name: Validate server.json
+        run: ./mcp-publisher validate
+
+      - name: Authenticate via GitHub OIDC
+        run: ./mcp-publisher login github-oidc
+
+      - name: Publish io.github.kpcpark/vericrate to Official MCP Registry
+        run: ./mcp-publisher publish

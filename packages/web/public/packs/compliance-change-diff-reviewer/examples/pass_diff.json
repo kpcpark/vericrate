@@ -1,0 +1,33 @@
+{
+  "policy_name": "Data Retention & Incident Response SOP",
+  "baseline_version": "2.1",
+  "target_version": "2.2",
+  "changes": [
+    {
+      "change_id": "CHG-1",
+      "clause_ref": "Section 4.3",
+      "change_type": "modified",
+      "before_text": "Security incidents shall be escalated within 72 hours of discovery.",
+      "after_text": "Security incidents shall be escalated within 24 hours of discovery.",
+      "impact_direction": "strictened",
+      "affected_controls": ["IR-02", "SOC2-CC7.4"],
+      "owner_role": "Security Lead",
+      "remediation_due": "2027-01-31"
+    },
+    {
+      "change_id": "CHG-2",
+      "clause_ref": "Section 7.1",
+      "change_type": "added",
+      "before_text": "",
+      "after_text": "Annual tabletop exercises shall record participant attendance logs.",
+      "impact_direction": "neutral",
+      "affected_controls": ["IR-05"],
+      "owner_role": "Compliance Manager",
+      "remediation_due": "2027-03-15"
+    }
+  ],
+  "signoff_matrix": [
+    { "role": "Security Lead", "status": "required" },
+    { "role": "Compliance Manager", "status": "required" }
+  ]
+}

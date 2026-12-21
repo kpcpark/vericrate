@@ -3,7 +3,7 @@
   "name": "io.github.kpcpark/vericrate",
   "title": "VeriCrate Discovery MCP",
   "description": "Read-only MCP discovery server for VeriCrate formal specs and audit-ready AI agent packs.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "websiteUrl": "https://vericrate.pages.dev",
   "repository": {
     "url": "https://github.com/kpcpark/vericrate",
@@ -15,7 +15,7 @@
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "@vericrate/mcp",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "transport": {
         "type": "stdio"
       },

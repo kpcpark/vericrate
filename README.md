@@ -16,7 +16,7 @@ VeriCrate unites two complementary wings on a single `VerifiedItem` v1 schema ([
 Drop the zero-dependency composite GitHub Action into any repository (posts a structured audit table to `$GITHUB_STEP_SUMMARY` and outputs `ok`, `tier-reached`, `bundle-sha256`, and `receipt-json`):
 
 ```yaml
-- uses: kpcpark/vericrate@v0.1.0
+- uses: kpcpark/vericrate@v0.1.1
   with:
     mode: pack # pack | citations | lean
     target: ./packs/zero-error-financial-reconciler
@@ -44,21 +44,30 @@ uv run --no-project python -m vericrate_cli check pack packs/zero-error-financia
 
 ### 2. Mount Any Verified Pack Across 5 Agent Runtimes (`vericrate add`)
 
+Works anywhere outside this repository (downloads directly from `https://vericrate.pages.dev/catalog.json` & `/packs/<slug>/`, verifies exact `bundle_sha256` Fail-Closed before writing any file):
+
 ```bash
+# Ephemeral 1-line remote install via uvx (zero clone required)
+uvx vericrate add zero-error-financial-reconciler --target claude
+
+# Or after `pip install vericrate` / `npm i -g vericrate`:
 # Claude Code (.claude/skills/<slug>/SKILL.md)
-node packages/cli/bin/vericrate.mjs add zero-error-financial-reconciler --target claude
+vericrate add zero-error-financial-reconciler --target claude
 
 # Cursor (.cursor/rules/<slug>.mdc)
-node packages/cli/bin/vericrate.mjs add zero-error-financial-reconciler --target cursor
+vericrate add zero-error-financial-reconciler --target cursor
 
 # Codex (.codex/skills/<slug>/SKILL.md + managed AGENTS.md block)
-node packages/cli/bin/vericrate.mjs add zero-error-financial-reconciler --target codex
+vericrate add zero-error-financial-reconciler --target codex
 
 # Antigravity (.agents/skills/<slug>/SKILL.md)
-node packages/cli/bin/vericrate.mjs add zero-error-financial-reconciler --target antigravity
+vericrate add zero-error-financial-reconciler --target antigravity
 
 # MCP (.vericrate/mcp-config.json)
-node packages/cli/bin/vericrate.mjs add zero-error-financial-reconciler --target mcp
+vericrate add zero-error-financial-reconciler --target mcp
+
+# Gated/paid packs via non-custodial License Gate (--license-token or VERICRATE_LICENSE_TOKEN)
+vericrate add <gated-slug> --target claude --license-token vc1.<payload>.<sig>
 ```
 
 ### 3. Build Catalog & Static Web App (`$0/month` Cloudflare Pages)
@@ -111,24 +120,27 @@ Exposes `search_vericrate`, `get_item_receipt`, and `get_install_instructions` s
 ```text
 vericrate/
 ├── AGENTS.md                         # Standalone clean-room rules & safety invariants
-├── action.yml                        # Reusable 3-in-1 composite GitHub Action (kpcpark/vericrate@v0.1.0)
+├── action.yml                        # Reusable 3-in-1 composite GitHub Action (kpcpark/vericrate@v0.1.1)
 ├── server.json                       # Official MCP Registry manifest (io.github.kpcpark/vericrate)
 ├── glama.json                        # Glama MCP directory ownership manifest
 ├── smithery.yaml                     # Smithery stdio MCP manifest
 ├── docs/
 │   ├── PHASE0_BLUEPRINT.md           # Phase 0 technical blueprint & roadmap
-│   └── PHASE1A_DISTRIBUTION.md       # Phase 1A distribution checklist & 29-repo badge table
+│   ├── PHASE1A_DISTRIBUTION.md       # Phase 1A distribution checklist & 29-repo badge table
+│   └── PHASE1B_MONETIZATION.md       # Phase 1B non-custodial MoR & R2 License Gate guide
 ├── schemas/verified-item.schema.json # VerifiedItem v1 JSON Schema (Draft 2020-12)
 ├── packages/
-│   ├── cli/                          # 3-in-1 checker, 5-target installer, catalog builder, MIT importer
+│   ├── cli/                          # 3-in-1 checker, remote 5-target installer, catalog builder
 │   ├── mcp/                          # Zero-dependency read-only MCP discovery server (@vericrate/mcp)
-│   └── web/                          # Dual-wing static site (Vite + TypeScript -> Cloudflare Pages)
+│   ├── web/                          # Dual-wing static site (Vite + TypeScript -> Cloudflare Pages)
+│   └── worker/                       # Non-custodial MoR webhook & R2 License Gate Worker ($0/month)
 ├── registry/                         # 29 commit-pinned public MIT Lean 4 formalizations
 ├── packs/                            # 12 bilingual (EN/KO) first-party audit-ready AI packs
-├── tests/                            # Python CLI, Action & Node MCP automated test suites
+├── scripts/                          # Clean-room distribution & badge automation scripts
+├── tests/                            # Python CLI, Action, Node MCP & Worker automated test suites
 ├── .github/workflows/
 │   ├── ci.yml                        # Automated CI verification, Action test & web build pipeline
-│   └── release.yml                   # Automated v* tag GitHub Release + gated npm/PyPI publish
+│   └── release.yml                   # Zero-secret 4-channel v* release (GitHub, PyPI, npm, MCP Registry)
 └── wrangler.toml                     # Cloudflare Pages build configuration ($0/month)
 ```
 

@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
-from . import ENGINE_VERSION
+from . import ENGINE_VERSION, __version__
 
 ALLOWED_CITATION_HOSTS: frozenset[str] = frozenset(
     {
@@ -22,7 +22,7 @@ ALLOWED_CITATION_HOSTS: frozenset[str] = frozenset(
     }
 )
 
-USER_AGENT = f"VeriCrate-CitationAuditor/0.1.0 (+https://vericrate.dev; {ENGINE_VERSION})"
+USER_AGENT = f"VeriCrate-CitationAuditor/{__version__} (+https://vericrate.dev; {ENGINE_VERSION})"
 
 ARXIV_REGEX = re.compile(
     r"(?:arXiv:|https?://arxiv\.org/(?:abs|pdf)/)([0-9]{4}\.[0-9]{4,5}(?:v[0-9]+)?|[a-z-]+(?:\.[A-Z]{2})?/[0-9]{7}(?:v[0-9]+)?)",

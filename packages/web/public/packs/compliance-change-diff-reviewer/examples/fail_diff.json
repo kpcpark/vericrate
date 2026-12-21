@@ -1,0 +1,21 @@
+{
+  "policy_name": "Draft SOP",
+  "baseline_version": "2.1",
+  "target_version": "2.1",
+  "changes": [
+    {
+      "change_id": "CHG-1",
+      "clause_ref": "Section 4.3",
+      "change_type": "modified",
+      "before_text": "Same text",
+      "after_text": "Same text",
+      "impact_direction": "strictened",
+      "affected_controls": [],
+      "owner_role": "Unlisted Owner",
+      "remediation_due": "TBD"
+    }
+  ],
+  "signoff_matrix": [
+    { "role": "Compliance Manager", "status": "required" }
+  ]
+}

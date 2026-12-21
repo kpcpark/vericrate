@@ -67,7 +67,7 @@ def _print_result(data: dict[str, Any], as_json: bool, kind: str) -> None:
         print(f"  Schema Valid:  {'yes' if not errs else f'no ({len(errs)} issues)'}")
 
     elif kind == "add":
-        print(f"  Pack:          {data.get('slug')} -> target={data.get('target')}")
+        print(f"  Pack:          {data.get('slug')} -> target={data.get('target')} (source={data.get('source', 'local')})")
         print(f"  Bundle SHA256: {data.get('bundle_sha256')}")
         for p in data.get("written_files", []):
             print(f"  + {p}")
@@ -133,9 +133,20 @@ def build_parser() -> argparse.ArgumentParser:
         help="Target agent format",
     )
     p_add.add_argument("--dest", type=Path, default=Path.cwd(), help="Target project directory")
-    p_add.add_argument("--source", type=Path, help="Optional VeriCrate repo/packs root")
+    p_add.add_argument("--source", type=Path, help="Optional local VeriCrate repo/packs root")
+    p_add.add_argument(
+        "--catalog-url",
+        help="Remote VeriCrate catalog.json URL (default: env VERICRATE_CATALOG_URL or https://vericrate.pages.dev/catalog.json)",
+    )
+    p_add.add_argument(
+        "--gate-url",
+        help="License Gate base URL for gated packs (default: env VERICRATE_GATE_URL or catalog gate_url)",
+    )
     p_add.add_argument("--dry-run", action="store_true", help="Preview installation without writing files")
-    p_add.add_argument("--license-token", help="Optional license token for gated packs")
+    p_add.add_argument(
+        "--license-token",
+        help="License token for gated packs (or set env VERICRATE_LICENSE_TOKEN)",
+    )
     p_add.add_argument("--json", action="store_true", help="Emit JSON output")
 
     # `vericrate build-catalog`
@@ -197,6 +208,8 @@ def main(argv: list[str] | None = None) -> int:
                 source_root=args.source,
                 dry_run=args.dry_run,
                 license_token=args.license_token,
+                catalog_url=args.catalog_url,
+                gate_url=args.gate_url,
             )
             _print_result(result, args.json, "add")
             return 0 if result["ok"] else 1

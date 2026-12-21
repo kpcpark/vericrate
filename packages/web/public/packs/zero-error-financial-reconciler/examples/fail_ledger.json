@@ -1,0 +1,26 @@
+{
+  "currency": "USD",
+  "period": "2026-Q4",
+  "revenue_items": [
+    { "name": "Enterprise Subscriptions", "amount": "1000000.00" }
+  ],
+  "cogs_items": [
+    { "name": "Cloud Compute", "amount": "350000.00" }
+  ],
+  "opex_items": [
+    { "name": "R&D", "amount": "250000.00" }
+  ],
+  "declared_totals": {
+    "total_revenue": "1000000.00",
+    "total_cogs": "350000.00",
+    "gross_profit": "700000.00",
+    "total_opex": "250000.00",
+    "operating_income": "450000.00"
+  },
+  "declared_ratios": {
+    "gross_margin_pct": "70.00"
+  },
+  "narrative_claims": [
+    { "metric_key": "operating_income", "quoted_value": "500000.00" }
+  ]
+}

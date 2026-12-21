@@ -24,13 +24,12 @@ ZERO = Decimal("0")
 
 CURRENCY_SYMBOLS: dict[str, str] = {
     "$": "USD",
-    "₩": "KRW",
     "€": "EUR",
     "£": "GBP",
     "¥": "JPY",
 }
 
-CURRENCY_CODES: frozenset[str] = frozenset({"USD", "KRW", "EUR", "GBP", "JPY"})
+CURRENCY_CODES: frozenset[str] = frozenset({"USD", "EUR", "GBP", "JPY"})
 
 SCALE_SUFFIXES: dict[str, Decimal] = {
     "K": Decimal("1000"),
@@ -55,12 +54,12 @@ _MD_TABLE_SEP_RE = re.compile(r"^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\
 # Money token requires a currency symbol/code so plain years or counts are never misread as currency.
 _MONEY_PROSE_PAT = (
     r"(?:"
-    r"\(\s*[$\u20a9\u20ac\u00a3\u00a5]\s*\d[\d,]*(?:\.\d+)?(?:\s*[KMBkmb])?\s*\)"
-    r"|[$\u20a9\u20ac\u00a3\u00a5]\s*\(\s*\d[\d,]*(?:\.\d+)?(?:\s*[KMBkmb])?\s*\)"
-    r"|[+\-\u2212]?\s*[$\u20a9\u20ac\u00a3\u00a5]\s*\d[\d,]*(?:\.\d+)?(?:\s*[KMBkmb])?"
-    r"|[$\u20a9\u20ac\u00a3\u00a5]\s*[+\-\u2212]\s*\d[\d,]*(?:\.\d+)?(?:\s*[KMBkmb])?"
-    r"|(?:USD|KRW|EUR|GBP|JPY)\s*[+\-\u2212]?\s*\d[\d,]*(?:\.\d+)?(?:\s*[KMBkmb])?"
-    r"|[+\-\u2212]?\d[\d,]*(?:\.\d+)?(?:\s*[KMBkmb])?\s*(?:USD|KRW|EUR|GBP|JPY)\b"
+    r"\(\s*[$\u20ac\u00a3\u00a5]\s*\d[\d,]*(?:\.\d+)?(?:\s*[KMBkmb])?\s*\)"
+    r"|[$\u20ac\u00a3\u00a5]\s*\(\s*\d[\d,]*(?:\.\d+)?(?:\s*[KMBkmb])?\s*\)"
+    r"|[+\-\u2212]?\s*[$\u20ac\u00a3\u00a5]\s*\d[\d,]*(?:\.\d+)?(?:\s*[KMBkmb])?"
+    r"|[$\u20ac\u00a3\u00a5]\s*[+\-\u2212]\s*\d[\d,]*(?:\.\d+)?(?:\s*[KMBkmb])?"
+    r"|(?:USD|EUR|GBP|JPY)\s*[+\-\u2212]?\s*\d[\d,]*(?:\.\d+)?(?:\s*[KMBkmb])?"
+    r"|[+\-\u2212]?\d[\d,]*(?:\.\d+)?(?:\s*[KMBkmb])?\s*(?:USD|EUR|GBP|JPY)\b"
     r")"
 )
 _PCT_PROSE_PAT = (
@@ -71,7 +70,6 @@ _PCT_PROSE_PAT = (
 )
 
 _EN_CONN = r"(?:\s*(?:of|was|were|is|to|reached|hit|totaled|totalled|closed\s+at|stood\s+at|came\s+in\s+at|at|remained\s+at|:|\u2014|-)\s*)"
-_KO_CONN = r"(?:\s*(?:은|는|이|가|:|\u2014)?\s*)"
 
 _PROSE_RULES: list[tuple[str, str, re.Pattern[str], bool]] = [
     # (metric_key, value_kind, compiled_regex, negate_positive_loss)
@@ -84,19 +82,6 @@ _PROSE_RULES: list[tuple[str, str, re.Pattern[str], bool]] = [
             + r"(?P<val>"
             + _MONEY_PROSE_PAT
             + r")(?!\s*%)",
-            re.IGNORECASE,
-        ),
-        False,
-    ),
-    (
-        "total_revenue",
-        "money",
-        re.compile(
-            r"(?:총\s*)?매출(?:액)?(?!\s*(?:총이익|원가|성장률|전년))"
-            + _KO_CONN
-            + r"(?P<val>"
-            + _MONEY_PROSE_PAT
-            + r")",
             re.IGNORECASE,
         ),
         False,
@@ -115,15 +100,6 @@ _PROSE_RULES: list[tuple[str, str, re.Pattern[str], bool]] = [
         False,
     ),
     (
-        "total_cogs",
-        "money",
-        re.compile(
-            r"(?:총\s*)?매출원가" + _KO_CONN + r"(?P<val>" + _MONEY_PROSE_PAT + r")",
-            re.IGNORECASE,
-        ),
-        False,
-    ),
-    (
         "gross_profit",
         "money",
         re.compile(
@@ -132,15 +108,6 @@ _PROSE_RULES: list[tuple[str, str, re.Pattern[str], bool]] = [
             + r"(?P<val>"
             + _MONEY_PROSE_PAT
             + r")(?!\s*%)",
-            re.IGNORECASE,
-        ),
-        False,
-    ),
-    (
-        "gross_profit",
-        "money",
-        re.compile(
-            r"매출총이익(?!률)" + _KO_CONN + r"(?P<val>" + _MONEY_PROSE_PAT + r")",
             re.IGNORECASE,
         ),
         False,
@@ -155,15 +122,6 @@ _PROSE_RULES: list[tuple[str, str, re.Pattern[str], bool]] = [
         False,
     ),
     (
-        "gross_margin_pct",
-        "pct",
-        re.compile(
-            r"매출총이익률" + _KO_CONN + r"(?P<val>" + _PCT_PROSE_PAT + r")",
-            re.IGNORECASE,
-        ),
-        False,
-    ),
-    (
         "total_opex",
         "money",
         re.compile(
@@ -172,15 +130,6 @@ _PROSE_RULES: list[tuple[str, str, re.Pattern[str], bool]] = [
             + r"(?P<val>"
             + _MONEY_PROSE_PAT
             + r")(?!\s*%)",
-            re.IGNORECASE,
-        ),
-        False,
-    ),
-    (
-        "total_opex",
-        "money",
-        re.compile(
-            r"(?:총\s*)?(?:판관비|영업비용)" + _KO_CONN + r"(?P<val>" + _MONEY_PROSE_PAT + r")",
             re.IGNORECASE,
         ),
         False,
@@ -208,24 +157,6 @@ _PROSE_RULES: list[tuple[str, str, re.Pattern[str], bool]] = [
         True,
     ),
     (
-        "operating_income",
-        "money",
-        re.compile(
-            r"영업이익(?!률)" + _KO_CONN + r"(?P<val>" + _MONEY_PROSE_PAT + r")",
-            re.IGNORECASE,
-        ),
-        False,
-    ),
-    (
-        "operating_income",
-        "money",
-        re.compile(
-            r"영업손실" + _KO_CONN + r"(?P<val>" + _MONEY_PROSE_PAT + r")",
-            re.IGNORECASE,
-        ),
-        True,
-    ),
-    (
         "operating_margin_pct",
         "pct",
         re.compile(
@@ -234,15 +165,6 @@ _PROSE_RULES: list[tuple[str, str, re.Pattern[str], bool]] = [
             + r"(?P<val>"
             + _PCT_PROSE_PAT
             + r")",
-            re.IGNORECASE,
-        ),
-        False,
-    ),
-    (
-        "operating_margin_pct",
-        "pct",
-        re.compile(
-            r"영업이익률" + _KO_CONN + r"(?P<val>" + _PCT_PROSE_PAT + r")",
             re.IGNORECASE,
         ),
         False,
@@ -342,17 +264,17 @@ def _detect_currency_from_text(text: str) -> str | None:
 
 def _detect_scale_from_header(header: str) -> Decimal:
     low = header.lower()
-    if any(tok in low for tok in ("in billions", "$b", "usd b", "십억")):
+    if any(tok in low for tok in ("in billions", "$b", "usd b")):
         return Decimal("1000000000")
-    if any(tok in low for tok in ("in millions", "$m", "usd m", "백만원")):
+    if any(tok in low for tok in ("in millions", "$m", "usd m")):
         return Decimal("1000000")
-    if any(tok in low for tok in ("in thousands", "$k", "usd k", "천원")):
+    if any(tok in low for tok in ("in thousands", "$k", "usd k")):
         return Decimal("1000")
     return Decimal("1")
 
 
 def _parse_money(raw: Any, default_scale: Decimal = Decimal("1")) -> tuple[Decimal | None, str | None, str | None]:
-    """Parse exact financial currency value supporting $, ₩, €, £, ¥, commas, (negatives), K/M/B."""
+    """Parse exact financial currency value supporting $, €, £, ¥, commas, (negatives), K/M/B."""
     text = _strip_md(str(raw)).replace("\u2212", "-").strip()
     if not text:
         return None, None, "empty"
@@ -399,7 +321,7 @@ def _parse_money(raw: Any, default_scale: Decimal = Decimal("1")) -> tuple[Decim
             break
 
     # Leading or trailing ISO currency code
-    m_lead = re.match(r"^(USD|KRW|EUR|GBP|JPY)\b\s*(.+)$", text, re.IGNORECASE)
+    m_lead = re.match(r"^(USD|EUR|GBP|JPY)\b\s*(.+)$", text, re.IGNORECASE)
     if m_lead:
         code = m_lead.group(1).upper()
         if currency and currency != code:
@@ -407,7 +329,7 @@ def _parse_money(raw: Any, default_scale: Decimal = Decimal("1")) -> tuple[Decim
         currency = code
         text = m_lead.group(2).strip()
     else:
-        m_trail = re.match(r"^(.+?)\s*\b(USD|KRW|EUR|GBP|JPY)$", text, re.IGNORECASE)
+        m_trail = re.match(r"^(.+?)\s*\b(USD|EUR|GBP|JPY)$", text, re.IGNORECASE)
         if m_trail:
             code = m_trail.group(2).upper()
             if currency and currency != code:
@@ -511,76 +433,61 @@ def _normalize_label(text: str) -> str:
 
 def _canonical_total_key(label: str) -> str | None:
     norm = _normalize_label(label)
-    compact = re.sub(r"[^a-z0-9가-힣]+", "_", norm).strip("_")
+    compact = re.sub(r"[^a-z0-9]+", "_", norm).strip("_")
     exact_map: dict[str, str] = {
         "total_revenue": "total_revenue",
         "net_revenue": "total_revenue",
         "revenue_subtotal": "total_revenue",
         "total_sales": "total_revenue",
-        "매출_합계": "total_revenue",
-        "매출액_합계": "total_revenue",
-        "총매출": "total_revenue",
-        "총매출액": "total_revenue",
         "total_cogs": "total_cogs",
         "cogs_subtotal": "total_cogs",
         "total_cost_of_goods_sold": "total_cogs",
         "total_cost_of_revenue": "total_cogs",
         "total_cost_of_sales": "total_cogs",
-        "매출원가_합계": "total_cogs",
-        "총매출원가": "total_cogs",
         "gross_profit": "gross_profit",
         "gross_profit_loss": "gross_profit",
         "gross_income": "gross_profit",
-        "매출총이익": "gross_profit",
         "total_opex": "total_opex",
         "opex_subtotal": "total_opex",
         "total_operating_expenses": "total_opex",
         "total_operating_expense": "total_opex",
-        "판관비_합계": "total_opex",
-        "영업비용_합계": "total_opex",
         "operating_income": "operating_income",
         "operating_income_loss": "operating_income",
         "operating_profit": "operating_income",
         "operating_profit_loss": "operating_income",
         "operating_loss": "operating_income",
         "ebit": "operating_income",
-        "영업이익": "operating_income",
-        "영업손익": "operating_income",
     }
     return exact_map.get(compact)
 
 
 def _canonical_ratio_key(label: str) -> str | None:
     norm = _normalize_label(label)
-    compact = re.sub(r"[^a-z0-9가-힣]+", "_", norm).strip("_")
+    compact = re.sub(r"[^a-z0-9]+", "_", norm).strip("_")
     exact_map: dict[str, str] = {
         "gross_margin": "gross_margin_pct",
         "gross_margin_pct": "gross_margin_pct",
         "gross_profit_margin": "gross_margin_pct",
-        "매출총이익률": "gross_margin_pct",
         "operating_margin": "operating_margin_pct",
         "operating_margin_pct": "operating_margin_pct",
         "operating_profit_margin": "operating_margin_pct",
         "ebit_margin": "operating_margin_pct",
-        "영업이익률": "operating_margin_pct",
         "yoy_revenue_growth": "yoy_revenue_growth_pct",
         "yoy_revenue_growth_pct": "yoy_revenue_growth_pct",
         "revenue_yoy": "yoy_revenue_growth_pct",
         "revenue_growth_yoy": "yoy_revenue_growth_pct",
-        "매출_성장률": "yoy_revenue_growth_pct",
         "yoy_operating_income_growth": "yoy_operating_income_growth_pct",
         "yoy_operating_income_growth_pct": "yoy_operating_income_growth_pct",
         "operating_income_yoy": "yoy_operating_income_growth_pct",
         "operating_income_growth_yoy": "yoy_operating_income_growth_pct",
-        "영업이익_증감률": "yoy_operating_income_growth_pct",
     }
     return exact_map.get(compact)
 
 
 def _canonical_section(label: str) -> str | None:
     norm = _normalize_label(label)
-    compact = re.sub(r"[^a-z0-9가-힣]+", "_", norm).strip("_")
-    if compact in {"revenue", "rev", "revenues", "sales", "매출", "매출액", "수익"}:
+    compact = re.sub(r"[^a-z0-9]+", "_", norm).strip("_")
+    if compact in {"revenue", "rev", "revenues", "sales"}:
         return "revenue"
     if compact in {
         "cogs",
@@ -588,7 +495,6 @@ def _canonical_section(label: str) -> str | None:
         "cost_of_goods_sold_cogs",
         "cost_of_revenue",
         "cost_of_sales",
-        "매출원가",
     }:
         return "cogs"
     if compact in {
@@ -598,15 +504,13 @@ def _canonical_section(label: str) -> str | None:
         "operating_expenses_opex",
         "sga",
         "sg_a",
-        "판관비",
-        "영업비용",
     }:
         return "opex"
-    if compact in {"declared_total", "declared_totals", "total", "subtotal", "합계", "소계"}:
+    if compact in {"declared_total", "declared_totals", "total", "subtotal"}:
         return "declared_total"
-    if compact in {"declared_ratio", "declared_ratios", "ratio", "kpi", "비율", "지표"}:
+    if compact in {"declared_ratio", "declared_ratios", "ratio", "kpi"}:
         return "declared_ratio"
-    if compact in {"narrative_claim", "narrative_claims", "narrative", "claim", "prose_claim", "서술"}:
+    if compact in {"narrative_claim", "narrative_claims", "narrative", "claim", "prose_claim"}:
         return "narrative_claim"
     return None
 
@@ -884,13 +788,13 @@ def _infer_md_columns(headers: list[str]) -> dict[str, int | None]:
     amount_candidates: list[int] = []
 
     for idx, h in enumerate(norm_headers):
-        if cat_idx is None and any(tok in h for tok in ("category", "section", "group", "구분", "분류")):
+        if cat_idx is None and any(tok in h for tok in ("category", "section", "group")):
             cat_idx = idx
         elif item_idx is None and any(
-            tok in h for tok in ("line item", "item", "account", "metric", "description", "계정", "항목")
+            tok in h for tok in ("line item", "item", "account", "metric", "description")
         ):
             item_idx = idx
-        elif yoy_idx is None and any(tok in h for tok in ("yoy", "growth", "change", "delta", "var", "증감", "전년비")):
+        elif yoy_idx is None and any(tok in h for tok in ("yoy", "growth", "change", "delta", "var")):
             yoy_idx = idx
         else:
             amount_candidates.append(idx)
@@ -1006,7 +910,7 @@ def verify_markdown(text: str) -> dict[str, Any]:
     # Detect declared document currency from header/metadata prose if present
     doc_currency: str | None = None
     for _, pline in prose_lines[:20]:
-        if re.search(r"(?:currency|통화)", pline, re.IGNORECASE):
+        if re.search(r"\bcurrency\b", pline, re.IGNORECASE):
             found = _detect_currency_from_text(pline)
             if found:
                 doc_currency = found

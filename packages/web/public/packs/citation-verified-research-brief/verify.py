@@ -38,13 +38,13 @@ SCHOLARLY_URL_HOSTS = frozenset(
 FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
 HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*$")
 REF_HEADING_RE = re.compile(
-    r"^(#{1,3})\s+(?:References|Bibliography|참고\s*문헌)\s*$",
+    r"^(#{1,3})\s+(?:References|Bibliography)\s*$",
     re.IGNORECASE,
 )
 REF_ENTRY_RE = re.compile(r"^\s*(?:[-*]\s*)?\[(\d+)\]\s*(.+?)\s*$")
 INLINE_CITE_RE = re.compile(r"(?<!\[)\[(\d+(?:\s*(?:[-–]\s*\d+|,\s*\d+))*)\](?!:)")
 INLINE_PLACEHOLDER_RE = re.compile(
-    r"\[(?:TBD|TODO|TBA|FIXME|\?|citation\s+needed|source\s+needed|출처\s*필요)\]",
+    r"\[(?:TBD|TODO|TBA|FIXME|\?|citation\s+needed|source\s+needed)\]",
     re.IGNORECASE,
 )
 WORD_PLACEHOLDER_RE = re.compile(r"\b(?:TBD|TODO|TBA|FIXME)\b", re.IGNORECASE)
@@ -62,30 +62,26 @@ BARE_DOI_CANDIDATE_RE = re.compile(
     r"(?<![A-Za-z0-9./])(10\.\d{1,9}/[A-Za-z0-9\-._;()/:+~=?#%&@!]*)"
 )
 
-# Claim detection patterns (EN + KO)
+# Claim detection patterns
 QUANTITATIVE_CLAIM_RE = re.compile(
     r"(?:"
-    r"(?<!\w)\d+(?:[.,]\d+)?\s*(?:%p|%|percent(?:age)?|퍼센트)"
-    r"|(?:\$\s*\d+(?:[.,]\d+)?(?:\s*[KMBT])?|\d+(?:[.,]\d+)?\s*(?:USD|EUR|KRW|억원|만원|조원|달러)\b)"
-    r"|(?<!0)(?<!\w)\d+(?:[.,]\d+)?\s*(?:x|×|배)(?![A-Za-z0-9_])"
-    r"|(?<!\w)\d+(?:[.,]\d+)?\s*(?:ms|us|µs|ns|GB|MB|KB|TB|GiB|MiB|Gbps|Mbps|QPS|RPS|TPS|TFLOPS|FLOPS|tok/s|tokens/s|밀리초)(?![A-Za-z0-9_])"
+    r"(?<!\w)\d+(?:[.,]\d+)?\s*(?:%p|%|percent(?:age)?)"
+    r"|(?:\$\s*\d+(?:[.,]\d+)?(?:\s*[KMBT])?|\d+(?:[.,]\d+)?\s*(?:USD|EUR|GBP|JPY)\b)"
+    r"|(?<!0)(?<!\w)\d+(?:[.,]\d+)?\s*(?:x|×)(?![A-Za-z0-9_])"
+    r"|(?<!\w)\d+(?:[.,]\d+)?\s*(?:ms|us|µs|ns|GB|MB|KB|TB|GiB|MiB|Gbps|Mbps|QPS|RPS|TPS|TFLOPS|FLOPS|tok/s|tokens/s)(?![A-Za-z0-9_])"
     r")",
     re.IGNORECASE,
 )
-EMPIRICAL_VERB_EN_RE = re.compile(
+EMPIRICAL_VERB_RE = re.compile(
     r"\b(?:outperforms?|outperformed|reduces?|reduced|reducing|increases?|increased|increasing"
     r"|achieves?|achieved|proves?|proved|proven|demonstrates?|demonstrated"
     r"|improves?|improved|accelerates?|accelerated|eliminates?|eliminated"
     r"|lowers?|lowered|doubles?|triples?|cuts?)\b",
     re.IGNORECASE,
 )
-EMPIRICAL_VERB_KO_RE = re.compile(
-    r"(?:감소|증가|향상|입증|달성|능가|단축|절감|증명)(?:했|하|시|됨|되|한|된|입|합|\b|\s|[.,])"
-)
 METADATA_LINE_RE = re.compile(
     r"^\s*(?:[-*]\s*)?(?:\*\*)?(?:date|author|authors|prepared\s+by|owner|audience|"
-    r"decision\s+scope|scope|status|version|review\s+date|"
-    r"작성일|작성자|대상|결정\s*범위|검토\s*범위|상태|버전)(?:\*\*)?\s*[:：]",
+    r"decision\s+scope|scope|status|version|review\s+date)(?:\*\*)?\s*:",
     re.IGNORECASE,
 )
 TABLE_SEP_RE = re.compile(r"^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$")
@@ -432,12 +428,10 @@ def _is_factual_claim_sentence(sentence: str) -> bool:
     cleaned = URL_RE.sub("", cleaned)
     if QUANTITATIVE_CLAIM_RE.search(cleaned):
         return True
-    # Avoid flagging neutral scope questions ("evaluating whether...", "... 여부")
-    if re.search(r"\bwhether\b|여부", cleaned, re.IGNORECASE):
+    # Avoid flagging neutral scope questions ("evaluating whether...")
+    if re.search(r"\bwhether\b", cleaned, re.IGNORECASE):
         return False
-    if EMPIRICAL_VERB_EN_RE.search(cleaned):
-        return True
-    if EMPIRICAL_VERB_KO_RE.search(cleaned):
+    if EMPIRICAL_VERB_RE.search(cleaned):
         return True
     return False
 
@@ -553,7 +547,7 @@ def verify_markdown_brief(text: str, *, live: bool = False) -> dict[str, Any]:
         errors.append(f"{code}:{detail}" if detail else code)
         findings.append({"code": code, "line": line_no, "detail": detail, "message": message})
 
-    # Pass 1: Separate code fences, body lines, and ## References / ## 참고문헌 section
+    # Pass 1: Separate code fences, body lines, and ## References section
     in_fence = False
     fence_char = ""
     fence_len = 0
@@ -630,7 +624,7 @@ def verify_markdown_brief(text: str, *, live: bool = False) -> dict[str, Any]:
             "missing_references_section",
             1,
             "",
-            "Brief must contain a '## References' (or '## 참고문헌') section with at least entry [1]",
+            "Brief must contain a '## References' (or '## Bibliography') section with at least entry [1]",
         )
 
     # Pass 3: Inspect each reference entry for arXiv IDs, DOIs, placeholders, and raw external URLs
@@ -844,8 +838,8 @@ def self_test() -> dict[str, Any]:
     specs: list[tuple[str, bool, list[str]]] = [
         ("pass_brief.json", True, []),
         ("fail_brief.json", False, ["claim[C1]:uncited_claim", "ref[R1]:invalid_doi_format"]),
-        ("pass_research_brief_en.md", True, []),
-        ("pass_research_brief_ko.md", True, []),
+        ("pass_research_brief.md", True, []),
+        ("pass_architecture_brief.md", True, []),
         ("fail_uncited_claim.md", False, ["uncited_factual_claim", "orphan_reference"]),
         (
             "fail_dangling_and_bad_doi.md",

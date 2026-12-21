@@ -1,9 +1,9 @@
-# 리서치 브리프 초안: 참고문헌 누락 및 잘못된 arXiv 식별자 예시
+# Research Brief Draft: Missing References & Invalid arXiv Identifiers
 
-- **결정 범위:** 자동 인용 검증기 도입 전 초안 품질 점검.
-- **작성일:** 2026-12-21
+- **Decision Scope:** Pre-flight quality check prior to adopting automated citation verification.
+- **Date:** 2026-12-21
 
-## 핵심 주장
+## Key Claims
 
-- 최근 제안된 아키텍처는 검증 오류율을 35% 감소시키고 처리 속도를 2배 향상시킨다.
-- 관련 선행 연구로 arXiv:2513.00412 및 arXiv:9999.00000을 참조하였다.
+- The proposed pipeline reduces verification error rates by 35% and achieves 2x higher throughput.
+- Related prior work includes arXiv:2513.00412 and arXiv:9999.00000.

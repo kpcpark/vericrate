@@ -5,7 +5,7 @@ export const WANTED_PACKS: WantedPack[] = [
     slug: "github-actions-sha-pin-auditor",
     title: "GitHub Actions Workflow SHA-Pin & Least-Privilege Auditor",
     track: "technical-verification",
-    languages: ["en", "ko"],
+    languages: ["en"],
     problem:
       "Audit `.github/workflows/*.yml` to block unpinned mutable action tags (`@v4`), overly broad `permissions: write-all`, and `pull_request_target` script injection.",
     requiredChecks: [
@@ -19,7 +19,7 @@ export const WANTED_PACKS: WantedPack[] = [
     slug: "api-breaking-change-contract-gate",
     title: "OpenAPI / JSON Schema Breaking-Change Gate",
     track: "technical-verification",
-    languages: ["en", "ko"],
+    languages: ["en"],
     problem:
       "Deterministically detect backward-incompatible schema removals, tightened patterns, and required-field additions before publishing SDK releases.",
     requiredChecks: [
@@ -47,7 +47,7 @@ export const WANTED_PACKS: WantedPack[] = [
     slug: "iso27001-annex-a-evidence-mapper",
     title: "ISO/IEC 27001:2022 Annex A Control Evidence Mapper",
     track: "enterprise-sop",
-    languages: ["en", "ko"],
+    languages: ["en"],
     problem:
       "Map internal engineering SOPs and ticket logs directly to ISO 27001:2022 Annex A controls while flagging expired or unowned evidence.",
     requiredChecks: [
@@ -75,7 +75,7 @@ export const WANTED_PACKS: WantedPack[] = [
     slug: "rfp-proposal-requirement-tracer",
     title: "Enterprise RFP Requirement Traceability Matrix Verifier",
     track: "enterprise-sop",
-    languages: ["en", "ko"],
+    languages: ["en"],
     problem:
       "Guarantee 1:1 coverage of every mandatory RFP requirement without fabricating unsupported product SLA commitments.",
     requiredChecks: [
@@ -100,12 +100,12 @@ export const WANTED_PACKS: WantedPack[] = [
     demandLevel: "Medium",
   },
   {
-    slug: "kr-pipa-privacy-policy-auditor",
-    title: "Korea PIPA & GDPR Privacy Policy Diff Auditor",
+    slug: "gdpr-ccpa-privacy-policy-auditor",
+    title: "GDPR & CCPA Privacy Policy Diff Auditor",
     track: "enterprise-sop",
-    languages: ["ko", "en"],
+    languages: ["en"],
     problem:
-      "Check Korean PIPA and GDPR privacy notices against mandatory retention, cross-border transfer, and DPO disclosure fields before shipping web/app releases.",
+      "Check GDPR and CCPA/CPRA privacy notices against mandatory retention, cross-border transfer, opt-out, and DPO disclosure fields before shipping web or app releases.",
     requiredChecks: [
       "Mandatory disclosure checklist coverage",
       "Cross-border transfer processor table validation",

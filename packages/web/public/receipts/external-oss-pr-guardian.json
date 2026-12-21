@@ -5,7 +5,7 @@
   "track": "technical-verification",
   "version": "1.0.0",
   "title": "External OSS PR Discipline & Claim-Scope Guardian",
-  "bundle_sha256": "20844955419393843932f174f551593eebce1910964d52f3ec8cfa11847c300b",
+  "bundle_sha256": "bc120a523669f1e125fe6473ceb69a10ba4743de43be81aa5df35949e920ecee",
   "commit_sha": null,
   "repository_url": null,
   "permissions": {
@@ -16,7 +16,7 @@
   },
   "verification": {
     "tier_reached": 1,
-    "verified_at": "2026-12-21T21:19:05Z",
+    "verified_at": "2026-12-21T22:07:03Z",
     "engine_version": "vericrate-cli/0.2.0",
     "checks": {
       "safety_gate": "pass",

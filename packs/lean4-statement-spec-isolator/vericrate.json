@@ -6,8 +6,7 @@
   "title": "Lean 4 Statement.lean Spec Isolator & Axiom Guard",
   "summary": "Audits Lean 4 proof-free *Statement.lean files, JSON spec bundles, and repo directories for Mathlib/Std/Init-only imports, zero tactic proofs/sorry/trust-boundary escapes, and REVIEW_GUIDE.md LF-normalized SHA-256 pins.",
   "languages": [
-    "en",
-    "ko"
+    "en"
   ],
   "version": "1.0.0",
   "author": {
@@ -17,7 +16,7 @@
     "url": "https://github.com/kpcpark"
   },
   "license": "MIT",
-  "bundle_sha256": "69cc8c5c3e25ec5b3536dd388c3ce76c9a3b75e147d13130b37588052a66cf9e",
+  "bundle_sha256": "eaeb253d2c4dddbfe90b45a547fd910e1d3fc8d5bec9910c4ef26d53b60835c2",
   "pricing": {
     "mode": "free",
     "price_usd": 0
@@ -37,7 +36,7 @@
   ],
   "verification": {
     "tier_reached": 1,
-    "verified_at": "2026-12-21T21:19:06Z",
+    "verified_at": "2026-12-21T22:07:04Z",
     "engine_version": "vericrate-cli/0.2.0",
     "checks": {
       "safety_gate": "pass",
@@ -84,7 +83,6 @@
     "lean4",
     "formal-verification",
     "statement-isolation",
-    "mathlib",
-    "bilingual"
+    "mathlib"
   ]
 }

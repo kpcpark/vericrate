@@ -6,8 +6,7 @@
   "title": "Zero-Float Algorithm Crossover & Exact Benchmark Auditor",
   "summary": "Audits algorithm crossover claims, competitive ratios, and DP/online-algorithm optimality tables in JSON or CSV using exact Fraction and Decimal arithmetic, blocking float drift, NaN/Inf, and bound violations.",
   "languages": [
-    "en",
-    "ko"
+    "en"
   ],
   "version": "1.0.0",
   "author": {
@@ -17,7 +16,7 @@
     "url": "https://github.com/kpcpark"
   },
   "license": "MIT",
-  "bundle_sha256": "e4275e0ecb541aee483e66a0906ddc059f2332e20a3b5c6e8bf4eafea4c4d6b9",
+  "bundle_sha256": "8bc8fcc2e69e1f2e82beff3466d61654f73aa377c96aadcf3eb6854ea8d41781",
   "pricing": {
     "mode": "free",
     "price_usd": 0
@@ -37,7 +36,7 @@
   ],
   "verification": {
     "tier_reached": 1,
-    "verified_at": "2026-12-21T21:19:08Z",
+    "verified_at": "2026-12-21T22:07:05Z",
     "engine_version": "vericrate-cli/0.2.0",
     "checks": {
       "safety_gate": "pass",
@@ -80,7 +79,6 @@
     "algorithms",
     "exact-arithmetic",
     "benchmarking",
-    "reproducibility",
-    "bilingual"
+    "reproducibility"
   ]
 }

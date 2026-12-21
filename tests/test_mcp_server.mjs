@@ -87,7 +87,7 @@ test("MCP stdio server handles initialize, tools/list, and all 3 discovery tools
       method: "tools/call",
       params: {
         name: "search_vericrate",
-        arguments: { kind: "pack", track: "enterprise-sop", language: "ko" },
+        arguments: { kind: "pack", track: "enterprise-sop", language: "en" },
       },
     },
     {

@@ -1,7 +1,6 @@
 # Exact Rational Incentive Mechanism & Contract Sanity Checker (`incentive-mechanism-sanity-checker`)
 
-> **EN:** Deterministically audit finite mechanisms, auctions, bilateral trade schedules, principal-agent contracts, and scoring rules using exact `fractions.Fraction` arithmetic—eliminating floating-point drift on IC, IR, Budget Balance, Allocation, and Coalition checks.
-> **KO:** 유한 메커니즘, 경매(VCG/Myerson), 양자 거래, 주인-대리인 계약, 점수 규칙의 유인양립성(IC)·참여조건(IR)·예산균형·배분·담합 이탈을 정확한 유리수(`Fraction`)로 검증합니다.
+> Deterministically audit finite mechanisms, auctions, bilateral trade schedules, principal-agent contracts, and scoring rules using exact `fractions.Fraction` arithmetic—eliminating floating-point drift on IC, IR, Budget Balance, Allocation, and Coalition checks.
 
 ## 1. When to Apply
 

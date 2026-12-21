@@ -1,7 +1,6 @@
 # Third-Party Agent Skill & MCP Security Auditor (`agent-skill-security-auditor`)
 
-> **EN:** Deterministic, read-only static security gate for screening third-party `SKILL.md` files, Cursor `.mdc` rules, `mcp.json` server definitions, and downloaded skill folders before mounting them into your IDE or agent workspace.
-> **KO:** 외부 `SKILL.md`, Cursor `.mdc`, `mcp.json` 및 스킬 폴더 장착 전 숨은 유니코드·프롬프트 인젝션·원격 셸 실행·자격 증명 탈취·과도한 MCP 권한을 정적으로 차단하는 Fail-Closed 보안 감사 매뉴얼입니다.
+> Deterministic, read-only static security gate for screening third-party `SKILL.md` files, Cursor `.mdc` rules, `mcp.json` server definitions, and downloaded skill folders before mounting them into your IDE or agent workspace.
 
 ---
 

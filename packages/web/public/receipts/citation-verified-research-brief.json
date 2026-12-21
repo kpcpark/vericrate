@@ -5,7 +5,7 @@
   "track": "enterprise-sop",
   "version": "1.0.0",
   "title": "Citation-Verified Research & Executive Brief",
-  "bundle_sha256": "ca22536cf571f91c0b690728840881a314b90fbc3139d64e543d98b4863b1df9",
+  "bundle_sha256": "868f8f237d29fdd91a043399df2805c69b6071d1920888099e349e0b9da0af13",
   "commit_sha": null,
   "repository_url": null,
   "permissions": {
@@ -16,7 +16,7 @@
   },
   "verification": {
     "tier_reached": 1,
-    "verified_at": "2026-12-21T21:19:04Z",
+    "verified_at": "2026-12-21T22:07:02Z",
     "engine_version": "vericrate-cli/0.2.0",
     "checks": {
       "safety_gate": "pass",

@@ -1,13 +1,9 @@
-Subject: Incident #204 Resolution Summary (Async Update / 장애 복구 비동기 공지)
+Subject: Incident #204 Resolution Summary (Async Update)
 
 Status: Resolved at 2026-12-21T14:20:00Z.
 
-Summary (EN):
+Summary:
 - Root Cause: A stale cache key in `services/router/cache.py` caused HTTP 503 responses for 6 minutes.
 - Verification: Deployed fix commit `9f8e7d6` and confirmed 0 error responses across 10,000 synthetic health checks.
 - Redaction Note: Diagnostic headers in attached logs use `[REDACTED]` placeholders and repo-relative file paths only.
-
-요약 (KO):
-- 원인: `services/router/cache.py`의 오래된 캐시 키로 인해 6분간 HTTP 503 오류가 발생했습니다.
-- 조치: 커밋 `9f8e7d6` 배포 후 10,000건의 상태 점검에서 오류 0건을 확인했습니다.
-- 안내: 추가 확인 사항이 있으면 본 티켓 스레드에 댓글로 남겨주시면 비동기로 신속히 회신드리겠습니다.
+- Follow-Up (Async): Reply directly in this ticket thread if additional metrics or build logs are needed.

@@ -5,7 +5,7 @@
   "track": "enterprise-sop",
   "version": "1.0.0",
   "title": "Zero-Error Financial & KPI Table Reconciler",
-  "bundle_sha256": "e7720c86f246af6f7de02dd7b686986773a90b239cd4d8ee7655d50e026943d5",
+  "bundle_sha256": "5186411ecbd53b3145069af19be1e9e9a0a332a9b5fb54ef39cdcfc25d4f3735",
   "commit_sha": null,
   "repository_url": null,
   "permissions": {
@@ -16,7 +16,7 @@
   },
   "verification": {
     "tier_reached": 1,
-    "verified_at": "2026-12-21T21:19:07Z",
+    "verified_at": "2026-12-21T22:07:05Z",
     "engine_version": "vericrate-cli/0.2.0",
     "checks": {
       "safety_gate": "pass",

@@ -4,7 +4,7 @@
 
 VeriCrate is **100% free and open-source (MIT)**, built on a single `VerifiedItem` v1 schema ([`schemas/verified-item.schema.json`](schemas/verified-item.schema.json)), a fail-closed SHA-256 content-pinned verification engine (5 check modes), one `/llms.txt`, and one read-only MCP discovery server (`$0/month` static Cloudflare Pages):
 
-- **`/library` — Verified AI Agent Packs (12 curated bilingual EN/KO packs):** 6 Enterprise SOP packs + 6 Technical Verification packs, verified by the mandatory **Tier 0 Safety Gate** + **Tier 1 deterministic Python stdlib `verify.py`** (Markdown tables, CSV, raw EN/KO contracts, Lean 4 repos, `SKILL.md`/MCP configs), and mountable across **Claude Code, Cursor, Codex, Antigravity, and MCP** with one command.
+- **`/library` — Verified AI Agent Packs (12 curated seed packs, open to any BCP-47 language via PR):** 6 Enterprise SOP packs + 6 Technical Verification packs in English, verified by the mandatory **Tier 0 Safety Gate** + **Tier 1 deterministic Python stdlib `verify.py`** (Markdown tables, CSV, raw commercial contracts, Lean 4 repos, `SKILL.md`/MCP configs), and mountable across **Claude Code, Cursor, Codex, Antigravity, and MCP** with one command. Community packs in any BCP-47 language (`en`, `es`, `fr`, `de`, `ja`, `ko`, `zh`, etc.) are supported and welcome via PR.
 - **`/registry` — Verified Lean 4 Formal Specs (29 public MIT formalizations):** Commit-SHA pinned Lean 4 repositories (`leanprover/lean4:v4.36.0`, **376,035** lines across **331** files, `0 sorry`, standard axioms only), Zenodo DOIs, proof-free `*Statement.lean` isolation, live Palomar Registry links, and copy-paste README SVG badges.
 
 ---
@@ -152,7 +152,7 @@ vericrate/
 │   ├── web/                          # Static catalog & workbench web app (Vite + TypeScript -> Cloudflare Pages)
 │   └── worker/                       # Optional non-custodial Cloudflare Worker reference implementation
 ├── registry/                         # 29 commit-pinned public MIT Lean 4 formalizations
-├── packs/                            # 12 bilingual (EN/KO) production audit-ready AI packs
+├── packs/                            # 12 production audit-ready AI packs (English seed catalog; any BCP-47 language welcome via PR)
 ├── scripts/                          # Clean-room distribution & badge automation scripts
 ├── tests/                            # Python CLI, adversarial security, Action, Node MCP & Worker tests
 └── wrangler.toml                     # Cloudflare Pages build configuration ($0/month)

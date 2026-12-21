@@ -6,8 +6,7 @@
   "title": "Citation-Verified Research & Executive Brief",
   "summary": "Enforces audit-ready Markdown and JSON research briefs where every factual claim binds to verified arXiv/DOI citations with zero dangling, orphan, or unverified links.",
   "languages": [
-    "en",
-    "ko"
+    "en"
   ],
   "version": "1.0.0",
   "author": {
@@ -17,7 +16,7 @@
     "url": "https://github.com/kpcpark"
   },
   "license": "MIT",
-  "bundle_sha256": "ca22536cf571f91c0b690728840881a314b90fbc3139d64e543d98b4863b1df9",
+  "bundle_sha256": "868f8f237d29fdd91a043399df2805c69b6071d1920888099e349e0b9da0af13",
   "pricing": {
     "mode": "free",
     "price_usd": 0
@@ -37,7 +36,7 @@
   ],
   "verification": {
     "tier_reached": 1,
-    "verified_at": "2026-12-21T21:19:04Z",
+    "verified_at": "2026-12-21T22:07:02Z",
     "engine_version": "vericrate-cli/0.2.0",
     "checks": {
       "safety_gate": "pass",
@@ -55,12 +54,12 @@
     "problem": "AI-drafted research memos and executive briefs frequently hallucinate DOIs or arXiv IDs, leave quantitative claims uncited, introduce dangling or orphan references, or rely on unverified web URLs.",
     "failure_modes_prevented": [
       "Fabricated, placeholder (TBD/10.9999/9999), or syntactically malformed arXiv/DOI citations",
-      "Uncited quantitative or empirical factual claims in English or Korean executive briefs",
-      "Dangling inline citations [N] and unused orphan entries in ## References / ## 참고문헌",
+      "Uncited quantitative or empirical factual claims in research memos and executive briefs",
+      "Dangling inline citations [N] and unused orphan entries in ## References",
       "Raw non-scholarly external URLs lacking a verifiable arXiv ID or DOI anchor",
       "Scope drift where cited papers do not match the brief's stated decision scope"
     ],
-    "sample_interface": "Inputs:\n  - Markdown research brief (.md) with inline [N]/arXiv/DOI citations and ## References (or ## 참고문헌)\n  - Structured brief JSON (.json) with claims[] and references[]\nOffline Verifier:\n  python verify.py brief.md\n  python verify.py brief.json\n  python verify.py --self-test\nLive Citation & Scope Audit:\n  uvx vericrate check citations brief.md --scope-terms \"retrieval,verification,lean\"\n  python verify.py brief.md --live\nOutput:\n  {\"ok\": true, \"format\": \"markdown\", \"references_found\": 3, \"claims_checked\": 3, \"errors\": []}",
+    "sample_interface": "Inputs:\n  - Markdown research brief (.md) with inline [N]/arXiv/DOI citations and ## References\n  - Structured brief JSON (.json) with claims[] and references[]\nOffline Verifier:\n  python verify.py brief.md\n  python verify.py brief.json\n  python verify.py --self-test\nLive Citation & Scope Audit:\n  uvx vericrate check citations brief.md --scope-terms \"retrieval,verification,lean\"\n  python verify.py brief.md --live\nOutput:\n  {\"ok\": true, \"format\": \"markdown\", \"references_found\": 3, \"claims_checked\": 3, \"errors\": []}",
     "install_command": "vericrate add citation-verified-research-brief --target claude"
   },
   "payload": {
@@ -71,8 +70,8 @@
       "verify.py",
       "examples/pass_brief.json",
       "examples/fail_brief.json",
-      "examples/pass_research_brief_en.md",
-      "examples/pass_research_brief_ko.md",
+      "examples/pass_research_brief.md",
+      "examples/pass_architecture_brief.md",
       "examples/fail_uncited_claim.md",
       "examples/fail_dangling_and_bad_doi.md",
       "examples/fail_missing_references.md"
@@ -82,7 +81,6 @@
     "enterprise-sop",
     "citations",
     "research-brief",
-    "fact-check",
-    "bilingual"
+    "fact-check"
   ]
 }

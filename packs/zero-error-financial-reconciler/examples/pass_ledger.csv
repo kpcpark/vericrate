@@ -1,21 +1,21 @@
 section,item,amount,prior_amount,currency,yoy_pct
-revenue,Enterprise SaaS Subscriptions,1200000000,1000000000,KRW,+20.00%
-revenue,API Usage Fees,300000000,250000000,KRW,+20.00%
-cogs,Cloud Hosting & Compute,240000000,210000000,KRW,+14.29%
-cogs,Technical Support Engineering,135000000,115000000,KRW,+17.39%
-opex,R&D Payroll,480000000,420000000,KRW,+14.29%
-opex,Sales & Marketing,195000000,180000000,KRW,+8.33%
-opex,G&A and Compliance,150000000,125000000,KRW,+20.00%
-declared_total,total_revenue,1500000000,1250000000,KRW,+20.00%
-declared_total,total_cogs,375000000,325000000,KRW,+15.38%
-declared_total,gross_profit,1125000000,925000000,KRW,+21.62%
-declared_total,total_opex,825000000,725000000,KRW,+13.79%
-declared_total,operating_income,300000000,200000000,KRW,+50.00%
+revenue,Enterprise SaaS Subscriptions,1200000.00,1000000.00,EUR,+20.00%
+revenue,API Usage Fees,300000.00,250000.00,EUR,+20.00%
+cogs,Cloud Hosting & Compute,240000.00,210000.00,EUR,+14.29%
+cogs,Technical Support Engineering,135000.00,115000.00,EUR,+17.39%
+opex,R&D Payroll,480000.00,420000.00,EUR,+14.29%
+opex,Sales & Marketing,195000.00,180000.00,EUR,+8.33%
+opex,G&A and Compliance,150000.00,125000.00,EUR,+20.00%
+declared_total,total_revenue,1500000.00,1250000.00,EUR,+20.00%
+declared_total,total_cogs,375000.00,325000.00,EUR,+15.38%
+declared_total,gross_profit,1125000.00,925000.00,EUR,+21.62%
+declared_total,total_opex,825000.00,725000.00,EUR,+13.79%
+declared_total,operating_income,300000.00,200000.00,EUR,+50.00%
 declared_ratio,gross_margin_pct,75.00%,,%,
 declared_ratio,operating_margin_pct,20.00%,,%,
 declared_ratio,yoy_revenue_growth_pct,+20.00%,,%,
 declared_ratio,yoy_operating_income_growth_pct,+50.00%,,%,
-narrative_claim,total_revenue,1500000000,,KRW,
+narrative_claim,total_revenue,1500000.00,,EUR,
 narrative_claim,gross_margin_pct,75.00%,,%,
-narrative_claim,operating_income,300000000,,KRW,
+narrative_claim,operating_income,300000.00,,EUR,
 narrative_claim,yoy_revenue_growth_pct,20.00%,,%,

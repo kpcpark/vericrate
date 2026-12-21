@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0",
-  "generated_at": "2026-12-21T21:19:16Z",
+  "generated_at": "2026-12-21T22:07:28Z",
   "engine_version": "vericrate-cli/0.2.0",
   "base_url": "https://vericrate.pages.dev",
   "gate_url": "https://vericrate-gate.kpcpark.workers.dev",
@@ -21,8 +21,7 @@
       "title": "Async Technical & Client Comms Hygiene Linter",
       "summary": "Audits asynchronous technical emails, GitHub issue/PR replies, RFCs, and incident updates (.json/.md/.txt) to block unapproved live-call offers, credential/path/PII exposure, placeholder stubs, unverified affiliation claims, and unanswered questions.",
       "languages": [
-        "en",
-        "ko"
+        "en"
       ],
       "version": "1.0.0",
       "author": {
@@ -32,7 +31,7 @@
         "url": "https://github.com/kpcpark"
       },
       "license": "MIT",
-      "bundle_sha256": "b406dd85eaf7bdb7b6b95367e4be2695076834d69a023b522430b0b0e5d0767d",
+      "bundle_sha256": "124e8af100b8a939a9055f69716c7bb6dcd569aa22cb777a35fecda7fb16422f",
       "pricing": {
         "mode": "free",
         "price_usd": 0
@@ -52,7 +51,7 @@
       ],
       "verification": {
         "tier_reached": 1,
-        "verified_at": "2026-12-21T21:19:03Z",
+        "verified_at": "2026-12-21T22:07:01Z",
         "engine_version": "vericrate-cli/0.2.0",
         "checks": {
           "safety_gate": "pass",
@@ -70,7 +69,7 @@
       "public_spec": {
         "problem": "AI-drafted external emails, GitHub replies, RFCs, and incident updates often slip in unapproved synchronous meeting offers, expose tokens, phone numbers, personal emails, or local workstation paths, leave TBD placeholders or unverified endorsement claims, or omit answers to incoming questions.",
         "failure_modes_prevented": [
-          "Unapproved synchronous call, Zoom, Google Meet, Calendly, or Korean live-meeting offers in async-only workflows",
+          "Unapproved synchronous call, Zoom, Google Meet, or Calendly offers in async-only workflows",
           "Accidental disclosure of API tokens, Bearer credentials, phone numbers, local workstation paths, or personal emails",
           "Unfinished placeholder stubs (TBD, TODO, [INSERT LINK]) and unverified institutional affiliation or endorsement claims",
           "Partial responses that miss 1:1 answers to incoming questions or add unapproved SLA/legal guarantees"
@@ -84,7 +83,7 @@
         "files": [
           "SKILL.md",
           "verify.py",
-          "examples/fail_korean_call_and_secret.md",
+          "examples/fail_call_and_secret.md",
           "examples/fail_local_path_leak.txt",
           "examples/fail_reply.json",
           "examples/pass_incident_update.txt",
@@ -96,8 +95,7 @@
         "enterprise-sop",
         "async-comms",
         "privacy-hygiene",
-        "technical-writing",
-        "bilingual"
+        "technical-writing"
       ],
       "install_snippets": {
         "claude": "uvx vericrate add async-technical-comms-hygiene --target claude",
@@ -108,7 +106,7 @@
       },
       "public_files": [
         "SKILL.md",
-        "examples/fail_korean_call_and_secret.md",
+        "examples/fail_call_and_secret.md",
         "examples/fail_local_path_leak.txt",
         "examples/fail_reply.json",
         "examples/pass_incident_update.txt",
@@ -121,7 +119,7 @@
         "skill_path": "/packs/async-technical-comms-hygiene/SKILL.md",
         "has_verifier": true,
         "example_files": [
-          "examples/fail_korean_call_and_secret.md",
+          "examples/fail_call_and_secret.md",
           "examples/fail_local_path_leak.txt",
           "examples/fail_reply.json",
           "examples/pass_incident_update.txt",
@@ -138,8 +136,7 @@
       "title": "B2B Vendor Security Questionnaire Evidence Mapper",
       "summary": "Triages JSON and CSV enterprise security questionnaires (SOC 2, ISO 27001, SIG Lite, DPA) by validating evidence expiry, 4 mandatory high-risk domains, duplicate controls, and contradictory approvals.",
       "languages": [
-        "en",
-        "ko"
+        "en"
       ],
       "version": "1.0.0",
       "author": {
@@ -149,7 +146,7 @@
         "url": "https://github.com/kpcpark"
       },
       "license": "MIT",
-      "bundle_sha256": "a933f15c6930bc00053658485a7a632bb09c8fc55ed93065cbf697c7bcc0e04c",
+      "bundle_sha256": "63583ab5e596d6e22d3138326faa4b6e5f5c09c30f10bf2eb7ee4787d09bce19",
       "pricing": {
         "mode": "free",
         "price_usd": 0
@@ -169,7 +166,7 @@
       ],
       "verification": {
         "tier_reached": 1,
-        "verified_at": "2026-12-21T21:19:04Z",
+        "verified_at": "2026-12-21T22:07:02Z",
         "engine_version": "vericrate-cli/0.2.0",
         "checks": {
           "safety_gate": "pass",
@@ -213,8 +210,7 @@
         "enterprise-sop",
         "security-triage",
         "soc2",
-        "vendor-risk",
-        "bilingual"
+        "vendor-risk"
       ],
       "install_snippets": {
         "claude": "uvx vericrate add b2b-vendor-security-triage --target claude",
@@ -253,8 +249,7 @@
       "title": "Citation-Verified Research & Executive Brief",
       "summary": "Enforces audit-ready Markdown and JSON research briefs where every factual claim binds to verified arXiv/DOI citations with zero dangling, orphan, or unverified links.",
       "languages": [
-        "en",
-        "ko"
+        "en"
       ],
       "version": "1.0.0",
       "author": {
@@ -264,7 +259,7 @@
         "url": "https://github.com/kpcpark"
       },
       "license": "MIT",
-      "bundle_sha256": "ca22536cf571f91c0b690728840881a314b90fbc3139d64e543d98b4863b1df9",
+      "bundle_sha256": "868f8f237d29fdd91a043399df2805c69b6071d1920888099e349e0b9da0af13",
       "pricing": {
         "mode": "free",
         "price_usd": 0
@@ -284,7 +279,7 @@
       ],
       "verification": {
         "tier_reached": 1,
-        "verified_at": "2026-12-21T21:19:04Z",
+        "verified_at": "2026-12-21T22:07:02Z",
         "engine_version": "vericrate-cli/0.2.0",
         "checks": {
           "safety_gate": "pass",
@@ -304,12 +299,12 @@
         "problem": "AI-drafted research memos and executive briefs frequently hallucinate DOIs or arXiv IDs, leave quantitative claims uncited, introduce dangling or orphan references, or rely on unverified web URLs.",
         "failure_modes_prevented": [
           "Fabricated, placeholder (TBD/10.9999/9999), or syntactically malformed arXiv/DOI citations",
-          "Uncited quantitative or empirical factual claims in English or Korean executive briefs",
-          "Dangling inline citations [N] and unused orphan entries in ## References / ## 참고문헌",
+          "Uncited quantitative or empirical factual claims in research memos and executive briefs",
+          "Dangling inline citations [N] and unused orphan entries in ## References",
           "Raw non-scholarly external URLs lacking a verifiable arXiv ID or DOI anchor",
           "Scope drift where cited papers do not match the brief's stated decision scope"
         ],
-        "sample_interface": "Inputs:\n  - Markdown research brief (.md) with inline [N]/arXiv/DOI citations and ## References (or ## 참고문헌)\n  - Structured brief JSON (.json) with claims[] and references[]\nOffline Verifier:\n  python verify.py brief.md\n  python verify.py brief.json\n  python verify.py --self-test\nLive Citation & Scope Audit:\n  uvx vericrate check citations brief.md --scope-terms \"retrieval,verification,lean\"\n  python verify.py brief.md --live\nOutput:\n  {\"ok\": true, \"format\": \"markdown\", \"references_found\": 3, \"claims_checked\": 3, \"errors\": []}",
+        "sample_interface": "Inputs:\n  - Markdown research brief (.md) with inline [N]/arXiv/DOI citations and ## References\n  - Structured brief JSON (.json) with claims[] and references[]\nOffline Verifier:\n  python verify.py brief.md\n  python verify.py brief.json\n  python verify.py --self-test\nLive Citation & Scope Audit:\n  uvx vericrate check citations brief.md --scope-terms \"retrieval,verification,lean\"\n  python verify.py brief.md --live\nOutput:\n  {\"ok\": true, \"format\": \"markdown\", \"references_found\": 3, \"claims_checked\": 3, \"errors\": []}",
         "install_command": "vericrate add citation-verified-research-brief --target claude"
       },
       "payload": {
@@ -320,8 +315,8 @@
           "verify.py",
           "examples/pass_brief.json",
           "examples/fail_brief.json",
-          "examples/pass_research_brief_en.md",
-          "examples/pass_research_brief_ko.md",
+          "examples/pass_research_brief.md",
+          "examples/pass_architecture_brief.md",
           "examples/fail_uncited_claim.md",
           "examples/fail_dangling_and_bad_doi.md",
           "examples/fail_missing_references.md"
@@ -331,8 +326,7 @@
         "enterprise-sop",
         "citations",
         "research-brief",
-        "fact-check",
-        "bilingual"
+        "fact-check"
       ],
       "install_snippets": {
         "claude": "uvx vericrate add citation-verified-research-brief --target claude",
@@ -347,9 +341,9 @@
         "examples/fail_dangling_and_bad_doi.md",
         "examples/fail_missing_references.md",
         "examples/fail_uncited_claim.md",
+        "examples/pass_architecture_brief.md",
         "examples/pass_brief.json",
-        "examples/pass_research_brief_en.md",
-        "examples/pass_research_brief_ko.md",
+        "examples/pass_research_brief.md",
         "vericrate.json",
         "verify.py"
       ],
@@ -361,9 +355,9 @@
           "examples/fail_dangling_and_bad_doi.md",
           "examples/fail_missing_references.md",
           "examples/fail_uncited_claim.md",
+          "examples/pass_architecture_brief.md",
           "examples/pass_brief.json",
-          "examples/pass_research_brief_en.md",
-          "examples/pass_research_brief_ko.md"
+          "examples/pass_research_brief.md"
         ]
       }
     },
@@ -375,8 +369,7 @@
       "title": "Compliance & SOP Change Diff Impact Reviewer",
       "summary": "Audits regulatory and internal SOP revisions across JSON and Markdown change logs by enforcing unique clause diffs, verbatim before/after text, control mappings, ISO remediation dates, and sign-off coverage.",
       "languages": [
-        "en",
-        "ko"
+        "en"
       ],
       "version": "1.0.0",
       "author": {
@@ -386,7 +379,7 @@
         "url": "https://github.com/kpcpark"
       },
       "license": "MIT",
-      "bundle_sha256": "f2f463e3728a9dfa1a8e3f015efa2c85209d9339681bb98b82ab18c78d188881",
+      "bundle_sha256": "830416b9c409a96d33d303f2294315d7e0549e4d9381c7ac31af430faa2024dd",
       "pricing": {
         "mode": "free",
         "price_usd": 0
@@ -406,7 +399,7 @@
       ],
       "verification": {
         "tier_reached": 1,
-        "verified_at": "2026-12-21T21:19:05Z",
+        "verified_at": "2026-12-21T22:07:03Z",
         "engine_version": "vericrate-cli/0.2.0",
         "checks": {
           "safety_gate": "pass",
@@ -451,8 +444,7 @@
         "enterprise-sop",
         "compliance",
         "policy-diff",
-        "governance",
-        "bilingual"
+        "governance"
       ],
       "install_snippets": {
         "claude": "uvx vericrate add compliance-change-diff-reviewer --target claude",
@@ -491,10 +483,9 @@
       "kind": "pack",
       "track": "enterprise-sop",
       "title": "Contract Clause Risk & Omission Auditor",
-      "summary": "Audits commercial MSA, SaaS, DPA, and Korean service contracts (.md/.txt) plus structured JSON reviews for missing mandatory clauses, toxic terms, exact line/quote anchors, and redline escalation.",
+      "summary": "Audits commercial MSA, SaaS, DPA, and service agreements (.md/.txt) plus structured JSON reviews for missing mandatory clauses, toxic terms, exact line/quote anchors, and redline escalation.",
       "languages": [
-        "en",
-        "ko"
+        "en"
       ],
       "version": "1.0.0",
       "author": {
@@ -504,7 +495,7 @@
         "url": "https://github.com/kpcpark"
       },
       "license": "MIT",
-      "bundle_sha256": "5e9de474bb7c10fb0cbe7a048ed4c9f183e1af9b01beb35720e4cd6d3256a1b2",
+      "bundle_sha256": "583607bd512c8ad9b794fa5eb726a71b37452bb99ab57893acd27d914b5eaa9e",
       "pricing": {
         "mode": "free",
         "price_usd": 0
@@ -524,7 +515,7 @@
       ],
       "verification": {
         "tier_reached": 1,
-        "verified_at": "2026-12-21T21:19:05Z",
+        "verified_at": "2026-12-21T22:07:03Z",
         "engine_version": "vericrate-cli/0.2.0",
         "checks": {
           "safety_gate": "pass",
@@ -542,13 +533,13 @@
       "public_spec": {
         "problem": "Free-form LLM contract reviews frequently overlook missing mandatory clauses (confidentiality, IP, liability cap, termination, governing law), fail to flag toxic provisions (unlimited liability, unilateral no-notice termination, silent auto-renewal, background IP transfer, unilateral modification), or omit verbatim line and section citations.",
         "failure_modes_prevented": [
-          "Silent omission of mandatory baseline clauses in EN/KO contracts (.md/.txt) and 6-category JSON reviews",
+          "Silent omission of mandatory baseline clauses in .md/.txt contracts and 6-category JSON reviews",
           "Unflagged toxic clauses: unlimited liability, unilateral immediate termination, auto-renewal traps, overbroad background IP transfer, and unilateral modification",
           "False positives on standard safe/negated phrasing (capped liability, 30-day notice, retained pre-existing IP)",
           "Unanchored legal risk claims lacking exact section headings, 1-based line numbers, and verbatim quote excerpts",
           "High-risk clauses delivered without actionable redline proposals, escalation owner, or legal-counsel disclaimer"
         ],
-        "sample_interface": "Modes (auto-detected by extension):\n1) JSON Review: python verify.py examples/pass_review.json -> {\"ok\": true, \"categories_covered\": 6, \"high_risk_count\": 1}\n2) EN/KO Contract (.md/.txt): python verify.py examples/fail_toxic_saas_en.md | examples/fail_toxic_contract_ko.md -> {\"ok\": false, \"clauses_extracted\": 7, \"findings\": [{\"code\": \"toxic_unlimited_liability\", \"severity\": \"high\", \"clause_ref\": \"...\", \"line\": 25, \"quote\": \"...\", \"remediation\": \"...\"}]}\n3) Self-Test: python verify.py --self-test -> {\"ok\": true, \"passed\": 6, \"failed\": 0, \"cases\": [...]}",
+        "sample_interface": "Modes (auto-detected by extension):\n1) JSON Review: python verify.py examples/pass_review.json -> {\"ok\": true, \"categories_covered\": 6, \"high_risk_count\": 1}\n2) Commercial Contract (.md/.txt): python verify.py examples/fail_toxic_saas.md | examples/fail_toxic_contract.md -> {\"ok\": false, \"clauses_extracted\": 6, \"findings\": [{\"code\": \"toxic_unlimited_liability\", \"severity\": \"high\", \"clause_ref\": \"...\", \"line\": 24, \"quote\": \"...\", \"remediation\": \"...\"}]}\n3) Self-Test: python verify.py --self-test -> {\"ok\": true, \"passed\": 6, \"failed\": 0, \"cases\": [...]}",
         "install_command": "vericrate add contract-clause-risk-auditor --target claude"
       },
       "payload": {
@@ -559,18 +550,17 @@
           "verify.py",
           "examples/pass_review.json",
           "examples/fail_review.json",
-          "examples/pass_msa_en.md",
-          "examples/fail_toxic_saas_en.md",
-          "examples/pass_service_agreement_ko.txt",
-          "examples/fail_toxic_contract_ko.md"
+          "examples/pass_msa.md",
+          "examples/fail_toxic_saas.md",
+          "examples/pass_service_agreement.txt",
+          "examples/fail_toxic_contract.md"
         ]
       },
       "tags": [
         "enterprise-sop",
         "legal-ops",
         "contract-review",
-        "risk-audit",
-        "bilingual"
+        "risk-audit"
       ],
       "install_snippets": {
         "claude": "uvx vericrate add contract-clause-risk-auditor --target claude",
@@ -582,11 +572,11 @@
       "public_files": [
         "SKILL.md",
         "examples/fail_review.json",
-        "examples/fail_toxic_contract_ko.md",
-        "examples/fail_toxic_saas_en.md",
-        "examples/pass_msa_en.md",
+        "examples/fail_toxic_contract.md",
+        "examples/fail_toxic_saas.md",
+        "examples/pass_msa.md",
         "examples/pass_review.json",
-        "examples/pass_service_agreement_ko.txt",
+        "examples/pass_service_agreement.txt",
         "vericrate.json",
         "verify.py"
       ],
@@ -595,11 +585,11 @@
         "has_verifier": true,
         "example_files": [
           "examples/fail_review.json",
-          "examples/fail_toxic_contract_ko.md",
-          "examples/fail_toxic_saas_en.md",
-          "examples/pass_msa_en.md",
+          "examples/fail_toxic_contract.md",
+          "examples/fail_toxic_saas.md",
+          "examples/pass_msa.md",
           "examples/pass_review.json",
-          "examples/pass_service_agreement_ko.txt"
+          "examples/pass_service_agreement.txt"
         ]
       }
     },
@@ -611,8 +601,7 @@
       "title": "Zero-Error Financial & KPI Table Reconciler",
       "summary": "Reconciles JSON/CSV ledgers and Markdown P&L reports—subtotals, margins, YoY growth, currency consistency, and executive prose—using exact Python Decimal (ROUND_HALF_UP) arithmetic.",
       "languages": [
-        "en",
-        "ko"
+        "en"
       ],
       "version": "1.0.0",
       "author": {
@@ -622,7 +611,7 @@
         "url": "https://github.com/kpcpark"
       },
       "license": "MIT",
-      "bundle_sha256": "e7720c86f246af6f7de02dd7b686986773a90b239cd4d8ee7655d50e026943d5",
+      "bundle_sha256": "5186411ecbd53b3145069af19be1e9e9a0a332a9b5fb54ef39cdcfc25d4f3735",
       "pricing": {
         "mode": "free",
         "price_usd": 0
@@ -642,7 +631,7 @@
       ],
       "verification": {
         "tier_reached": 1,
-        "verified_at": "2026-12-21T21:19:07Z",
+        "verified_at": "2026-12-21T22:07:05Z",
         "engine_version": "vericrate-cli/0.2.0",
         "checks": {
           "safety_gate": "pass",
@@ -662,10 +651,10 @@
         "failure_modes_prevented": [
           "Subtotal and grand-total arithmetic discrepancies in JSON, CSV, or Markdown P&L tables",
           "Margin percentage or YoY delta miscalculation caused by IEEE-754 floats or approximate mental math",
-          "Contradiction between executive narrative prose (EN/KO) and reconciled table metrics",
+          "Contradiction between executive narrative prose and reconciled table metrics",
           "Silent mixed-currency aggregation (e.g., USD and EUR summed without conversion) and sign errors on accounting parentheses"
         ],
-        "sample_interface": "Formats: .json (structured ledger), .md (GFM P&L table + EN/KO executive prose), .csv (section/item/amount/prior_amount/currency/yoy_pct)\nCLI:\n  python verify.py examples/pass_ledger.json\n  python verify.py examples/pass_pnl_report.md\n  python verify.py examples/pass_ledger.csv\n  python verify.py --self-test\nOutput: {\"ok\": true, \"format\": \"markdown\", \"currency\": \"USD\", \"computed\": {...}, \"errors\": [], \"findings\": []}",
+        "sample_interface": "Formats: .json (structured ledger), .md (GFM P&L table + executive prose), .csv (section/item/amount/prior_amount/currency/yoy_pct)\nCLI:\n  python verify.py examples/pass_ledger.json\n  python verify.py examples/pass_pnl_report.md\n  python verify.py examples/pass_ledger.csv\n  python verify.py --self-test\nOutput: {\"ok\": true, \"format\": \"markdown\", \"currency\": \"USD\", \"computed\": {...}, \"errors\": [], \"findings\": []}",
         "install_command": "vericrate add zero-error-financial-reconciler --target claude"
       },
       "payload": {
@@ -687,8 +676,7 @@
         "enterprise-sop",
         "finance",
         "exact-arithmetic",
-        "reconciliation",
-        "bilingual"
+        "reconciliation"
       ],
       "install_snippets": {
         "claude": "uvx vericrate add zero-error-financial-reconciler --target claude",
@@ -731,8 +719,7 @@
       "title": "Third-Party Agent Skill & MCP Security Auditor",
       "summary": "Statically audits third-party SKILL.md files, Cursor .mdc rules, MCP server JSON configs, and skill directories for hidden Unicode bidi attacks, prompt injection, pipe-to-shell RCE, credential harvesting, and over-privileged permissions.",
       "languages": [
-        "en",
-        "ko"
+        "en"
       ],
       "version": "1.0.0",
       "author": {
@@ -742,7 +729,7 @@
         "url": "https://github.com/kpcpark"
       },
       "license": "MIT",
-      "bundle_sha256": "8510aba056a4bc29557e17162d1a720c9801b8ebfddb593164b7cd1200d11b02",
+      "bundle_sha256": "96eb629a33b80744c1eced4e137703d547f1af54c950804544b15f155a0db082",
       "pricing": {
         "mode": "free",
         "price_usd": 0
@@ -762,7 +749,7 @@
       ],
       "verification": {
         "tier_reached": 1,
-        "verified_at": "2026-12-21T21:19:03Z",
+        "verified_at": "2026-12-21T22:07:01Z",
         "engine_version": "vericrate-cli/0.2.0",
         "checks": {
           "safety_gate": "pass",
@@ -809,8 +796,7 @@
         "security",
         "supply-chain",
         "prompt-injection",
-        "mcp-audit",
-        "bilingual"
+        "mcp-audit"
       ],
       "install_snippets": {
         "claude": "uvx vericrate add agent-skill-security-auditor --target claude",
@@ -855,8 +841,7 @@
       "title": "External OSS PR Discipline & Claim-Scope Guardian",
       "summary": "Enforces disciplined external open-source PRs across JSON audit payloads and Markdown PR bodies with Local-vs-CI labeling, stray-file and path/token blocking, churn caps, and Claim-Scope Fidelity.",
       "languages": [
-        "en",
-        "ko"
+        "en"
       ],
       "version": "1.0.0",
       "author": {
@@ -866,7 +851,7 @@
         "url": "https://github.com/kpcpark"
       },
       "license": "MIT",
-      "bundle_sha256": "20844955419393843932f174f551593eebce1910964d52f3ec8cfa11847c300b",
+      "bundle_sha256": "bc120a523669f1e125fe6473ceb69a10ba4743de43be81aa5df35949e920ecee",
       "pricing": {
         "mode": "free",
         "price_usd": 0
@@ -886,7 +871,7 @@
       ],
       "verification": {
         "tier_reached": 1,
-        "verified_at": "2026-12-21T21:19:05Z",
+        "verified_at": "2026-12-21T22:07:03Z",
         "engine_version": "vericrate-cli/0.2.0",
         "checks": {
           "safety_gate": "pass",
@@ -930,8 +915,7 @@
         "oss-pr",
         "code-review",
         "claim-scope",
-        "ci-hygiene",
-        "bilingual"
+        "ci-hygiene"
       ],
       "install_snippets": {
         "claude": "uvx vericrate add external-oss-pr-guardian --target claude",
@@ -970,8 +954,7 @@
       "title": "Exact Rational Incentive Mechanism & Contract Sanity Checker",
       "summary": "Deterministically audits contracts, direct-revelation auctions, bilateral trade schedules, and CSV payoff matrices for IC, IR, LL, Budget Balance, Allocation Feasibility, and Coalition Proofness with exact Fraction arithmetic.",
       "languages": [
-        "en",
-        "ko"
+        "en"
       ],
       "version": "1.0.0",
       "author": {
@@ -981,7 +964,7 @@
         "url": "https://github.com/kpcpark"
       },
       "license": "MIT",
-      "bundle_sha256": "9345ac8e385e72548ed5afc541fc50b0008d9ae86e4919672c8393d58f932d30",
+      "bundle_sha256": "f4dfd7f8beedb144fc32c6f6bcef376655ab3eaebe5ef1788978f0962c3ff060",
       "pricing": {
         "mode": "free",
         "price_usd": 0
@@ -1001,7 +984,7 @@
       ],
       "verification": {
         "tier_reached": 1,
-        "verified_at": "2026-12-21T21:19:06Z",
+        "verified_at": "2026-12-21T22:07:04Z",
         "engine_version": "vericrate-cli/0.2.0",
         "checks": {
           "safety_gate": "pass",
@@ -1045,8 +1028,7 @@
         "mechanism-design",
         "contract-theory",
         "exact-arithmetic",
-        "game-theory",
-        "bilingual"
+        "game-theory"
       ],
       "install_snippets": {
         "claude": "uvx vericrate add incentive-mechanism-sanity-checker --target claude",
@@ -1087,8 +1069,7 @@
       "title": "Lean 4 Statement.lean Spec Isolator & Axiom Guard",
       "summary": "Audits Lean 4 proof-free *Statement.lean files, JSON spec bundles, and repo directories for Mathlib/Std/Init-only imports, zero tactic proofs/sorry/trust-boundary escapes, and REVIEW_GUIDE.md LF-normalized SHA-256 pins.",
       "languages": [
-        "en",
-        "ko"
+        "en"
       ],
       "version": "1.0.0",
       "author": {
@@ -1098,7 +1079,7 @@
         "url": "https://github.com/kpcpark"
       },
       "license": "MIT",
-      "bundle_sha256": "69cc8c5c3e25ec5b3536dd388c3ce76c9a3b75e147d13130b37588052a66cf9e",
+      "bundle_sha256": "eaeb253d2c4dddbfe90b45a547fd910e1d3fc8d5bec9910c4ef26d53b60835c2",
       "pricing": {
         "mode": "free",
         "price_usd": 0
@@ -1118,7 +1099,7 @@
       ],
       "verification": {
         "tier_reached": 1,
-        "verified_at": "2026-12-21T21:19:06Z",
+        "verified_at": "2026-12-21T22:07:04Z",
         "engine_version": "vericrate-cli/0.2.0",
         "checks": {
           "safety_gate": "pass",
@@ -1167,8 +1148,7 @@
         "lean4",
         "formal-verification",
         "statement-isolation",
-        "mathlib",
-        "bilingual"
+        "mathlib"
       ],
       "install_snippets": {
         "claude": "uvx vericrate add lean4-statement-spec-isolator --target claude",
@@ -1217,8 +1197,7 @@
       "title": "Palomar Registry Submission Pre-Flight Auditor",
       "summary": "Audits real Lean 4 repositories and submission manifests for formalization.yaml, lean-toolchain, Challenge/Solution isolation, theorem parity, and comment-stripped trust-boundary hygiene.",
       "languages": [
-        "en",
-        "ko"
+        "en"
       ],
       "version": "1.1.0",
       "author": {
@@ -1228,7 +1207,7 @@
         "url": "https://github.com/kpcpark"
       },
       "license": "MIT",
-      "bundle_sha256": "e4c9c24a3c9b0f9e70b94f2c6cbf8ee39b506ac673578dcba5bb026519e4832d",
+      "bundle_sha256": "1e202f8b63aa05a62c537a47e36ea5e11cd7cd7b430b533cabbd119e6b2954d8",
       "pricing": {
         "mode": "free",
         "price_usd": 0
@@ -1248,7 +1227,7 @@
       ],
       "verification": {
         "tier_reached": 1,
-        "verified_at": "2026-12-21T21:19:07Z",
+        "verified_at": "2026-12-21T22:07:04Z",
         "engine_version": "vericrate-cli/0.2.0",
         "checks": {
           "safety_gate": "pass",
@@ -1303,8 +1282,7 @@
         "lean4",
         "palomar",
         "formal-registry",
-        "provenance",
-        "bilingual"
+        "provenance"
       ],
       "install_snippets": {
         "claude": "uvx vericrate add palomar-submission-preflight --target claude",
@@ -1367,8 +1345,7 @@
       "title": "Zero-Float Algorithm Crossover & Exact Benchmark Auditor",
       "summary": "Audits algorithm crossover claims, competitive ratios, and DP/online-algorithm optimality tables in JSON or CSV using exact Fraction and Decimal arithmetic, blocking float drift, NaN/Inf, and bound violations.",
       "languages": [
-        "en",
-        "ko"
+        "en"
       ],
       "version": "1.0.0",
       "author": {
@@ -1378,7 +1355,7 @@
         "url": "https://github.com/kpcpark"
       },
       "license": "MIT",
-      "bundle_sha256": "e4275e0ecb541aee483e66a0906ddc059f2332e20a3b5c6e8bf4eafea4c4d6b9",
+      "bundle_sha256": "8bc8fcc2e69e1f2e82beff3466d61654f73aa377c96aadcf3eb6854ea8d41781",
       "pricing": {
         "mode": "free",
         "price_usd": 0
@@ -1398,7 +1375,7 @@
       ],
       "verification": {
         "tier_reached": 1,
-        "verified_at": "2026-12-21T21:19:08Z",
+        "verified_at": "2026-12-21T22:07:05Z",
         "engine_version": "vericrate-cli/0.2.0",
         "checks": {
           "safety_gate": "pass",
@@ -1443,8 +1420,7 @@
         "algorithms",
         "exact-arithmetic",
         "benchmarking",
-        "reproducibility",
-        "bilingual"
+        "reproducibility"
       ],
       "install_snippets": {
         "claude": "uvx vericrate add zero-float-algorithm-benchmark --target claude",

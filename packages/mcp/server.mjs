@@ -263,7 +263,7 @@ export const TOOL_DEFINITIONS = [
           enum: ["formal-spec", "enterprise-sop", "technical-verification"],
           description: "Filter by track.",
         },
-        language: { type: "string", description: "BCP-47 language tag (e.g. 'en', 'ko')." },
+        language: { type: "string", description: "BCP-47 language tag (any ISO 639-1 / BCP-47 code, e.g. 'en', 'de', 'fr', 'ja', 'es')." },
         target: {
           type: "string",
           enum: ["claude", "cursor", "codex", "antigravity", "mcp", "lean4"],

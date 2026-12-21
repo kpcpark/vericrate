@@ -42,7 +42,8 @@ body:
     id: languages
     attributes:
       label: Languages
-      placeholder: en, ko
+      description: Comma-separated BCP-47 / ISO 639-1 language codes desired for this pack (any language is welcome).
+      placeholder: e.g. en (or de, fr, es, ja, ko, zh)
     validations:
       required: true
 

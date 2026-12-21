@@ -63,7 +63,7 @@
         "type": "string",
         "pattern": "^[a-z]{2}(-[A-Z]{2})?$"
       },
-      "description": "BCP-47 language tags supported by the item (e.g. ['en'], ['ko', 'en'])."
+      "description": "BCP-47 language tags supported by the item (any ISO 639-1 / BCP-47 tag, e.g. ['en'], ['de'], ['fr'], ['ja'])."
     },
     "version": {
       "type": "string",

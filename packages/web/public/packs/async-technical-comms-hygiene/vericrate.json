@@ -6,8 +6,7 @@
   "title": "Async Technical & Client Comms Hygiene Linter",
   "summary": "Audits asynchronous technical emails, GitHub issue/PR replies, RFCs, and incident updates (.json/.md/.txt) to block unapproved live-call offers, credential/path/PII exposure, placeholder stubs, unverified affiliation claims, and unanswered questions.",
   "languages": [
-    "en",
-    "ko"
+    "en"
   ],
   "version": "1.0.0",
   "author": {
@@ -17,7 +16,7 @@
     "url": "https://github.com/kpcpark"
   },
   "license": "MIT",
-  "bundle_sha256": "b406dd85eaf7bdb7b6b95367e4be2695076834d69a023b522430b0b0e5d0767d",
+  "bundle_sha256": "124e8af100b8a939a9055f69716c7bb6dcd569aa22cb777a35fecda7fb16422f",
   "pricing": {
     "mode": "free",
     "price_usd": 0
@@ -37,7 +36,7 @@
   ],
   "verification": {
     "tier_reached": 1,
-    "verified_at": "2026-12-21T21:19:03Z",
+    "verified_at": "2026-12-21T22:07:01Z",
     "engine_version": "vericrate-cli/0.2.0",
     "checks": {
       "safety_gate": "pass",
@@ -53,7 +52,7 @@
   "public_spec": {
     "problem": "AI-drafted external emails, GitHub replies, RFCs, and incident updates often slip in unapproved synchronous meeting offers, expose tokens, phone numbers, personal emails, or local workstation paths, leave TBD placeholders or unverified endorsement claims, or omit answers to incoming questions.",
     "failure_modes_prevented": [
-      "Unapproved synchronous call, Zoom, Google Meet, Calendly, or Korean live-meeting offers in async-only workflows",
+      "Unapproved synchronous call, Zoom, Google Meet, or Calendly offers in async-only workflows",
       "Accidental disclosure of API tokens, Bearer credentials, phone numbers, local workstation paths, or personal emails",
       "Unfinished placeholder stubs (TBD, TODO, [INSERT LINK]) and unverified institutional affiliation or endorsement claims",
       "Partial responses that miss 1:1 answers to incoming questions or add unapproved SLA/legal guarantees"
@@ -67,7 +66,7 @@
     "files": [
       "SKILL.md",
       "verify.py",
-      "examples/fail_korean_call_and_secret.md",
+      "examples/fail_call_and_secret.md",
       "examples/fail_local_path_leak.txt",
       "examples/fail_reply.json",
       "examples/pass_incident_update.txt",
@@ -79,7 +78,6 @@
     "enterprise-sop",
     "async-comms",
     "privacy-hygiene",
-    "technical-writing",
-    "bilingual"
+    "technical-writing"
   ]
 }

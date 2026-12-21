@@ -4,10 +4,9 @@
   "kind": "pack",
   "track": "enterprise-sop",
   "title": "Contract Clause Risk & Omission Auditor",
-  "summary": "Audits commercial MSA, SaaS, DPA, and Korean service contracts (.md/.txt) plus structured JSON reviews for missing mandatory clauses, toxic terms, exact line/quote anchors, and redline escalation.",
+  "summary": "Audits commercial MSA, SaaS, DPA, and service agreements (.md/.txt) plus structured JSON reviews for missing mandatory clauses, toxic terms, exact line/quote anchors, and redline escalation.",
   "languages": [
-    "en",
-    "ko"
+    "en"
   ],
   "version": "1.0.0",
   "author": {
@@ -17,7 +16,7 @@
     "url": "https://github.com/kpcpark"
   },
   "license": "MIT",
-  "bundle_sha256": "5e9de474bb7c10fb0cbe7a048ed4c9f183e1af9b01beb35720e4cd6d3256a1b2",
+  "bundle_sha256": "583607bd512c8ad9b794fa5eb726a71b37452bb99ab57893acd27d914b5eaa9e",
   "pricing": {
     "mode": "free",
     "price_usd": 0
@@ -37,7 +36,7 @@
   ],
   "verification": {
     "tier_reached": 1,
-    "verified_at": "2026-12-21T21:19:05Z",
+    "verified_at": "2026-12-21T22:07:03Z",
     "engine_version": "vericrate-cli/0.2.0",
     "checks": {
       "safety_gate": "pass",
@@ -53,13 +52,13 @@
   "public_spec": {
     "problem": "Free-form LLM contract reviews frequently overlook missing mandatory clauses (confidentiality, IP, liability cap, termination, governing law), fail to flag toxic provisions (unlimited liability, unilateral no-notice termination, silent auto-renewal, background IP transfer, unilateral modification), or omit verbatim line and section citations.",
     "failure_modes_prevented": [
-      "Silent omission of mandatory baseline clauses in EN/KO contracts (.md/.txt) and 6-category JSON reviews",
+      "Silent omission of mandatory baseline clauses in .md/.txt contracts and 6-category JSON reviews",
       "Unflagged toxic clauses: unlimited liability, unilateral immediate termination, auto-renewal traps, overbroad background IP transfer, and unilateral modification",
       "False positives on standard safe/negated phrasing (capped liability, 30-day notice, retained pre-existing IP)",
       "Unanchored legal risk claims lacking exact section headings, 1-based line numbers, and verbatim quote excerpts",
       "High-risk clauses delivered without actionable redline proposals, escalation owner, or legal-counsel disclaimer"
     ],
-    "sample_interface": "Modes (auto-detected by extension):\n1) JSON Review: python verify.py examples/pass_review.json -> {\"ok\": true, \"categories_covered\": 6, \"high_risk_count\": 1}\n2) EN/KO Contract (.md/.txt): python verify.py examples/fail_toxic_saas_en.md | examples/fail_toxic_contract_ko.md -> {\"ok\": false, \"clauses_extracted\": 7, \"findings\": [{\"code\": \"toxic_unlimited_liability\", \"severity\": \"high\", \"clause_ref\": \"...\", \"line\": 25, \"quote\": \"...\", \"remediation\": \"...\"}]}\n3) Self-Test: python verify.py --self-test -> {\"ok\": true, \"passed\": 6, \"failed\": 0, \"cases\": [...]}",
+    "sample_interface": "Modes (auto-detected by extension):\n1) JSON Review: python verify.py examples/pass_review.json -> {\"ok\": true, \"categories_covered\": 6, \"high_risk_count\": 1}\n2) Commercial Contract (.md/.txt): python verify.py examples/fail_toxic_saas.md | examples/fail_toxic_contract.md -> {\"ok\": false, \"clauses_extracted\": 6, \"findings\": [{\"code\": \"toxic_unlimited_liability\", \"severity\": \"high\", \"clause_ref\": \"...\", \"line\": 24, \"quote\": \"...\", \"remediation\": \"...\"}]}\n3) Self-Test: python verify.py --self-test -> {\"ok\": true, \"passed\": 6, \"failed\": 0, \"cases\": [...]}",
     "install_command": "vericrate add contract-clause-risk-auditor --target claude"
   },
   "payload": {
@@ -70,17 +69,16 @@
       "verify.py",
       "examples/pass_review.json",
       "examples/fail_review.json",
-      "examples/pass_msa_en.md",
-      "examples/fail_toxic_saas_en.md",
-      "examples/pass_service_agreement_ko.txt",
-      "examples/fail_toxic_contract_ko.md"
+      "examples/pass_msa.md",
+      "examples/fail_toxic_saas.md",
+      "examples/pass_service_agreement.txt",
+      "examples/fail_toxic_contract.md"
     ]
   },
   "tags": [
     "enterprise-sop",
     "legal-ops",
     "contract-review",
-    "risk-audit",
-    "bilingual"
+    "risk-audit"
   ]
 }

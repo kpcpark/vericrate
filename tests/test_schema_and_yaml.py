@@ -21,7 +21,7 @@ def sample_valid_pack_manifest() -> dict:
         "track": "technical-verification",
         "title": "Demo Safety Pack",
         "summary": "A deterministic test pack demonstrating VeriCrate Tier 0 and Tier 1 checks.",
-        "languages": ["en", "ko"],
+        "languages": ["en", "de"],
         "version": "1.0.0",
         "author": {
             "name": "Yoon-Jong Lee",

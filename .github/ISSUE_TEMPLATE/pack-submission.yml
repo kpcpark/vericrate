@@ -43,8 +43,8 @@ body:
     id: languages
     attributes:
       label: Languages
-      description: Comma-separated ISO 639-1 language codes supported by the pack.
-      placeholder: en, ko
+      description: Comma-separated BCP-47 / ISO 639-1 language codes supported by the pack (any language is welcome).
+      placeholder: e.g. en (or de, fr, es, ja, ko, zh)
     validations:
       required: true
 

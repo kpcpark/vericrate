@@ -1,7 +1,6 @@
 # Citation-Verified Research & Executive Brief (`citation-verified-research-brief`)
 
-> **EN:** Production SOP for drafting audit-ready research and executive briefs where every factual or quantitative claim binds to a verified arXiv ID or DOI before delivery.
-> **KO:** 모든 사실적·정량적 주장이 검증된 arXiv ID 또는 DOI에 1:1로 연결된 감사 대응형 리서치·경영진 브리프 작성용 실무 SOP입니다.
+> Production SOP for drafting audit-ready research and executive briefs where every factual or quantitative claim binds to a verified arXiv ID or DOI before delivery.
 
 ## 1. When to Use
 
@@ -13,7 +12,7 @@
 
 1. **Markdown Research Brief (`.md`) — Daily Practitioner Format:**
    - Narrative brief with inline numeric citations (`[1]`, `[2]`, `[1, 2]`, `[1-3]`), inline `arXiv:YYMM.NNNNN` IDs, or inline DOIs (`10.xxxx/...`).
-   - Must include a `## References` (or Korean `## 참고문헌`) section with numbered entries starting at `[1]`, each anchored to a valid arXiv ID or DOI.
+   - Must include a `## References` (or `## Bibliography`) section with numbered entries starting at `[1]`, each anchored to a valid arXiv ID or DOI.
 2. **Structured Brief JSON (`.json`) — Machine-Readable Pipeline Format:**
    - JSON object with `title`, `decision_scope`, `references[]` (`id`, `title`, `authors`, `arxiv_id`/`doi`), and `claims[]` (`id`, `statement`, `source_ids`, `scope_note`, `confidence` in `high | medium | caveated`).
 
@@ -22,7 +21,7 @@
 1. **Gather Primary Sources First:** Record exact `arXiv` ID (`YYMM.NNNNN[vN]`) or `DOI` (`10.<prefix>/<suffix>`) from retrieved metadata—never from model memory.
 2. **Draft with Explicit Scope & Inline Anchors:**
    - State `Decision Scope` upfront so readers know the exact boundary of conclusions.
-   - Attach `[N]`, `arXiv:...`, or `DOI` directly to every sentence containing metrics (`%`, `$`, `x`, `ms`/`GB`) or empirical assertions (`outperforms`, `reduces`, `increases`, `achieves`, `proves`). Bilingual parser support also recognizes Korean section headings (`## 참고문헌`) and empirical/multiplier cues (`배`, `감소`, `증가`, `향상`, `입증`).
+   - Attach `[N]`, `arXiv:...`, or `DOI` directly to every sentence containing metrics (`%`, `$`, `x`, `ms`/`GB`) or empirical assertions (`outperforms`, `reduces`, `increases`, `achieves`, `proves`).
 3. **Run Offline Deterministic Gate:**
    ```bash
    python verify.py brief.md
@@ -43,7 +42,7 @@ When `verify.py` exits `1`, inspect `findings[]` / `errors[]`, apply the exact r
 
 | Failure Code | Root Cause | Deterministic Repair Action |
 | --- | --- | --- |
-| `missing_references_section` | Missing `## References` (or `## 참고문헌`) or no `[1]` entry | Add `## References` with numbered `[1]`..`[N]` scholarly entries. |
+| `missing_references_section` | Missing `## References` (or `## Bibliography`) or no `[1]` entry | Add `## References` with numbered `[1]`..`[N]` scholarly entries. |
 | `dangling_citation` | Inline `[N]` points to a missing reference ID | Add the verified `[N]` entry to References or fix the citation index typo. |
 | `orphan_reference` | Reference `[N]` is never cited in the body | Cite `[N]` on the specific supporting claim sentence or remove the unused entry. |
 | `malformed_arxiv_id` | Invalid arXiv `YYMM` (e.g., month `13`) or syntax | Re-fetch the exact identifier from `https://arxiv.org/abs/...` and replace. |

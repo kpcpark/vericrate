@@ -2,7 +2,7 @@
 
 Supports:
 1. Structured contract review JSON (*.json) with 6-category coverage and escalation rules.
-2. Direct EN/KO commercial contract text files (*.md, *.txt) with section/clause
+2. Direct commercial contract text files (*.md, *.txt) with section/clause
    extraction, mandatory baseline clause checks, and toxic-clause detection with
    verbatim quote anchors and safe-negation handling.
 """
@@ -27,134 +27,116 @@ VALID_RISKS = {"low", "medium", "high"}
 
 CONTRACT_EXTENSIONS = {".md", ".txt"}
 
-# Heading extraction patterns (Markdown, English Section/Article/Clause, Korean 제N조)
+# Heading extraction patterns (Markdown, Section/Article/Clause, numbered headings)
 RE_MD_HEADING = re.compile(r"^\s*#{1,6}\s+(.+?)\s*$")
-RE_KO_ARTICLE_HEADING = re.compile(
-    r"^\s*(?:\*{1,2})?(제\s*\d+\s*조(?:\s*의\s*\d+)?)"
-    r"(?:(?:\s*[\(\[（][^)\]）]{1,60}[\)\]）])"
-    r"|(?:\s*[.:–—\-]\s*[^\n]{1,70})"
-    r"|(?:\s+[^\n]{1,50}))?(?:\*{1,2})?\s*$"
-)
-RE_KO_PROSE_PARTICLE = re.compile(r"^\s*제\s*\d+\s*조(?:\s*의\s*\d+)?[가-힣]")
-RE_KO_SENTENCE_END = re.compile(r"(?:다|요|함|됨)\.\s*$")
 RE_EN_SECTION_HEADING = re.compile(
     r"^\s*(?:\*{1,2})?((?:Section|Article|Clause)\s+(?:\d+(?:\.\d+)*|[IVXLC]+)\b"
     r"(?:\s*[.:–—\-]\s*[^\n]{1,80})?)(?:\*{1,2})?\s*$",
     re.IGNORECASE,
 )
 RE_NUM_TITLE_HEADING = re.compile(
-    r"^\s*(\d+\.\s+[A-Z가-힣][^\n]{1,65})\s*$"
+    r"^\s*(\d+\.\s+[A-Z][^\n]{1,65})\s*$"
 )
 
 # Sentence/sub-clause boundary splitting inside a section
 RE_BLOCK_SPLIT = re.compile(
-    r"(?:\r?\n\s*\r?\n+|\r?\n(?=\s*(?:[-*•]\s+|\d+(?:\.\d+)*\.?\s+|\(\d+\)\s*|[①-⑮]\s*)))"
+    r"(?:\r?\n\s*\r?\n+|\r?\n(?=\s*(?:[-*•]\s+|\d+(?:\.\d+)*\.?\s+|\(\d+\)\s*)))"
 )
 RE_SENTENCE_BOUNDARY = re.compile(
     r"(?<!\bInc)(?<!\bLtd)(?<!\bCorp)(?<!\bNo)(?<!\bSec)(?<!\bArt)"
     r"(?<!\bU\.S)(?<!\be\.g)(?<!\bi\.e)(?<!\bvs)"
-    r"(?<=[.!?。])\s+(?=[A-Z가-힣\"'“(0-9])"
+    r"(?<=[.!?])\s+(?=[A-Z\"'“(0-9])"
 )
 
-# Mandatory baseline clause definitions for EN/KO .md & .txt contracts
+# Mandatory baseline clause definitions for .md & .txt contracts
 MANDATORY_CLAUSES: tuple[dict[str, Any], ...] = (
     {
         "key": "confidentiality",
-        "label": "Confidentiality / 비밀유지",
+        "label": "Confidentiality",
         "heading_re": re.compile(
-            r"\b(?:confidentiality|confidential\s+information|non[\-\s]?disclosure)\b"
-            r"|비밀\s*유지|기밀\s*유지|비밀\s*준수|비밀\s*보호",
+            r"\b(?:confidentiality|confidential\s+information|non[\-\s]?disclosure)\b",
             re.IGNORECASE,
         ),
         "body_re": re.compile(
-            r"\b(?:confidential\s+information|non[\-\s]?disclosure|keep\s+confidential|hold\s+in\s+strict\s+confidence)\b"
-            r"|비밀\s*유지|기밀\s*유지|비밀\s*정보|기밀\s*정보|비밀을\s*(?:누설|유출|공개)",
+            r"\b(?:confidential\s+information|non[\-\s]?disclosure|keep\s+confidential|hold\s+in\s+strict\s+confidence)\b",
             re.IGNORECASE,
         ),
         "remediation": (
-            "Add a mutual Confidentiality / 비밀유지 clause defining confidential information, "
+            "Add a mutual Confidentiality clause defining confidential information, "
             "permitted disclosures, standard exclusions, and survival period (typically 3-5 years)."
         ),
     },
     {
         "key": "intellectual_property",
-        "label": "Intellectual Property / 지식재산권",
+        "label": "Intellectual Property",
         "heading_re": re.compile(
-            r"\b(?:intellectual\s+property|ip\s+(?:ownership|rights?)|ownership\s+of\s+deliverables)\b"
-            r"|지식\s*재산권|지적\s*재산권|저작권|산출물(?:의)?\s*귀속",
+            r"\b(?:intellectual\s+property|ip\s+(?:ownership|rights?)|ownership\s+of\s+deliverables)\b",
             re.IGNORECASE,
         ),
         "body_re": re.compile(
-            r"\b(?:intellectual\s+property|pre[\-\s]?existing\s+ip|background\s+ip|ip\s+rights?|work\s+product|deliverables?\s+(?:ownership|rights?))\b"
-            r"|지식\s*재산권|지적\s*재산권|저작권|특허권|산출물(?:의)?\s*(?:소유권|귀속)",
+            r"\b(?:intellectual\s+property|pre[\-\s]?existing\s+ip|background\s+ip|ip\s+rights?|work\s+product|deliverables?\s+(?:ownership|rights?))\b",
             re.IGNORECASE,
         ),
         "remediation": (
-            "Add an Intellectual Property / 지식재산권 clause distinguishing pre-existing/background IP "
+            "Add an Intellectual Property clause distinguishing pre-existing/background IP "
             "(retained by each owning party) from project deliverables and license scope."
         ),
     },
     {
         "key": "limitation_of_liability",
-        "label": "Limitation of Liability / 손해배상 책임한도",
+        "label": "Limitation of Liability",
         "heading_re": re.compile(
-            r"\b(?:limitation\s+of\s+liability|liability(?:\s+cap)?|damages\s+and\s+liability)\b"
-            r"|손해\s*배상|책임\s*(?:의\s*)?한도|배상\s*책임",
+            r"\b(?:limitation\s+of\s+liability|liability(?:\s+cap)?|damages\s+and\s+liability)\b",
             re.IGNORECASE,
         ),
         "body_re": re.compile(
             r"\b(?:limitation\s+of\s+liability|aggregate\s+liability|total\s+liability|maximum\s+liability|"
             r"liability\s+cap|unlimited\s+liability|uncapped\s+(?:liability|damages)|"
-            r"liability\s+shall\s+not\s+exceed|in\s+no\s+event\s+shall\s+.{0,40}\s+be\s+liable)\b"
-            r"|손해\s*배상|배상\s*책임|책임\s*(?:의\s*)?한도|배상\s*한도|무제한\s*책임",
+            r"liability\s+shall\s+not\s+exceed|in\s+no\s+event\s+shall\s+.{0,40}\s+be\s+liable)\b",
             re.IGNORECASE,
         ),
         "remediation": (
-            "Add a Limitation of Liability / 손해배상 책임한도 clause capping aggregate liability "
+            "Add a Limitation of Liability clause capping aggregate liability "
             "(e.g., 12 months of fees paid) and excluding indirect or consequential damages."
         ),
     },
     {
         "key": "termination",
-        "label": "Termination / 계약 해지",
+        "label": "Termination",
         "heading_re": re.compile(
-            r"\b(?:term\s+and\s+termination|termination|cancellation|term,?\s+renewal,?\s+and\s+termination)\b"
-            r"|해지|해제|계약\s*기간\s*및\s*해지|계약의\s*종료",
+            r"\b(?:term\s+and\s+termination|termination|cancellation|term,?\s+renewal,?\s+and\s+termination)\b",
             re.IGNORECASE,
         ),
         "body_re": re.compile(
             r"\b(?:terminate\s+this\s+agreement|right\s+to\s+terminate|termination\s+for\s+(?:cause|convenience)|"
-            r"upon\s+termination|written\s+notice\s+of\s+termination)\b"
-            r"|계약을\s*해지|해지할\s*수\s*있|계약\s*해지|해지\s*통지|즉시\s*해지",
+            r"upon\s+termination|written\s+notice\s+of\s+termination)\b",
             re.IGNORECASE,
         ),
         "remediation": (
-            "Add a Termination / 계약 해지 clause specifying notice period (e.g., 30 days' prior written notice), "
+            "Add a Termination clause specifying notice period (e.g., 30 days' prior written notice), "
             "material breach cure period, and post-termination data return/refund obligations."
         ),
     },
     {
         "key": "governing_law",
-        "label": "Governing Law & Dispute Resolution / 준거법 및 관할",
+        "label": "Governing Law & Dispute Resolution",
         "heading_re": re.compile(
-            r"\b(?:governing\s+law|dispute\s+resolution|jurisdiction|arbitration|choice\s+of\s+law|venue)\b"
-            r"|준거법|분쟁\s*해결|관할\s*법원|재판\s*관할|중재",
+            r"\b(?:governing\s+law|dispute\s+resolution|jurisdiction|arbitration|choice\s+of\s+law|venue)\b",
             re.IGNORECASE,
         ),
         "body_re": re.compile(
             r"\b(?:governed\s+by\s+(?:and\s+construed\s+in\s+accordance\s+with\s+)?the\s+laws?\s+of|"
-            r"exclusive\s+jurisdiction|binding\s+arbitration|disputes?\s+arising\s+(?:out\s+of|under))\b"
-            r"|준거법|대한민국\s*법(?:률|령)|관할\s*법원|전속\s*(?:적\s*)?관할|대한상사중재원|분쟁(?:을|의)\s*해결",
+            r"exclusive\s+jurisdiction|binding\s+arbitration|disputes?\s+arising\s+(?:out\s+of|under))\b",
             re.IGNORECASE,
         ),
         "remediation": (
-            "Add a Governing Law & Dispute Resolution / 준거법 및 관할 clause specifying applicable law, "
+            "Add a Governing Law & Dispute Resolution clause specifying applicable law, "
             "exclusive venue or arbitration forum, and pre-litigation escalation."
         ),
     },
 )
 
-# Toxic clause detection rules (EN & KO) with explicit safe/negation exclusions
+# Toxic clause detection rules with explicit safe/negation exclusions
 TOXIC_RULES: tuple[dict[str, Any], ...] = (
     {
         "code": "toxic_unlimited_liability",
@@ -163,9 +145,7 @@ TOXIC_RULES: tuple[dict[str, Any], ...] = (
             r"(?:"
             r"\b(?:aggregate|total|maximum|cumulative|each\s+party'?s|neither\s+party'?s)?\s*liability\s+shall\s+not\s+exceed\b|"
             r"\b(?:not|no|never)\s+(?:be\s+)?(?:subject\s+to\s+|assume\s+|incur\s+)?(?:unlimited|uncapped)\s+(?:liability|damages)\b|"
-            r"\b(?:excluding|except\s+for)\s+(?:fraud|willful\s+misconduct|gross\s+negligence|bodily\s+injury)\b|"
-            r"손해\s*배상\s*책임\s*(?:의\s*)?(?:총액|합계|한도)(?:는|은)\s*.{0,50}초과하지\s*않|"
-            r"무제한\s*(?:책임|손해\s*배상)(?:을|를)?\s*(?:부담하지\s*않|지지\s*않|배제)"
+            r"\b(?:excluding|except\s+for)\s+(?:fraud|willful\s+misconduct|gross\s+negligence|bodily\s+injury)\b"
             r")",
             re.IGNORECASE,
         ),
@@ -176,12 +156,7 @@ TOXIC_RULES: tuple[dict[str, Any], ...] = (
             r"\bno\s+(?:limit|limitation|cap|maximum)\s+(?:on|to|as\s+to)\s+(?:its\s+|total\s+|aggregate\s+)?(?:liability|damages)\b|"
             r"\bwithout\s+(?:any\s+)?(?:limit|limitation|cap)\s+(?:on|to|as\s+to)?\s*(?:its\s+|total\s+|aggregate\s+)?(?:liability|damages)\b|"
             r"\bwaives?\s+(?:any|all)\s+limitation(?:s)?\s+of\s+liability\b|"
-            r"\bliab(?:le|ility)\s+for\s+all\s+(?:direct,?\s+)?(?:indirect|consequential|incidental|special|punitive).{0,45}without\s+(?:any\s+)?(?:cap|limit)\b|"
-            r"무제한(?:의|으로)?\s*(?:손해\s*배상|책임)|"
-            r"한도\s*없(?:는|이)\s*(?:모든\s*)?(?:무제한\s*)?(?:손해\s*배상|배상\s*책임|책임)|"
-            r"상한(?:선|액)?\s*없(?:이|는)\s*(?:손해\s*배상|배상|책임)|"
-            r"(?:손해\s*배상\s*)?책임\s*(?:의\s*)?한도(?:를|가|는|은)?\s*(?:두지\s*않|없으며|없다|적용하지\s*않|제한하지\s*않)|"
-            r"배상\s*한도(?:를|가|는|은)?\s*(?:두지\s*않|없)"
+            r"\bliab(?:le|ility)\s+for\s+all\s+(?:direct,?\s+)?(?:indirect|consequential|incidental|special|punitive).{0,45}without\s+(?:any\s+)?(?:cap|limit)\b"
             r")",
             re.IGNORECASE,
         ),
@@ -197,10 +172,7 @@ TOXIC_RULES: tuple[dict[str, Any], ...] = (
             r"(?:"
             r"\b(?:shall|may|will)\s+not\s+(?:unilaterally\s+)?terminate\b|"
             r"\b(?:may|shall)\s+not\s+terminate\s+without\s+(?:prior\s+)?(?:written\s+)?notice\b|"
-            r"\b(?:bankruptcy|insolvency|receivership|assignment\s+for\s+the\s+benefit\s+of\s+creditors)\b|"
-            r"일방적(?:으로)?\s*해지할\s*수\s*없|"
-            r"사전\s*(?:서면\s*)?통지\s*없이\s*해지할\s*수\s*없|"
-            r"(?:파산|회생\s*절차|부도|지급\s*불능)"
+            r"\b(?:bankruptcy|insolvency|receivership|assignment\s+for\s+the\s+benefit\s+of\s+creditors)\b"
             r")",
             re.IGNORECASE,
         ),
@@ -210,18 +182,13 @@ TOXIC_RULES: tuple[dict[str, Any], ...] = (
             r"\bterminate\s+(?:this\s+agreement|the\s+services?|customer'?s\s+access)\s+(?:and\s+suspend\s+\w+\s+)?(?:immediately\s+)?(?:at\s+any\s+time\s+)?(?:for\s+any\s+reason(?:\s+or\s+no\s+reason)?|without\s+cause|for\s+convenience|in\s+its\s+sole\s+discretion)\s*,?\s*(?:and\s+)?(?:immediately|without\s+(?:prior\s+|advance\s+)?(?:written\s+)?notice)\b|"
             r"\bterminate\s+(?:this\s+agreement|the\s+services?)\s+(?:and\s+suspend\s+[\w\s]{0,25})?(?:immediately\s+)?without\s+(?:cause\s+or\s+)?(?:prior\s+|advance\s+)?(?:written\s+)?notice\b|"
             r"\bimmediately\s+terminate\s+(?:this\s+agreement|the\s+services?)\s+(?:at\s+any\s+time\s+)?(?:without\s+(?:cause|notice|prior\s+notice)|for\s+any\s+reason|in\s+its\s+sole\s+discretion)\b|"
-            r"\bunilaterally\s+terminate\s+(?:this\s+agreement|the\s+services?).{0,60}(?:immediately|without\s+(?:prior\s+|advance\s+)?(?:written\s+)?notice|without\s+cause)\b|"
-            r"(?:사전\s*(?:서면\s*)?통지(?:나\s*최고)?|별도의?\s*(?:사전\s*)?통지)\s*없이\s*(?:언제든지\s*)?(?:즉시\s*)?(?:일방적(?:으로)?\s*)?(?:본\s*계약을\s*)?해지|"
-            r"정당한\s*사유(?:나\s*(?:사전\s*)?통지)?\s*없이\s*(?:언제든지\s*)?(?:즉시\s*)?(?:일방적(?:으로)?\s*)?(?:본\s*계약을\s*)?해지|"
-            r"사유를\s*불문하고\s*(?:사전\s*통지\s*없이\s*)?(?:즉시\s*)?(?:일방적(?:으로)?\s*)?(?:본\s*계약을\s*)?해지|"
-            r"일방적(?:으로)?\s*(?:즉시\s*)?(?:본\s*계약을\s*)?해지할\s*수\s*있|"
-            r"즉시\s*일방\s*해지"
+            r"\bunilaterally\s+terminate\s+(?:this\s+agreement|the\s+services?).{0,60}(?:immediately|without\s+(?:prior\s+|advance\s+)?(?:written\s+)?notice|without\s+cause)\b"
             r")",
             re.IGNORECASE,
         ),
         "remediation": (
             "Replace unilateral immediate termination with mutual termination rights requiring at least "
-            "30 days' prior written notice (30일 전 서면 통지), a 15-30 day cure period for material breach, "
+            "30 days' prior written notice, a 15-30 day cure period for material breach, "
             "and pro-rata refund of prepaid unearned fees."
         ),
     },
@@ -231,9 +198,7 @@ TOXIC_RULES: tuple[dict[str, Any], ...] = (
         "safe_re": re.compile(
             r"(?:"
             r"\b(?:shall|will|does)\s+not\s+automatically\s+renew\b|"
-            r"\bno\s+automatic\s+renewal\b|"
-            r"자동(?:으로)?\s*(?:갱신|연장)되지\s*않|"
-            r"자동\s*(?:갱신|연장)(?:을|를)?\s*(?:배제|금지|적용하지\s*않)"
+            r"\bno\s+automatic\s+renewal\b"
             r")",
             re.IGNORECASE,
         ),
@@ -242,11 +207,7 @@ TOXIC_RULES: tuple[dict[str, Any], ...] = (
             r"\b(?:automatically|auto[\-\s]?)\s*renew(?:s|ed|al)?\b.{0,120}\b(?:without\s+(?:prior\s+|advance\s+)?(?:written\s+)?(?:notice|reminder)|no\s+(?:prior\s+)?(?:notice|reminder)|unilateral(?:ly)?\s+(?:fee|price|rate)|sole\s+discretion)\b|"
             r"\b(?:without\s+(?:prior\s+|advance\s+)?(?:written\s+)?notice)\b.{0,80}\b(?:automatically|auto[\-\s]?)\s*renew(?:s|ed|al)?\b|"
             r"\bunilateral(?:ly)?\s+(?:increase|raise|adjust|modify)\s+(?:any\s+|the\s+|subscription\s+|service\s+)?(?:fees?|pric(?:e|es|ing)|rates?)\b|"
-            r"\b(?:increase|raise|adjust)\s+(?:any\s+|the\s+|subscription\s+|service\s+)?(?:fees?|pric(?:e|es|ing)|rates?)\s+(?:upon\s+renewal\s+)?(?:at\s+any\s+time\s+)?(?:in\s+its\s+sole\s+discretion|without\s+(?:prior\s+)?(?:written\s+)?(?:notice|consent)|without\s+(?:any\s+)?cap)\b|"
-            r"(?:별도의?\s*|사전\s*)?통지\s*없이\s*자동(?:으로)?\s*(?:.{0,20})?(?:갱신|연장)|"
-            r"자동(?:으로)?\s*(?:갱신|연장).{0,50}(?:통지\s*없이|별도\s*통지\s*없이|고지\s*없이)|"
-            r"일방적(?:으로)?\s*(?:이용\s*)?(?:요금|이용료|대금|수수료|단가|가격)(?:을|를)?\s*(?:인상|증액|변경|조정)|"
-            r"(?:사전\s*(?:동의|합의|통지)\s*없이|임의로)\s*(?:이용\s*)?(?:요금|이용료|대금|수수료|단가|가격)(?:을|를)?\s*(?:인상|증액|변경|조정)"
+            r"\b(?:increase|raise|adjust)\s+(?:any\s+|the\s+|subscription\s+|service\s+)?(?:fees?|pric(?:e|es|ing)|rates?)\s+(?:upon\s+renewal\s+)?(?:at\s+any\s+time\s+)?(?:in\s+its\s+sole\s+discretion|without\s+(?:prior\s+)?(?:written\s+)?(?:notice|consent)|without\s+(?:any\s+)?cap)\b"
             r")",
             re.IGNORECASE,
         ),
@@ -262,10 +223,7 @@ TOXIC_RULES: tuple[dict[str, Any], ...] = (
             r"(?:"
             r"\b(?:each\s+party|provider|vendor|customer|client|contractor)\s+(?:shall\s+)?retains?\s+(?:all\s+)?(?:right|title|ownership|interest).{0,60}(?:pre[\-\s]?existing|background)\b|"
             r"\b(?:pre[\-\s]?existing|background)\s+(?:intellectual\s+property|ip\b|technology|materials?).{0,50}(?:shall\s+)?(?:remain(?:s)?|be\s+retained|belong(?:s)?)\s+(?:with\s+|to\s+|the\s+(?:sole\s+|exclusive\s+)?property\s+of\s+)?(?:its\s+(?:respective\s+)?owner|the\s+owning\s+party|each\s+party|such\s+party)\b|"
-            r"\b(?:nothing\s+in\s+this\s+agreement|neither\s+party)\s+(?:shall\s+)?(?:assigns?|transfers?).{0,50}(?:pre[\-\s]?existing|background)\b|"
-            r"각\s*당사자가\s*(?:사전(?:에)?|기존(?:에)?)\s*보유한\s*(?:지식\s*재산권|지적\s*재산권|기술|IP)(?:은|는)\s*(?:각|해당)\s*당사자에게\s*(?:계속\s*)?(?:귀속|유지)|"
-            r"(?:사전|기존)\s*보유\s*(?:지식\s*재산권|지적\s*재산권|IP)(?:은|는)\s*(?:원\s*권리자|보유\s*당사자|각\s*당사자|해당\s*당사자|각자|그대로)\s*(?:에게\s*)?(?:귀속|유지)|"
-            r"(?:사전|기존)\s*보유\s*(?:지식\s*재산권|지적\s*재산권|IP)(?:을|를)?\s*(?:양도|이전)(?:하지|되지)\s*않"
+            r"\b(?:nothing\s+in\s+this\s+agreement|neither\s+party)\s+(?:shall\s+)?(?:assigns?|transfers?).{0,50}(?:pre[\-\s]?existing|background)\b"
             r")",
             re.IGNORECASE,
         ),
@@ -273,16 +231,13 @@ TOXIC_RULES: tuple[dict[str, Any], ...] = (
             r"(?:"
             r"\b(?:irrevocably\s+)?(?:assigns?|transfers?|conveys?)\s+(?:and\s+(?:transfers?|conveys?)\s+)?(?:to\s+(?:provider|vendor|company|client|customer)\s+)?(?:all\s+(?:right,?\s*title,?\s*(?:and\s+)?interest\s+in\s+(?:and\s+to\s+)?)?)?(?:all\s+|any\s+)?(?:pre[\-\s]?existing|background|prior)\s+(?:intellectual\s+property|ip\b|technology|tools?|materials?|inventions?)\b|"
             r"\b(?:pre[\-\s]?existing|background)\s+(?:intellectual\s+property|ip\b|technology|materials?)\s+(?:of\s+(?:customer|client|contractor)\s+)?(?:shall\s+(?:be\s+)?(?:assigned|transferred|vest\s+in|become\s+the\s+(?:sole\s+|exclusive\s+)?property\s+of)|(?:is|are)\s+(?:hereby\s+)?(?:assigned|transferred))\b|"
-            r"\b(?:all|any)\s+(?:customer|client|contractor)\s+(?:pre[\-\s]?existing|background)\s+(?:ip\b|intellectual\s+property).{0,50}(?:assigned|transferred|owned\s+exclusively\s+by)\b|"
-            r"(?:사전\s*(?:에\s*)?보유|기존\s*(?:에\s*)?보유|기\s*보유|종전\s*보유|배경)\s*(?:하던\s*|한\s*)?(?:지식\s*재산권|지적\s*재산권|기술|저작물|IP).{0,100}(?:양도|이전|단독\s*귀속|귀속시킨다|전부\s*(?:양도|이전|귀속))|"
-            r"본\s*계약\s*(?:체결\s*)?(?:이전|전)에\s*(?:보유|개발|창작)(?:한|하던)\s*(?:지식\s*재산권|지적\s*재산권|기술|저작물|IP).{0,100}(?:양도|이전|단독\s*귀속|귀속시킨다)"
+            r"\b(?:all|any)\s+(?:customer|client|contractor)\s+(?:pre[\-\s]?existing|background)\s+(?:ip\b|intellectual\s+property).{0,50}(?:assigned|transferred|owned\s+exclusively\s+by)\b"
             r")",
             re.IGNORECASE,
         ),
         "remediation": (
-            "Carve out pre-existing / background IP so each party retains sole ownership of its pre-existing IP "
-            "(각 당사자가 사전 보유한 지식재산권은 각 당사자에게 귀속), granting only a narrow non-exclusive license "
-            "as strictly necessary to use the deliverables."
+            "Carve out pre-existing / background IP so each party retains sole ownership of its pre-existing IP, "
+            "granting only a narrow non-exclusive license as strictly necessary to use the deliverables."
         ),
     },
     {
@@ -292,9 +247,7 @@ TOXIC_RULES: tuple[dict[str, Any], ...] = (
             r"(?:"
             r"\bonly\s+(?:be\s+)?(?:amended|modified|changed)\s+(?:in\s+writing|by\s+a\s+written\s+instrument).{0,50}(?:signed\s+by\s+both|mutual\s+written)\b|"
             r"\bno\s+(?:modification|amendment).{0,45}(?:effective|valid)\s+unless\s+(?:in\s+writing|signed\s+by\s+both)\b|"
-            r"\b(?:shall|may)\s+not\s+(?:unilaterally\s+)?(?:modify|amend|change)\b|"
-            r"(?:쌍방|양\s*당사자)(?:의)?\s*(?:사전\s*)?서면\s*합의(?:에\s*의해서만|가\s*있는\s*경우에\s*한하여)|"
-            r"일방적(?:으로)?\s*(?:계약\s*(?:조건|내용|조항)|약관)(?:을|를)?\s*(?:변경|수정)(?:할\s*수\s*없|하지\s*못)"
+            r"\b(?:shall|may)\s+not\s+(?:unilaterally\s+)?(?:modify|amend|change)\b"
             r")",
             re.IGNORECASE,
         ),
@@ -302,31 +255,26 @@ TOXIC_RULES: tuple[dict[str, Any], ...] = (
             r"(?:"
             r"\bunilateral(?:ly)?\s+(?:modify|amend|change|alter|revise)\s+(?:this\s+agreement|the\s+contract|(?:pricing|fees)\s+and\s+terms?|any\s+terms?(?:\s+of\s+this\s+agreement)?|these\s+terms?)\b|"
             r"\b(?:modify|amend|change|alter|revise)\s+(?:this\s+agreement|any\s+terms?(?:\s+of\s+this\s+agreement)?|the\s+terms?(?:\s+and\s+conditions?)?)\s+(?:at\s+any\s+time\s+)?(?:in\s+its\s+sole\s+discretion|without\s+(?:prior\s+)?(?:written\s+)?(?:consent|agreement|notice)|unilaterally)\b|"
-            r"\breserves?\s+the\s+right\s+to\s+(?:unilaterally\s+)?(?:modify|amend|change|alter)\s+(?:this\s+agreement|these\s+terms?|any\s+terms?).{0,60}(?:without\s+(?:[\w'’]+\s+){0,2}(?:prior\s+)?(?:written\s+)?(?:consent|agreement|notice)|at\s+any\s+time|sole\s+discretion)\b|"
-            r"일방적(?:으로)?\s*(?:본\s*)?(?:계약(?:의)?\s*(?:조건|내용|조항)|약관)(?:을|를)?\s*(?:변경|수정|개정)|"
-            r"(?:상대방의\s*|을의\s*|고객의\s*)?(?:사전\s*)?(?:서면\s*)?(?:동의|합의)(?:나\s*통지)?\s*없이\s*(?:일방적(?:으로)?\s*)?(?:본\s*)?(?:계약(?:의)?\s*(?:조건|내용|조항)|약관)(?:을|를)?\s*(?:변경|수정|개정)|"
-            r"임의로\s*(?:본\s*)?(?:계약(?:의)?\s*(?:조건|내용|조항)|약관)(?:을|를)?\s*(?:변경|수정|개정)"
+            r"\breserves?\s+the\s+right\s+to\s+(?:unilaterally\s+)?(?:modify|amend|change|alter)\s+(?:this\s+agreement|these\s+terms?|any\s+terms?).{0,60}(?:without\s+(?:[\w'’]+\s+){0,2}(?:prior\s+)?(?:written\s+)?(?:consent|agreement|notice)|at\s+any\s+time|sole\s+discretion)\b"
             r")",
             re.IGNORECASE,
         ),
         "remediation": (
             "Require mutual written consent signed by authorized representatives of both parties "
-            "(양 당사자의 서면 합의) for any modification or amendment to contract terms."
+            "for any modification or amendment to contract terms."
         ),
     },
 )
 
 RE_AUTO_RENEWAL_MENTION = re.compile(
-    r"\b(?:automatically|auto[\-\s]?)\s*renew(?:s|ed|al)?\b|자동(?:으로)?\s*(?:갱신|연장)",
+    r"\b(?:automatically|auto[\-\s]?)\s*renew(?:s|ed|al)?\b",
     re.IGNORECASE,
 )
 RE_OPT_OUT_WINDOW = re.compile(
     r"(?:"
     r"\b(?:\d+|fifteen|thirty|forty[\-\s]?five|sixty)\s*(?:\(\d+\)\s*)?days?['’]?\s*(?:prior\s+|advance\s+)?(?:written\s+)?notice\b|"
     r"\bopt[\-\s]?out\b.{0,40}\b(?:notice|days?)\b|"
-    r"\bwritten\s+notice\s+of\s+non[\-\s]?renewal\b|"
-    r"\d+\s*일\s*전(?:까지)?\s*(?:상대방에게\s*)?(?:서면(?:으로)?\s*)?(?:통지|갱신\s*거절|이의를\s*제기)|"
-    r"갱신\s*거절\s*(?:의사(?:를)?\s*)?(?:서면\s*)?통지"
+    r"\bwritten\s+notice\s+of\s+non[\-\s]?renewal\b"
     r")",
     re.IGNORECASE,
 )
@@ -388,12 +336,6 @@ def verify_contract_review(data: dict[str, Any]) -> dict[str, Any]:
 
 
 def _detect_language(text: str) -> str:
-    ko_count = len(re.findall(r"[\uAC00-\uD7A3]", text))
-    en_count = len(re.findall(r"[A-Za-z]", text))
-    if ko_count >= 20 and en_count >= 40:
-        return "ko/en"
-    if ko_count >= 10:
-        return "ko"
     return "en"
 
 
@@ -406,13 +348,6 @@ def _parse_heading(line: str) -> str | None:
     if m_md:
         title = m_md.group(1).strip().strip("*").strip()
         return title or None
-
-    if not RE_KO_PROSE_PARTICLE.match(stripped):
-        m_ko = RE_KO_ARTICLE_HEADING.match(stripped)
-        if m_ko:
-            has_punct = bool(re.search(r"제\s*\d+\s*조(?:\s*의\s*\d+)?\s*[\(\[（.:–—\-]", stripped))
-            if has_punct or (len(stripped) <= 50 and not RE_KO_SENTENCE_END.search(stripped)):
-                return stripped.strip("*").strip()
 
     m_en = RE_EN_SECTION_HEADING.match(stripped)
     if m_en:
@@ -542,7 +477,7 @@ def _first_non_empty_line(text: str) -> str:
 
 
 def verify_contract_text(text: str, filename: str = "<contract>") -> dict[str, Any]:
-    """Deterministically audit an EN/KO .md or .txt contract for omissions and toxic clauses."""
+    """Deterministically audit a .md or .txt commercial contract for omissions and toxic clauses."""
     sections = extract_sections(text)
     lang = _detect_language(text)
     findings: list[dict[str, Any]] = []
@@ -764,22 +699,22 @@ def self_test() -> dict[str, Any]:
         f"ok={f_json.get('ok')}, errors={len(f_errors)}",
     )
 
-    # 3. Clean English MSA (.md)
-    p_en_path = base / "pass_msa_en.md"
-    p_en = verify_file(p_en_path)
-    p_en_all_mand = all(v.get("present") for v in p_en.get("mandatory_clauses", {}).values())
+    # 3. Clean Master Services Agreement (.md)
+    p_msa_path = base / "pass_msa.md"
+    p_msa = verify_file(p_msa_path)
+    p_msa_all_mand = all(v.get("present") for v in p_msa.get("mandatory_clauses", {}).values())
     _run_case(
-        "pass_msa_en.md",
-        bool(p_en.get("ok") is True and p_en_all_mand and p_en.get("clauses_extracted", 0) >= 6),
-        f"ok={p_en.get('ok')}, clauses={p_en.get('clauses_extracted')}, findings={len(p_en.get('findings', []))}",
+        "pass_msa.md",
+        bool(p_msa.get("ok") is True and p_msa_all_mand and p_msa.get("clauses_extracted", 0) >= 6),
+        f"ok={p_msa.get('ok')}, clauses={p_msa.get('clauses_extracted')}, findings={len(p_msa.get('findings', []))}",
     )
 
-    # 4. Toxic English SaaS contract (.md)
-    f_en_path = base / "fail_toxic_saas_en.md"
-    f_en_raw = f_en_path.read_text(encoding="utf-8")
-    f_en = verify_file(f_en_path)
-    f_en_codes = {f["code"] for f in f_en.get("findings", [])}
-    expected_en = {
+    # 4. Toxic SaaS contract (.md)
+    f_saas_path = base / "fail_toxic_saas.md"
+    f_saas_raw = f_saas_path.read_text(encoding="utf-8")
+    f_saas = verify_file(f_saas_path)
+    f_saas_codes = {f["code"] for f in f_saas.get("findings", [])}
+    expected_saas = {
         "toxic_unlimited_liability",
         "toxic_unilateral_termination",
         "toxic_auto_renewal_trap",
@@ -787,31 +722,31 @@ def self_test() -> dict[str, Any]:
         "toxic_unilateral_modification",
     }
     _run_case(
-        "fail_toxic_saas_en.md",
+        "fail_toxic_saas.md",
         bool(
-            f_en.get("ok") is False
-            and expected_en.issubset(f_en_codes)
-            and _findings_valid(f_en.get("findings", []), f_en_raw)
+            f_saas.get("ok") is False
+            and expected_saas.issubset(f_saas_codes)
+            and _findings_valid(f_saas.get("findings", []), f_saas_raw)
         ),
-        f"ok={f_en.get('ok')}, codes={sorted(f_en_codes)}",
+        f"ok={f_saas.get('ok')}, codes={sorted(f_saas_codes)}",
     )
 
-    # 5. Clean Korean Service Agreement (.txt)
-    p_ko_path = base / "pass_service_agreement_ko.txt"
-    p_ko = verify_file(p_ko_path)
-    p_ko_all_mand = all(v.get("present") for v in p_ko.get("mandatory_clauses", {}).values())
+    # 5. Clean Plain-Text Service Agreement (.txt)
+    p_svc_path = base / "pass_service_agreement.txt"
+    p_svc = verify_file(p_svc_path)
+    p_svc_all_mand = all(v.get("present") for v in p_svc.get("mandatory_clauses", {}).values())
     _run_case(
-        "pass_service_agreement_ko.txt",
-        bool(p_ko.get("ok") is True and p_ko_all_mand and p_ko.get("clauses_extracted", 0) >= 7),
-        f"ok={p_ko.get('ok')}, clauses={p_ko.get('clauses_extracted')}, findings={len(p_ko.get('findings', []))}",
+        "pass_service_agreement.txt",
+        bool(p_svc.get("ok") is True and p_svc_all_mand and p_svc.get("clauses_extracted", 0) >= 7),
+        f"ok={p_svc.get('ok')}, clauses={p_svc.get('clauses_extracted')}, findings={len(p_svc.get('findings', []))}",
     )
 
-    # 6. Toxic Korean Contract (.md) with missing confidentiality clause
-    f_ko_path = base / "fail_toxic_contract_ko.md"
-    f_ko_raw = f_ko_path.read_text(encoding="utf-8")
-    f_ko = verify_file(f_ko_path)
-    f_ko_codes = {f["code"] for f in f_ko.get("findings", [])}
-    expected_ko = {
+    # 6. Toxic Vendor Contract (.md) with missing confidentiality clause
+    f_contract_path = base / "fail_toxic_contract.md"
+    f_contract_raw = f_contract_path.read_text(encoding="utf-8")
+    f_contract = verify_file(f_contract_path)
+    f_contract_codes = {f["code"] for f in f_contract.get("findings", [])}
+    expected_contract = {
         "missing_mandatory_clause:confidentiality",
         "toxic_unlimited_liability",
         "toxic_unilateral_termination",
@@ -820,13 +755,13 @@ def self_test() -> dict[str, Any]:
         "toxic_auto_renewal_trap",
     }
     _run_case(
-        "fail_toxic_contract_ko.md",
+        "fail_toxic_contract.md",
         bool(
-            f_ko.get("ok") is False
-            and expected_ko.issubset(f_ko_codes)
-            and _findings_valid(f_ko.get("findings", []), f_ko_raw)
+            f_contract.get("ok") is False
+            and expected_contract.issubset(f_contract_codes)
+            and _findings_valid(f_contract.get("findings", []), f_contract_raw)
         ),
-        f"ok={f_ko.get('ok')}, codes={sorted(f_ko_codes)}",
+        f"ok={f_contract.get('ok')}, codes={sorted(f_contract_codes)}",
     )
 
     passed = sum(1 for c in cases if c["passed"])

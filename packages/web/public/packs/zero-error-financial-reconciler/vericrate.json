@@ -6,8 +6,7 @@
   "title": "Zero-Error Financial & KPI Table Reconciler",
   "summary": "Reconciles JSON/CSV ledgers and Markdown P&L reports—subtotals, margins, YoY growth, currency consistency, and executive prose—using exact Python Decimal (ROUND_HALF_UP) arithmetic.",
   "languages": [
-    "en",
-    "ko"
+    "en"
   ],
   "version": "1.0.0",
   "author": {
@@ -17,7 +16,7 @@
     "url": "https://github.com/kpcpark"
   },
   "license": "MIT",
-  "bundle_sha256": "e7720c86f246af6f7de02dd7b686986773a90b239cd4d8ee7655d50e026943d5",
+  "bundle_sha256": "5186411ecbd53b3145069af19be1e9e9a0a332a9b5fb54ef39cdcfc25d4f3735",
   "pricing": {
     "mode": "free",
     "price_usd": 0
@@ -37,7 +36,7 @@
   ],
   "verification": {
     "tier_reached": 1,
-    "verified_at": "2026-12-21T21:19:07Z",
+    "verified_at": "2026-12-21T22:07:05Z",
     "engine_version": "vericrate-cli/0.2.0",
     "checks": {
       "safety_gate": "pass",
@@ -55,10 +54,10 @@
     "failure_modes_prevented": [
       "Subtotal and grand-total arithmetic discrepancies in JSON, CSV, or Markdown P&L tables",
       "Margin percentage or YoY delta miscalculation caused by IEEE-754 floats or approximate mental math",
-      "Contradiction between executive narrative prose (EN/KO) and reconciled table metrics",
+      "Contradiction between executive narrative prose and reconciled table metrics",
       "Silent mixed-currency aggregation (e.g., USD and EUR summed without conversion) and sign errors on accounting parentheses"
     ],
-    "sample_interface": "Formats: .json (structured ledger), .md (GFM P&L table + EN/KO executive prose), .csv (section/item/amount/prior_amount/currency/yoy_pct)\nCLI:\n  python verify.py examples/pass_ledger.json\n  python verify.py examples/pass_pnl_report.md\n  python verify.py examples/pass_ledger.csv\n  python verify.py --self-test\nOutput: {\"ok\": true, \"format\": \"markdown\", \"currency\": \"USD\", \"computed\": {...}, \"errors\": [], \"findings\": []}",
+    "sample_interface": "Formats: .json (structured ledger), .md (GFM P&L table + executive prose), .csv (section/item/amount/prior_amount/currency/yoy_pct)\nCLI:\n  python verify.py examples/pass_ledger.json\n  python verify.py examples/pass_pnl_report.md\n  python verify.py examples/pass_ledger.csv\n  python verify.py --self-test\nOutput: {\"ok\": true, \"format\": \"markdown\", \"currency\": \"USD\", \"computed\": {...}, \"errors\": [], \"findings\": []}",
     "install_command": "vericrate add zero-error-financial-reconciler --target claude"
   },
   "payload": {
@@ -80,7 +79,6 @@
     "enterprise-sop",
     "finance",
     "exact-arithmetic",
-    "reconciliation",
-    "bilingual"
+    "reconciliation"
   ]
 }

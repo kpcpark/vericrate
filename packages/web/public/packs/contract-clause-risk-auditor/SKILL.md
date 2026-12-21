@@ -1,11 +1,10 @@
 # Contract Clause Risk & Omission Auditor (`contract-clause-risk-auditor`)
 
-> **EN:** Production-grade commercial contract triage SOP for MSA, SaaS, DPA, and service agreements. Combines deterministic baseline-clause verification, toxic-clause detection with verbatim line anchors, and structured redline escalation.
-> **KO:** MSA·SaaS·DPA·용역계약서 등 상업 계약서의 필수 조항 누락, 독소 조항(원문 인용·행 번호 고정), 수정안(Redline) 및 에스컬레이션을 결정론적으로 점검하는 실무 매뉴얼입니다.
+> Production-grade commercial contract triage SOP for MSA, SaaS, DPA, and service agreements. Combines deterministic baseline-clause verification, toxic-clause detection with verbatim line anchors, and structured redline escalation.
 
 ## 1. When to Use
 
-- Reviewing incoming third-party MSA, SaaS subscription, DPA, NDA, or bilingual EN/KO service agreements before commercial sign-off.
+- Reviewing incoming third-party MSA, SaaS subscription, DPA, NDA, or commercial service agreements before sign-off.
 - Auditing contract renewals, order-form amendments, or counterparty redlines for silent risk regressions (e.g., uncapped liability, silent auto-renewal, background IP transfer, unilateral modification).
 - Producing an audit-ready Risk Matrix, Redline Table, and Legal Counsel escalation memo with exact section and line citations.
 - Validating machine-generated contract review JSON artifacts before handoff to Legal Ops or Finance workflows.
@@ -14,20 +13,20 @@
 
 `verify.py` auto-detects input format by extension (100% read-only, Python standard library only, zero network access):
 
-### A. Direct English & Korean Contracts (`.md`, `.txt`)
-- **Clause Extraction:** Parses `Section N`, `Article N`, `Clause N`, Korean `제N조`, numbered section headers, and Markdown `#`–`####` headings with exact 1-based line numbers.
-- **5 Mandatory Baseline Clauses (`missing_mandatory_clause:<key>` — EN/KO bilingual parser):**
-  1. `confidentiality` (KO: 비밀유지 / 기밀유지)
-  2. `intellectual_property` (KO: 지식재산권 귀속)
-  3. `limitation_of_liability` (KO: 손해배상 책임한도)
-  4. `termination` (KO: 계약 해지)
-  5. `governing_law` (KO: 준거법 및 관할)
-- **5 Toxic Clause Detectors (Safe/Negation-Aware across EN & KO):**
-  - `toxic_unlimited_liability`: Uncapped/unlimited damages (`무제한 책임` / `한도 없는 손해배상`), ignoring capped phrasing (`"liability shall not exceed"`, `"초과하지 않는다"`).
-  - `toxic_unilateral_termination`: Immediate termination without cause or advance notice (`사전 통지 없이 즉시 일방 해지`), ignoring notice-based termination (`"30일 전 서면 통지"`) and insolvency carve-outs.
-  - `toxic_auto_renewal_trap`: Silent auto-renewal lacking an opt-out notice window or unilateral fee increases (`통지 없는 자동 갱신` / `일방적 요금 인상`), ignoring negated phrasing (`"shall not automatically renew"`, `"자동 갱신되지 않"`).
-  - `toxic_overbroad_ip_assignment`: Transfer of pre-existing/background IP (`사전 보유 지식재산권 일체 양도`), ignoring mutual retention (`"각 당사자가 사전 보유한 지식재산권은 각 당사자에게 귀속"`).
-  - `toxic_unilateral_modification`: Amending contract terms without mutual written consent (`일방적으로 계약 조건 변경`), ignoring mutual written amendment clauses.
+### A. Direct Commercial Contracts (`.md`, `.txt`)
+- **Clause Extraction:** Parses `Section N`, `Article N`, `Clause N`, numbered section headers, and Markdown `#`–`####` headings with exact 1-based line numbers.
+- **5 Mandatory Baseline Clauses (`missing_mandatory_clause:<key>`):**
+  1. `confidentiality`
+  2. `intellectual_property`
+  3. `limitation_of_liability`
+  4. `termination`
+  5. `governing_law`
+- **5 Toxic Clause Detectors (Safe/Negation-Aware):**
+  - `toxic_unlimited_liability`: Uncapped/unlimited damages exposure, ignoring standard capped phrasing (`"liability shall not exceed"`).
+  - `toxic_unilateral_termination`: Immediate termination without cause or advance notice, ignoring notice-based termination (`"30 days' prior written notice"`) and insolvency carve-outs.
+  - `toxic_auto_renewal_trap`: Silent auto-renewal lacking an opt-out notice window or unilateral fee increases, ignoring negated phrasing (`"shall not automatically renew"`).
+  - `toxic_overbroad_ip_assignment`: Transfer of pre-existing/background IP, ignoring mutual retention clauses.
+  - `toxic_unilateral_modification`: Amending contract terms without mutual written consent, ignoring mutual written amendment clauses.
 
 ### B. Structured Contract Review JSON (`.json`)
 - Enforces explicit coverage of all 6 categories: `liability_cap`, `indemnification`, `ip_ownership`, `data_protection`, `termination_renewal`, `governing_law`.
@@ -36,7 +35,7 @@
 ### C. CLI Verification Commands
 ```bash
 python verify.py <contract.md|contract.txt|review.json>   # Exit 0 on pass, 1 on fail
-python verify.py --self-test                              # Runs all 6 EN/KO & JSON fixtures
+python verify.py --self-test                              # Runs all 6 contract & JSON fixtures
 ```
 
 ## 3. Step-by-Step Audit Protocol
@@ -45,7 +44,7 @@ python verify.py --self-test                              # Runs all 6 EN/KO & J
 2. **Verify Baseline Clause Coverage:** Confirm all 5 mandatory contract clauses (or 6 JSON categories) exist. Treat any omission as `high` severity and draft an insertion clause.
 3. **Inspect Toxic Findings in Full Context:** Jump to each reported `clause_ref` and `line`. Read the full surrounding paragraph to confirm commercial intent, check whether statutory carve-outs (fraud, willful misconduct, bodily injury) apply, and verify no hidden exceptions override the cap.
 4. **Cross-Check Commercial Guardrails:** Verify liability cap multiple (standard: 12 months' fees), mutual third-party IP indemnification, DPA/72-hour breach notice SLA, 15–30 day breach cure window, and pro-rata refund of prepaid unearned fees on termination.
-5. **Author Redlines & Escalation Map:** For every `high` or `medium` risk item, draft drop-in replacement language matching the contract's language (EN or KO), define a commercial fallback position, and assign an escalation owner (`Legal Counsel`, `Privacy Officer`, `Finance`).
+5. **Author Redlines & Escalation Map:** For every `high` or `medium` risk item, draft drop-in replacement language matching the contract's drafting style, define a commercial fallback position, and assign an escalation owner (`Legal Counsel`, `Privacy Officer`, `Finance`).
 6. **Re-Verify Before Delivery:** For structured JSON reviews, run `python verify.py <review.json>` and confirm `ok == true` before delivering the memo; for redlined `.md`/`.txt` drafts, re-run `verify.py` to confirm all findings clear (`ok == true`).
 
 ## 4. Failure-Code Self-Repair & Redline Loop

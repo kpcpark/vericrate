@@ -1,7 +1,6 @@
 # Async Technical & Client Comms Hygiene Linter (`async-technical-comms-hygiene`)
 
-> **EN:** Operational playbook and deterministic linter for privacy-safe, strictly asynchronous technical emails, GitHub issue/PR replies, RFC discussions, and incident updates.
-> **KO:** 비동기 기술 이메일, GitHub 이슈/PR 답변, RFC 검토, 장애 공지에서 미승인 회의 제안·민감정보·로컬 경로·자리표시자·질문 누락을 차단하는 실무 매뉴얼입니다.
+> Operational playbook and deterministic linter for privacy-safe, strictly asynchronous technical emails, GitHub issue/PR replies, RFC discussions, and incident updates.
 
 ## 1. When to Apply
 
@@ -25,7 +24,7 @@ python verify.py --self-test
 
 ## 3. Step-by-Step Async Hygiene Protocol
 
-1. **Confirm Async-First Boundary:** Default `allow_live_meeting` to `false`. Resolve open questions in writing with numbered lists rather than offering calls, Zoom, Google Meet, Calendly, or equivalent Korean meeting invites (`화상 회의`, `통화 가능`, `줌 미팅`, `미팅 잡` — also detected by `verify.py`).
+1. **Confirm Async-First Boundary:** Default `allow_live_meeting` to `false`. Resolve open questions in writing with numbered lists rather than offering calls, Zoom, Google Meet, or Calendly links (all detected by `verify.py`).
 2. **Map Every Question 1:1:** Assign an ID (`Q1`, `Q2`, ...) to every incoming question and write a self-contained answer (>= 8 characters) before polishing prose.
 3. **Redact Credentials, PII, and Local Paths:** Replace API tokens (`sk-...`, `ghp_...`, `AKIA...`, `Bearer ...`), private phone numbers, non-noreply personal emails, and absolute workstation paths (`C:\Users\...`, `/Users/...`, `/home/...`) with `[REDACTED]` or repo-relative paths.
 4. **Attach Concrete Evidence & Public Links:** Cite exact commit SHAs, file paths, version tags, or public links (`github.com`, `doi.org`, `arxiv.org`, `zenodo.org`) instead of vague assurances.
@@ -38,7 +37,7 @@ Run `python verify.py <draft>` after every revision until `"ok": true` and `"err
 
 | Error Code | Remediation |
 | :--- | :--- |
-| `unapproved_live_meeting_offer` | Remove sync call, Zoom, Meet, Calendly, or Korean live-meeting phrasing; replace with an async written follow-up invitation. |
+| `unapproved_live_meeting_offer` | Remove sync call, Zoom, Meet, or Calendly phrasing; replace with an async written follow-up invitation. |
 | `privacy_leak:api_token` | Strip raw API keys, GitHub/AWS/Bearer tokens, or private key headers; replace with `[REDACTED]`. |
 | `privacy_leak:local_path` | Convert `C:\Users\...`, `/Users/...`, or `/home/...` paths into repository-relative paths. |
 | `privacy_leak:phone_number` | Delete personal or mobile phone numbers; keep communication on the written issue or ticket channel. |
@@ -62,7 +61,7 @@ Thank you for the detailed review. Below are written answers to each item:
 
 ## 6. Prohibitions
 
-- **Never propose unapproved live calls:** Do not suggest Zoom, Google Meet, Calendly, phone calls, or Korean live-meeting invites (`화상 회의`, `통화 가능`) unless explicitly authorized (`allow_live_meeting: true`).
+- **Never propose unapproved live calls:** Do not suggest Zoom, Google Meet, Calendly, or phone calls unless explicitly authorized (`allow_live_meeting: true`).
 - **Never expose raw credentials, PII, or workstation paths:** Always scrub tokens, private keys, phone numbers, private emails, and absolute home directories before delivery.
 - **Never claim unverified affiliation or endorsement:** Do not assert official partnership, certification, or representation for any university, organization, or external project.
 - **Never publish unfinished stubs or binding guarantees:** Block drafts containing `TBD`/`TODO`/`[INSERT LINK]` or unapproved SLA/legal warranties.

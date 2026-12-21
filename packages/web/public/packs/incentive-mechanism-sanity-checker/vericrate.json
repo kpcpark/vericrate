@@ -6,8 +6,7 @@
   "title": "Exact Rational Incentive Mechanism & Contract Sanity Checker",
   "summary": "Deterministically audits contracts, direct-revelation auctions, bilateral trade schedules, and CSV payoff matrices for IC, IR, LL, Budget Balance, Allocation Feasibility, and Coalition Proofness with exact Fraction arithmetic.",
   "languages": [
-    "en",
-    "ko"
+    "en"
   ],
   "version": "1.0.0",
   "author": {
@@ -17,7 +16,7 @@
     "url": "https://github.com/kpcpark"
   },
   "license": "MIT",
-  "bundle_sha256": "9345ac8e385e72548ed5afc541fc50b0008d9ae86e4919672c8393d58f932d30",
+  "bundle_sha256": "f4dfd7f8beedb144fc32c6f6bcef376655ab3eaebe5ef1788978f0962c3ff060",
   "pricing": {
     "mode": "free",
     "price_usd": 0
@@ -37,7 +36,7 @@
   ],
   "verification": {
     "tier_reached": 1,
-    "verified_at": "2026-12-21T21:19:06Z",
+    "verified_at": "2026-12-21T22:07:04Z",
     "engine_version": "vericrate-cli/0.2.0",
     "checks": {
       "safety_gate": "pass",
@@ -79,7 +78,6 @@
     "mechanism-design",
     "contract-theory",
     "exact-arithmetic",
-    "game-theory",
-    "bilingual"
+    "game-theory"
   ]
 }

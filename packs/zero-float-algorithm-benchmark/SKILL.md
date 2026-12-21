@@ -1,7 +1,6 @@
 # Zero-Float Algorithm Crossover & Exact Benchmark Auditor (`zero-float-algorithm-benchmark`)
 
-> **EN:** Audit algorithm crossover claims, competitive ratios, and DP/online-algorithm optimality tables using exact `fractions.Fraction` and `decimal.Decimal` arithmetic with zero floating-point drift.
-> **KO:** 알고리즘 교차점(crossover), 경쟁비(competitive ratio), DP·온라인 알고리즘 최적성 벤치마크를 부동소수점 오차 없는 정확한 유리수(`Fraction`)·십진수(`Decimal`)로 검증합니다.
+> Audit algorithm crossover claims, competitive ratios, and DP/online-algorithm optimality tables using exact `fractions.Fraction` and `decimal.Decimal` arithmetic with zero floating-point drift.
 
 ## 1. When to Apply
 

@@ -1,7 +1,6 @@
 # B2B Vendor Security Questionnaire & Triage Playbook (`b2b-vendor-security-triage`)
 
-> **EN:** Triage B2B vendor security questionnaires (SOC 2 Type II, ISO 27001, SIG Lite, CAIQ, DPA) with evidence-anchored attestations, strict certification expiry checks, mandatory high-risk domain coverage, and fail-closed blocker gating.
-> **KO:** B2B 벤더 보안 질의서(SOC 2 Type II·ISO 27001·SIG Lite·CAIQ·DPA) 검토 시 유효 증빙 연결, 4대 필수 고위험 보안 영역, 미해결 블로커 모순 승인을 결정론적으로 차단합니다.
+> Triage B2B vendor security questionnaires (SOC 2 Type II, ISO 27001, SIG Lite, CAIQ, DPA) with evidence-anchored attestations, strict certification expiry checks, mandatory high-risk domain coverage, and fail-closed blocker gating.
 
 ## 1. When to Apply
 

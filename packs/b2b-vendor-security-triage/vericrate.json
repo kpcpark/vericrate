@@ -6,8 +6,7 @@
   "title": "B2B Vendor Security Questionnaire Evidence Mapper",
   "summary": "Triages JSON and CSV enterprise security questionnaires (SOC 2, ISO 27001, SIG Lite, DPA) by validating evidence expiry, 4 mandatory high-risk domains, duplicate controls, and contradictory approvals.",
   "languages": [
-    "en",
-    "ko"
+    "en"
   ],
   "version": "1.0.0",
   "author": {
@@ -17,7 +16,7 @@
     "url": "https://github.com/kpcpark"
   },
   "license": "MIT",
-  "bundle_sha256": "a933f15c6930bc00053658485a7a632bb09c8fc55ed93065cbf697c7bcc0e04c",
+  "bundle_sha256": "63583ab5e596d6e22d3138326faa4b6e5f5c09c30f10bf2eb7ee4787d09bce19",
   "pricing": {
     "mode": "free",
     "price_usd": 0
@@ -37,7 +36,7 @@
   ],
   "verification": {
     "tier_reached": 1,
-    "verified_at": "2026-12-21T21:19:04Z",
+    "verified_at": "2026-12-21T22:07:02Z",
     "engine_version": "vericrate-cli/0.2.0",
     "checks": {
       "safety_gate": "pass",
@@ -79,7 +78,6 @@
     "enterprise-sop",
     "security-triage",
     "soc2",
-    "vendor-risk",
-    "bilingual"
+    "vendor-risk"
   ]
 }

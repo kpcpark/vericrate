@@ -1,11 +1,10 @@
 # Compliance & SOP Change Diff Impact Reviewer (`compliance-change-diff-reviewer`)
 
-> **EN:** Audit regulatory and internal SOP revisions with verbatim before/after obligation diffs, control mappings, ISO remediation deadlines, and sign-off verification across JSON and Markdown change logs.
-> **KO:** 사내 SOP 및 규제 개정안 검토 시 조항별 개정 전/후 원문 대조(Diff), 영향 통제 매핑, ISO 이행 기한, 승인 매트릭스를 JSON·Markdown 형식으로 결정론적 검증합니다.
+> Audit regulatory and internal SOP revisions with verbatim before/after obligation diffs, control mappings, ISO remediation deadlines, and sign-off verification across JSON and Markdown change logs.
 
 ## 1. When to Apply
 
-Activate whenever reviewing SOP updates, security or privacy policy revisions, regulatory amendments (SOC 2, ISO 27001, GDPR, PIPA), or vendor compliance change notices prior to CAB approval or production rollout.
+Activate whenever reviewing SOP updates, security or privacy policy revisions, regulatory amendments (SOC 2, ISO 27001, GDPR, CCPA), or vendor compliance change notices prior to CAB approval or production rollout.
 
 ## 2. Accepted Input Formats
 

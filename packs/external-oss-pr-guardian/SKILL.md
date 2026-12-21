@@ -1,7 +1,6 @@
 # External OSS PR Discipline & Claim-Scope Guardian (`external-oss-pr-guardian`)
 
-> **EN:** Operational playbook and deterministic verifier for high-trust external open-source PRs—enforcing minimal scoped diffs, clean artifact hygiene, honest Local-vs-CI verification, and Claim-Scope Fidelity.
-> **KO:** 외부 오픈소스 PR 제출 전 변경 범위 통제, 불필요 아티팩트·로컬 경로·토큰 차단, 로컬/CI 검증 구분, 주장-근거 일치(Claim-Scope Fidelity)를 기계적으로 점검하는 실무 매뉴얼입니다.
+> Operational playbook and deterministic verifier for high-trust external open-source PRs—enforcing minimal scoped diffs, clean artifact hygiene, honest Local-vs-CI verification, and Claim-Scope Fidelity.
 
 ## 1. When to Apply
 

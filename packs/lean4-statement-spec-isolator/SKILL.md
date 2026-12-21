@@ -1,7 +1,6 @@
 # Lean 4 Statement.lean Spec Isolator & Axiom Guard (`lean4-statement-spec-isolator`)
 
-> **EN:** Isolate proof-free Lean 4 theorem statements (`*Statement.lean`) from proof implementations, enforce Mathlib/Std/Init-only imports and zero trust-boundary escapes, and pin LF-normalized SHA-256 digests in `REVIEW_GUIDE.md`.
-> **KO:** Lean 4 저장소에서 정리 명세(`*Statement.lean`)를 증명 코드와 격리하고 Mathlib/Std/Init 전용 임포트·신뢰 경계 차단·`REVIEW_GUIDE.md` LF 정규화 SHA-256 고정을 강제하는 감사 매뉴얼입니다.
+> Isolate proof-free Lean 4 theorem statements (`*Statement.lean`) from proof implementations, enforce Mathlib/Std/Init-only imports and zero trust-boundary escapes, and pin LF-normalized SHA-256 digests in `REVIEW_GUIDE.md`.
 
 ---
 

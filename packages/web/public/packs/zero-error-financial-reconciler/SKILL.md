@@ -1,14 +1,13 @@
 # Zero-Error Financial & KPI Table Reconciler (`zero-error-financial-reconciler`)
 
-> **EN:** Deterministic `decimal.Decimal` (`ROUND_HALF_UP`) reconciliation across financial ledgers (JSON/CSV) and Markdown P&L reports, verifying line-item subtotals, margin ratios, YoY deltas, currency homogeneity, and executive prose agreement before release.
-> **KO:** JSON·CSV 원장과 Markdown 손익계산서(P&L)의 합계, 이익률, YoY 증감률, 통화 일관성 및 본문 수치를 Python `Decimal`(`ROUND_HALF_UP`)으로 결정론적 대조하여 1원 오차도 차단합니다.
+> Deterministic `decimal.Decimal` (`ROUND_HALF_UP`) reconciliation across financial ledgers (JSON/CSV) and Markdown P&L reports, verifying line-item subtotals, margin ratios, YoY deltas, currency homogeneity, and executive prose agreement before release.
 
 ## 1. When to Use
 
 Invoke this pack before publishing or sharing ANY executive, board, or audit-facing financial artifact:
 - Quarterly/monthly P&L memos, board decks, and investor updates.
 - ERP, accounting, or spreadsheet CSV exports requiring subtotal, margin, YoY, and currency checks.
-- Agent-drafted English or bilingual (EN/KO) financial narratives quoting headline KPIs from an underlying table.
+- Agent-drafted financial narratives quoting headline KPIs from an underlying P&L table.
 - Loss-making or contra-revenue income statements using accounting parentheses notation like `$(125,000.00)` or `(14.71%)`.
 
 ## 2. Supported Input Formats
@@ -20,11 +19,11 @@ Invoke this pack before publishing or sharing ANY executive, board, or audit-fac
    - Optional keys: `currency`, `period`, `prior_totals`, `declared_ratios` (`gross_margin_pct`, `operating_margin_pct`, `yoy_revenue_growth_pct`, `yoy_operating_income_growth_pct`), `narrative_claims[]`.
 2. **Real Markdown Financial Report (`.md`)**
    - Parses 2-column (`| Line Item | Amount |`) and multi-column (`Category | Line Item | Current | Prior | YoY (%)`) GFM pipe tables.
-   - Supports `$`, `₩`, `€`, `£`, `¥`, ISO codes (`USD`/`KRW`/`EUR`/`GBP`/`JPY`), thousands commas, accounting parentheses (`$(125,000.00)`, `(14.71%)`), and Unicode minus (`−`).
-   - Extracts executive narrative prose claims above and below the table (EN & KO, including `"operating loss of $X"` / `"영업손실 $X"`) and audits exact agreement with reconciled table metrics.
+   - Supports `$`, `€`, `£`, `¥`, ISO codes (`USD`/`EUR`/`GBP`/`JPY`), thousands commas, accounting parentheses (`$(125,000.00)`, `(14.71%)`), and Unicode minus (`−`).
+   - Extracts executive narrative prose claims above and below the table (including `"operating loss of $X"`) and audits exact agreement with reconciled table metrics.
 3. **Structured CSV Ledger (`.csv`)**
    - Required columns: `section` (or `category`) in `{revenue, cogs, opex, declared_total, declared_ratio, narrative_claim}`, `item` (or `metric`), and `amount` (or `value`).
-   - Optional columns: `currency`, `prior_amount`, `yoy_pct`. Reconciles subtotals, prior-period totals, margins, YoY deltas, currency uniformity (`USD`, `EUR`, `GBP`, `KRW`, `JPY`), and narrative claims.
+   - Optional columns: `currency`, `prior_amount`, `yoy_pct`. Reconciles subtotals, prior-period totals, margins, YoY deltas, currency uniformity (`USD`, `EUR`, `GBP`, `JPY`), and narrative claims.
 
 ### Canonical Layout Quick Reference
 
@@ -43,11 +42,11 @@ declared_ratio,operating_margin_pct,40.00%,,%,
 narrative_claim,operating_income,480000.00,,USD,
 ```
 
-## 3. Accounting Sign & Bilingual Conventions
+## 3. Accounting Sign & Label Conventions
 
 - **Expense Sign Modes:** Both positive-expense tables (`Total COGS: $300,000.00`) and outflow-negative tables (`Total COGS: $(300,000.00)`) are reconciled automatically. Contra-revenue rows (e.g., `Sales Discounts: $(15,000.00)`) reduce `total_revenue` directly.
-- **Operating Loss Prose:** Phrases like `"operating loss of $125,000.00"` or `"영업손실 $125,000.00"` map to `-125000.00` without double-negating `$(125,000.00)`.
-- **Bilingual Labels:** Recognizes both EN (`Total Revenue`, `Gross Profit`, `Gross Margin (%)`, `Operating Income`, `Operating Margin (%)`) and KO (`총매출액`, `매출원가 합계`, `매출총이익`, `매출총이익률`, `판관비 합계`, `영업이익`, `영업이익률`), with full support for `USD`, `EUR`, `GBP`, `KRW`, and `JPY`.
+- **Operating Loss Prose:** Phrases like `"operating loss of $125,000.00"` map to `-125000.00` without double-negating `$(125,000.00)`.
+- **Canonical Labels & Currencies:** Recognizes standard P&L headings (`Total Revenue`, `Gross Profit`, `Gross Margin (%)`, `Operating Income`, `Operating Margin (%)`), with full support for `USD`, `EUR`, `GBP`, and `JPY`.
 
 ## 4. Step-by-Step Verification Protocol
 
@@ -87,7 +86,7 @@ Always attach this compact verification receipt to finalized deliverables:
 
 ```markdown
 ### Financial Reconciliation Receipt
-- **Status:** PASS (`ok: true`, exit `0`) | **Format:** `<json|markdown|csv>` | **Currency:** `<USD|EUR|KRW>`
+- **Status:** PASS (`ok: true`, exit `0`) | **Format:** `<json|markdown|csv>` | **Currency:** `<USD|EUR|GBP|JPY>`
 - **Reconciled Totals:** Revenue `<val>` | COGS `<val>` | Gross Profit `<val>` (`<gm>%`) | OpEx `<val>` | Operating Income `<val>` (`<om>%`)
 - **Checks Executed:** `ratios_checked=<N>`, `narrative_claims_checked=<M>`, `errors=0`
 - **Verifier Command:** `python verify.py <target_file>`

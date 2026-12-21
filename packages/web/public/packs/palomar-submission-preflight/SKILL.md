@@ -1,7 +1,6 @@
 # Palomar Registry Submission Pre-Flight Auditor (`palomar-submission-preflight`)
 
-> **EN:** Production pre-flight auditor for Lean 4 formalization repositories targeting public formal-math registries. Validates `formalization.yaml`, `lean-toolchain`, `Challenge.lean` ↔ `Solution.lean` isolation, theorem signature parity, and trust-boundary hygiene (`sorry`, custom `axiom`, `native_decide`, `unsafe`, `@[implemented_by]`) after stripping Lean 4 comments and strings.
-> **KO:** 공개 형식 수학 레지스트리(Palomar 호환) 제출용 Lean 4 저장소의 `formalization.yaml`, `lean-toolchain`, `Challenge.lean` ↔ `Solution.lean` 격리, 정리 시그니처 일치 및 신뢰 경계 위반을 사전 감사하는 매뉴얼입니다.
+> Production pre-flight auditor for Lean 4 formalization repositories targeting public formal-math registries. Validates `formalization.yaml`, `lean-toolchain`, `Challenge.lean` ↔ `Solution.lean` isolation, theorem signature parity, and trust-boundary hygiene (`sorry`, custom `axiom`, `native_decide`, `unsafe`, `@[implemented_by]`) after stripping Lean 4 comments and strings.
 
 ---
 

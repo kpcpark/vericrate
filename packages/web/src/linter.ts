@@ -172,7 +172,7 @@ export const CLEAN_MANIFEST_SAMPLE = JSON.stringify(
     track: "enterprise-sop",
     title: "Custom SOP Compliance Auditor",
     summary: "Deterministic workflow enforcing explicit before/after obligation checks.",
-    languages: ["en", "ko"],
+    languages: ["en"],
     version: "1.0.0",
     author: { name: "Jane Doe", handle: "janedoe" },
     license: "MIT",

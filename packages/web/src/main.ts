@@ -575,7 +575,7 @@ function renderHome(catalog: CatalogDoc): string {
         </div>
         <div class="stat-card">
           <div class="stat-value">100% Free</div>
-          <div class="stat-label">Curated Seed Catalog · Open for PRs</div>
+          <div class="stat-label">Open for PRs · Any BCP-47 Language</div>
         </div>
       </div>
     </div>
@@ -714,36 +714,22 @@ function renderHome(catalog: CatalogDoc): string {
   </section>`;
 }
 
-const KO_SEARCH_SYNONYMS: Record<string, string[]> = {
-  "재무": ["financial", "손익", "원장", "회계"],
-  "회계": ["financial", "ledger", "손익", "원장"],
-  "손익": ["financial", "p&l", "revenue"],
-  "계약": ["contract", "clause", "incentive"],
-  "법무": ["contract", "clause", "compliance"],
-  "인용": ["citation", "arxiv", "doi"],
-  "논문": ["citation", "research", "arxiv"],
-  "보안": ["security", "auditor", "vendor"],
-  "규정": ["compliance", "sop", "policy"],
-  "컴플라이언스": ["compliance", "sop", "diff"],
-  "벤더": ["vendor", "security", "questionnaire"],
-  "비동기": ["async", "comms", "communication"],
-  "오픈소스": ["oss", "pr", "guardian"],
-  "벤치마크": ["benchmark", "zero-float", "algorithm"],
-  "메커니즘": ["incentive", "mechanism", "contract"],
-  "린": ["lean", "lean4", "statement"],
-  "린4": ["lean", "lean4", "statement"],
-  "팔로마": ["palomar", "preflight"],
-  "형식": ["formal", "lean", "statement"],
-  "검증": ["verification", "auditor", "preflight"],
-};
-
 function matchesSearchTokens(hay: string, query: string): boolean {
   const tokens = query.split(/\s+/).filter(Boolean);
-  return tokens.every((tok) => {
-    if (hay.includes(tok)) return true;
-    const alts = KO_SEARCH_SYNONYMS[tok];
-    return Boolean(alts && alts.some((alt) => hay.includes(alt)));
-  });
+  return tokens.every((tok) => hay.includes(tok));
+}
+
+function formatLanguageLabel(code: string): string {
+  try {
+    const dn = new Intl.DisplayNames(["en"], { type: "language" });
+    const name = dn.of(code);
+    if (name && name.toLowerCase() !== code.toLowerCase()) {
+      return `${name} (${code})`;
+    }
+  } catch {
+    // Fallback to uppercase BCP-47 tag if Intl.DisplayNames is unavailable
+  }
+  return code.toUpperCase();
 }
 
 function renderLibraryResults(catalog: CatalogDoc): string {
@@ -791,10 +777,6 @@ function renderLibrary(catalog: CatalogDoc): string {
     antigravity: "Antigravity",
     mcp: "MCP",
   };
-  const langNames: Record<string, string> = {
-    en: "English (en)",
-    ko: "한국어 (ko)",
-  };
 
   return `
   <section class="section">
@@ -803,7 +785,7 @@ function renderLibrary(catalog: CatalogDoc): string {
         <div>
           <span class="pill pill-emerald">Verified AI Agent Packs · /library</span>
           <h1 style="margin:8px 0 4px;font-size:30px;letter-spacing:-0.02em;">Verified AI Agent Packs</h1>
-          <p>100% free, MIT-licensed skill packs verified by Tier 0 static security + Tier 1 deterministic Python verifiers, mountable across Claude Code, Cursor, Codex, Antigravity, and MCP.</p>
+          <p>100% free, MIT-licensed skill packs verified by Tier 0 static security + Tier 1 deterministic Python verifiers, mountable across Claude Code, Cursor, Codex, Antigravity, and MCP. Seed packs ship in English; community packs in any BCP-47 language are welcome via PR.</p>
         </div>
         <a href="/wanted" data-nav="/wanted" class="btn btn-sm">Request a Pack →</a>
       </div>
@@ -822,7 +804,7 @@ function renderLibrary(catalog: CatalogDoc): string {
                 ${uniqueLangs
                   .map(
                     (lang) =>
-                      `<option value="${esc(lang)}" ${state.libLang === lang ? "selected" : ""}>${esc(langNames[lang] || lang.toUpperCase())}</option>`
+                      `<option value="${esc(lang)}" ${state.libLang === lang ? "selected" : ""}>${esc(formatLanguageLabel(lang))}</option>`
                   )
                   .join("")}
               </select>`
@@ -1474,7 +1456,7 @@ function renderWanted(): string {
         <div>
           <span class="pill pill-indigo">Community Roadmap · /wanted</span>
           <h1 style="margin:8px 0 4px;font-size:30px;letter-spacing:-0.02em;">Wanted Verified Packs</h1>
-          <p>High-demand Enterprise SOP &amp; Technical Verification workflows requested by teams. Claim one to build via PR or propose a new pack via GitHub Issue.</p>
+          <p>High-demand Enterprise SOP &amp; Technical Verification workflows requested by teams worldwide. Claim one to build in any language via PR or propose a new pack via GitHub Issue.</p>
         </div>
         <a href="${esc(buildWantedIssueUrl())}" target="_blank" rel="noopener" class="btn btn-emerald">+ Propose New Pack (GitHub Issue)</a>
       </div>
@@ -1534,7 +1516,7 @@ function renderSubmit(catalog: CatalogDoc): string {
         <div>
           <span class="pill pill-emerald">Open for Pull Requests · /submit</span>
           <h1 style="margin:8px 0 4px;font-size:30px;letter-spacing:-0.02em;">Submit a Verified Pack or Lean 4 Spec</h1>
-          <p>Public submissions are 100% free, git-native, and screened automatically by the VeriCrate CI gate.</p>
+          <p>Public submissions are 100% free, git-native, open to packs in any BCP-47 language, and screened automatically by the VeriCrate CI gate.</p>
         </div>
       </div>
 
@@ -1890,7 +1872,7 @@ function wireEvents(): void {
     refreshLinterOutput();
   });
 
-  // Library filters (partial results update preserves IME composition for Korean/CJK search)
+  // Library filters (partial results update preserves input focus and IME composition)
   document.getElementById("lib-search")?.addEventListener("input", (e) => {
     state.libQuery = (e.target as HTMLInputElement).value;
     updateLibraryResultsPartial();

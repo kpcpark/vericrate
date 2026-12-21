@@ -30,9 +30,6 @@ MEETING_PATTERNS: tuple[re.Pattern[str], ...] = (
         r"\b(?:zoom\b(?!\s+(?:in|out|level|factor))|google\s+meet\b|microsoft\s+teams\s+(?:call|meeting)\b|calendly\b|phone\s+call\b|video\s+call\b|live\s+call\b|quick\s+call\b|let['’]s\s+call\b|give\s+me\s+a\s+call\b)",
         re.IGNORECASE,
     ),
-    re.compile(
-        r"(?:화상\s*회의|통화\s*가능|줌\s*미팅|미팅\s*잡|전화\s*통화|구글\s*밋|캘린들리|실시간\s*(?:미팅|통화|회의)|간단히\s*(?:통화|미팅|화상))"
-    ),
 )
 
 API_TOKEN_PATTERNS: tuple[re.Pattern[str], ...] = (
@@ -50,7 +47,6 @@ LOCAL_PATH_PATTERN = re.compile(
 )
 
 PHONE_PATTERNS: tuple[re.Pattern[str], ...] = (
-    re.compile(r"(?<![\d-])(?:\+82[-\s.]?10|01[016789])[-\s.]?\d{3,4}[-\s.]?\d{4}(?![\d-])"),
     re.compile(r"(?<![\d-])\+[1-9]\d{0,2}[-\s.]?\(?\d{2,4}\)?[-\s.]\d{3,4}[-\s.]\d{4}(?![\d-])"),
     re.compile(r"(?<![\d-])(?:\(\d{3}\)\s*\d{3}[-\s.]\d{4}|\d{3}[-\s]\d{3}[-\s]\d{4})(?![\d-])"),
 )
@@ -62,7 +58,6 @@ AFFILIATION_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"\bofficially\s+(?:affiliated|partnered|approved)\s+(?:with|by)\b", re.IGNORECASE),
     re.compile(r"\bofficial\s+(?:partner|representative|spokesperson|endorsement|affiliation)\b", re.IGNORECASE),
     re.compile(r"\b(?:speaking|writing|acting)\s+on\s+behalf\s+of\b", re.IGNORECASE),
-    re.compile(r"(?:공식\s*(?:제휴|후원|인증|보증|파트너|입장|대표)|(?:을|를)\s*대표하여\s*(?:공식|보증|회신|전달))"),
 )
 
 PLACEHOLDER_PATTERNS: tuple[re.Pattern[str], ...] = (
@@ -72,7 +67,6 @@ PLACEHOLDER_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"\[(?:LINK|URL|NAME|DATE|EMAIL|TICKET|COMMIT|YOUR\s+[A-Z0-9_ -]+)\s*\]", re.IGNORECASE),
     re.compile(r"<(?:INSERT|ADD|FILL|REPLACE|YOUR|TODO|TBD)[^>]{0,40}>", re.IGNORECASE),
     re.compile(r"\{\{\s*[A-Za-z0-9_.-]+\s*\}\}"),
-    re.compile(r"(?:추후\s*(?:기입|입력|작성|첨부)|\[(?:링크|내용|이름|날짜)\s*(?:입력|삽입|기입)\])"),
 )
 
 SLA_PATTERNS: tuple[re.Pattern[str], ...] = (
@@ -80,7 +74,6 @@ SLA_PATTERNS: tuple[re.Pattern[str], ...] = (
         r"\b(?:100%\s+guaranteed|legally\s+binding\s+sla|zero[- ]downtime\s+guarantee|unconditional\s+warranty|we\s+legally\s+guarantee)\b",
         re.IGNORECASE,
     ),
-    re.compile(r"(?:100%\s*보장|법적\s*구속력이?\s*있는\s*SLA|무조건\s*(?:보장|보증))"),
 )
 
 SAFE_EMAIL_SUFFIXES: tuple[str, ...] = (
@@ -314,7 +307,7 @@ def self_test() -> dict[str, Any]:
         and p_md["leaks_detected"] == 0
     )
 
-    # 4. Plain-text incident update pass fixture (EN/KO bilingual, zero frontmatter)
+    # 4. Plain-text incident update pass fixture (zero frontmatter)
     p_txt = verify_comms(load_draft(base / "pass_incident_update.txt"))
     fixtures["pass_incident_update.txt"] = bool(
         p_txt["ok"]
@@ -322,16 +315,16 @@ def self_test() -> dict[str, Any]:
         and p_txt["leaks_detected"] == 0
     )
 
-    # 5. Korean Markdown fail fixture (KO meeting + tokens + phone + email + affiliation + placeholders)
-    f_ko = verify_comms(load_draft(base / "fail_korean_call_and_secret.md"))
-    fixtures["fail_korean_call_and_secret.md"] = bool(
-        (not f_ko["ok"])
-        and "unapproved_live_meeting_offer" in f_ko["errors"]
-        and "privacy_leak:api_token" in f_ko["errors"]
-        and "privacy_leak:phone_number" in f_ko["errors"]
-        and "unverified_affiliation_claim" in f_ko["errors"]
-        and "placeholder_stub" in f_ko["errors"]
-        and any(e.startswith("privacy_leak:unallowlisted_email:") for e in f_ko["errors"])
+    # 5. Markdown fail fixture (meeting invite + tokens + phone + email + affiliation + placeholders)
+    f_md = verify_comms(load_draft(base / "fail_call_and_secret.md"))
+    fixtures["fail_call_and_secret.md"] = bool(
+        (not f_md["ok"])
+        and "unapproved_live_meeting_offer" in f_md["errors"]
+        and "privacy_leak:api_token" in f_md["errors"]
+        and "privacy_leak:phone_number" in f_md["errors"]
+        and "unverified_affiliation_claim" in f_md["errors"]
+        and "placeholder_stub" in f_md["errors"]
+        and any(e.startswith("privacy_leak:unallowlisted_email:") for e in f_md["errors"])
     )
 
     # 6. Plain-text local path & AWS/GitHub secret fail fixture

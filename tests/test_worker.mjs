@@ -352,6 +352,39 @@ test("Paddle Billing and Lemon Squeezy fallback webhook adapters verify signatur
   assert.ok(lemonJson.license_token.startsWith("vc1."));
 });
 
+test("Worker falls back cleanly to KV bundle storage when R2 is unbound (zero-card $0/mo tier)", async () => {
+  const signingSecret = "kv-fallback-signing-secret-0123456789";
+  const srcPackDir = path.join(repoRoot, "packs", "zero-error-financial-reconciler");
+  const bundleObj = buildR2BundleObject(srcPackDir);
+  const kv = createMockKV();
+  await kv.put("bundle:zero-error-financial-reconciler:latest", JSON.stringify(bundleObj));
+
+  const token = await issueLicenseToken(
+    {
+      pack_id: "zero-error-financial-reconciler",
+      order_id: "ord_kv_test_1",
+      provider: "polar",
+      email_hash: await sha256Hex("kv-buyer@example.com"),
+      issued_at: "2026-12-22T00:00:00Z",
+    },
+    signingSecret
+  );
+
+  const resp = await handleRequest(
+    new Request("https://gate.example/api/v1/packs/zero-error-financial-reconciler/bundle", {
+      method: "GET",
+      headers: { Authorization: `Bearer ${token}` },
+    }),
+    { LICENSE_SIGNING_SECRET: signingSecret, LICENSES: kv }
+  );
+  assert.equal(resp.status, 200);
+  const data = await resp.json();
+  assert.equal(data.ok, true);
+  assert.equal(data.storage, "kv");
+  assert.equal(data.bundle_sha256, bundleObj.bundle_sha256);
+  assert.ok(data.files["SKILL.md"]);
+});
+
 test("End-to-end Polar webhook -> Worker R2 License Gate -> Python CLI `vericrate add --license-token` -> refund revocation", async () => {
   const signingSecret = "e2e-signing-secret-0123456789abcdef";
   const polarSecret = "polar_whs_e2e_secret_987654321";

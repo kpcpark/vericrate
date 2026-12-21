@@ -8,25 +8,24 @@ CATALOG_BASE_URL = "https://vericrate.pages.dev"
 MOR_PROVIDER = "polar"
 TOKEN_ISSUER = "vericrate-gate"
 
-# Private R2 bucket storing gated pack bundles at: packs/<slug>/latest.json
-# Create once on Cloudflare Free Tier ($0/month, 10GB storage, $0 egress):
-#   npx.cmd wrangler r2 bucket create vericrate-gated-bundles
-[[r2_buckets]]
-binding = "PACK_BUNDLES"
-bucket_name = "vericrate-gated-bundles"
+# Free-tier Cloudflare KV namespace (0 credit card required; $0/month up to 1GB / 100k reads/day).
+# Stores webhook idempotency records, refund revocations, AND serves as zero-card bundle storage
+# (`bundle:<slug>:latest`) whenever R2 is not yet enabled on the account.
+[[kv_namespaces]]
+binding = "LICENSES"
+id = "9679cbe182714113bf8ced0d38e2ca08"
 
-# Optional Cloudflare KV namespace for webhook idempotency & instant refund revocation.
-# Stateless HMAC license tokens work even before KV is attached; uncomment after running:
-#   npx.cmd wrangler kv namespace create VERICRATE_LICENSES
-# [[kv_namespaces]]
-# binding = "LICENSES"
-# id = "REPLACE_WITH_KV_NAMESPACE_ID"
+# Optional primary R2 bucket for large private gated bundles (`packs/<slug>/latest.json`).
+# Activate R2 once in Cloudflare Dashboard (free tier: 10GB storage, $0 egress), create the bucket,
+# then uncomment the block below and re-run `npx.cmd wrangler deploy`:
+#   npx.cmd wrangler r2 bucket create vericrate-gated-bundles
+# [[r2_buckets]]
+# binding = "PACK_BUNDLES"
+# bucket_name = "vericrate-gated-bundles"
 
 # Configure cryptographic secrets via Wrangler (NEVER commit secrets):
 #   npx.cmd wrangler secret put LICENSE_SIGNING_SECRET
 #   npx.cmd wrangler secret put POLAR_WEBHOOK_SECRET
-#   # Optional fallback MoR secrets:
-#   npx.cmd wrangler secret put PADDLE_WEBHOOK_SECRET
-#   npx.cmd wrangler secret put LEMONSQUEEZY_WEBHOOK_SECRET
-#   # Optional admin endpoint secret for issuing test/manual licenses:
-#   npx.cmd wrangler secret put ADMIN_API_KEY
+#   npx.cmd wrangler secret put PADDLE_WEBHOOK_SECRET       # optional fallback MoR
+#   npx.cmd wrangler secret put LEMONSQUEEZY_WEBHOOK_SECRET # optional legacy MoR
+#   npx.cmd wrangler secret put ADMIN_API_KEY               # optional manual issuance

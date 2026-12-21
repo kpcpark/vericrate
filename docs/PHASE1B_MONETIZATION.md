@@ -96,18 +96,21 @@ cd packages/worker
 npx.cmd wrangler deploy
 ```
 
-### 4.4 Package & Upload a Verified Gated Pack to R2
+### 4.4 Package & Upload a Verified Gated Pack (R2 Primary or Zero-Card KV Fallback)
 Every paid pack **must** still pass full Tier 0 Safety Gate + Tier 1 deterministic self-tests before uploading (**Zero Pay-to-Win**):
 ```powershell
 # 1. Verify Tier 0 + Tier 1 locally
 $env:PYTHONPATH = "$PWD\packages\cli"
 uv run --no-project python -m vericrate_cli check pack packs/<slug>
 
-# 2. Package deterministic R2 JSON envelope (never exported to public/)
+# 2. Package deterministic JSON envelope (never exported to public/)
 node packages/worker/scripts/package-bundle.mjs packs/<slug> tmp/<slug>-bundle.json
 
-# 3. Upload privately to Cloudflare R2
+# 3a. Zero-card Free Tier option (Cloudflare KV — up to 25 MiB per bundle, $0/month, no card required):
 cd packages/worker
+npx.cmd wrangler kv key put --binding=LICENSES --remote "bundle:<slug>:latest" --path ../../tmp/<slug>-bundle.json
+
+# 3b. Or once R2 is activated in Cloudflare Dashboard (10 GB free, $0 egress):
 npx.cmd wrangler r2 object put vericrate-gated-bundles/packs/<slug>/latest.json --file ../../tmp/<slug>-bundle.json --remote
 ```
 

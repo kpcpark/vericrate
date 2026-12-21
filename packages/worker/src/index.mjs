@@ -298,27 +298,46 @@ async function handleBundleDelivery(request, env, slug, version) {
     );
   }
 
-  if (!env.PACK_BUNDLES || typeof env.PACK_BUNDLES.get !== "function") {
-    return jsonResponse(
-      { ok: false, error: "PACK_BUNDLES R2 bucket binding is not configured" },
-      500
-    );
+  const r2Key = version ? `packs/${slug}/${version}.json` : `packs/${slug}/latest.json`;
+  const kvBundleKey = version ? `bundle:${slug}:${version}` : `bundle:${slug}:latest`;
+  let bundle = null;
+  let storageBackend = null;
+
+  if (env.PACK_BUNDLES && typeof env.PACK_BUNDLES.get === "function") {
+    const obj = await env.PACK_BUNDLES.get(r2Key);
+    if (obj) {
+      try {
+        bundle = typeof obj.json === "function" ? await obj.json() : JSON.parse(await obj.text());
+        storageBackend = "r2";
+      } catch {
+        return jsonResponse({ ok: false, error: "Stored R2 bundle object is corrupted" }, 500);
+      }
+    }
   }
 
-  const r2Key = version ? `packs/${slug}/${version}.json` : `packs/${slug}/latest.json`;
-  const obj = await env.PACK_BUNDLES.get(r2Key);
-  if (!obj) {
+  if (!bundle && env.LICENSES && typeof env.LICENSES.get === "function") {
+    const rawKv = await env.LICENSES.get(kvBundleKey);
+    if (rawKv) {
+      try {
+        bundle = JSON.parse(rawKv);
+        storageBackend = "kv";
+      } catch {
+        return jsonResponse({ ok: false, error: "Stored KV bundle object is corrupted" }, 500);
+      }
+    }
+  }
+
+  if (!bundle) {
+    if (!env.PACK_BUNDLES && !env.LICENSES) {
+      return jsonResponse(
+        { ok: false, error: "Neither PACK_BUNDLES (R2) nor LICENSES (KV) storage binding is configured" },
+        500
+      );
+    }
     return jsonResponse(
       { ok: false, error: `Private bundle not found for '${slug}' (${r2Key})` },
       404
     );
-  }
-
-  let bundle;
-  try {
-    bundle = typeof obj.json === "function" ? await obj.json() : JSON.parse(await obj.text());
-  } catch {
-    return jsonResponse({ ok: false, error: "Stored R2 bundle object is corrupted" }, 500);
   }
 
   if (
@@ -329,7 +348,7 @@ async function handleBundleDelivery(request, env, slug, version) {
     typeof bundle.files !== "object"
   ) {
     return jsonResponse(
-      { ok: false, error: "Stored R2 bundle failed integrity metadata checks" },
+      { ok: false, error: "Stored bundle failed integrity metadata checks" },
       500
     );
   }
@@ -340,6 +359,7 @@ async function handleBundleDelivery(request, env, slug, version) {
       pack_id: slug,
       version: String(bundle.version || "1.0.0"),
       bundle_sha256: bundle.bundle_sha256,
+      storage: storageBackend,
       license: {
         order_id: verified.claims.order_id,
         provider: verified.claims.provider,

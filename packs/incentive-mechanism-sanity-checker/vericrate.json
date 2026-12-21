@@ -1,0 +1,80 @@
+{
+  "schema_version": "1.0",
+  "id": "incentive-mechanism-sanity-checker",
+  "kind": "pack",
+  "track": "technical-verification",
+  "title": "Exact Rational Incentive Mechanism & Contract Sanity Checker",
+  "summary": "Stress-tests finite contracts, delegated-agent mechanisms, and audit schedules for Incentive Compatibility (IC), Individual Rationality (IR), Limited Liability (LL), and audit budget using exact Fraction arithmetic.",
+  "languages": [
+    "en",
+    "ko"
+  ],
+  "version": "1.0.0",
+  "author": {
+    "name": "Yoon-Jong Lee",
+    "handle": "kpcpark",
+    "orcid": "0009-0003-8085-8815",
+    "url": "https://github.com/kpcpark"
+  },
+  "license": "MIT",
+  "bundle_sha256": "89ca6a6e3d3a306b5f50db7ac5946a0de9b121edfb280404830a15abeb0a1d95",
+  "pricing": {
+    "mode": "free",
+    "price_usd": 0
+  },
+  "permissions": {
+    "network": "none",
+    "shell": "sandboxed-verifier-only",
+    "filesystem": "read-only",
+    "secrets_access": false
+  },
+  "targets": [
+    "claude",
+    "cursor",
+    "codex",
+    "antigravity",
+    "mcp"
+  ],
+  "verification": {
+    "tier_reached": 1,
+    "verified_at": "2026-12-21T15:52:03Z",
+    "engine_version": "vericrate-cli/0.1.0",
+    "checks": {
+      "safety_gate": "pass",
+      "schema_valid": "pass",
+      "verifier_tests": "pass"
+    },
+    "metrics": {
+      "test_passed": 2,
+      "test_failed": 0,
+      "bundle_files": 5
+    }
+  },
+  "public_spec": {
+    "problem": "Contract designs, AI agent delegation incentives, and scoring rules often fail quietly on edge deviations when checked only approximately with floating-point simulations.",
+    "failure_modes_prevented": [
+      "Profitable agent deviations violating Incentive Compatibility (IC) under exact expected utility",
+      "Participation violations failing Individual Rationality (IR) or Limited Liability (LL) transfers",
+      "Unnormalized outcome distributions or audit schedules exceeding the principal's audit budget"
+    ],
+    "sample_interface": "Input: finite mechanism JSON with outcomes[], actions[], target_action, transfers{}, audit_probs{}, audit_cost, audit_budget\nVerifier: python verify.py mechanism.json\nOutput: {\"ok\": true, \"target_utility\": \"3/4\", \"expected_audit_cost\": \"1/2\"}",
+    "install_command": "vericrate add incentive-mechanism-sanity-checker --target claude"
+  },
+  "payload": {
+    "gated": false,
+    "entrypoint": "SKILL.md",
+    "files": [
+      "SKILL.md",
+      "verify.py",
+      "examples/pass_mechanism.json",
+      "examples/fail_mechanism.json"
+    ]
+  },
+  "tags": [
+    "mechanism-design",
+    "contract-theory",
+    "exact-arithmetic",
+    "game-theory",
+    "bilingual"
+  ]
+}

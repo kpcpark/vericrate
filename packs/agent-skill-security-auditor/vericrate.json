@@ -1,0 +1,80 @@
+{
+  "schema_version": "1.0",
+  "id": "agent-skill-security-auditor",
+  "kind": "pack",
+  "track": "technical-verification",
+  "title": "Third-Party Agent Skill & MCP Security Auditor",
+  "summary": "Statically audits third-party SKILL.md files, Cursor .mdc rules, and MCP server JSON configs for hidden Unicode bidi attacks, prompt injection, pipe-to-shell commands, and excessive permissions.",
+  "languages": [
+    "en",
+    "ko"
+  ],
+  "version": "1.0.0",
+  "author": {
+    "name": "Yoon-Jong Lee",
+    "handle": "kpcpark",
+    "orcid": "0009-0003-8085-8815",
+    "url": "https://github.com/kpcpark"
+  },
+  "license": "MIT",
+  "bundle_sha256": "220cec536363effdf6aed2b1418a0f6811b9787722836f4db076027c2c0a8158",
+  "pricing": {
+    "mode": "free",
+    "price_usd": 0
+  },
+  "permissions": {
+    "network": "none",
+    "shell": "sandboxed-verifier-only",
+    "filesystem": "read-only",
+    "secrets_access": false
+  },
+  "targets": [
+    "claude",
+    "cursor",
+    "codex",
+    "antigravity",
+    "mcp"
+  ],
+  "verification": {
+    "tier_reached": 1,
+    "verified_at": "2026-12-21T15:52:00Z",
+    "engine_version": "vericrate-cli/0.1.0",
+    "checks": {
+      "safety_gate": "pass",
+      "schema_valid": "pass",
+      "verifier_tests": "pass"
+    },
+    "metrics": {
+      "test_passed": 2,
+      "test_failed": 0,
+      "bundle_files": 5
+    }
+  },
+  "public_spec": {
+    "problem": "Copy-pasting unverified third-party AI skills, Cursor rules, or MCP server configs exposes developer workstations to Trojan Source bidi characters, prompt overrides, and shell-pipe RCE.",
+    "failure_modes_prevented": [
+      "Hidden bidi and zero-width Unicode control characters concealed in Markdown skill instructions",
+      "Prompt-override instructions and remote pipe-to-shell commands embedded in third-party rules",
+      "Over-privileged MCP server configs exposing unpinned shell commands or secret env passthrough"
+    ],
+    "sample_interface": "Input: JSON audit target with skill_text and optional mcp_config object\nVerifier: python verify.py target.json\nOutput: {\"ok\": true, \"findings\": []}",
+    "install_command": "vericrate add agent-skill-security-auditor --target claude"
+  },
+  "payload": {
+    "gated": false,
+    "entrypoint": "SKILL.md",
+    "files": [
+      "SKILL.md",
+      "verify.py",
+      "examples/pass_skill.json",
+      "examples/fail_skill.json"
+    ]
+  },
+  "tags": [
+    "security",
+    "supply-chain",
+    "prompt-injection",
+    "mcp-audit",
+    "bilingual"
+  ]
+}

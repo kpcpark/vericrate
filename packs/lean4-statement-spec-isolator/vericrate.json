@@ -1,0 +1,80 @@
+{
+  "schema_version": "1.0",
+  "id": "lean4-statement-spec-isolator",
+  "kind": "pack",
+  "track": "technical-verification",
+  "title": "Lean 4 Statement.lean Spec Isolator & Axiom Guard",
+  "summary": "Enforces proof-free Statement.lean isolation (Mathlib-only imports, zero tactic proofs), REVIEW_GUIDE.md SHA-256 pinning, and strict sorry/axiom/meta-override hygiene.",
+  "languages": [
+    "en",
+    "ko"
+  ],
+  "version": "1.0.0",
+  "author": {
+    "name": "Yoon-Jong Lee",
+    "handle": "kpcpark",
+    "orcid": "0009-0003-8085-8815",
+    "url": "https://github.com/kpcpark"
+  },
+  "license": "MIT",
+  "bundle_sha256": "0be1ed0ef8c57967cd99889807d29c56e5e4e6668c508680e28a84e6f05e380d",
+  "pricing": {
+    "mode": "free",
+    "price_usd": 0
+  },
+  "permissions": {
+    "network": "none",
+    "shell": "sandboxed-verifier-only",
+    "filesystem": "read-only",
+    "secrets_access": false
+  },
+  "targets": [
+    "claude",
+    "cursor",
+    "codex",
+    "antigravity",
+    "mcp"
+  ],
+  "verification": {
+    "tier_reached": 1,
+    "verified_at": "2026-12-21T15:52:21Z",
+    "engine_version": "vericrate-cli/0.1.0",
+    "checks": {
+      "safety_gate": "pass",
+      "schema_valid": "pass",
+      "verifier_tests": "pass"
+    },
+    "metrics": {
+      "test_passed": 2,
+      "test_failed": 0,
+      "bundle_files": 5
+    }
+  },
+  "public_spec": {
+    "problem": "Reviewing thousand-line Lean 4 repositories is error-prone when theorem statements are entangled with proof files, non-standard imports, or unpinned review guides.",
+    "failure_modes_prevented": [
+      "Tactic proofs (`:= by`) or local helper imports leaking into proof-free *Statement.lean files",
+      "Undetected sorry, custom axioms, native_decide, or @[implemented_by] trust-boundary escapes",
+      "Stale REVIEW_GUIDE.md SHA-256 digests drifting out of sync with Statement.lean"
+    ],
+    "sample_interface": "Input: JSON spec bundle with statement_source, proof_source, and review_guide_md\nVerifier: python verify.py spec_bundle.json\nOutput: {\"ok\": true, \"statement_sha256\": \"...\", \"errors\": []}",
+    "install_command": "vericrate add lean4-statement-spec-isolator --target claude"
+  },
+  "payload": {
+    "gated": false,
+    "entrypoint": "SKILL.md",
+    "files": [
+      "SKILL.md",
+      "verify.py",
+      "examples/pass_spec.json",
+      "examples/fail_spec.json"
+    ]
+  },
+  "tags": [
+    "lean4",
+    "formal-verification",
+    "statement-isolation",
+    "mathlib",
+    "bilingual"
+  ]
+}

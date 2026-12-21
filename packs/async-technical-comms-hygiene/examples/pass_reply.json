@@ -1,0 +1,14 @@
+{
+  "channel": "github_issue",
+  "allow_live_meeting": false,
+  "allowed_emails": [],
+  "incoming_questions": [
+    { "id": "Q1", "text": "Which Lean toolchain version is pinned?" },
+    { "id": "Q2", "text": "Is the statement file isolated from proof tactics?" }
+  ],
+  "reply_blocks": [
+    { "question_id": "Q1", "answer": "The repository pins leanprover/lean4:v4.36.0 in lean-toolchain." },
+    { "question_id": "Q2", "answer": "Yes, Statement.lean imports Mathlib only and contains zero proof tactics." }
+  ],
+  "draft_body": "Thanks for the review. Here are written answers to both questions:\n1. The repository pins leanprover/lean4:v4.36.0 in lean-toolchain.\n2. Statement.lean imports Mathlib only and contains zero proof tactics.\nPlease follow up directly in this issue thread if any additional logs are needed."
+}

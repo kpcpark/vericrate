@@ -1,0 +1,22 @@
+{
+  "title": "Formal Verification Readiness Brief for Q1 Engineering Review",
+  "decision_scope": "Evaluating Lean 4 specification isolation for safety-critical arithmetic modules.",
+  "references": [
+    {
+      "id": "R1",
+      "title": "Unbounded Fan-In Lower Bounds for Finite-Dimensional Division Algebras",
+      "authors": ["Yoon-Jong Lee"],
+      "arxiv_id": "2611.23622",
+      "doi": "10.5281/zenodo.24657386"
+    }
+  ],
+  "claims": [
+    {
+      "id": "C1",
+      "statement": "The Lean 4 artifact compiles with zero sorry statements and uses only standard axioms.",
+      "source_ids": ["R1"],
+      "scope_note": "Verified specifically for release tag v1.1.0 under Lean v4.36.0.",
+      "confidence": "high"
+    }
+  ]
+}

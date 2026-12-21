@@ -1,0 +1,16 @@
+{
+  "max_files": 5,
+  "allowed_prefixes": ["src/bounds/"],
+  "changed_files": ["src/bounds/lower_bound.py", "unrelated/script.py"],
+  "verification_log": [
+    { "environment": "local", "command": "pytest", "exit_code": 0 }
+  ],
+  "pr_description": "Everything works and all CI passed cleanly!",
+  "claims": [
+    {
+      "statement": "Solves the general case unconditionally.",
+      "scope_bound": "universal",
+      "evidence_file": "src/missing.py"
+    }
+  ]
+}

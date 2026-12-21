@@ -1,0 +1,80 @@
+{
+  "schema_version": "1.0",
+  "id": "palomar-submission-preflight",
+  "kind": "pack",
+  "track": "technical-verification",
+  "title": "Palomar Registry Submission Pre-Flight Auditor",
+  "summary": "Validates formalization.yaml metadata, closed relationship values, Challenge.lean vs Solution.lean separation, and commit/DOI provenance before Palomar Registry submission.",
+  "languages": [
+    "en",
+    "ko"
+  ],
+  "version": "1.0.0",
+  "author": {
+    "name": "Yoon-Jong Lee",
+    "handle": "kpcpark",
+    "orcid": "0009-0003-8085-8815",
+    "url": "https://github.com/kpcpark"
+  },
+  "license": "MIT",
+  "bundle_sha256": "c9f71bdceaf23805e4344673db9a83d9fc4946c953479c22391018ac5fa0875b",
+  "pricing": {
+    "mode": "free",
+    "price_usd": 0
+  },
+  "permissions": {
+    "network": "none",
+    "shell": "sandboxed-verifier-only",
+    "filesystem": "read-only",
+    "secrets_access": false
+  },
+  "targets": [
+    "claude",
+    "cursor",
+    "codex",
+    "antigravity",
+    "mcp"
+  ],
+  "verification": {
+    "tier_reached": 1,
+    "verified_at": "2026-12-21T15:52:03Z",
+    "engine_version": "vericrate-cli/0.1.0",
+    "checks": {
+      "safety_gate": "pass",
+      "schema_valid": "pass",
+      "verifier_tests": "pass"
+    },
+    "metrics": {
+      "test_passed": 2,
+      "test_failed": 0,
+      "bundle_files": 5
+    }
+  },
+  "public_spec": {
+    "problem": "Formalization registry submissions fail triage when formalization.yaml uses non-standard relationship labels, omits commit SHAs, or violates Challenge/Solution separation.",
+    "failure_modes_prevented": [
+      "Invalid or non-closed relationship labels inside formalization.yaml",
+      "Challenge.lean importing Solution.lean or Solution.lean retaining sorry/custom axioms",
+      "Missing immutable 40-hex commit SHA or archival DOI/arXiv provenance"
+    ],
+    "sample_interface": "Input: submission JSON with formalization_yaml, challenge_lean, solution_lean, commit_sha\nVerifier: python verify.py submission.json\nOutput: {\"ok\": true, \"relationship\": \"exact\", \"errors\": []}",
+    "install_command": "vericrate add palomar-submission-preflight --target claude"
+  },
+  "payload": {
+    "gated": false,
+    "entrypoint": "SKILL.md",
+    "files": [
+      "SKILL.md",
+      "verify.py",
+      "examples/pass_submission.json",
+      "examples/fail_submission.json"
+    ]
+  },
+  "tags": [
+    "lean4",
+    "palomar",
+    "formal-registry",
+    "provenance",
+    "bilingual"
+  ]
+}

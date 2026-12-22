@@ -20,13 +20,19 @@ import subprocess
 import tempfile
 import time
 import tomllib
+import unicodedata
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
 from . import ENGINE_VERSION
-from .lean_checker import IGNORED_LEAN_DIRS, check_lean_repo, strip_lean_comments_and_strings
+from .lean_checker import (
+    IGNORED_LEAN_DIRS,
+    LEAN_CHAR_LITERAL_RE,
+    check_lean_repo,
+    strip_lean_comments_and_strings,
+)
 
 ALLOWED_STANDARD_AXIOMS: frozenset[str] = frozenset(
     {"propext", "Classical.choice", "Quot.sound"}
@@ -35,35 +41,65 @@ ALLOWED_STANDARD_AXIOMS: frozenset[str] = frozenset(
 ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 HEX40_RE = re.compile(r"^[0-9a-f]{40}$")
 
-# Matches `#print axioms` output lines from Lean 4:
+LEAN_IDENT_SEGMENT = r"[^\W\d][\w'!?]*"
+LEAN_IDENT_PATTERN = rf"{LEAN_IDENT_SEGMENT}(?:\.{LEAN_IDENT_SEGMENT})*"
+LEAN_IDENT_FULL_RE = re.compile(rf"^{LEAN_IDENT_PATTERN}$")
+
+# Matches `#print axioms` output lines from Lean 4 (including primed & Unicode names):
 #   'Demo.main_thm' depends on axioms: [propext, Classical.choice, Quot.sound]
-#   'Demo.main_thm' does not depend on any axioms
+#   'Demo.foo'' does not depend on any axioms
 AXIOMS_DEPENDS_RE = re.compile(
-    r"^\s*(?:'([^']+)'|([A-Za-z0-9_.']+))\s+depends\s+on\s+axioms:\s*\[([^\]]*)\]\s*$"
+    r"^\s*(?:'([^\r\n]+)'|(\S+))\s+depends\s+on\s+axioms:\s*\[([^\]]*)\]\s*$"
 )
 AXIOMS_NONE_RE = re.compile(
-    r"^\s*(?:'([^']+)'|([A-Za-z0-9_.']+))\s+does\s+not\s+depend\s+on\s+any\s+axioms\s*$"
+    r"^\s*(?:'([^\r\n]+)'|(\S+))\s+does\s+not\s+depend\s+on\s+any\s+axioms\s*$"
 )
 
 THEOREM_DECL_RE = re.compile(
-    r"^\s*(?:@\[[^\]]*\]\s*)*(?:protected\s+)?(?:noncomputable\s+)?(theorem|lemma)\s+([A-Za-z_][A-Za-z0-9_.']*)\b"
+    rf"^\s*(?:@\[[^\]]*\]\s*)*(?:(?:protected|noncomputable)\s+)*(theorem|lemma)\s+({LEAN_IDENT_PATTERN})(?=$|[\s:({{\[⦃<]|\.\{{)"
 )
 PRIVATE_THEOREM_RE = re.compile(
-    r"^\s*(?:@\[[^\]]*\]\s*)*private\s+(?:noncomputable\s+)?(?:theorem|lemma)\b"
+    r"^\s*(?:@\[[^\]]*\]\s*)*(?:noncomputable\s+)?private\s+(?:noncomputable\s+)?(?:theorem|lemma)\b"
 )
-NAMESPACE_OPEN_RE = re.compile(r"^\s*namespace\s+([A-Za-z_][A-Za-z0-9_.']*)\b")
-SECTION_OPEN_RE = re.compile(r"^\s*(?:noncomputable\s+)?section(?:\s+([A-Za-z_][A-Za-z0-9_.']*))?\s*$")
-NAMESPACE_END_RE = re.compile(r"^\s*end(?:\s+([A-Za-z_][A-Za-z0-9_.']*))?\s*$")
+NAMESPACE_OPEN_RE = re.compile(rf"^\s*namespace\s+({LEAN_IDENT_PATTERN})(?=$|\s)")
+SECTION_OPEN_RE = re.compile(rf"^\s*(?:noncomputable\s+)?section(?:\s+({LEAN_IDENT_PATTERN}))?\s*$")
+MUTUAL_OPEN_RE = re.compile(r"^\s*mutual\s*$")
+NAMESPACE_END_RE = re.compile(rf"^\s*end(?:\s+({LEAN_IDENT_PATTERN}))?\s*$")
 CHALLENGE_DECL_SIG_RE = re.compile(
-    r"^\s*(?:@\[[^\]]*\]\s*)*(?:protected\s+)?(?:theorem|lemma|def)\s+([A-Za-z_][A-Za-z0-9_.']*)\b([^:\n]*:[^\n:=]+)"
+    rf"^\s*(?:@\[[^\]]*\]\s*)*(?:(?:protected|noncomputable)\s+)*(?:theorem|lemma|def)\s+({LEAN_IDENT_PATTERN})(?=$|[\s:({{\[⦃<]|\.\{{)([^:\n]*:[^\n:=]+)"
 )
-LAKEFILE_DECL_RE = re.compile(
-    r"(?m)^[ \t]*(?:@\[[^\]]*\]\s*)*(package|lean_lib|lean_exe)\b"
+LAKEFILE_TOPLEVEL_DECL_RE = re.compile(
+    r"(?m)^(?:@\[[^\]]*\]\s*)*(?:(?:private|protected|local|scoped|noncomputable|partial|unsafe)\s+)*"
+    r"(package|lean_lib|lean_exe|require|script|target|extern_lib|input_file|input_dir|"
+    r"module_facet|package_facet|library_facet|test_driver|lint_driver|"
+    r"def|abbrev|structure|inductive|class|instance|theorem|lemma|meta|macro|syntax|elab|"
+    r"open|import|namespace|section|end|variable|set_option)\b"
 )
-LAKEFILE_SRCDIR_RE = re.compile(
-    r'\bsrcDir\s*:=\s*(?:(?:System\.)?FilePath\.mk\s+|⟨\s*)?"([^"\r\n]+)"(?:\s*⟩)?'
+LAKEFILE_SRCDIR_EXPR_RE = re.compile(
+    r'\bsrcDir\s*:=\s*'
+    r'(?:\(\s*)*'
+    r'(?:(?:System\.)?FilePath\.mk\s+(?:\(\s*)*|⟨\s*)?'
+    r'("([^"\r\n]+)"(?:\s*/\s*"([^"\r\n]+)")*)'
+    r'(?![ \t]*/)'
 )
 WINDOWS_DRIVE_RE = re.compile(r"^[A-Za-z]:")
+
+
+def _is_valid_lean_ident(name: str) -> bool:
+    """Return True iff `name` is a safe dotted Lean 4 identifier (blocks Lean code injection)."""
+    if not name or not LEAN_IDENT_FULL_RE.fullmatch(name):
+        return False
+    for ch in name:
+        if unicodedata.category(ch)[0] in ("C", "Z"):
+            return False
+    return all(seg[0] == "_" or seg[0].isalpha() for seg in name.split("."))
+
+
+def _normalize_theorem_name(raw: str) -> str:
+    name = raw.strip()
+    while name.startswith("_root_."):
+        name = name[len("_root_.") :]
+    return name
 
 
 @dataclass(frozen=True)
@@ -249,6 +285,12 @@ def _strip_lean_comments_only(source: str) -> str:
             out.append("  ")
             i += 2
             continue
+        if ch == "'" and (i == 0 or (not source[i - 1].isalnum() and source[i - 1] not in ("_", "'"))):
+            char_match = LEAN_CHAR_LITERAL_RE.match(source, i)
+            if char_match is not None:
+                out.append(source[i : char_match.end()])
+                i = char_match.end()
+                continue
         if ch == '"':
             in_string = True
             out.append(ch)
@@ -261,8 +303,21 @@ def _strip_lean_comments_only(source: str) -> str:
     return "".join(out)
 
 
+def _extract_lakefile_srcdir(block: str) -> str | None:
+    """Extract a static string or `/` path-joined `srcDir` expression from a `lakefile.lean` block."""
+    match = LAKEFILE_SRCDIR_EXPR_RE.search(block)
+    if not match:
+        return None
+    segments = [seg.strip() for seg in re.findall(r'"([^"\r\n]+)"', match.group(1)) if seg.strip()]
+    if not segments:
+        return None
+    return "/".join(segments)
+
+
 def _safe_resolve_subdir(base_dir: Path, raw_subdir: str, repo_root: Path) -> Path | None:
-    """Resolve a Lake `srcDir` value safely within `repo_root`, rejecting absolute or escaping paths."""
+    """Resolve a Lake `srcDir` value safely within `repo_root`, rejecting absolute, control-char, or escaping paths."""
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in raw_subdir):
+        return None
     cleaned = raw_subdir.strip()
     if not cleaned or cleaned == ".":
         candidate = base_dir.resolve()
@@ -300,7 +355,7 @@ def discover_lake_src_dirs(repo_dir: Path) -> list[Path]:
     if lake_lean.is_file():
         raw = lake_lean.read_text(encoding="utf-8-sig", errors="replace")
         cleaned = _strip_lean_comments_only(raw)
-        matches = list(LAKEFILE_DECL_RE.finditer(cleaned))
+        matches = list(LAKEFILE_TOPLEVEL_DECL_RE.finditer(cleaned))
         blocks: list[tuple[str, str]] = []
         for idx, match in enumerate(matches):
             start = match.start()
@@ -310,9 +365,9 @@ def discover_lake_src_dirs(repo_dir: Path) -> list[Path]:
         pkg_root = repo_root
         for kind, block in blocks:
             if kind == "package":
-                m_src = LAKEFILE_SRCDIR_RE.search(block)
-                if m_src:
-                    resolved = _safe_resolve_subdir(repo_root, m_src.group(1), repo_root)
+                raw_src = _extract_lakefile_srcdir(block)
+                if raw_src is not None:
+                    resolved = _safe_resolve_subdir(repo_root, raw_src, repo_root)
                     if resolved is not None:
                         pkg_root = resolved
 
@@ -322,9 +377,9 @@ def discover_lake_src_dirs(repo_dir: Path) -> list[Path]:
         for kind, block in blocks:
             if kind in ("lean_lib", "lean_exe"):
                 has_targets = True
-                m_src = LAKEFILE_SRCDIR_RE.search(block)
-                if m_src:
-                    resolved = _safe_resolve_subdir(pkg_root, m_src.group(1), repo_root)
+                raw_src = _extract_lakefile_srcdir(block)
+                if raw_src is not None:
+                    resolved = _safe_resolve_subdir(pkg_root, raw_src, repo_root)
                     if resolved is not None:
                         target_roots.append(resolved)
                 else:
@@ -388,7 +443,8 @@ def _resolve_module_name(lean_file: Path, src_roots: list[Path]) -> str | None:
         if resolved_file.is_relative_to(root):
             rel = resolved_file.relative_to(root).with_suffix("")
             if rel.parts and all(part for part in rel.parts):
-                return ".".join(rel.parts)
+                mod_name = ".".join(rel.parts)
+                return mod_name if _is_valid_lean_ident(mod_name) else None
     return None
 
 
@@ -451,6 +507,9 @@ def discover_lean_theorems(
             if sec_open:
                 scope_stack.append(("section", sec_open.group(1)))
                 continue
+            if MUTUAL_OPEN_RE.match(line):
+                scope_stack.append(("mutual", None))
+                continue
             ns_end = NAMESPACE_END_RE.match(line)
             if ns_end and scope_stack:
                 closing = ns_end.group(1)
@@ -480,10 +539,12 @@ def discover_lean_theorems(
             if m:
                 raw_name = m.group(2)
                 if raw_name.startswith("_root_."):
-                    full_name = raw_name[len("_root_.") :]
+                    full_name = _normalize_theorem_name(raw_name)
                 else:
                     active_ns = [name for kind, name in scope_stack if kind == "namespace" and name]
                     full_name = f"{'.'.join(active_ns)}.{raw_name}" if active_ns else raw_name
+                if not _is_valid_lean_ident(full_name):
+                    continue
                 entry = (mod_name, full_name)
                 if entry not in seen_theorems:
                     seen_theorems.add(entry)
@@ -603,11 +664,14 @@ def _build_oidc_attestation(
     )
     oidc_attested = bool(ok and oidc_available and explicit_attested)
 
+    checks_snapshot = dict(checks)
+    checks_snapshot["oidc_attested"] = oidc_attested
+
     digest_payload = {
         "ok": ok,
         "commit_sha": commit_sha,
         "toolchain": toolchain,
-        "checks": checks,
+        "checks": checks_snapshot,
         "axioms_by_theorem": axioms_by_theorem,
     }
     digest = hashlib.sha256(
@@ -817,8 +881,22 @@ def check_lean_kernel(
 
     # 3b. `#print axioms` audit strictly permitting ONLY propext / Classical.choice / Quot.sound
     modules, discovered = discover_lean_theorems(repo_dir, src_roots=src_roots)
+    invalid_theorems: list[str] = []
     if target_theorems:
-        theorems_to_audit = list(dict.fromkeys(t.strip() for t in target_theorems if t.strip()))
+        theorems_to_audit: list[str] = []
+        seen_targets: set[str] = set()
+        for raw_t in target_theorems:
+            stripped_t = raw_t.strip()
+            if not stripped_t:
+                continue
+            cleaned_t = _normalize_theorem_name(stripped_t)
+            if not cleaned_t or not _is_valid_lean_ident(cleaned_t):
+                invalid_theorems.append(stripped_t)
+                continue
+            if cleaned_t not in seen_targets:
+                seen_targets.add(cleaned_t)
+                theorems_to_audit.append(cleaned_t)
+
         discovered_mods_by_thm: dict[str, list[str]] = {}
         for mod, full_name in discovered:
             discovered_mods_by_thm.setdefault(full_name, []).append(mod)
@@ -836,10 +914,37 @@ def check_lean_kernel(
         theorems_to_audit = list(dict.fromkeys(full_name for _, full_name in discovered))
         modules_to_import = list(dict.fromkeys(mod for mod, _ in discovered))
 
+    invalid_modules = [mod for mod in modules_to_import if not _is_valid_lean_ident(mod)]
     audited_modules = list(modules_to_import)
 
     axiom_audit_ok = False
-    if theorems_to_audit:
+    if invalid_theorems or invalid_modules:
+        checks["axiom_audit"] = "fail"
+        for bad_thm in invalid_theorems:
+            findings.append(
+                {
+                    "severity": "error",
+                    "code": "invalid_theorem_name",
+                    "file": ".",
+                    "line": 1,
+                    "message": (
+                        f"Invalid Lean theorem identifier {bad_thm!r}; refusing to generate `#print axioms` harness (fail-closed)"
+                    ),
+                }
+            )
+        for bad_mod in invalid_modules:
+            findings.append(
+                {
+                    "severity": "error",
+                    "code": "invalid_module_name",
+                    "file": ".",
+                    "line": 1,
+                    "message": (
+                        f"Invalid Lean module identifier {bad_mod!r}; refusing to generate `#print axioms` harness (fail-closed)"
+                    ),
+                }
+            )
+    elif theorems_to_audit:
         audit_lines = [f"import {mod}" for mod in modules_to_import]
         audit_lines.extend(f"#print axioms {thm}" for thm in theorems_to_audit)
         audit_source = "\n".join(audit_lines) + "\n"

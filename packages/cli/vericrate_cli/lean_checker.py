@@ -53,10 +53,13 @@ TRUST_BOUNDARY_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
 
 TACTIC_PROOF_PATTERN = re.compile(r":=\s*by\b")
 HEX64_PATTERN = re.compile(r"\b[0-9a-fA-F]{64}\b")
+LEAN_CHAR_LITERAL_RE = re.compile(
+    r"'(?:[^'\\\r\n]|\\(?:x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|[^\r\n]))'"
+)
 
 
 def strip_lean_comments_and_strings(source: str) -> str:
-    """Strip Lean 4 `--` line comments, nested `/- ... -/` block comments, and string literals
+    """Strip Lean 4 `--` line comments, nested `/- ... -/` block comments, char literals, and string literals
     while preserving newlines for accurate line numbering."""
     out: list[str] = []
     i = 0
@@ -111,6 +114,12 @@ def strip_lean_comments_and_strings(source: str) -> str:
             out.append("  ")
             i += 2
             continue
+        if ch == "'" and (i == 0 or (not source[i - 1].isalnum() and source[i - 1] not in ("_", "'"))):
+            char_match = LEAN_CHAR_LITERAL_RE.match(source, i)
+            if char_match is not None:
+                out.append(" " * (char_match.end() - i))
+                i = char_match.end()
+                continue
         if ch == '"':
             in_string = True
             out.append('"')

@@ -79,10 +79,13 @@ jobs:
         if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
         env:
           GH_TOKEN: ${{ github.token }}
+          RECEIPT_PATH: ${{ steps.vericrate.outputs.receipt-path }}
+          REPO_NAME: ${{ github.repository }}
+          SIGNER_WORKFLOW: ${{ github.repository }}/.github/workflows/tier2-oidc-showcase.yml # match this workflow's filename
         run: |
-          gh attestation verify "${{ steps.vericrate.outputs.receipt-path }}" \
-            --repo "${{ github.repository }}" \
-            --signer-workflow "${{ github.repository }}/.github/workflows/tier2-oidc-showcase.yml" # match this workflow's filename
+          gh attestation verify "$RECEIPT_PATH" \
+            --repo "$REPO_NAME" \
+            --signer-workflow "$SIGNER_WORKFLOW"
 ```
 
 ---

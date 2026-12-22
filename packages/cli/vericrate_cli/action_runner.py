@@ -24,7 +24,11 @@ from .lean_kernel_checker import ALLOWED_STANDARD_AXIOMS, check_lean_kernel
 from .pack_checker import check_pack
 from .semantic_checker import check_semantic
 
-SAFE_CLI_TOKEN_RE = re.compile(r"^[A-Za-z0-9._/@:-]+$")
+SAFE_GH_REPO_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*$")
+SAFE_ARTIFACT_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+SAFE_SIGNER_WORKFLOW_RE = re.compile(
+    r"^[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*/\.github/workflows/[A-Za-z0-9][A-Za-z0-9._-]*\.ya?ml$"
+)
 
 VALID_MODES = ("pack", "citations", "lean", "lean-kernel", "semantic")
 
@@ -41,7 +45,7 @@ def _parse_bool(raw: str | None, default: bool) -> bool:
 
 
 def _escape_md_cell(val: Any) -> str:
-    return str(val).replace("|", "\\|").replace("\r\n", " ").replace("\n", " ")
+    return str(val).replace("|", "\\|").replace("\r\n", " ").replace("\r", " ").replace("\n", " ")
 
 
 def _oidc_status_label(ok: bool, oidc_available: bool, oidc_attested: bool) -> str:
@@ -54,13 +58,29 @@ def _oidc_status_label(ok: bool, oidc_available: bool, oidc_attested: bool) -> s
     return "unavailable (requires GitHub Actions id-token: write)"
 
 
+def _sanitize_gh_repo(raw: Any) -> str:
+    if not isinstance(raw, str):
+        return "<owner/repo>"
+    candidate = raw.strip()
+    if ".." in candidate or not SAFE_GH_REPO_RE.fullmatch(candidate):
+        return "<owner/repo>"
+    return candidate
+
+
+def _sanitize_artifact_name(receipt_path: str) -> str:
+    candidate = Path(receipt_path).name if receipt_path else "tier2-lean-kernel-receipt.json"
+    if ".." in candidate or not SAFE_ARTIFACT_NAME_RE.fullmatch(candidate):
+        return "tier2-lean-kernel-receipt.json"
+    return candidate
+
+
 def _extract_signer_workflow(workflow_ref: Any) -> str:
     if not isinstance(workflow_ref, str) or not workflow_ref.strip():
         return ""
     candidate = workflow_ref.strip().split("@", 1)[0]
-    if SAFE_CLI_TOKEN_RE.fullmatch(candidate) and "/.github/workflows/" in candidate:
-        return candidate
-    return ""
+    if ".." in candidate or not SAFE_SIGNER_WORKFLOW_RE.fullmatch(candidate):
+        return ""
+    return candidate
 
 
 def render_step_summary(
@@ -210,6 +230,10 @@ def render_step_summary(
         axioms_by_theorem = result.get("axioms_by_theorem") or {}
         if axioms_by_theorem:
             allowed_set = set(result.get("allowed_axioms") or ALLOWED_STANDARD_AXIOMS)
+            ordered_theorems = sorted(
+                axioms_by_theorem.items(),
+                key=lambda item: 0 if any(ax not in allowed_set for ax in (item[1] or [])) else 1,
+            )
             lines.extend(
                 [
                     "### Audited Theorems & Standard Axioms",
@@ -218,7 +242,7 @@ def render_step_summary(
                     "| :--- | :--- | :--- |",
                 ]
             )
-            for thm_name, used_axioms in list(axioms_by_theorem.items())[:30]:
+            for thm_name, used_axioms in ordered_theorems[:30]:
                 ax_list = list(used_axioms or [])
                 disallowed = [ax for ax in ax_list if ax not in allowed_set]
                 ax_display = (
@@ -228,6 +252,10 @@ def render_step_summary(
                 )
                 policy = "✅ standard" if not disallowed else f"❌ disallowed ({', '.join(_escape_md_cell(a) for a in disallowed)})"
                 lines.append(f"| `{_escape_md_cell(thm_name)}` | {ax_display} | {policy} |")
+            if len(ordered_theorems) > 30:
+                lines.append(
+                    f"| *(+{len(ordered_theorems) - 30} more theorem(s))* | *see JSON receipt below* | - |"
+                )
             lines.append("")
 
         lines.extend(
@@ -262,12 +290,9 @@ def render_step_summary(
         lines.append("")
 
         if ok:
-            gh_repo = str(att.get("github_repository") or "").strip()
             signer_wf = _extract_signer_workflow(att.get("github_workflow_ref"))
-            artifact_name = Path(receipt_path).name if receipt_path else "tier2-lean-kernel-receipt.json"
-            if not SAFE_CLI_TOKEN_RE.fullmatch(artifact_name):
-                artifact_name = "tier2-lean-kernel-receipt.json"
-            repo_arg = gh_repo if SAFE_CLI_TOKEN_RE.fullmatch(gh_repo) else "<owner/repo>"
+            artifact_name = _sanitize_artifact_name(receipt_path)
+            repo_arg = _sanitize_gh_repo(att.get("github_repository"))
             verify_cmd = f"gh attestation verify {artifact_name} --repo {repo_arg}"
             if signer_wf:
                 verify_cmd += f" --signer-workflow {signer_wf}"

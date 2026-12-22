@@ -377,6 +377,82 @@ class TestActionRunner(unittest.TestCase):
             self.assertIn("not_eligible (verification failed)", summary)
             self.assertNotIn("gh attestation verify", summary)
 
+    def test_lean_kernel_step_summary_blocks_cli_flag_injection_and_surfaces_disallowed_axioms_first(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            summary_file = Path(tmp) / "gh_summary.md"
+            many_axioms = {f"Mod.thm_{i:02d}": [] for i in range(32)}
+            many_axioms["Mod.thm_31"] = ["sorryAx"]
+            fake_result = {
+                "schema_version": "1.0",
+                "receipt_type": "lean-kernel-tier2",
+                "ok": True,
+                "tier_reached": 2,
+                "repo_dir": "/tmp/demo",
+                "commit_sha": "3" * 40,
+                "toolchain": "leanprover/lean4:v4.36.0",
+                "verified_at": "2026-12-22T17:00:00Z",
+                "engine_version": "vericrate-cli/0.2.3",
+                "allowed_axioms": ["Classical.choice", "Quot.sound", "propext"],
+                "checks": {
+                    "static_preflight": "pass",
+                    "lake_build": "pass",
+                    "kernel_check": "pass",
+                    "axiom_audit": "pass",
+                    "comparator_check": "not_applicable",
+                    "oidc_attested": False,
+                },
+                "axioms_by_theorem": many_axioms,
+                "disallowed_axioms": [{"theorem": "Mod.thm_31", "axiom": "sorryAx"}],
+                "commands": [],
+                "metrics": {
+                    "theorems_audited": 32,
+                    "disallowed_axiom_count": 1,
+                    "lean4checker_mode": "unavailable",
+                    "comparator_mode": "not_applicable",
+                    "src_dirs": ["src"],
+                    "audited_modules": ["Mod"],
+                },
+                "attestation": {
+                    "oidc_available": True,
+                    "oidc_attested": False,
+                    "predicate_type": "https://vericrate.dev/attestations/lean-kernel-v1",
+                    "subject_commit_sha": "3" * 40,
+                    "receipt_digest_sha256": "a" * 64,
+                    "github_repository": "--malicious-flag",
+                    "github_workflow_ref": "--evil/.github/workflows/ci.yml@refs/heads/main",
+                    "compatible_action": "actions/attest-build-provenance@v2",
+                },
+                "findings": [],
+            }
+
+            with mock.patch("vericrate_cli.action_runner.check_lean_kernel", return_value=fake_result):
+                code, _, _ = run_action(
+                    {
+                        "INPUT_MODE": "lean-kernel",
+                        "INPUT_TARGET": "/tmp/demo",
+                        "INPUT_RECEIPT_OUT": str(Path(tmp) / "-flag.json"),
+                        "INPUT_FAIL_ON_ERROR": "true",
+                        "GITHUB_STEP_SUMMARY": str(summary_file),
+                    }
+                )
+
+            self.assertEqual(code, 0)
+            summary = summary_file.read_text(encoding="utf-8")
+            bash_block = summary.split("```bash\n", 1)[1].split("\n```", 1)[0]
+            self.assertEqual(
+                bash_block,
+                "gh attestation verify tier2-lean-kernel-receipt.json --repo <owner/repo>",
+            )
+            self.assertNotIn("--malicious-flag", bash_block)
+            self.assertNotIn("-flag.json", bash_block)
+            self.assertNotIn("--signer-workflow", bash_block)
+            table_section = summary.split("### Audited Theorems & Standard Axioms", 1)[1].split(
+                "### GitHub OIDC Provenance Summary", 1
+            )[0]
+            self.assertIn("`Mod.thm_31`", table_section)
+            self.assertIn("❌ disallowed (sorryAx)", table_section)
+            self.assertIn("(+2 more theorem(s))", table_section)
+
 
 if __name__ == "__main__":
     unittest.main()

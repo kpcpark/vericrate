@@ -111,6 +111,19 @@ class TestLeanChecker(unittest.TestCase):
             self.assertFalse(res_ax["ok"])
             self.assertIn("lean_custom_axiom", {f["code"] for f in res_ax["findings"]})
 
+    def test_char_literal_double_quote_does_not_hide_sorry(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            (repo / "Sneaky.lean").write_text(
+                'def quoteChar : Char := \'"\'\n'
+                "theorem sneaky : False := by sorry\n",
+                encoding="utf-8",
+            )
+            res = check_lean_repo(repo)
+            self.assertFalse(res["ok"])
+            self.assertEqual(res["metrics"]["sorry_count"], 1)
+            self.assertIn("lean_sorry", {f["code"] for f in res["findings"]})
+
 
 if __name__ == "__main__":
     unittest.main()

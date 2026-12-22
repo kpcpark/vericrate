@@ -594,6 +594,167 @@ class TestLeanKernelChecker(unittest.TestCase):
         self.assertIn("import Tier2Showcase.Proof", captured_audit[0])
         self.assertNotIn("import src.", captured_audit[0])
 
+    def test_rejects_injected_target_theorem_fail_closed_without_running_lean(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _create_lean_project(Path(tmp))
+            lean_env_called = False
+
+            def mock_runner(cmd: list[str], cwd: Path, timeout_sec: int) -> CommandResult:
+                nonlocal lean_env_called
+                if cmd[:2] == ["lake", "build"]:
+                    return CommandResult(cmd, 0, "ok", "")
+                if cmd[:3] == ["lake", "exe", "lean4checker"] or cmd == ["lean4checker"]:
+                    return CommandResult(cmd, 127, "", "unknown executable", not_found=True)
+                if cmd[:3] == ["lake", "env", "lean"]:
+                    lean_env_called = True
+                    return CommandResult(cmd, 0, "", "")
+                return CommandResult(cmd, 127, "", "not found", not_found=True)
+
+            res = check_lean_kernel(
+                repo,
+                runner=mock_runner,
+                target_theorems=['Demo.main_thm\n#eval IO.println "PWNED"'],
+                oidc_env={},
+            )
+            self.assertFalse(res["ok"])
+            self.assertEqual(res["tier_reached"], 0)
+            self.assertEqual(res["checks"]["axiom_audit"], "fail")
+            self.assertFalse(lean_env_called, "lake env lean must not run on invalid theorem identifiers")
+            self.assertIn("invalid_theorem_name", {f["code"] for f in res["findings"]})
+
+    def test_receipt_digest_sha256_matches_emitted_checks_when_oidc_attested(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _create_lean_project(Path(tmp))
+
+            def mock_runner(cmd: list[str], cwd: Path, timeout_sec: int) -> CommandResult:
+                if cmd[:2] == ["lake", "build"]:
+                    return CommandResult(cmd, 0, "ok", "")
+                if cmd[:3] == ["lake", "exe", "lean4checker"] or cmd == ["lean4checker"]:
+                    return CommandResult(cmd, 127, "", "unknown executable", not_found=True)
+                if cmd[:3] == ["lake", "env", "lean"]:
+                    return CommandResult(cmd, 0, "'Demo.main_thm' depends on axioms: [propext]\n", "")
+                return CommandResult(cmd, 127, "", "not found", not_found=True)
+
+            res = check_lean_kernel(
+                repo,
+                runner=mock_runner,
+                oidc_env={
+                    "GITHUB_ACTIONS": "true",
+                    "ACTIONS_ID_TOKEN_REQUEST_URL": "https://example.invalid/oidc",
+                    "GITHUB_SHA": "e" * 40,
+                    "VERICRATE_OIDC_ATTESTED": "true",
+                },
+            )
+            self.assertTrue(res["ok"], res)
+            self.assertTrue(res["checks"]["oidc_attested"])
+            expected_digest = hashlib.sha256(
+                json.dumps(
+                    {
+                        "ok": res["ok"],
+                        "commit_sha": res["commit_sha"],
+                        "toolchain": res["toolchain"],
+                        "checks": res["checks"],
+                        "axioms_by_theorem": res["axioms_by_theorem"],
+                    },
+                    sort_keys=True,
+                    separators=(",", ":"),
+                ).encode("utf-8")
+            ).hexdigest()
+            self.assertEqual(res["attestation"]["receipt_digest_sha256"], expected_digest)
+
+    def test_primed_unicode_mutual_and_root_prefix_theorems(self) -> None:
+        raw_out = (
+            "'Demo.foo'' does not depend on any axioms\n"
+            "'ℝAux.α_pos'' depends on axioms: [propext]\n"
+            "'ℝAux.f₁_eq' does not depend on any axioms\n"
+        )
+        parsed = parse_print_axioms_output(raw_out)
+        self.assertEqual(parsed["Demo.foo'"], [])
+        self.assertEqual(parsed["ℝAux.α_pos'"], ["propext"])
+        self.assertEqual(parsed["ℝAux.f₁_eq"], [])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "unicode-mutual"
+            repo.mkdir()
+            (repo / "lean-toolchain").write_text("leanprover/lean4:v4.36.0\n", encoding="utf-8")
+            (repo / "lakefile.toml").write_text('name = "uni"\n', encoding="utf-8")
+            (repo / "Uni.lean").write_text(
+                "namespace ℝAux\n"
+                "mutual\n"
+                "  def even : Nat → Bool | 0 => true | n + 1 => odd n\n"
+                "  def odd : Nat → Bool | 0 => false | n + 1 => even n\n"
+                "end\n"
+                "theorem even_zero' : even 0 = true := rfl\n"
+                "theorem α_pos' : True := trivial\n"
+                "theorem f₁_eq.{u} : True := trivial\n"
+                "end ℝAux\n",
+                encoding="utf-8",
+            )
+            _, thms = discover_lean_theorems(repo)
+            self.assertEqual(
+                thms,
+                [
+                    ("Uni", "ℝAux.even_zero'"),
+                    ("Uni", "ℝAux.α_pos'"),
+                    ("Uni", "ℝAux.f₁_eq"),
+                ],
+            )
+
+            captured_audit: list[str] = []
+
+            def mock_runner(cmd: list[str], cwd: Path, timeout_sec: int) -> CommandResult:
+                if cmd[:2] == ["lake", "build"]:
+                    return CommandResult(cmd, 0, "ok", "")
+                if cmd[:3] == ["lake", "exe", "lean4checker"] or cmd == ["lean4checker"]:
+                    return CommandResult(cmd, 127, "", "unknown executable", not_found=True)
+                if cmd[:3] == ["lake", "env", "lean"]:
+                    captured_audit.append(Path(cmd[3]).read_text(encoding="utf-8"))
+                    return CommandResult(cmd, 0, "'ℝAux.even_zero'' does not depend on any axioms\n", "")
+                return CommandResult(cmd, 127, "", "not found", not_found=True)
+
+            res = check_lean_kernel(
+                repo,
+                runner=mock_runner,
+                target_theorems=["_root_.ℝAux.even_zero'"],
+                oidc_env={},
+            )
+            self.assertTrue(res["ok"], res)
+            self.assertEqual(res["axioms_by_theorem"], {"ℝAux.even_zero'": []})
+            self.assertIn("#print axioms ℝAux.even_zero'", captured_audit[0])
+
+    def test_lakefile_lean_ignores_other_toplevel_defs_char_literals_and_supports_path_joins(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "lake-edge"
+            (repo / "src" / "sub").mkdir(parents=True)
+            (repo / "real_lib").mkdir(parents=True)
+            (repo / "wrong_dir").mkdir(parents=True)
+            (repo / "lakefile.lean").write_text(
+                "import Lake\n"
+                "open Lake DSL\n"
+                'def quoteChar : Char := \'"\'\n'
+                "package demo where\n"
+                '  -- srcDir := "wrong_dir"\n'
+                "  leanOptions := #[]\n\n"
+                'def helperCfg : LeanLibConfig := { srcDir := "wrong_dir" }\n\n'
+                "@[default_target]\n"
+                "lean_lib Joined where\n"
+                '  srcDir := "src" / "sub"\n\n'
+                "lean_lib Typed where\n"
+                '  srcDir := ("real_lib" : System.FilePath)\n',
+                encoding="utf-8",
+            )
+            roots = discover_lake_src_dirs(repo)
+            self.assertEqual(
+                roots,
+                [(repo / "src" / "sub").resolve(), (repo / "real_lib").resolve()],
+            )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo_nul = Path(tmp) / "nul-srcdir"
+            repo_nul.mkdir()
+            (repo_nul / "lakefile.toml").write_text('name = "x"\nsrcDir = "src\\u0000evil"\n', encoding="utf-8")
+            self.assertEqual(discover_lake_src_dirs(repo_nul), [repo_nul.resolve()])
+
 
 if __name__ == "__main__":
     unittest.main()

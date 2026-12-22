@@ -117,7 +117,29 @@ jobs:
           assert receipt["metrics"]["src_dirs"] == ["src"], receipt["metrics"]
           assert receipt["metrics"]["audited_modules"] == ["Tier2Showcase.Proof"], receipt["metrics"]
           assert receipt["metrics"]["theorems_audited"] == 4, receipt["metrics"]
-          assert receipt["axioms_by_theorem"]["Tier2Showcase.sumUpTo_succ"] == []
+          assert receipt["axioms_by_theorem"] == {
+              "Tier2Showcase.sumUpTo_succ": [],
+              "Tier2Showcase.sumUpTo_formula": ["propext"],
+              "Tier2Showcase.reverse_involutive": ["propext"],
+              "Tier2Showcase.classical_witness": ["propext", "Classical.choice", "Quot.sound"],
+          }, receipt["axioms_by_theorem"]
+          recomputed_digest = hashlib.sha256(
+              json.dumps(
+                  {
+                      "ok": receipt["ok"],
+                      "commit_sha": receipt["commit_sha"],
+                      "toolchain": receipt["toolchain"],
+                      "checks": receipt["checks"],
+                      "axioms_by_theorem": receipt["axioms_by_theorem"],
+                  },
+                  sort_keys=True,
+                  separators=(",", ":"),
+              ).encode("utf-8")
+          ).hexdigest()
+          assert receipt["attestation"]["receipt_digest_sha256"] == recomputed_digest, (
+              receipt["attestation"]["receipt_digest_sha256"],
+              recomputed_digest,
+          )
           assert receipt["attestation"]["receipt_digest_sha256"] == os.environ["RECEIPT_DIGEST_SHA256"]
           if os.environ.get("EXPECT_OIDC") == "true":
               assert receipt["attestation"]["oidc_available"] is True, receipt["attestation"]

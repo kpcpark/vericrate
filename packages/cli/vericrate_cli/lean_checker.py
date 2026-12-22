@@ -1042,28 +1042,11 @@ def _has_bare_string_ahead(source: str, pos: int) -> bool:
     n = len(source)
     i = pos
     while i < n:
+        next_i = _skip_lean_ws_and_comments(source, i)
+        if next_i != i:
+            i = next_i
+            continue
         ch = source[i]
-        nxt = source[i + 1] if i + 1 < n else ""
-        if ch.isspace():
-            i += 1
-            continue
-        if ch == "-" and nxt == "-":
-            nl = source.find("\n", i + 2)
-            i = n if nl == -1 else nl + 1
-            continue
-        if ch == "/" and nxt == "-":
-            bd = 1
-            i += 2
-            while i < n and bd > 0:
-                if source[i] == "/" and i + 1 < n and source[i + 1] == "-":
-                    bd += 1
-                    i += 2
-                elif source[i] == "-" and i + 1 < n and source[i + 1] == "/":
-                    bd -= 1
-                    i += 2
-                else:
-                    i += 1
-            continue
         if ch == "«":
             eg = source.find("»", i + 1)
             if eg == -1:
@@ -1076,23 +1059,15 @@ def _has_bare_string_ahead(source: str, pos: int) -> bool:
                 i = cm.end()
                 continue
         if ch == "r" and _is_token_start(source, i):
+            raw_end = _skip_lean_raw_str(source, i)
+            if raw_end != -1:
+                i = raw_end
+                continue
             rj = i + 1
             while rj < n and source[rj] == "#":
                 rj += 1
             if rj < n and source[rj] == '"':
-                hashes = rj - (i + 1)
-                rk = rj + 1
-                while rk < n:
-                    ce = rk + 1 + hashes
-                    if source[rk] == '"' and (
-                        hashes == 0
-                        or (ce <= n and source[rk + 1 : ce] == "#" * hashes)
-                    ):
-                        rk = ce
-                        break
-                    rk += 1
-                i = rk
-                continue
+                return False
         if ch == '"':
             return True
         i += 1
@@ -1197,12 +1172,14 @@ def _match_complex_interp_prefix(
     allow_m: bool,
     ordered_custom_tokens: tuple[str, ...] = (),
     custom_syntax_atoms: frozenset[str] = frozenset(),
+    has_untrusted_max_term_syntax: bool = False,
     unparseable_offsets: list[int] | None = None,
     _depth: int = 0,
 ) -> tuple[int, int] | None:
     """Match a bracketed or multi-argument built-in `interpolatedStr` prefix at `idx`
-    (`Macro.trace[...]`, and when `allow_m=True`: `trace[...]`, `throwErrorAt <term>`,
-    `{throw,log}Named{Error,Warning} <ident>`, `{throw,log}Named{Error,Warning}At <term> <ident>`).
+    (`Macro.trace[...]`, and when `allow_m=True`: `trace[...]`, `trace_goal[...]`,
+    `throwErrorAt <term>`, `{throw,log}Named{Error,Warning} <ident>`,
+    `{throw,log}Named{Error,Warning}At <term> <ident>`).
 
     Returns `(keyword_len, opening_quote_idx)` if an interpolated string literal starts at
     `opening_quote_idx`, or None otherwise. When `unparseable_offsets` is provided and an
@@ -1297,6 +1274,14 @@ def _match_complex_interp_prefix(
             return False
         if source[after_q] == '"':
             return True
+        if has_untrusted_max_term_syntax and (
+            not _is_expr_boundary(after_q)
+            or _starts_custom_syntax_atom(after_q)
+            or source[after_q] == "|"
+            or source[after_q : after_q + 2] in (":=", "=>")
+        ):
+            if _has_bare_string_ahead(source, after_q):
+                return True
         same_or_deeper = _is_same_or_deeper_line(after_str, after_q)
         if _starts_custom_syntax_atom(after_q) and (
             same_or_deeper or not _is_expr_boundary(after_q)
@@ -1327,13 +1312,14 @@ def _match_complex_interp_prefix(
             if _starts_custom_syntax_atom(cur_q):
                 if same_or_deeper or multiline_already or not _is_expr_boundary(cur_q):
                     return _has_bare_string_ahead(source, cur_q)
-            if _is_expr_boundary(cur_q):
+            if not has_untrusted_max_term_syntax and _is_expr_boundary(cur_q):
                 return False
-            if not same_or_deeper and not multiline_already:
+            if not has_untrusted_max_term_syntax and not same_or_deeper and not multiline_already:
                 return False
             word_q = _peek_ident_word(source, cur_q)
             if (
-                word_q is not None
+                not has_untrusted_max_term_syntax
+                and word_q is not None
                 and word_q in _LEAN_AT_CLAUSE_TERMINATORS
                 and word_q not in custom_syntax_atoms
             ):
@@ -1374,7 +1360,7 @@ def _match_complex_interp_prefix(
             ):
                 _flag_if_string_ahead(arg_start)
                 return None
-            if _is_expr_boundary(arg_start):
+            if not has_untrusted_max_term_syntax and _is_expr_boundary(arg_start):
                 return None
             p1 = _skip_lean_max_term(
                 source,
@@ -1397,6 +1383,9 @@ def _match_complex_interp_prefix(
                     return None
                 return len(kw), q1
             if q1 >= n:
+                return None
+            if has_untrusted_max_term_syntax:
+                _flag_if_string_ahead(p1 if q1 == p1 else q1)
                 return None
             if q1 == p1:
                 if _starts_custom_syntax_atom(p1):
@@ -1463,7 +1452,7 @@ def _match_complex_interp_prefix(
             ):
                 _flag_if_string_ahead(arg_start)
                 return None
-            if _is_expr_boundary(arg_start):
+            if not has_untrusted_max_term_syntax and _is_expr_boundary(arg_start):
                 return None
             p1 = _skip_lean_max_term(
                 source,
@@ -1485,14 +1474,14 @@ def _match_complex_interp_prefix(
                 if _starts_custom_syntax_atom(p1):
                     _flag_if_string_ahead(p1)
                     return None
-                if source[p1] in _LEAN_AT_CLOSE_DELIMS:
+                if not has_untrusted_max_term_syntax and source[p1] in _LEAN_AT_CLOSE_DELIMS:
                     return None
                 _flag_if_string_ahead(p1)
                 return None
             if _starts_custom_syntax_atom(q1):
                 _flag_if_string_ahead(q1)
                 return None
-            if _is_expr_boundary(q1):
+            if not has_untrusted_max_term_syntax and _is_expr_boundary(q1):
                 return None
             p2 = _skip_named_error_ident(source, q1)
             if p2 == -1:
@@ -1509,6 +1498,9 @@ def _match_complex_interp_prefix(
                     return None
                 return len(kw), q2
             if q2 >= n:
+                return None
+            if has_untrusted_max_term_syntax:
+                _flag_if_string_ahead(p2 if q2 == p2 else q2)
                 return None
             if q2 == p2:
                 if _starts_custom_syntax_atom(p2):
@@ -1573,8 +1565,8 @@ def _match_complex_interp_prefix(
 
 def _match_builtin_interp_prefix(source: str, idx: int, *, allow_m: bool) -> int:
     """Return length of a direct built-in Lean 4 `interpolatedStr` prefix (`s!`, `f!`,
-    `println!`, or `m!` / `throwError` when Lean message syntax is imported) at `idx`,
-    or 0 otherwise."""
+    `println!`, or `m!` / `throwError` / `reportIssue!` / `reportDbgIssue!` /
+    `reportEMatchIssue!` when Lean message syntax is imported) at `idx`, or 0 otherwise."""
     if not _is_token_start(source, idx):
         return 0
     n = len(source)
@@ -1675,28 +1667,40 @@ def _extract_custom_syntax_info(
     extra_allow_m: bool = False,
     extra_custom_tokens: frozenset[str] = frozenset(),
     extra_syntax_atoms: frozenset[str] = frozenset(),
-) -> tuple[frozenset[str], list[tuple[int, str]], frozenset[str]]:
+    extra_stx_cat_atoms: frozenset[str] = frozenset(),
+) -> tuple[frozenset[str], list[tuple[int, str]], frozenset[str], frozenset[str], bool]:
     """Scan Lean 4 `syntax`/`macro`/`notation`/`prefix`/`infix*`/`postfix`/`elab`/`binder_predicate`
     headers and `` `(stx| ...) `` syntax quotations (outside comments, strings, raw strings,
     interpolated strings, and guillemets) for:
       1. multi-char custom token atoms colliding with raw-string (`r#*`) or interpolated-string
          prefixes (so `lex_lean_source` can consume them atomically like Lean's `TokenTable`),
       2. custom syntax rules that reuse built-in interpolated-string atoms (`s!`, `f!`, `m!`,
-         `println!`, `throwError`, `reportIssue!`, `Macro.trace[`, `trace[`, `trace_goal[`),
-         returned as `(line_no, atom)` for fail-closed reporting, and
-      3. declared custom syntax atoms (used to flag custom `term:max` / `stx` syntax).
+         `println!`, `throwError`, `reportIssue!`, `reportDbgIssue!`, `reportEMatchIssue!`,
+         `Macro.trace[`, `trace[`, `trace_goal[`), returned as `(line_no, atom)` for fail-closed reporting,
+      3. declared custom syntax atoms (used to flag custom `term:max` / `stx` syntax),
+      4. custom `stx`-category atoms (from `_STX_QUOT_CATS` targets, `syntax <ident> := ...`
+         abbreviations, and `` `(stx| ...) `` quotations) so header terminators matching them do
+         not prematurely exit `in_header_decl`, and
+      5. whether the file declares any untrusted `term:max` / trailing-`term` / zero-atom `: term`
+         custom rule (`has_untrusted_max_term_syntax`).
     """
     custom_tokens: set[str] = set()
     syntax_atoms: set[str] = set()
+    stx_cat_atoms: set[str] = set()
     known_syntax_atoms: set[str] = set(extra_syntax_atoms)
     ordered_syntax_atoms: tuple[str, ...] = tuple(
         sorted(known_syntax_atoms, key=lambda t: (-len(t), t))
+    )
+    known_stx_cat_atoms: set[str] = set(extra_stx_cat_atoms)
+    ordered_stx_cat_atoms: tuple[str, ...] = tuple(
+        sorted(known_stx_cat_atoms, key=lambda t: (-len(t), t))
     )
     known_custom_tokens: set[str] = set(extra_custom_tokens)
     ordered_custom_tokens: tuple[str, ...] = tuple(
         sorted(known_custom_tokens, key=lambda t: (-len(t), t))
     )
     shadowed_atoms: list[tuple[int, str]] = []
+    has_untrusted_max_term_syntax = False
     n = len(source)
     i = 0
     line = 1
@@ -1704,6 +1708,14 @@ def _extract_custom_syntax_info(
     in_header_decl = False
     in_stx_quot = False
     paren_depth = 0
+    stx_quot_paren_depth = 0
+    header_kw = ""
+    header_is_abbrev = False
+    header_atoms: list[str] = []
+    header_target_cat: str | None = None
+    header_has_high_prec = False
+    header_is_trailing_term = False
+    header_seen_first_item = False
     interp_mode = False
     interp_stack: list[int] = []  # brace depth per nested interpolation hole
     expect_interp_str = False
@@ -1721,12 +1733,80 @@ def _extract_custom_syntax_info(
             known_syntax_atoms.add(atom)
             ordered_syntax_atoms = tuple(sorted(known_syntax_atoms, key=lambda t: (-len(t), t)))
 
+    def _add_stx_cat_atom(atom: str) -> None:
+        nonlocal ordered_stx_cat_atoms
+        if not atom:
+            return
+        stx_cat_atoms.add(atom)
+        if atom not in known_stx_cat_atoms:
+            known_stx_cat_atoms.add(atom)
+            ordered_stx_cat_atoms = tuple(
+                sorted(known_stx_cat_atoms, key=lambda t: (-len(t), t))
+            )
+
     def _add_custom_token(atom: str) -> None:
         nonlocal ordered_custom_tokens
         custom_tokens.add(atom)
         if atom not in known_custom_tokens:
             known_custom_tokens.add(atom)
             ordered_custom_tokens = tuple(sorted(known_custom_tokens, key=lambda t: (-len(t), t)))
+
+    def _finish_header_decl() -> None:
+        nonlocal in_header_decl, in_stx_quot, paren_depth, stx_quot_paren_depth
+        nonlocal header_kw, header_is_abbrev, header_atoms, header_target_cat
+        nonlocal header_has_high_prec, header_is_trailing_term, header_seen_first_item
+        nonlocal has_untrusted_max_term_syntax
+        if in_header_decl and not in_stx_quot and not header_is_abbrev:
+            if header_target_cat in _STX_QUOT_CATS:
+                for atom in header_atoms:
+                    _add_stx_cat_atom(atom)
+            targets_term = (
+                header_kw in ("notation", "prefix", "infix", "infixl", "infixr", "postfix")
+            ) or (header_kw in ("syntax", "macro", "elab") and header_target_cat == "term")
+            if targets_term and (
+                header_has_high_prec
+                or header_is_trailing_term
+                or (header_kw in ("syntax", "macro", "notation", "elab") and not header_atoms)
+            ):
+                has_untrusted_max_term_syntax = True
+        in_header_decl = False
+        in_stx_quot = False
+        paren_depth = 0
+        stx_quot_paren_depth = 0
+        header_kw = ""
+        header_is_abbrev = False
+        header_atoms = []
+        header_target_cat = None
+        header_has_high_prec = False
+        header_is_trailing_term = False
+        header_seen_first_item = False
+
+    def _note_header_first_ident(norm_word: str, word_end: int) -> None:
+        nonlocal header_is_trailing_term, header_seen_first_item
+        if in_stx_quot or header_is_abbrev or paren_depth != 0 or header_seen_first_item:
+            return
+        if header_kw == "notation":
+            header_is_trailing_term = True
+        elif header_kw in ("syntax", "macro", "elab"):
+            if norm_word == "term" or norm_word in known_stx_cat_atoms:
+                header_is_trailing_term = True
+            elif (
+                word_end < n
+                and source[word_end] == ":"
+                and not source.startswith(":=", word_end)
+            ):
+                b_start = _skip_lean_ws_and_comments(source, word_end + 1)
+                b_tok = _peek_header_token(source, b_start)
+                if b_tok is not None:
+                    b_norm = _normalize_import_module(b_tok[0])
+                    if b_norm == "term" or b_norm in known_stx_cat_atoms:
+                        header_is_trailing_term = True
+        header_seen_first_item = True
+
+    def _consume_stx_cat_terminator() -> int:
+        if not ordered_stx_cat_atoms:
+            return 0
+        return _match_custom_token(source, i, ordered_stx_cat_atoms)
 
     def _skip_plain_string(pos: int) -> tuple[int, str, int]:
         # pos points to opening '"'
@@ -1806,54 +1886,124 @@ def _extract_custom_syntax_info(
             end_g = source.find("»", i + 1)
             if end_g == -1:
                 break
+            if in_header_decl and not interp_stack:
+                _note_header_first_ident(_normalize_import_module(source[i : end_g + 1]), end_g + 1)
             line += source.count("\n", i, end_g + 1)
             i = end_g + 1
             continue
 
         if in_header_decl and not interp_stack:
-            if ch in ("(", "[", "{"):
-                expect_interp_str = False
-                paren_depth += 1
-                i += 1
-                continue
-            if ch in (")", "]", "}"):
-                expect_interp_str = False
-                if paren_depth == 0:
-                    in_header_decl = False
-                    in_stx_quot = False
+            at_top = (stx_quot_paren_depth == 0) if in_stx_quot else (paren_depth == 0)
+            if in_stx_quot:
+                if ch == "(":
+                    expect_interp_str = False
+                    stx_quot_paren_depth += 1
                     i += 1
                     continue
-                paren_depth -= 1
-                if paren_depth == 0 and in_stx_quot:
-                    in_header_decl = False
-                    in_stx_quot = False
-                i += 1
-                continue
-            if paren_depth == 0 and ch == "=" and nxt == ">":
+                if ch == ")":
+                    expect_interp_str = False
+                    if stx_quot_paren_depth > 0:
+                        stx_quot_paren_depth -= 1
+                    if stx_quot_paren_depth == 0 and ")" not in known_stx_cat_atoms:
+                        _finish_header_decl()
+                    i += 1
+                    continue
+            else:
+                if ch in ("(", "[", "{"):
+                    expect_interp_str = False
+                    if ch == "(" and paren_depth == 0 and not header_is_abbrev and not header_seen_first_item:
+                        inner_pos = _skip_lean_ws_and_comments(source, i + 1)
+                        opt_word = _peek_ident_word(source, inner_pos)
+                        is_header_opt = False
+                        if opt_word in ("name", "priority"):
+                            after_opt = _skip_lean_ws_and_comments(
+                                source, inner_pos + len(opt_word)
+                            )
+                            if (
+                                after_opt + 1 < n
+                                and source[after_opt : after_opt + 2] == ":="
+                            ):
+                                is_header_opt = True
+                        if not is_header_opt:
+                            if opt_word == "term":
+                                header_is_trailing_term = True
+                            header_seen_first_item = True
+                    paren_depth += 1
+                    i += 1
+                    continue
+                if ch in (")", "]", "}"):
+                    expect_interp_str = False
+                    if paren_depth == 0:
+                        stx_len = _consume_stx_cat_terminator()
+                        if stx_len > 0:
+                            line += source.count("\n", i, i + stx_len)
+                            i += stx_len
+                            continue
+                        _finish_header_decl()
+                        i += 1
+                        continue
+                    paren_depth -= 1
+                    i += 1
+                    continue
+            if at_top and ch == "=" and nxt == ">":
                 expect_interp_str = False
-                in_header_decl = False
+                stx_len = _consume_stx_cat_terminator()
+                if stx_len > 0:
+                    line += source.count("\n", i, i + stx_len)
+                    i += stx_len
+                    continue
+                _finish_header_decl()
                 i += 2
                 continue
-            if paren_depth == 0 and ch == ":" and nxt == "=":
+            if at_top and ch == ":" and nxt == "=":
                 expect_interp_str = False
-                in_header_decl = False
+                stx_len = _consume_stx_cat_terminator()
+                if stx_len > 0:
+                    line += source.count("\n", i, i + stx_len)
+                    i += stx_len
+                    continue
+                _finish_header_decl()
                 i += 2
                 continue
             if (
-                paren_depth == 0
+                at_top
                 and ch == "|"
                 and (i == 0 or source[i - 1] != "<")
                 and nxt != ">"
-                and "|" not in known_syntax_atoms
             ):
                 expect_interp_str = False
-                in_header_decl = False
+                stx_len = _consume_stx_cat_terminator()
+                if stx_len > 0:
+                    line += source.count("\n", i, i + stx_len)
+                    i += stx_len
+                    continue
+                _finish_header_decl()
                 i += 1
                 continue
-            if paren_depth == 0 and (ch == "#" or (ch == "@" and nxt == "[")):
+            if at_top and (ch == "#" or (ch == "@" and nxt == "[")):
                 expect_interp_str = False
-                in_header_decl = False
+                stx_len = _consume_stx_cat_terminator()
+                if stx_len > 0:
+                    line += source.count("\n", i, i + stx_len)
+                    i += stx_len
+                    continue
+                _finish_header_decl()
                 continue
+            if (
+                not in_stx_quot
+                and not header_is_abbrev
+                and paren_depth == 0
+                and ch == ":"
+                and nxt != "="
+            ):
+                is_attached_colon = i > 0 and (
+                    _is_lean_id_rest(source[i - 1]) or source[i - 1] == "»"
+                )
+                if not is_attached_colon:
+                    cat_start = _skip_lean_ws_and_comments(source, i + 1)
+                    cat_peek = _peek_header_token(source, cat_start)
+                    if cat_peek is not None:
+                        header_target_cat = _normalize_import_module(cat_peek[0])
             if ch == "'" and (i == 0 or not _is_lean_id_rest(source[i - 1])):
                 cm = LEAN_CHAR_LITERAL_RE.match(source, i)
                 if cm is not None:
@@ -1883,6 +2033,13 @@ def _extract_custom_syntax_info(
                         k += 1
                     atom = source[j + 1 : body_end].strip()
                     _add_syntax_atom(atom)
+                    if in_stx_quot or header_is_abbrev:
+                        _add_stx_cat_atom(atom)
+                    else:
+                        if atom:
+                            header_atoms.append(atom)
+                        if paren_depth == 0:
+                            header_seen_first_item = True
                     if _is_shadowed_interp_atom(atom):
                         shadowed_atoms.append((atom_line, atom))
                     elif _is_colliding_custom_token(atom):
@@ -1931,6 +2088,13 @@ def _extract_custom_syntax_info(
                 next_i, raw_body, nl = _skip_plain_string(i)
                 atom = _decode_simple_lean_str(raw_body).strip()
                 _add_syntax_atom(atom)
+                if in_stx_quot or header_is_abbrev:
+                    _add_stx_cat_atom(atom)
+                else:
+                    if atom:
+                        header_atoms.append(atom)
+                    if paren_depth == 0:
+                        header_seen_first_item = True
                 if _is_shadowed_interp_atom(atom):
                     shadowed_atoms.append((atom_line, atom))
                 elif _is_colliding_custom_token(atom):
@@ -1938,7 +2102,7 @@ def _extract_custom_syntax_info(
                 line += nl
                 i = next_i
                 continue
-            if paren_depth == 0 and _is_lean_id_first(ch) and _is_token_start(source, i):
+            if at_top and _is_lean_id_first(ch) and _is_token_start(source, i):
                 expect_interp_str = False
                 j = i + 1
                 while j < n and _is_lean_id_rest(source[j]):
@@ -1947,12 +2111,17 @@ def _extract_custom_syntax_info(
                 is_attached_binder = (
                     j < n and source[j] == ":" and word not in _SYNTAX_DECL_KEYWORDS
                 )
-                if word in _SYNTAX_HEADER_END_STARTERS and not is_attached_binder:
-                    in_header_decl = False
+                if (
+                    word in _SYNTAX_HEADER_END_STARTERS
+                    and not is_attached_binder
+                    and word not in known_stx_cat_atoms
+                ):
+                    _finish_header_decl()
                     if word in _SYNTAX_DECL_KEYWORDS:
                         continue
                     i = j
                     continue
+                _note_header_first_ident(word, j)
                 i = j
                 continue
             if ch == "\n":
@@ -2061,7 +2230,15 @@ def _extract_custom_syntax_info(
                     expect_interp_str = False
                     in_header_decl = True
                     in_stx_quot = True
-                    paren_depth = 1
+                    paren_depth = 0
+                    stx_quot_paren_depth = 1
+                    header_kw = ""
+                    header_is_abbrev = False
+                    header_atoms = []
+                    header_target_cat = None
+                    header_has_high_prec = False
+                    header_is_trailing_term = False
+                    header_seen_first_item = False
                     line += source.count("\n", i, bar_pos + 1)
                     i = bar_pos + 1
                     continue
@@ -2086,6 +2263,19 @@ def _extract_custom_syntax_info(
                     in_header_decl = True
                     in_stx_quot = False
                     paren_depth = 0
+                    stx_quot_paren_depth = 0
+                    header_kw = word
+                    header_is_abbrev = False
+                    header_atoms = []
+                    header_target_cat = None
+                    header_has_high_prec = False
+                    header_is_trailing_term = word in (
+                        "postfix",
+                        "infix",
+                        "infixl",
+                        "infixr",
+                    )
+                    header_seen_first_item = False
                     if word == "syntax":
                         # `syntax <ident> := <stxItem>+` syntax abbreviation: advance past `:=`
                         # so atoms on the RHS are scanned while subsequent `:=` still ends headers.
@@ -2093,8 +2283,46 @@ def _extract_custom_syntax_info(
                         if abbrev_name is not None:
                             after_abbrev = _skip_lean_ws_and_comments(source, abbrev_name[1])
                             if after_abbrev + 1 < n and source[after_abbrev : after_abbrev + 2] == ":=":
+                                header_is_abbrev = True
+                                _add_stx_cat_atom(_normalize_import_module(abbrev_name[0]))
                                 line += source.count("\n", i, after_abbrev + 2)
                                 i = after_abbrev + 2
+                                continue
+                    if j < n and source[j] == ":" and not source.startswith(":=", j):
+                        p_start = _skip_lean_ws_and_comments(source, j + 1)
+                        if p_start < n and source[p_start] == "(":
+                            header_has_high_prec = True
+                            prec_end = _skip_lean_balanced(
+                                source,
+                                p_start,
+                                "(",
+                                ")",
+                                allow_m=has_lean_m_import,
+                                ordered_custom_tokens=ordered_custom_tokens,
+                            )
+                            if prec_end != -1:
+                                line += source.count("\n", i, prec_end)
+                                i = prec_end
+                                continue
+                        elif p_start < n and source[p_start].isdigit():
+                            num_end = p_start + 1
+                            while num_end < n and source[num_end].isdigit():
+                                num_end += 1
+                            if int(source[p_start:num_end]) >= 1024:
+                                header_has_high_prec = True
+                            line += source.count("\n", i, num_end)
+                            i = num_end
+                            continue
+                        elif p_start < n and (
+                            _is_lean_id_first(source[p_start]) or source[p_start] == "«"
+                        ):
+                            prec_tok = _peek_header_token(source, p_start)
+                            if prec_tok is not None:
+                                prec_name = _normalize_import_module(prec_tok[0])
+                                if prec_name not in ("min", "min1", "arg"):
+                                    header_has_high_prec = True
+                                line += source.count("\n", i, prec_tok[1])
+                                i = prec_tok[1]
                                 continue
                     i = j
                     continue
@@ -2107,7 +2335,16 @@ def _extract_custom_syntax_info(
             expect_interp_str = False
         i += 1
 
-    return frozenset(custom_tokens), shadowed_atoms, frozenset(syntax_atoms)
+    if in_header_decl:
+        _finish_header_decl()
+
+    return (
+        frozenset(custom_tokens),
+        shadowed_atoms,
+        frozenset(syntax_atoms),
+        frozenset(stx_cat_atoms),
+        has_untrusted_max_term_syntax,
+    )
 
 
 def _collect_repo_custom_tokens(
@@ -2131,21 +2368,25 @@ def _collect_repo_custom_tokens(
     ) -> frozenset[str]:
         tokens: set[str] = set()
         atoms: set[str] = set()
+        stx_atoms: set[str] = set()
         max_passes = max(2, len(items) + 1)
         for _ in range(max_passes):
-            prev_counts = (len(tokens), len(atoms))
+            prev_counts = (len(tokens), len(atoms), len(stx_atoms))
             seeded_tokens = frozenset(tokens)
             seeded_atoms = frozenset(atoms)
+            seeded_stx_atoms = frozenset(stx_atoms)
             for rel_posix, raw in items:
-                file_tokens, _, file_atoms = _extract_custom_syntax_info(
+                file_tokens, _, file_atoms, file_stx_atoms, _ = _extract_custom_syntax_info(
                     raw,
                     extra_allow_m=(rel_posix is not None and rel_posix in resolved_m),
                     extra_custom_tokens=seeded_tokens,
                     extra_syntax_atoms=seeded_atoms,
+                    extra_stx_cat_atoms=seeded_stx_atoms,
                 )
                 tokens.update(file_tokens)
                 atoms.update(file_atoms)
-            if (len(tokens), len(atoms)) == prev_counts:
+                stx_atoms.update(file_stx_atoms)
+            if (len(tokens), len(atoms), len(stx_atoms)) == prev_counts:
                 break
         return frozenset(tokens)
 
@@ -2276,21 +2517,34 @@ def _resolve_transitive_lean_m_files(
     return frozenset(has_m)
 
 
-def _collect_transitive_syntax_atoms(
+@dataclass(frozen=True)
+class _TransitiveSyntaxScope:
+    """Per-file transitive custom syntax metadata propagated across repo-local imports."""
+
+    syntax_atoms: frozenset[str] = frozenset()
+    stx_cat_atoms: frozenset[str] = frozenset()
+    has_untrusted_max_term_syntax: bool = False
+
+
+def _collect_transitive_syntax_scopes(
     raw_by_rel: list[tuple[str, str]],
     *,
     m_files: frozenset[str],
     extra_custom_tokens: frozenset[str],
-) -> dict[str, frozenset[str]]:
-    """Return per-file custom syntax atoms declared in each file and its transitively imported
-    repo-local modules."""
+) -> dict[str, _TransitiveSyntaxScope]:
+    """Return per-file custom syntax atoms, `stx`-category atoms, and untrusted `term:max`
+    syntax flags declared in each file and its transitively imported repo-local modules."""
     imports_by_rel: dict[str, list[str]] = {}
     mod_to_rels: dict[str, set[str]] = {}
     atoms_by_rel: dict[str, set[str]] = {}
+    stx_atoms_by_rel: dict[str, set[str]] = {}
+    untrusted_by_rel: dict[str, bool] = {}
 
     for rel_posix, raw in raw_by_rel:
         imports_by_rel[rel_posix] = _extract_header_imports(raw)
         atoms_by_rel[rel_posix] = set()
+        stx_atoms_by_rel[rel_posix] = set()
+        untrusted_by_rel[rel_posix] = False
         if rel_posix.endswith(".lean"):
             parts = rel_posix[:-5].split("/")
             for k in range(len(parts)):
@@ -2303,24 +2557,43 @@ def _collect_transitive_syntax_atoms(
     while changed:
         changed = False
         for rel_posix, imps in imports_by_rel.items():
-            cur = atoms_by_rel[rel_posix]
-            before = len(cur)
+            cur_atoms = atoms_by_rel[rel_posix]
+            cur_stx_atoms = stx_atoms_by_rel[rel_posix]
+            cur_untrusted = untrusted_by_rel[rel_posix]
+            before = (len(cur_atoms), len(cur_stx_atoms), cur_untrusted)
             imported_atoms: set[str] = set()
+            imported_stx_atoms: set[str] = set()
+            imported_untrusted = False
             for imp in imps:
                 for target in mod_to_rels.get(imp, ()):
                     imported_atoms.update(atoms_by_rel.get(target, ()))
-            cur.update(imported_atoms)
-            _, _, file_atoms = _extract_custom_syntax_info(
+                    imported_stx_atoms.update(stx_atoms_by_rel.get(target, ()))
+                    if untrusted_by_rel.get(target, False):
+                        imported_untrusted = True
+            cur_atoms.update(imported_atoms)
+            cur_stx_atoms.update(imported_stx_atoms)
+            _, _, file_atoms, file_stx_atoms, file_untrusted = _extract_custom_syntax_info(
                 raw_map[rel_posix],
                 extra_allow_m=(rel_posix in m_files),
                 extra_custom_tokens=extra_custom_tokens,
                 extra_syntax_atoms=frozenset(imported_atoms),
+                extra_stx_cat_atoms=frozenset(imported_stx_atoms),
             )
-            cur.update(file_atoms)
-            if len(cur) != before:
+            cur_atoms.update(file_atoms)
+            cur_stx_atoms.update(file_stx_atoms)
+            if imported_untrusted or file_untrusted:
+                untrusted_by_rel[rel_posix] = True
+            if (len(cur_atoms), len(cur_stx_atoms), untrusted_by_rel[rel_posix]) != before:
                 changed = True
 
-    return {rel: frozenset(atoms) for rel, atoms in atoms_by_rel.items()}
+    return {
+        rel: _TransitiveSyntaxScope(
+            syntax_atoms=frozenset(atoms_by_rel[rel]),
+            stx_cat_atoms=frozenset(stx_atoms_by_rel[rel]),
+            has_untrusted_max_term_syntax=untrusted_by_rel[rel],
+        )
+        for rel in atoms_by_rel
+    }
 
 
 def _peek_header_token(source: str, idx: int) -> tuple[str, int] | None:
@@ -2400,6 +2673,8 @@ def lex_lean_source(
     use_local_custom_tokens: bool = True,
     extra_allow_m: bool = False,
     extra_syntax_atoms: frozenset[str] = frozenset(),
+    extra_stx_cat_atoms: frozenset[str] = frozenset(),
+    extra_has_untrusted_max_term_syntax: bool = False,
 ) -> LeanLexResult:
     """Lex Lean 4 source, stripping `--` line comments and nested `/- ... -/` block comments
     (and optionally string/raw-string/char literals) while:
@@ -2410,16 +2685,25 @@ def lex_lean_source(
         Lean's `TokenTable`,
       - keeping live `{...}` expressions strictly inside Lean 4's built-in interpolated string
         prefixes (`s!`, `f!`, `println!`, `Macro.trace[...]`, and when Lean message syntax is
-        imported directly or transitively: `m!`, `throwError`, `throwErrorAt`, `trace[...]`,
+        imported directly or transitively: `m!`, `throwError`, `throwErrorAt`, `reportIssue!`,
+        `reportDbgIssue!`, `reportEMatchIssue!`, `trace[...]`, `trace_goal[...]`,
         `throwNamedError*`, `logNamedError*`, `logNamedWarning*`),
       - preserving line numbers across `\\` + newline continuations,
-      - reporting any unclosed comment, string, or guillemet at EOF for fail-closed handling.
+      - reporting any unclosed comment, string, or guillemet at EOF, plus `shadowed_interp_atoms`
+        and `unparseable_interp_lines` for fail-closed handling.
     """
-    local_custom_tokens, shadowed_atoms, local_syntax_atoms = _extract_custom_syntax_info(
+    (
+        local_custom_tokens,
+        shadowed_atoms,
+        local_syntax_atoms,
+        _,
+        local_has_untrusted_max_term_syntax,
+    ) = _extract_custom_syntax_info(
         source,
         extra_allow_m=extra_allow_m,
         extra_custom_tokens=extra_custom_tokens if use_local_custom_tokens else frozenset(),
         extra_syntax_atoms=extra_syntax_atoms if use_local_custom_tokens else frozenset(),
+        extra_stx_cat_atoms=extra_stx_cat_atoms if use_local_custom_tokens else frozenset(),
     )
     all_custom_tokens = (
         (local_custom_tokens | extra_custom_tokens)
@@ -2430,6 +2714,11 @@ def lex_lean_source(
         (local_syntax_atoms | extra_syntax_atoms)
         if use_local_custom_tokens
         else extra_syntax_atoms
+    )
+    all_has_untrusted_max_term_syntax = (
+        (local_has_untrusted_max_term_syntax or extra_has_untrusted_max_term_syntax)
+        if use_local_custom_tokens
+        else extra_has_untrusted_max_term_syntax
     )
     ordered_custom_tokens = tuple(sorted(all_custom_tokens, key=lambda t: (-len(t), t)))
     unparseable_offsets: list[int] = []
@@ -2648,6 +2937,7 @@ def lex_lean_source(
             allow_m=has_lean_m_import,
             ordered_custom_tokens=ordered_custom_tokens,
             custom_syntax_atoms=all_syntax_atoms,
+            has_untrusted_max_term_syntax=all_has_untrusted_max_term_syntax,
             unparseable_offsets=unparseable_offsets,
         )
         if len(unparseable_offsets) > before_unparseable:
@@ -3017,20 +3307,22 @@ def check_lean_repo(repo_dir: Path) -> dict[str, Any]:
     frozen_repo_tokens = _collect_repo_custom_tokens(
         repo_dir, raw_by_rel=raw_by_rel, m_files=transitive_m_files
     )
-    transitive_syntax_atoms = _collect_transitive_syntax_atoms(
+    transitive_syntax_scopes = _collect_transitive_syntax_scopes(
         raw_by_rel, m_files=transitive_m_files, extra_custom_tokens=frozen_repo_tokens
     )
 
     for path, rel_posix, raw in raw_by_path:
         total_lines += len(raw.splitlines())
         file_has_m = rel_posix in transitive_m_files
-        file_syntax_atoms = transitive_syntax_atoms.get(rel_posix, frozenset())
+        file_scope = transitive_syntax_scopes.get(rel_posix, _TransitiveSyntaxScope())
         lex_res = lex_lean_source(
             raw,
             strip_strings=True,
             extra_custom_tokens=frozen_repo_tokens,
             extra_allow_m=file_has_m,
-            extra_syntax_atoms=file_syntax_atoms,
+            extra_syntax_atoms=file_scope.syntax_atoms,
+            extra_stx_cat_atoms=file_scope.stx_cat_atoms,
+            extra_has_untrusted_max_term_syntax=file_scope.has_untrusted_max_term_syntax,
         )
         cleaned = lex_res.text
         cleaned_variants: list[str] = [cleaned]
@@ -3042,7 +3334,9 @@ def check_lean_repo(repo_dir: Path) -> dict[str, Any]:
                 extra_custom_tokens=frozenset(),
                 use_local_custom_tokens=False,
                 extra_allow_m=file_has_m,
-                extra_syntax_atoms=file_syntax_atoms,
+                extra_syntax_atoms=file_scope.syntax_atoms,
+                extra_stx_cat_atoms=file_scope.stx_cat_atoms,
+                extra_has_untrusted_max_term_syntax=file_scope.has_untrusted_max_term_syntax,
             )
             unparseable_lines_set.update(lex_std.unparseable_interp_lines)
             if lex_std.text != cleaned:

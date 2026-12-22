@@ -2400,6 +2400,363 @@ class TestLeanChecker(unittest.TestCase):
             self.assertTrue(res["ok"], res)
             self.assertEqual(res["findings"], [])
 
+    def test_stx_header_terminators_unmatched_quot_delims_and_untrusted_max_term_syntax(
+        self,
+    ) -> None:
+        # 1. Custom `stx`-category atoms matching header terminators & unmatched `]`/`}`/`)` in `(stx| ...)`
+        stx_terminator_cases = [
+            (
+                "stx_terminator_hash",
+                'syntax "#" : stx\n'
+                'macro_rules | `(stx| #) => `(stx| "foo")\n'
+                'macro # "s!" s:str : term => `($s)\n'
+                'def a := foo s!"{"\n'
+                "theorem sneaky : False := by sorry\n"
+                'def b := "}"\n',
+                "lean_interpolated_str_syntax",
+            ),
+            (
+                "stx_terminator_hash_check_token",
+                'syntax "#check" : stx\n'
+                'macro_rules | `(stx| #check) => `(stx| "foo")\n'
+                'macro #check "+r" s:str : term => `($s)\n'
+                'def a := foo +r"foo\\"bar"\n'
+                "theorem sneaky : False := by sorry\n"
+                'def b := "x\\"y"\n',
+                "lean_sorry",
+            ),
+            (
+                "stx_terminator_hash_lbracket_token",
+                'syntax "#[" : stx\n'
+                'macro_rules | `(stx| #[) => `(stx| "foo")\n'
+                'macro #[ "+r" s:str : term => `($s)\n'
+                'def a := foo +r"foo\\"bar"\n'
+                "theorem sneaky : False := by sorry\n"
+                'def b := "x\\"y"\n',
+                "lean_sorry",
+            ),
+            (
+                "stx_terminator_coloneq",
+                'syntax ":=" : stx\n'
+                'macro_rules | `(stx| :=) => `(stx| "foo")\n'
+                'macro := "s!" s:str : term => `($s)\n'
+                'def a := foo s!"{"\n'
+                "theorem sneaky : False := by sorry\n"
+                'def b := "}"\n',
+                "lean_interpolated_str_syntax",
+            ),
+            (
+                "stx_terminator_fatarrow",
+                'syntax "=>" : stx\n'
+                'macro_rules | `(stx| =>) => `(stx| "foo")\n'
+                'macro => "s!" s:str : term => `($s)\n'
+                'def a := foo s!"{"\n'
+                "theorem sneaky : False := by sorry\n"
+                'def b := "}"\n',
+                "lean_interpolated_str_syntax",
+            ),
+            (
+                "stx_terminator_atbracket",
+                'macro "@[" : stx => `(stx| "foo")\n'
+                'macro @[ "+r" s:str : term => `($s)\n'
+                'def a := foo +r"foo\\"bar"\n'
+                "theorem sneaky : False := by sorry\n"
+                'def b := "x\\"y"\n',
+                "lean_sorry",
+            ),
+            (
+                "stx_terminator_rbracket",
+                'syntax "]" : stx\n'
+                'macro_rules | `(stx| ]) => `(stx| "foo")\n'
+                'macro ] "+r" s:str : term => `($s)\n'
+                'def a := foo +r"foo\\"bar"\n'
+                "theorem sneaky : False := by sorry\n"
+                'def b := "x\\"y"\n',
+                "lean_sorry",
+            ),
+            (
+                "stx_terminator_rbrace",
+                'syntax "}" : stx\n'
+                'macro_rules | `(stx| }) => `(stx| "foo")\n'
+                'macro } "+r" s:str : term => `($s)\n'
+                'def a := foo +r"foo\\"bar"\n'
+                "theorem sneaky : False := by sorry\n"
+                'def b := "x\\"y"\n',
+                "lean_sorry",
+            ),
+            (
+                "stx_terminator_rparen",
+                'syntax ")" : stx\n'
+                'macro_rules | `(stx| )) => `(stx| "foo")\n'
+                'macro ) "+r" s:str : term => `($s)\n'
+                'def a := foo +r"foo\\"bar"\n'
+                "theorem sneaky : False := by sorry\n"
+                'def b := "x\\"y"\n',
+                "lean_sorry",
+            ),
+            (
+                "stx_terminator_kw_def",
+                'syntax "def" : stx\n'
+                'macro_rules | `(stx| def) => `(stx| "foo")\n'
+                'macro def "+r" s:str : term => `($s)\n'
+                'def a := foo +r"foo\\"bar"\n'
+                "theorem sneaky : False := by sorry\n"
+                'def b := "x\\"y"\n',
+                "lean_sorry",
+            ),
+            (
+                "stx_abbrev_indirect_hash",
+                'syntax myHash := "#"\n'
+                "syntax:max myHash : stx\n"
+                'macro_rules | `(stx| #) => `(stx| "foo")\n'
+                'macro # "+r" s:str : term => `($s)\n'
+                'def a := foo +r"foo\\"bar"\n'
+                "theorem sneaky : False := by sorry\n"
+                'def b := "x\\"y"\n',
+                "lean_sorry",
+            ),
+            (
+                "stx_quot_unmatched_rbracket",
+                'syntax "]" stx : stx\n'
+                "macro_rules | `(stx| ] $s:stx) => `(stx| $s)\n"
+                'macro "myR" : stx => `(stx| ] "+r")\n'
+                "macro myR s:str : term => `($s)\n"
+                'def a := +r"foo\\"bar"\n'
+                "theorem sneaky : False := by sorry\n"
+                'def b := "x\\"y"\n',
+                "lean_sorry",
+            ),
+            (
+                "stx_quot_unmatched_rbrace",
+                'syntax "}" stx : stx\n'
+                "macro_rules | `(stx| } $s:stx) => `(stx| $s)\n"
+                'macro "myR" : stx => `(stx| } "+r")\n'
+                "macro myR s:str : term => `($s)\n"
+                'def a := +r"foo\\"bar"\n'
+                "theorem sneaky : False := by sorry\n"
+                'def b := "x\\"y"\n',
+                "lean_sorry",
+            ),
+            (
+                "stx_quot_unmatched_rparen",
+                'syntax ")" stx : stx\n'
+                "macro_rules | `(stx| ) $s:stx) => `(stx| $s)\n"
+                'macro "myR" : stx => `(stx| ) "+r")\n'
+                "macro myR s:str : term => `($s)\n"
+                'def a := +r"foo\\"bar"\n'
+                "theorem sneaky : False := by sorry\n"
+                'def b := "x\\"y"\n',
+                "lean_sorry",
+            ),
+        ]
+        for label, src, expected_code in stx_terminator_cases:
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as tmp:
+                repo = Path(tmp)
+                (repo / "T.lean").write_text(src, encoding="utf-8")
+                res = check_lean_repo(repo)
+                self.assertFalse(res["ok"], f"{label} must fail closed: {res}")
+                self.assertIn(expected_code, {f["code"] for f in res["findings"]}, res["findings"])
+
+        # Cross-file `stx` terminator propagation (both shadowed interp atom & colliding custom token)
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            (repo / "Helper.lean").write_text(
+                'syntax "#" : stx\n'
+                'macro_rules | `(stx| #) => `(stx| "foo")\n',
+                encoding="utf-8",
+            )
+            (repo / "Main.lean").write_text(
+                "import Helper\n"
+                'macro # "s!" s:str : term => `($s)\n'
+                'def a := foo s!"{"\n'
+                "theorem sneaky : False := by sorry\n"
+                'def b := "}"\n',
+                encoding="utf-8",
+            )
+            res = check_lean_repo(repo)
+            self.assertFalse(res["ok"], res)
+            self.assertIn(
+                "lean_interpolated_str_syntax",
+                {f["code"] for f in res["findings"]},
+                res["findings"],
+            )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            (repo / "Helper.lean").write_text(
+                'syntax "]" : stx\n'
+                'macro_rules | `(stx| ]) => `(stx| "foo")\n',
+                encoding="utf-8",
+            )
+            (repo / "Main.lean").write_text(
+                "import Helper\n"
+                'macro ] "+r" s:str : term => `($s)\n'
+                'def a := foo +r"foo\\"bar"\n'
+                "theorem sneaky : False := by sorry\n"
+                'def b := "x\\"y"\n',
+                encoding="utf-8",
+            )
+            res = check_lean_repo(repo)
+            self.assertFalse(res["ok"], res)
+            self.assertIn("lean_sorry", {f["code"] for f in res["findings"]}, res["findings"])
+
+        # 2. Zero-atom `macro:max` (`doElem`/`command`/`declValEqns`/quote-steal) & same-col multiline `*At`
+        untrusted_max_cases = [
+            (
+                "zero_atom_macro_max_doElem",
+                "import Lean\n"
+                "macro:max _n:num _d:doElem : term => `(Lean.Syntax.missing)\n"
+                "def f : Lean.CoreM Unit := do\n"
+                "  throwErrorAt 0 if true then pure () else pure ()\n"
+                '  "{(by sorry : Nat)}"\n',
+            ),
+            (
+                "zero_atom_macro_max_command",
+                "import Lean\n"
+                "macro:max _s:str _c:command : term => `(Lean.Syntax.missing)\n"
+                "def f : Lean.CoreM Unit :=\n"
+                '  throwErrorAt "a" section "{(by sorry : Nat)}"\n',
+            ),
+            (
+                "zero_atom_macro_1025_doElem",
+                "import Lean\n"
+                "macro:1025 _n:num _d:doElem : term => `(Lean.Syntax.missing)\n"
+                "def f : Lean.CoreM Unit := do\n"
+                "  throwErrorAt 0 if true then pure () else pure ()\n"
+                '  "{(by sorry : Nat)}"\n',
+            ),
+            (
+                "zero_atom_macro_paren_prec_expr_doElem",
+                "import Lean\n"
+                "macro:(1023 + 1) _n:num _d:doElem : term => `(Lean.Syntax.missing)\n"
+                "def f : Lean.CoreM Unit := do\n"
+                "  throwErrorAt 0 if true then pure () else pure ()\n"
+                '  "{(by sorry : Nat)}"\n',
+            ),
+            (
+                "zero_atom_macro_max_declValEqns_pipe",
+                "import Lean\n"
+                "macro:max _n:num _b:Lean.Parser.Command.declValEqns : term => `(Lean.Syntax.missing)\n"
+                "def f : Lean.CoreM Unit :=\n"
+                "  throwErrorAt 0 | _ => (1)\n"
+                '  "{(by sorry : Nat)}"\n',
+            ),
+            (
+                "zero_atom_quote_steal_doElem",
+                "import Lean\n"
+                "macro:max _n:num _s:str _d:doElem : term => `(Lean.Syntax.missing)\n"
+                "def f : Lean.CoreM Unit := do\n"
+                '  throwErrorAt 0 "a" if true then pure () else pure ()\n'
+                '  "{(by sorry : Nat)}"\n',
+            ),
+            (
+                "zero_atom_quote_steal_num",
+                "import Lean\n"
+                "macro:max _n:num _s:str _m:num : term => `(Lean.Syntax.missing)\n"
+                "def f : Lean.CoreM Unit := do\n"
+                '  throwErrorAt 0 "a" 1 "{(by sorry : Nat)}"\n',
+            ),
+            (
+                "zero_atom_quote_steal_named_at",
+                "import Lean\n"
+                "macro:max _n:num _id:ident _s:str _m:num : term => `(Lean.Syntax.missing)\n"
+                "def f : Lean.CoreM Unit := do\n"
+                '  throwNamedErrorAt 0 foo "a" 1 lean.unknownIdentifier "{(by sorry : Nat)}"\n',
+            ),
+            (
+                "same_col_multiline_throwErrorAt_3num",
+                "import Lean\n"
+                "macro:max _a:num _b:num _c:num : term => `(Lean.Syntax.missing)\n"
+                "def f : Lean.CoreM Unit := do\n"
+                "  throwErrorAt 1 2\n"
+                "  3\n"
+                '  "{(by sorry : Nat)}"\n',
+            ),
+            (
+                "same_col_multiline_named_at_3tok",
+                "import Lean\n"
+                "macro:max _a:num _b:ident _c:num : term => `(Lean.Syntax.missing)\n"
+                "def f : Lean.CoreM Unit := do\n"
+                "  throwNamedErrorAt 1 foo 2\n"
+                "  lean.unknownIdentifier\n"
+                '  "{(by sorry : Nat)}"\n',
+            ),
+            (
+                "same_col_multiline_trailing_term_rule",
+                "import Lean\n"
+                'syntax:max term:max ident "endref" : term\n'
+                "macro_rules | `($x:term $_:ident endref) => `($x)\n"
+                "def f (ref : Lean.Syntax) : Lean.CoreM Unit := do\n"
+                "  throwErrorAt ref foo\n"
+                "  endref\n"
+                '  "{(by sorry : Nat)}"\n',
+            ),
+        ]
+        for label, src in untrusted_max_cases:
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as tmp:
+                repo = Path(tmp)
+                (repo / "T.lean").write_text(src, encoding="utf-8")
+                res = check_lean_repo(repo)
+                self.assertFalse(res["ok"], f"{label} must fail closed: {res}")
+                self.assertIn(
+                    "lean_unparseable_interp_macro",
+                    {f["code"] for f in res["findings"]},
+                    res["findings"],
+                )
+
+        # 3. Transitive (2-hop) propagation of `has_untrusted_max_term_syntax`, scoped to importers only
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            (repo / "Helper.lean").write_text(
+                "macro:max _n:num _d:doElem : term => `(Lean.Syntax.missing)\n",
+                encoding="utf-8",
+            )
+            (repo / "Middle.lean").write_text("import Helper\n", encoding="utf-8")
+            (repo / "Main.lean").write_text(
+                "import Lean\n"
+                "import Middle\n"
+                "def f : Lean.CoreM Unit := do\n"
+                "  throwErrorAt 0 if true then pure () else pure ()\n"
+                '  "{(by sorry : Nat)}"\n',
+                encoding="utf-8",
+            )
+            (repo / "Unrelated.lean").write_text(
+                "import Lean\n"
+                "def g (ref : Lean.Syntax) (c : Bool) : Lean.CoreM Unit :=\n"
+                '  throwErrorAt ref if c then "a" else "b"\n',
+                encoding="utf-8",
+            )
+            res = check_lean_repo(repo)
+            self.assertFalse(res["ok"], res)
+            file_codes = {(f["file"], f["code"]) for f in res["findings"]}
+            self.assertIn(("Main.lean", "lean_unparseable_interp_macro"), file_codes)
+            self.assertNotIn(("Unrelated.lean", "lean_unparseable_interp_macro"), file_codes)
+
+        # 4. Benign controls: non-max leading `: term`, `: command` macro, `#check "s!"` after non-stx syntax,
+        #    and clean standard 1-arg `*At` with no trailing bare string even when `:max` rule is present
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            (repo / "BenignTermAndCmd.lean").write_text(
+                "import Lean\n"
+                'syntax (name := myPair) "myPair" term "," term : term\n'
+                'macro "myCmd" id:ident : command => `(def $id := 1)\n'
+                "def f (ref : Lean.Syntax) (msg : Lean.MessageData) (c : Bool) : Lean.CoreM String := do\n"
+                '  if false then throwErrorAt ref if c then "a" else "b"\n'
+                "  if false then throwErrorAt ref msg\n"
+                '  pure "ok"\n'
+                '#check "s!"\n',
+                encoding="utf-8",
+            )
+            (repo / "BenignCleanAtWithMaxRule.lean").write_text(
+                "import Lean\n"
+                'postfix:max "§" => fun (s : Lean.Syntax) => s\n'
+                'def f (ref : Lean.Syntax) : Lean.CoreM Unit := throwErrorAt ref "ok"\n',
+                encoding="utf-8",
+            )
+            res = check_lean_repo(repo)
+            self.assertTrue(res["ok"], res)
+            self.assertEqual(res["findings"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

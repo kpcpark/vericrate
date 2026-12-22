@@ -98,7 +98,18 @@ _CUSTOM_TOKEN_COLLISION_RE = re.compile(
     r"(r#*$|(?:println!|throwError(?:At)?|(?:throw|log)Named(?:Error|Warning)(?:At)?|(?:Macro\.)?trace\[[^\]]*\]?|[sfm]!)$)"
 )
 _SYNTAX_DECL_KEYWORDS: frozenset[str] = frozenset(
-    {"syntax", "macro", "notation", "prefix", "infix", "infixl", "infixr", "postfix", "elab"}
+    {
+        "syntax",
+        "macro",
+        "notation",
+        "prefix",
+        "infix",
+        "infixl",
+        "infixr",
+        "postfix",
+        "elab",
+        "binder_predicate",
+    }
 )
 _LEAN_COMMAND_STARTERS: frozenset[str] = frozenset(
     {
@@ -719,8 +730,13 @@ def _skip_lean_max_term(
         i = _skip_balanced(i + 1, "[", "]")
         if i == -1:
             return -1
-    elif ch == "." and i + 1 < n and (source[i + 1] == "«" or _is_lean_id_first(source[i + 1])):
-        i = _skip_lean_dotted_ident(source, i + 1)
+    elif ch == "." and i + 1 < n and (
+        source[i + 1] == "«" or _is_lean_id_first(source[i + 1]) or source[i + 1] == "("
+    ):
+        if source[i + 1] == "(":
+            i = _skip_balanced(i + 1, "(", ")")
+        else:
+            i = _skip_lean_dotted_ident(source, i + 1)
         if i == -1:
             return -1
     elif ch == "$" and i + 1 < n:
@@ -730,8 +746,21 @@ def _skip_lean_max_term(
             i = _skip_lean_dotted_ident(source, i + 1)
         if i == -1:
             return -1
-    elif ch == "`" and i + 1 < n and (source[i + 1] == "«" or _is_lean_id_first(source[i + 1])):
+    elif ch == "?" and i + 1 < n and (source[i + 1] == "«" or _is_lean_id_first(source[i + 1])):
         i = _skip_lean_dotted_ident(source, i + 1)
+        if i == -1:
+            return -1
+    elif ch == "`" and i + 1 < n:
+        if source[i + 1] == "`" and i + 2 < n and (
+            source[i + 2] == "«" or _is_lean_id_first(source[i + 2])
+        ):
+            i = _skip_lean_dotted_ident(source, i + 2)
+        elif source[i + 1] in ("(", "["):
+            i = _skip_balanced(i + 1, source[i + 1], delim_pairs[source[i + 1]])
+        elif source[i + 1] == "«" or _is_lean_id_first(source[i + 1]):
+            i = _skip_lean_dotted_ident(source, i + 1)
+        else:
+            return -1
         if i == -1:
             return -1
     elif ch == "r" and _is_token_start(source, i):
@@ -803,7 +832,7 @@ def _skip_lean_max_term(
                 return -1
             i = nxt_end
             continue
-        elif source[i] == "!":
+        elif source[i] in ("!", "?"):
             i += 1
             continue
         break
@@ -1029,8 +1058,9 @@ def _extract_custom_syntax_info(
     source: str,
     *,
     extra_allow_m: bool = False,
+    extra_custom_tokens: frozenset[str] = frozenset(),
 ) -> tuple[frozenset[str], list[tuple[int, str]]]:
-    """Scan Lean 4 `syntax`/`macro`/`notation`/`prefix`/`infix*`/`postfix`/`elab` headers
+    """Scan Lean 4 `syntax`/`macro`/`notation`/`prefix`/`infix*`/`postfix`/`elab`/`binder_predicate` headers
     (outside comments, strings, raw strings, interpolated strings, and guillemets) for:
       1. multi-char custom token atoms colliding with raw-string (`r#*`) or interpolated-string
          prefixes (so `lex_lean_source` can consume them atomically like Lean's `TokenTable`), and
@@ -1038,7 +1068,10 @@ def _extract_custom_syntax_info(
          `println!`, `throwError`, `Macro.trace[`), returned as `(line_no, atom)` for fail-closed reporting.
     """
     custom_tokens: set[str] = set()
-    ordered_custom_tokens: tuple[str, ...] = ()
+    known_custom_tokens: set[str] = set(extra_custom_tokens)
+    ordered_custom_tokens: tuple[str, ...] = tuple(
+        sorted(known_custom_tokens, key=lambda t: (-len(t), t))
+    )
     shadowed_atoms: list[tuple[int, str]] = []
     n = len(source)
     i = 0
@@ -1046,7 +1079,6 @@ def _extract_custom_syntax_info(
     block_depth = 0
     in_header_decl = False
     paren_depth = 0
-    outer_paren_depth = 0
     interp_mode = False
     interp_stack: list[int] = []  # brace depth per nested interpolation hole
     expect_interp_str = False
@@ -1057,9 +1089,10 @@ def _extract_custom_syntax_info(
 
     def _add_custom_token(atom: str) -> None:
         nonlocal ordered_custom_tokens
-        if atom not in custom_tokens:
-            custom_tokens.add(atom)
-            ordered_custom_tokens = tuple(sorted(custom_tokens, key=lambda t: (-len(t), t)))
+        custom_tokens.add(atom)
+        if atom not in known_custom_tokens:
+            known_custom_tokens.add(atom)
+            ordered_custom_tokens = tuple(sorted(known_custom_tokens, key=lambda t: (-len(t), t)))
 
     def _skip_plain_string(pos: int) -> tuple[int, str, int]:
         # pos points to opening '"'
@@ -1168,6 +1201,11 @@ def _extract_custom_syntax_info(
                 in_header_decl = False
                 i += 2
                 continue
+            if paren_depth == 0 and ch == "|" and (i == 0 or source[i - 1] != "<") and nxt != ">":
+                expect_interp_str = False
+                in_header_decl = False
+                i += 1
+                continue
             if paren_depth == 0 and (ch == "#" or (ch == "@" and nxt == "[")):
                 expect_interp_str = False
                 in_header_decl = False
@@ -1205,6 +1243,13 @@ def _extract_custom_syntax_info(
                     elif _is_colliding_custom_token(atom):
                         _add_custom_token(atom)
                     i = k
+                    continue
+            if ordered_custom_tokens:
+                custom_len = _match_custom_token(source, i, ordered_custom_tokens)
+                if custom_len > 0:
+                    expect_interp_str = False
+                    line += source.count("\n", i, i + custom_len)
+                    i += custom_len
                     continue
             complex_interp = _match_complex_interp_prefix(
                 source,
@@ -1361,32 +1406,28 @@ def _extract_custom_syntax_info(
                 i = cm.end()
                 continue
 
-        if ch in ("(", "[", "{"):
-            expect_interp_str = False
-            outer_paren_depth += 1
-            i += 1
-            continue
-        if ch in (")", "]", "}"):
-            expect_interp_str = False
-            if outer_paren_depth > 0:
-                outer_paren_depth -= 1
-            i += 1
-            continue
-
         if _is_lean_id_first(ch) and _is_token_start(source, i):
             expect_interp_str = False
             j = i + 1
             while j < n and _is_lean_id_rest(source[j]):
                 j += 1
             word = source[i:j]
-            if outer_paren_depth == 0 and not interp_stack and word in _SYNTAX_DECL_KEYWORDS:
-                k = j
-                while k < n and source[k] in (" ", "\t"):
-                    k += 1
+            if not interp_stack and word in _SYNTAX_DECL_KEYWORDS:
+                k = _skip_lean_ws_and_comments(source, j)
                 next_ch = source[k] if k < n else ""
                 if next_ch not in ("=", ".", ",", ")", "]", "}", "+", "-", "*", "/", "<", ">", "&", "|"):
                     in_header_decl = True
                     paren_depth = 0
+                    if word == "syntax":
+                        # `syntax <ident> := <stxItem>+` syntax abbreviation: advance past `:=`
+                        # so atoms on the RHS are scanned while subsequent `:=` still ends headers.
+                        abbrev_name = _peek_header_token(source, k)
+                        if abbrev_name is not None:
+                            after_abbrev = _skip_lean_ws_and_comments(source, abbrev_name[1])
+                            if after_abbrev + 1 < n and source[after_abbrev : after_abbrev + 2] == ":=":
+                                line += source.count("\n", i, after_abbrev + 2)
+                                i = after_abbrev + 2
+                                continue
                     i = j
                     continue
             i = j
@@ -1411,26 +1452,39 @@ def _collect_repo_custom_tokens(
 ) -> frozenset[str]:
     """Pre-collect custom multi-char syntax tokens across safe in-root `.lean` files.
 
-    Ensures cross-file custom token definitions (e.g., `prefix:max "+r"` in `Helper.lean`
-    used in `Main.lean` or `Challenge.lean`/`Solution.lean`) are lexed atomically.
+    Runs to a bounded fixed point so cross-file custom token definitions (e.g., `+s!`
+    in `Helper.lean` used before `prefix:max "+r"` in `Main.lean`) are propagated before
+    `lex_lean_source` and `discover_lean_theorems`.
     """
-    repo_custom_tokens: set[str] = set()
+
+    def _collect_fixed_point(
+        items: list[tuple[str | None, str]],
+        resolved_m: frozenset[str],
+    ) -> frozenset[str]:
+        tokens: set[str] = set()
+        max_passes = max(1, len(items))
+        for _ in range(max_passes):
+            prev_count = len(tokens)
+            seeded = frozenset(tokens)
+            for rel_posix, raw in items:
+                file_tokens, _ = _extract_custom_syntax_info(
+                    raw,
+                    extra_allow_m=(rel_posix is not None and rel_posix in resolved_m),
+                    extra_custom_tokens=seeded,
+                )
+                tokens.update(file_tokens)
+            if len(tokens) == prev_count:
+                break
+        return frozenset(tokens)
+
     if raw_by_rel is not None:
         resolved_m = (
             m_files if m_files is not None else _resolve_transitive_lean_m_files(raw_by_rel)
         )
-        for rel_posix, raw in raw_by_rel:
-            file_tokens, _ = _extract_custom_syntax_info(
-                raw, extra_allow_m=(rel_posix in resolved_m)
-            )
-            repo_custom_tokens.update(file_tokens)
-        return frozenset(repo_custom_tokens)
+        return _collect_fixed_point([(rel, raw) for rel, raw in raw_by_rel], resolved_m)
 
     if raw_texts is not None:
-        for raw in raw_texts:
-            file_tokens, _ = _extract_custom_syntax_info(raw)
-            repo_custom_tokens.update(file_tokens)
-        return frozenset(repo_custom_tokens)
+        return _collect_fixed_point([(None, raw) for raw in raw_texts], frozenset())
 
     resolved_root = repo_dir.resolve()
     files = lean_files
@@ -1448,12 +1502,7 @@ def _collect_repo_custom_tokens(
             continue
         loaded.append((path.relative_to(resolved_root).as_posix(), raw))
     resolved_m = m_files if m_files is not None else _resolve_transitive_lean_m_files(loaded)
-    for rel_posix, raw in loaded:
-        file_tokens, _ = _extract_custom_syntax_info(
-            raw, extra_allow_m=(rel_posix in resolved_m)
-        )
-        repo_custom_tokens.update(file_tokens)
-    return frozenset(repo_custom_tokens)
+    return _collect_fixed_point([(rel, raw) for rel, raw in loaded], resolved_m)
 
 
 def _extract_header_imports_with_lines(source: str) -> list[tuple[int, str]]:
@@ -1646,7 +1695,9 @@ def lex_lean_source(
       - reporting any unclosed comment, string, or guillemet at EOF for fail-closed handling.
     """
     local_custom_tokens, shadowed_atoms = _extract_custom_syntax_info(
-        source, extra_allow_m=extra_allow_m
+        source,
+        extra_allow_m=extra_allow_m,
+        extra_custom_tokens=extra_custom_tokens if use_local_custom_tokens else frozenset(),
     )
     all_custom_tokens = (
         (local_custom_tokens | extra_custom_tokens)

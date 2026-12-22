@@ -1537,6 +1537,78 @@ class TestLeanKernelChecker(unittest.TestCase):
                 self.assertTrue(res_skip["ok"], res_skip)
                 self.assertEqual(res_skip["checks"]["comparator_check"], "not_applicable")
 
+    def test_cross_file_custom_token_does_not_desync_theorem_discovery_or_structural_comparator(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "cross-file-tokens"
+            repo.mkdir()
+            (repo / "ZHelper.lean").write_text(
+                'prefix:max "+r" => fun (s : String) => s\n'
+                'macro "+Macro.trace[" _x:ident "]" s:str : term => `($s)\n',
+                encoding="utf-8",
+            )
+            (repo / "AMain.lean").write_text(
+                "import ZHelper\n"
+                "theorem decoy : True := trivial\n"
+                'def a := +r"foo\\"bar"\n'
+                "theorem sneaky_after_plus_r : 1 = 1 := rfl\n"
+                'def b := "x\\"y"\n'
+                'def c := +Macro.trace[debug] "{"\n'
+                "theorem sneaky_after_plus_trace : 2 = 2 := rfl\n"
+                'def d := "}"\n',
+                encoding="utf-8",
+            )
+            _, thms = discover_lean_theorems(repo)
+            self.assertIn(("AMain", "decoy"), thms)
+            self.assertIn(("AMain", "sneaky_after_plus_r"), thms)
+            self.assertIn(("AMain", "sneaky_after_plus_trace"), thms)
+
+            # Structural comparator must also see Challenge & Solution signatures after cross-file `+r`
+            (repo / "Challenge.lean").write_text(
+                "import ZHelper\n"
+                "theorem first_thm : True := by sorry\n"
+                'def a := +r"foo\\"bar"\n'
+                "theorem hidden_thm : 1 = 1 := by sorry\n"
+                'def b := "x\\"y"\n',
+                encoding="utf-8",
+            )
+            (repo / "Solution.lean").write_text(
+                "import ZHelper\n"
+                "theorem first_thm : True := trivial\n",
+                encoding="utf-8",
+            )
+            missing_findings = _structural_comparator_check(
+                repo / "Challenge.lean", repo / "Solution.lean", repo
+            )
+            self.assertEqual([f["code"] for f in missing_findings], ["comparator_signature_mismatch"])
+            self.assertIn("hidden_thm", missing_findings[0]["message"])
+
+            (repo / "Solution.lean").write_text(
+                "import ZHelper\n"
+                "theorem first_thm : True := trivial\n"
+                'def a := +r"foo\\"bar"\n'
+                "theorem hidden_thm : True := trivial\n"
+                'def b := "x\\"y"\n',
+                encoding="utf-8",
+            )
+            mismatch_findings = _structural_comparator_check(
+                repo / "Challenge.lean", repo / "Solution.lean", repo
+            )
+            self.assertEqual([f["code"] for f in mismatch_findings], ["comparator_signature_mismatch"])
+            self.assertIn("hidden_thm", mismatch_findings[0]["message"])
+
+            (repo / "Solution.lean").write_text(
+                "import ZHelper\n"
+                "theorem first_thm : True := trivial\n"
+                'def a := +r"foo\\"bar"\n'
+                "theorem hidden_thm : 1 = 1 := rfl\n"
+                'def b := "x\\"y"\n',
+                encoding="utf-8",
+            )
+            ok_findings = _structural_comparator_check(
+                repo / "Challenge.lean", repo / "Solution.lean", repo
+            )
+            self.assertEqual(ok_findings, [])
+
 
 if __name__ == "__main__":
     unittest.main()

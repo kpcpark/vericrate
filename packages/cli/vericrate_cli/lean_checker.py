@@ -50,6 +50,7 @@ TRUST_BOUNDARY_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("sorry", re.compile(r"\b(?:sorry|sorryAx)\b")),
     ("custom_axiom", re.compile(rf"{_LEAN_DECL_PREFIX}axiom\s+")),
     ("native_decide", re.compile(r"\bnative_decide\b")),
+    ("trust_compiler", re.compile(r"\b(?:ofReduceBool|ofReduceNat|trustCompiler)\b")),
     ("unsafe", re.compile(rf"{_LEAN_DECL_PREFIX}(?:partial\s+)?unsafe\s+")),
     ("implemented_by", re.compile(r"(?:@|\battribute\s+)\[[^\]]*\bimplemented_by\b")),
     ("extern_attr", re.compile(r"(?:@|\battribute\s+)\[[^\]]*\bextern\b")),
@@ -72,10 +73,10 @@ _TOKEN_BOUNDARY_PREV_CHARS: frozenset[str] = frozenset({".", "`"})
 _ALWAYS_INTERP_PREFIXES: tuple[str, ...] = ("println!", "s!", "f!")
 _LEAN_IMPORT_INTERP_PREFIXES: tuple[str, ...] = ("throwError", "m!")
 _BUILTIN_INTERP_SHADOW_ATOMS: frozenset[str] = frozenset(
-    {"s!", "f!", "m!", "println!", "throwError"}
+    {"s!", "f!", "m!", "println!", "throwError", "Macro.trace["}
 )
 _CUSTOM_TOKEN_COLLISION_RE = re.compile(
-    r"(?:r#*$|(?:println!|throwError|[sfm]!)$)"
+    r"(?:r#*$|(?:println!|throwError|Macro\.trace\[[^\]]*\]?|[sfm]!)$)"
 )
 _SYNTAX_DECL_KEYWORDS: frozenset[str] = frozenset(
     {"syntax", "macro", "notation", "prefix", "infix", "infixl", "infixr", "postfix", "elab"}
@@ -504,7 +505,7 @@ def _extract_custom_syntax_info(source: str) -> tuple[frozenset[str], list[tuple
       1. multi-char custom token atoms colliding with raw-string (`r#*`) or interpolated-string
          prefixes (so `lex_lean_source` can consume them atomically like Lean's `TokenTable`), and
       2. custom syntax rules that reuse built-in interpolated-string atoms (`s!`, `f!`, `m!`,
-         `println!`, `throwError`), returned as `(line_no, atom)` for fail-closed reporting.
+         `println!`, `throwError`, `Macro.trace[`), returned as `(line_no, atom)` for fail-closed reporting.
     """
     custom_tokens: set[str] = set()
     shadowed_atoms: list[tuple[int, str]] = []
@@ -629,7 +630,7 @@ def _extract_custom_syntax_info(source: str) -> tuple[frozenset[str], list[tuple
                             break
                         k += 1
                     atom = source[j + 1 : body_end].strip()
-                    if atom in _BUILTIN_INTERP_SHADOW_ATOMS:
+                    if atom in _BUILTIN_INTERP_SHADOW_ATOMS or atom.startswith("Macro.trace["):
                         shadowed_atoms.append((atom_line, atom))
                     elif len(atom) >= 2 and _CUSTOM_TOKEN_COLLISION_RE.search(atom):
                         custom_tokens.add(atom)
@@ -639,7 +640,7 @@ def _extract_custom_syntax_info(source: str) -> tuple[frozenset[str], list[tuple
                 atom_line = line
                 next_i, raw_body, nl = _skip_plain_string(i)
                 atom = _decode_simple_lean_str(raw_body).strip()
-                if atom in _BUILTIN_INTERP_SHADOW_ATOMS:
+                if atom in _BUILTIN_INTERP_SHADOW_ATOMS or atom.startswith("Macro.trace["):
                     shadowed_atoms.append((atom_line, atom))
                 elif len(atom) >= 2 and _CUSTOM_TOKEN_COLLISION_RE.search(atom):
                     custom_tokens.add(atom)
@@ -750,6 +751,42 @@ def _extract_custom_syntax_info(source: str) -> tuple[frozenset[str], list[tuple
         i += 1
 
     return frozenset(custom_tokens), shadowed_atoms
+
+
+def _collect_repo_custom_tokens(
+    repo_dir: Path,
+    *,
+    lean_files: list[Path] | None = None,
+    raw_texts: list[str] | None = None,
+) -> frozenset[str]:
+    """Pre-collect custom multi-char syntax tokens across safe in-root `.lean` files.
+
+    Ensures cross-file custom token definitions (e.g., `prefix:max "+r"` in `Helper.lean`
+    used in `Main.lean` or `Challenge.lean`/`Solution.lean`) are lexed atomically.
+    """
+    repo_custom_tokens: set[str] = set()
+    if raw_texts is not None:
+        for raw in raw_texts:
+            file_tokens, _ = _extract_custom_syntax_info(raw)
+            repo_custom_tokens.update(file_tokens)
+        return frozenset(repo_custom_tokens)
+
+    resolved_root = repo_dir.resolve()
+    files = lean_files
+    if files is None:
+        files, _, _ = _walk_repo_lean_entries(resolved_root)
+    for path in files:
+        if not _is_within_root(path, resolved_root):
+            continue
+        try:
+            if not path.is_file():
+                continue
+            raw = path.read_text(encoding="utf-8-sig", errors="replace")
+        except OSError:
+            continue
+        file_tokens, _ = _extract_custom_syntax_info(raw)
+        repo_custom_tokens.update(file_tokens)
+    return frozenset(repo_custom_tokens)
 
 
 def _peek_header_token(source: str, idx: int) -> tuple[str, int] | None:
@@ -1425,14 +1462,13 @@ def check_lean_repo(repo_dir: Path) -> dict[str, Any]:
     # Pre-collect custom multi-char syntax tokens across all repo `.lean` files so cross-file
     # token definitions (e.g., `prefix:max "+r"` in Helper.lean used in Main.lean) are lexed atomically.
     raw_by_path: list[tuple[Path, str, str]] = []
-    repo_custom_tokens: set[str] = set()
     for path in lean_files:
         rel_posix = path.relative_to(repo_dir).as_posix()
         raw = path.read_text(encoding="utf-8-sig", errors="replace")
         raw_by_path.append((path, rel_posix, raw))
-        file_tokens, _ = _extract_custom_syntax_info(raw)
-        repo_custom_tokens.update(file_tokens)
-    frozen_repo_tokens = frozenset(repo_custom_tokens)
+    frozen_repo_tokens = _collect_repo_custom_tokens(
+        repo_dir, raw_texts=[raw for _, _, raw in raw_by_path]
+    )
 
     for path, rel_posix, raw in raw_by_path:
         total_lines += len(raw.splitlines())

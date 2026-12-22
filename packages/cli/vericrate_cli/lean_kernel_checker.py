@@ -29,6 +29,7 @@ from typing import Any, Callable
 from . import ENGINE_VERSION
 from .lean_checker import (
     IGNORED_LEAN_DIRS,
+    _collect_repo_custom_tokens,
     _is_within_root,
     _walk_repo_lean_entries,
     check_lean_repo,
@@ -1003,6 +1004,7 @@ def discover_lean_theorems(
     flagged_symlinks: set[str] = set()
 
     lean_files, internal_symlink_dirs, escaping_symlinks = _walk_repo_lean_entries(repo_root)
+    frozen_repo_tokens = _collect_repo_custom_tokens(repo_root, lean_files=lean_files)
 
     if errors is not None:
         for esc_path, reason in escaping_symlinks:
@@ -1096,7 +1098,9 @@ def discover_lean_theorems(
             modules.append(mod_name)
 
         raw = path.read_text(encoding="utf-8-sig", errors="replace")
-        cleaned = strip_lean_comments_and_strings(raw)
+        cleaned = lex_lean_source(
+            raw, strip_strings=True, extra_custom_tokens=frozen_repo_tokens
+        ).text
 
         scope_stack: list[tuple[str, str | None]] = []
         for line in cleaned.splitlines():
@@ -1244,12 +1248,17 @@ def _structural_comparator_check(
     if findings:
         return findings
 
-    chal_clean = strip_lean_comments_and_strings(
-        challenge_path.read_text(encoding="utf-8-sig", errors="replace")
-    )
-    sol_clean = strip_lean_comments_and_strings(
-        solution_path.read_text(encoding="utf-8-sig", errors="replace")
-    )
+    frozen_repo_tokens = _collect_repo_custom_tokens(resolved_repo)
+    chal_clean = lex_lean_source(
+        challenge_path.read_text(encoding="utf-8-sig", errors="replace"),
+        strip_strings=True,
+        extra_custom_tokens=frozen_repo_tokens,
+    ).text
+    sol_clean = lex_lean_source(
+        solution_path.read_text(encoding="utf-8-sig", errors="replace"),
+        strip_strings=True,
+        extra_custom_tokens=frozen_repo_tokens,
+    ).text
 
     chal_sigs: dict[str, str] = {}
     for line in chal_clean.splitlines():

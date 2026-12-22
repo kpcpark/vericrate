@@ -691,6 +691,46 @@ class TestLeanChecker(unittest.TestCase):
                 "lean_interpolated_str_syntax",
             ),
             (
+                "macro_foo_macro_trace_shadow_blocked",
+                'macro "foo" "Macro.trace[" _x:ident "]" s:str : term => `($s)\n'
+                'def a := foo Macro.trace[debug] "{"\n'
+                "theorem sneaky : False := by sorry\n"
+                'def b := "}"\n',
+                "lean_interpolated_str_syntax",
+            ),
+            (
+                "macro_raw_macro_trace_shadow_blocked",
+                'macro "foo" r#"Macro.trace["# _x:ident "]" s:str : term => `($s)\n'
+                'def a := foo Macro.trace[debug] "{"\n'
+                "theorem sneaky : False := by sorry\n"
+                'def b := "}"\n',
+                "lean_interpolated_str_syntax",
+            ),
+            (
+                "macro_combined_macro_trace_shadow_blocked",
+                'macro "foo" "Macro.trace[debug]" s:str : term => `($s)\n'
+                'def a := foo Macro.trace[debug] "{"\n'
+                "theorem sneaky : False := by sorry\n"
+                'def b := "}"\n',
+                "lean_interpolated_str_syntax",
+            ),
+            (
+                "macro_plus_macro_trace_plain_string_sorry",
+                'macro "+Macro.trace[" _x:ident "]" s:str : term => `($s)\n'
+                'def a := +Macro.trace[debug] "{"\n'
+                "theorem sneaky : False := by sorry\n"
+                'def b := "}"\n',
+                "lean_sorry",
+            ),
+            (
+                "macro_plus_macro_trace_combined_plain_string_sorry",
+                'macro "+Macro.trace[debug]" s:str : term => `($s)\n'
+                'def a := +Macro.trace[debug] "{"\n'
+                "theorem sneaky : False := by sorry\n"
+                'def b := "}"\n',
+                "lean_sorry",
+            ),
+            (
                 "macro_plus_r_plain_string_sorry",
                 'macro "+r" s:str : term => `($s)\n'
                 'def a := +r"foo\\"bar"\n'
@@ -779,9 +819,31 @@ class TestLeanChecker(unittest.TestCase):
             self.assertFalse(res["ok"], res)
             self.assertIn("lean_sorry", {f["code"] for f in res["findings"]}, res["findings"])
 
+        # Cross-file custom token: Helper.lean defines `+Macro.trace[`, Main.lean uses `+Macro.trace[debug] "{"`
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            (repo / "ZHelper.lean").write_text(
+                'macro "+Macro.trace[" _x:ident "]" s:str : term => `($s)\n', encoding="utf-8"
+            )
+            (repo / "AMain.lean").write_text(
+                "import ZHelper\n"
+                'def a := +Macro.trace[debug] "{"\n'
+                "theorem sneaky : False := by sorry\n"
+                'def b := "}"\n',
+                encoding="utf-8",
+            )
+            res = check_lean_repo(repo)
+            self.assertFalse(res["ok"], res)
+            self.assertIn("lean_sorry", {f["code"] for f in res["findings"]}, res["findings"])
+
     def test_additional_lean4_trust_boundary_and_statement_import_bypasses_blocked(self) -> None:
         cases = [
             ("sorryAx_direct", "T.lean", "theorem fake : False := sorryAx False false\n", "lean_sorry"),
+            ("ofReduceBool_qualified", "T.lean", "theorem fake : true = true := Lean.ofReduceBool true true rfl\n", "lean_trust_compiler"),
+            ("ofReduceNat_qualified", "T.lean", "theorem fake : 1 = 1 := Lean.ofReduceNat 1 1 rfl\n", "lean_trust_compiler"),
+            ("trustCompiler_qualified", "T.lean", "def bypass := Lean.trustCompiler\n", "lean_trust_compiler"),
+            ("ofReduceBool_unqualified", "T.lean", "open Lean in theorem fake : true = true := ofReduceBool true true rfl\n", "lean_trust_compiler"),
+            ("trustCompiler_guillemet", "T.lean", "def bypass := «Lean».«trustCompiler»\n", "lean_trust_compiler"),
             ("attribute_extern", "T.lean", 'def f (x : Nat) : Nat := x\nattribute [extern "foo"] f\n', "lean_extern_attr"),
             ("attribute_impl", "T.lean", "def f (x : Nat) : Nat := x\ndef g (x : Nat) : Nat := x\nattribute [implemented_by g] f\n", "lean_implemented_by"),
             ("attribute_multiline_impl", "T.lean", "def f (x : Nat) : Nat := x\ndef g (x : Nat) : Nat := x\nattribute [\n  implemented_by g\n] f\n", "lean_implemented_by"),

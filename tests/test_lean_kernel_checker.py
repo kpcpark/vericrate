@@ -1609,6 +1609,63 @@ class TestLeanKernelChecker(unittest.TestCase):
             )
             self.assertEqual(ok_findings, [])
 
+    def test_unimported_custom_tokens_raw_precedence_and_same_line_theorem_discovery(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "unimported-and-same-line"
+            repo.mkdir()
+            (repo / "Unimported.lean").write_text(
+                'prefix:max "+r" => fun (s : String) => s\n', encoding="utf-8"
+            )
+            (repo / "Main.lean").write_text(
+                "instance : HAdd Nat String String where hAdd _ s := s\n"
+                'def a := 1 +r"\\"\n'
+                "theorem hidden_by_unimported_plus_r : True := trivial\n"
+                '-- "\n'
+                'def b := r#"\\"#\n'
+                "theorem hidden_by_local_r_hash : True := trivial\n"
+                '-- "\n'
+                "section\n"
+                'local syntax "r#" : term\n'
+                "end\n"
+                "def x : Nat := 1 theorem same_line_after_def : True := trivial\n"
+                "namespace Foo theorem same_line_in_ns : True := trivial end Foo\n"
+                "section theorem same_line_in_section : True := trivial end\n"
+                "@[\n  simp\n] theorem after_multiline_attr : True := trivial\n"
+                "def helper (lemma : Nat -> Nat) (y : Nat) : Nat := lemma y\n",
+                encoding="utf-8",
+            )
+            _, thms = discover_lean_theorems(repo)
+            self.assertEqual(
+                set(thms),
+                {
+                    ("Main", "hidden_by_unimported_plus_r"),
+                    ("Main", "hidden_by_local_r_hash"),
+                    ("Main", "same_line_after_def"),
+                    ("Main", "Foo.same_line_in_ns"),
+                    ("Main", "same_line_in_section"),
+                    ("Main", "after_multiline_attr"),
+                },
+            )
+            self.assertEqual(len(thms), 6)
+
+            # Structural comparator must also catch Challenge theorem hidden behind unimported `+r`
+            (repo / "Challenge.lean").write_text(
+                "instance : HAdd Nat String String where hAdd _ s := s\n"
+                "theorem first_thm : True := by sorry\n"
+                'def a := 1 +r"\\"\n'
+                "theorem hidden_chal_thm : 1 = 1 := by sorry\n"
+                '-- "\n',
+                encoding="utf-8",
+            )
+            (repo / "Solution.lean").write_text(
+                "theorem first_thm : True := trivial\n", encoding="utf-8"
+            )
+            missing_findings = _structural_comparator_check(
+                repo / "Challenge.lean", repo / "Solution.lean", repo
+            )
+            self.assertEqual([f["code"] for f in missing_findings], ["comparator_signature_mismatch"])
+            self.assertIn("hidden_chal_thm", missing_findings[0]["message"])
+
 
 if __name__ == "__main__":
     unittest.main()

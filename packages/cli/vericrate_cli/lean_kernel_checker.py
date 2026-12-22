@@ -29,8 +29,12 @@ from typing import Any, Callable
 from . import ENGINE_VERSION
 from .lean_checker import (
     IGNORED_LEAN_DIRS,
+    _LEAN_COMMAND_STARTERS,
     _collect_repo_custom_tokens,
+    _is_lean_id_first,
+    _is_lean_id_rest,
     _is_within_root,
+    _resolve_transitive_lean_m_files,
     _walk_repo_lean_entries,
     check_lean_repo,
     lex_lean_source,
@@ -988,6 +992,233 @@ def _check_srcdir_symlinks(repo_dir: Path, src_roots: list[Path]) -> list[dict[s
     return findings
 
 
+_DECL_MODIFIERS: frozenset[str] = frozenset(
+    {"private", "protected", "public", "noncomputable", "local", "scoped", "meta"}
+)
+_LEMMA_CMD_BOUNDARY_TOKS: frozenset[str] = (
+    frozenset({"", "\n", "]", "in", "section", "namespace", "mutual", "end"}) | _DECL_MODIFIERS
+)
+_SCOPE_NON_NAME_KEYWORDS: frozenset[str] = _LEAN_COMMAND_STARTERS | frozenset(
+    {"where", "in", "by", "do", "match", "with", "fun", "let", "have", "show", "if", "then", "else"}
+)
+
+
+def _extract_theorems_from_cleaned_lean(cleaned: str) -> list[str]:
+    """Scan comment/string-stripped Lean 4 source at delimiter depth 0 to extract all public
+    `theorem`/`lemma` names with namespace/section/mutual scope tracking (handling same-line
+    commands like `def x := 1 theorem t` or `namespace Foo theorem t end Foo` and multiline
+    `@[...]` attributes cleanly)."""
+    n = len(cleaned)
+    i = 0
+    delim_depth = 0
+    scope_stack: list[tuple[str, str | None]] = []
+    pending_mods: list[str] = []
+    prev_top_tok = "\n"
+    found: list[str] = []
+
+    def _read_dotted_ident(pos: int) -> tuple[str, int] | None:
+        if pos >= n or not _is_lean_id_first(cleaned[pos]):
+            return None
+        j = pos
+        parts: list[str] = []
+        while True:
+            if j >= n or not _is_lean_id_first(cleaned[j]):
+                return None
+            seg_start = j
+            j += 1
+            while j < n and _is_lean_id_rest(cleaned[j]):
+                j += 1
+            parts.append(cleaned[seg_start:j])
+            if j + 1 < n and cleaned[j] == "." and _is_lean_id_first(cleaned[j + 1]):
+                parts.append(".")
+                j += 1
+                continue
+            break
+        return "".join(parts), j
+
+    def _skip_same_line_ws(pos: int) -> int:
+        while pos < n and cleaned[pos] in (" ", "\t", "\r", "\ufeff"):
+            pos += 1
+        return pos
+
+    def _skip_any_ws(pos: int) -> int:
+        while pos < n and (cleaned[pos].isspace() or cleaned[pos] == "\ufeff"):
+            pos += 1
+        return pos
+
+    while i < n:
+        ch = cleaned[i]
+        if ch == "«":
+            end_g = cleaned.find("»", i + 1)
+            if end_g == -1:
+                break
+            if delim_depth == 0:
+                pending_mods.clear()
+                prev_top_tok = "»"
+            i = end_g + 1
+            continue
+
+        if ch in ("(", "[", "{", "⟨"):
+            delim_depth += 1
+            i += 1
+            continue
+        if ch in (")", "]", "}", "⟩"):
+            if delim_depth > 0:
+                delim_depth -= 1
+            if delim_depth == 0:
+                if ch != "]":
+                    pending_mods.clear()
+                prev_top_tok = ch
+            i += 1
+            continue
+
+        if delim_depth > 0:
+            i += 1
+            continue
+
+        if ch == "\n":
+            prev_top_tok = "\n"
+            i += 1
+            continue
+        if ch.isspace() or ch == "\ufeff":
+            i += 1
+            continue
+
+        if _is_lean_id_first(ch) and (i == 0 or cleaned[i - 1] not in (".", "`")):
+            tok_res = _read_dotted_ident(i)
+            if tok_res is None:
+                pending_mods.clear()
+                prev_top_tok = ch
+                i += 1
+                continue
+            word, j = tok_res
+
+            if word == "namespace":
+                pending_mods.clear()
+                k = _skip_any_ws(j)
+                ns_res = _read_dotted_ident(k)
+                if ns_res is not None and ns_res[0] not in _SCOPE_NON_NAME_KEYWORDS:
+                    ns_name, ns_end = ns_res
+                    if _is_valid_lean_ident(ns_name):
+                        for part in ns_name.split("."):
+                            scope_stack.append(("namespace", part))
+                    i = ns_end
+                else:
+                    i = j
+                prev_top_tok = "namespace"
+                continue
+
+            if word == "section":
+                pending_mods.clear()
+                k = _skip_same_line_ws(j)
+                sec_res = _read_dotted_ident(k)
+                if (
+                    sec_res is not None
+                    and sec_res[0] not in _SCOPE_NON_NAME_KEYWORDS
+                    and _is_valid_lean_ident(sec_res[0])
+                ):
+                    for part in sec_res[0].split("."):
+                        scope_stack.append(("section", part))
+                    i = sec_res[1]
+                else:
+                    scope_stack.append(("section", None))
+                    i = j
+                prev_top_tok = "section"
+                continue
+
+            if word == "mutual":
+                pending_mods.clear()
+                scope_stack.append(("mutual", None))
+                prev_top_tok = "mutual"
+                i = j
+                continue
+
+            if word == "end":
+                pending_mods.clear()
+                k = _skip_same_line_ws(j)
+                end_res = _read_dotted_ident(k)
+                if (
+                    end_res is not None
+                    and end_res[0] not in _SCOPE_NON_NAME_KEYWORDS
+                    and _is_valid_lean_ident(end_res[0])
+                ):
+                    closing_parts = end_res[0].split(".")
+                    if scope_stack:
+                        if (
+                            len(closing_parts) == 1
+                            and scope_stack[-1][0] in ("namespace", "section")
+                            and scope_stack[-1][1] == closing_parts[0]
+                        ):
+                            scope_stack.pop()
+                        elif (
+                            len(closing_parts) > 1
+                            and len(scope_stack) >= len(closing_parts)
+                            and all(
+                                scope_stack[-len(closing_parts) + idx][0] in ("namespace", "section")
+                                and scope_stack[-len(closing_parts) + idx][1] == closing_parts[idx]
+                                for idx in range(len(closing_parts))
+                            )
+                        ):
+                            for _ in closing_parts:
+                                scope_stack.pop()
+                    i = end_res[1]
+                else:
+                    if scope_stack:
+                        scope_stack.pop()
+                    i = j
+                prev_top_tok = "end"
+                continue
+
+            if word in _DECL_MODIFIERS:
+                pending_mods.append(word)
+                prev_top_tok = word
+                i = j
+                continue
+
+            if word == "theorem" or (word == "lemma" and prev_top_tok in _LEMMA_CMD_BOUNDARY_TOKS):
+                is_private = "private" in pending_mods
+                pending_mods.clear()
+                k = _skip_any_ws(j)
+                name_res = _read_dotted_ident(k)
+                if name_res is not None:
+                    raw_name, name_end = name_res
+                    after = cleaned[name_end : name_end + 2]
+                    valid_boundary = (
+                        name_end == n
+                        or cleaned[name_end].isspace()
+                        or cleaned[name_end] in (":", "(", "{", "[", "⦃", "<")
+                        or after == ".{"
+                    )
+                    if valid_boundary and not is_private:
+                        if raw_name.startswith("_root_."):
+                            full_name = _normalize_theorem_name(raw_name)
+                        else:
+                            active_ns = [
+                                name for kind, name in scope_stack if kind == "namespace" and name
+                            ]
+                            full_name = f"{'.'.join(active_ns)}.{raw_name}" if active_ns else raw_name
+                        if _is_valid_lean_ident(full_name):
+                            found.append(full_name)
+                    i = name_end
+                    prev_top_tok = raw_name
+                    continue
+                prev_top_tok = word
+                i = j
+                continue
+
+            pending_mods.clear()
+            prev_top_tok = word
+            i = j
+            continue
+
+        if ch != "@":
+            pending_mods.clear()
+        prev_top_tok = ch
+        i += 1
+
+    return found
+
+
 def discover_lean_theorems(
     repo_dir: Path,
     *,
@@ -1004,7 +1235,6 @@ def discover_lean_theorems(
     flagged_symlinks: set[str] = set()
 
     lean_files, internal_symlink_dirs, escaping_symlinks = _walk_repo_lean_entries(repo_root)
-    frozen_repo_tokens = _collect_repo_custom_tokens(repo_root, lean_files=lean_files)
 
     if errors is not None:
         for esc_path, reason in escaping_symlinks:
@@ -1039,11 +1269,11 @@ def discover_lean_theorems(
                         )
                     break
 
+    safe_raw_by_rel: list[tuple[str, str]] = []
+    candidate_files: list[tuple[Path, str, str]] = []
     for path in lean_files:
         rel = path.relative_to(repo_root)
         rel_posix = rel.as_posix()
-        if rel.parts == ("lakefile.lean",):
-            continue
 
         lexical_root: Path | None = None
         for root in roots:
@@ -1084,12 +1314,23 @@ def discover_lean_theorems(
         try:
             if not path.is_file():
                 continue
+            raw = path.read_text(encoding="utf-8-sig", errors="replace")
         except OSError:
             continue
 
+        safe_raw_by_rel.append((rel_posix, raw))
+        if rel.parts == ("lakefile.lean",):
+            continue
         if path.name == "Challenge.lean" or path.name.endswith("Challenge.lean"):
             continue
+        candidate_files.append((path, rel_posix, raw))
 
+    frozen_repo_tokens = _collect_repo_custom_tokens(
+        repo_root, raw_texts=[raw for _, raw in safe_raw_by_rel]
+    )
+    transitive_m_files = _resolve_transitive_lean_m_files(safe_raw_by_rel)
+
+    for path, rel_posix, raw in candidate_files:
         mod_name = _resolve_module_name(path, roots)
         if mod_name is None:
             continue
@@ -1097,67 +1338,27 @@ def discover_lean_theorems(
             seen_modules.add(mod_name)
             modules.append(mod_name)
 
-        raw = path.read_text(encoding="utf-8-sig", errors="replace")
+        file_has_m = rel_posix in transitive_m_files
         cleaned = lex_lean_source(
-            raw, strip_strings=True, extra_custom_tokens=frozen_repo_tokens
+            raw,
+            strip_strings=True,
+            extra_custom_tokens=frozen_repo_tokens,
+            extra_allow_m=file_has_m,
         ).text
+        cleaned_variants: list[str] = [cleaned]
+        if frozen_repo_tokens:
+            cleaned_std = lex_lean_source(
+                raw,
+                strip_strings=True,
+                extra_custom_tokens=frozenset(),
+                use_local_custom_tokens=False,
+                extra_allow_m=file_has_m,
+            ).text
+            if cleaned_std != cleaned:
+                cleaned_variants.append(cleaned_std)
 
-        scope_stack: list[tuple[str, str | None]] = []
-        for line in cleaned.splitlines():
-            ns_open = NAMESPACE_OPEN_RE.match(line)
-            if ns_open:
-                for part in ns_open.group(1).split("."):
-                    scope_stack.append(("namespace", part))
-                continue
-            sec_open = SECTION_OPEN_RE.match(line)
-            if sec_open:
-                sec_name = sec_open.group(1)
-                if sec_name:
-                    for part in sec_name.split("."):
-                        scope_stack.append(("section", part))
-                else:
-                    scope_stack.append(("section", None))
-                continue
-            if MUTUAL_OPEN_RE.match(line):
-                scope_stack.append(("mutual", None))
-                continue
-            ns_end = NAMESPACE_END_RE.match(line)
-            if ns_end and scope_stack:
-                closing = ns_end.group(1)
-                if closing is None:
-                    scope_stack.pop()
-                else:
-                    closing_parts = closing.split(".")
-                    if (
-                        len(closing_parts) == 1
-                        and scope_stack[-1][0] in ("namespace", "section")
-                        and scope_stack[-1][1] == closing_parts[0]
-                    ):
-                        scope_stack.pop()
-                    elif (
-                        len(closing_parts) > 1
-                        and len(scope_stack) >= len(closing_parts)
-                        and all(
-                            scope_stack[-len(closing_parts) + i][0] in ("namespace", "section")
-                            and scope_stack[-len(closing_parts) + i][1] == closing_parts[i]
-                            for i in range(len(closing_parts))
-                        )
-                    ):
-                        for _ in closing_parts:
-                            scope_stack.pop()
-                continue
-            if PRIVATE_THEOREM_RE.match(line):
-                continue
-            m = THEOREM_DECL_RE.match(line)
-            if m:
-                raw_name = m.group(2)
-                if raw_name.startswith("_root_."):
-                    full_name = _normalize_theorem_name(raw_name)
-                else:
-                    active_ns = [name for kind, name in scope_stack if kind == "namespace" and name]
-                    full_name = f"{'.'.join(active_ns)}.{raw_name}" if active_ns else raw_name
-                if not _is_valid_lean_ident(full_name):
-                    continue
+        for variant in cleaned_variants:
+            for full_name in _extract_theorems_from_cleaned_lean(variant):
                 entry = (mod_name, full_name)
                 if entry not in seen_theorems:
                     seen_theorems.add(entry)
@@ -1248,33 +1449,82 @@ def _structural_comparator_check(
     if findings:
         return findings
 
-    frozen_repo_tokens = _collect_repo_custom_tokens(resolved_repo)
-    chal_clean = lex_lean_source(
-        challenge_path.read_text(encoding="utf-8-sig", errors="replace"),
-        strip_strings=True,
-        extra_custom_tokens=frozen_repo_tokens,
-    ).text
-    sol_clean = lex_lean_source(
-        solution_path.read_text(encoding="utf-8-sig", errors="replace"),
-        strip_strings=True,
-        extra_custom_tokens=frozen_repo_tokens,
-    ).text
+    lean_files, _, _ = _walk_repo_lean_entries(resolved_repo)
+    safe_raw_by_rel: list[tuple[str, str]] = []
+    for path in lean_files:
+        if not _is_within_root(path, resolved_repo):
+            continue
+        try:
+            if not path.is_file():
+                continue
+            safe_raw_by_rel.append(
+                (
+                    path.relative_to(resolved_repo).as_posix(),
+                    path.read_text(encoding="utf-8-sig", errors="replace"),
+                )
+            )
+        except OSError:
+            continue
+    frozen_repo_tokens = _collect_repo_custom_tokens(
+        resolved_repo, raw_texts=[raw for _, raw in safe_raw_by_rel]
+    )
+    transitive_m_files = _resolve_transitive_lean_m_files(safe_raw_by_rel)
 
-    chal_sigs: dict[str, str] = {}
-    for line in chal_clean.splitlines():
-        m = CHALLENGE_DECL_SIG_RE.match(line)
-        if m:
-            chal_sigs[m.group(1)] = _normalize_sig(m.group(2))
-
-    sol_sigs: dict[str, str] = {}
-    for line in sol_clean.splitlines():
-        m = CHALLENGE_DECL_SIG_RE.match(line)
-        if m:
-            sol_sigs[m.group(1)] = _normalize_sig(m.group(2))
-
+    raw_by_rel_map = dict(safe_raw_by_rel)
     chal_rel = challenge_path.relative_to(resolved_repo).as_posix()
     sol_rel = solution_path.relative_to(resolved_repo).as_posix()
-    if not chal_sigs:
+    chal_raw = raw_by_rel_map.get(chal_rel)
+    if chal_raw is None:
+        chal_raw = challenge_path.read_text(encoding="utf-8-sig", errors="replace")
+    sol_raw = raw_by_rel_map.get(sol_rel)
+    if sol_raw is None:
+        sol_raw = solution_path.read_text(encoding="utf-8-sig", errors="replace")
+
+    def _extract_sigs(cleaned_src: str) -> dict[str, str]:
+        sigs: dict[str, str] = {}
+        for line in cleaned_src.splitlines():
+            m = CHALLENGE_DECL_SIG_RE.match(line)
+            if m:
+                sigs[m.group(1)] = _normalize_sig(m.group(2))
+        return sigs
+
+    chal_has_m = chal_rel in transitive_m_files
+    sol_has_m = sol_rel in transitive_m_files
+    chal_clean = lex_lean_source(
+        chal_raw,
+        strip_strings=True,
+        extra_custom_tokens=frozen_repo_tokens,
+        extra_allow_m=chal_has_m,
+    ).text
+    sol_clean = lex_lean_source(
+        sol_raw,
+        strip_strings=True,
+        extra_custom_tokens=frozen_repo_tokens,
+        extra_allow_m=sol_has_m,
+    ).text
+
+    pairs: list[tuple[dict[str, str], dict[str, str]]] = [
+        (_extract_sigs(chal_clean), _extract_sigs(sol_clean))
+    ]
+    if frozen_repo_tokens:
+        chal_std = lex_lean_source(
+            chal_raw,
+            strip_strings=True,
+            extra_custom_tokens=frozenset(),
+            use_local_custom_tokens=False,
+            extra_allow_m=chal_has_m,
+        ).text
+        sol_std = lex_lean_source(
+            sol_raw,
+            strip_strings=True,
+            extra_custom_tokens=frozenset(),
+            use_local_custom_tokens=False,
+            extra_allow_m=sol_has_m,
+        ).text
+        if chal_std != chal_clean or sol_std != sol_clean:
+            pairs.append((_extract_sigs(chal_std), _extract_sigs(sol_std)))
+
+    if not any(chal_sigs for chal_sigs, _ in pairs):
         findings.append(
             {
                 "severity": "error",
@@ -1289,29 +1539,35 @@ def _structural_comparator_check(
         )
         return findings
 
-    for name, expected_sig in chal_sigs.items():
-        if name not in sol_sigs:
-            findings.append(
-                {
-                    "severity": "error",
-                    "code": "comparator_signature_mismatch",
-                    "file": sol_rel,
-                    "line": 1,
-                    "message": f"Challenge declaration {name!r} is missing from {sol_rel}",
-                }
-            )
-        elif sol_sigs[name] != expected_sig:
-            findings.append(
-                {
-                    "severity": "error",
-                    "code": "comparator_signature_mismatch",
-                    "file": sol_rel,
-                    "line": 1,
-                    "message": (
-                        f"Declaration {name!r} signature in {sol_rel} does not match Challenge specification"
-                    ),
-                }
-            )
+    reported_mismatch_names: set[str] = set()
+    for chal_sigs, sol_sigs in pairs:
+        for name, expected_sig in chal_sigs.items():
+            if name in reported_mismatch_names:
+                continue
+            if name not in sol_sigs:
+                reported_mismatch_names.add(name)
+                findings.append(
+                    {
+                        "severity": "error",
+                        "code": "comparator_signature_mismatch",
+                        "file": sol_rel,
+                        "line": 1,
+                        "message": f"Challenge declaration {name!r} is missing from {sol_rel}",
+                    }
+                )
+            elif sol_sigs[name] != expected_sig:
+                reported_mismatch_names.add(name)
+                findings.append(
+                    {
+                        "severity": "error",
+                        "code": "comparator_signature_mismatch",
+                        "file": sol_rel,
+                        "line": 1,
+                        "message": (
+                            f"Declaration {name!r} signature in {sol_rel} does not match Challenge specification"
+                        ),
+                    }
+                )
     return findings
 
 

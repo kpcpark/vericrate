@@ -921,6 +921,275 @@ class TestLeanChecker(unittest.TestCase):
             self.assertIn("src/Sub", symlink_files)
             self.assertIn("dangling_parent", symlink_files)
 
+    def test_lean4_raw_precedence_scoped_collisions_builtins_multiline_and_transitive_imports(self) -> None:
+        cases = [
+            # Bare `r#` cannot preempt Lean 4 raw strings (`Lean/Parser/Basic.lean:1061`)
+            (
+                "local_syntax_r_hash_raw_string_precedence",
+                'def a := r#"\\"#\n'
+                "theorem sneaky : False := by sorry\n"
+                '-- "\n'
+                "section\n"
+                'local syntax "r#" : term\n'
+                "end\n",
+                "lean_sorry",
+            ),
+            # Out-of-scope / local colliding custom tokens cannot mask genuine raw or interpolated strings
+            (
+                "local_plus_s_bang_cannot_hide_interp_sorry",
+                "instance : HAdd Nat String String where hAdd _ s := s\n"
+                'def a := 1 +s!"{(by sorry : Nat)}"\n'
+                "section\n"
+                'local syntax "+s!" : term\n'
+                "end\n",
+                "lean_sorry",
+            ),
+            (
+                "local_neg_macro_trace_cannot_hide_interp_sorry",
+                "instance : Neg (Lean.MacroM Unit) where neg x := x\n"
+                'def f : Lean.MacroM Unit := -Macro.trace[debug] "{(by sorry : Nat)}"\n'
+                "section\n"
+                'local syntax "-Macro.trace[" : term\n'
+                "end\n",
+                "lean_sorry",
+            ),
+            (
+                "local_plus_r_cannot_hide_raw_string_sorry",
+                "instance : HAdd Nat String String where hAdd _ s := s\n"
+                'def a := 1 +r"\\"\n'
+                "theorem sneaky : False := by sorry\n"
+                '-- "\n'
+                "section\n"
+                'local prefix:max "+r" => fun (s : String) => s\n'
+                "end\n",
+                "lean_sorry",
+            ),
+            (
+                "mixed_scope_plus_r_fails_closed",
+                "instance : HAdd Nat String String where hAdd _ s := s\n"
+                'def a := 1 +r"\\"\n'
+                "section\n"
+                'local prefix:max "+r" => fun (s : String) => s\n'
+                'def b := +r"foo\\"bar"\n'
+                "end\n"
+                "theorem sneaky : False := by sorry\n"
+                '-- "\n',
+                "lean_custom_token_collision",
+            ),
+            # Additional Lean 4.36.0 built-in interpolatedStr forms
+            (
+                "builtin_trace_bracket_interp_sorry",
+                "import Lean\n"
+                "def f : Lean.CoreM Unit := do\n"
+                '  trace[debug] "{(by sorry : Nat)}"\n',
+                "lean_sorry",
+            ),
+            (
+                "builtin_throwErrorAt_interp_sorry",
+                "import Lean\n"
+                "def f (ref : Lean.Syntax) : Lean.CoreM Unit :=\n"
+                '  throwErrorAt (id ref) "{(by sorry : Nat)}"\n',
+                "lean_sorry",
+            ),
+            (
+                "builtin_throwNamedError_interp_sorry",
+                "import Lean\n"
+                "def f : Lean.CoreM Unit :=\n"
+                '  throwNamedError lean.unknownIdentifier "{(by sorry : Nat)}"\n',
+                "lean_sorry",
+            ),
+            (
+                "builtin_throwNamedErrorAt_interp_sorry",
+                "import Lean\n"
+                "def f (ref : Lean.Syntax) : Lean.CoreM Unit :=\n"
+                '  throwNamedErrorAt ref lean.unknownIdentifier "{(by sorry : Nat)}"\n',
+                "lean_sorry",
+            ),
+            (
+                "builtin_logNamedError_interp_sorry",
+                "import Lean\n"
+                "def f : Lean.CoreM Unit :=\n"
+                '  logNamedError lean.unknownIdentifier "{(by sorry : Nat)}"\n',
+                "lean_sorry",
+            ),
+            (
+                "builtin_logNamedErrorAt_interp_sorry",
+                "import Lean\n"
+                "def f (ref : Lean.Syntax) : Lean.CoreM Unit :=\n"
+                '  logNamedErrorAt ref lean.unknownIdentifier "{(by sorry : Nat)}"\n',
+                "lean_sorry",
+            ),
+            (
+                "builtin_logNamedWarning_interp_sorry",
+                "import Lean\n"
+                "def f : Lean.CoreM Unit :=\n"
+                '  logNamedWarning lean.unknownIdentifier "{(by sorry : Nat)}"\n',
+                "lean_sorry",
+            ),
+            (
+                "builtin_logNamedWarningAt_interp_sorry",
+                "import Lean\n"
+                "def f (ref : Lean.Syntax) : Lean.CoreM Unit :=\n"
+                '  logNamedWarningAt ref lean.unknownIdentifier "{(by sorry : Nat)}"\n',
+                "lean_sorry",
+            ),
+            # Same-line, column-0 multiline, binder-name, and backslash-newline string continuation bypasses
+            (
+                "same_line_def_then_macro_s_bang_shadow",
+                'def x : Nat := 1 macro "foo" "s!" s:str : term => `($s)\n'
+                'def a := foo s!"{"\n'
+                "theorem sneaky : False := by sorry\n"
+                'def b := "}"\n',
+                "lean_interpolated_str_syntax",
+            ),
+            (
+                "same_line_def_then_macro_trace_shadow",
+                'def x : Nat := 1 macro "foo" "Macro.trace[" _x:ident "]" s:str : term => `($s)\n'
+                'def a := foo Macro.trace[debug] "{"\n'
+                "theorem sneaky : False := by sorry\n"
+                'def b := "}"\n',
+                "lean_interpolated_str_syntax",
+            ),
+            (
+                "same_line_def_then_prefix_plus_r",
+                'def x : Nat := 1 prefix:max "+r" => fun (s : String) => s\n'
+                'def a := +r"foo\\"bar"\n'
+                "theorem sneaky : False := by sorry\n"
+                'def b := "x\\"y"\n',
+                "lean_sorry",
+            ),
+            (
+                "col0_multiline_macro_s_bang_shadow",
+                'macro "foo"\n'
+                '"s!" s:str : term => `($s)\n'
+                'def a := foo s!"{"\n'
+                "theorem sneaky : False := by sorry\n"
+                'def b := "}"\n',
+                "lean_interpolated_str_syntax",
+            ),
+            (
+                "col0_multiline_macro_trace_shadow",
+                'macro "foo"\n'
+                '"Macro.trace[" _x:ident "]" s:str : term => `($s)\n'
+                'def a := foo Macro.trace[debug] "{"\n'
+                "theorem sneaky : False := by sorry\n"
+                'def b := "}"\n',
+                "lean_interpolated_str_syntax",
+            ),
+            (
+                "binder_named_lemma_before_shadowed_atom",
+                'macro "foo" lemma:ident "s!" s:str : term => `($s)\n'
+                'def a := foo x s!"{"\n'
+                "theorem sneaky : False := by sorry\n"
+                'def b := "}"\n',
+                "lean_interpolated_str_syntax",
+            ),
+            (
+                "backslash_lf_continuation_s_bang_shadow",
+                'macro "foo" "s\\\n'
+                '  !" s:str : term => `($s)\n'
+                'def a := foo s!"{"\n'
+                "theorem sneaky : False := by sorry\n"
+                'def b := "}"\n',
+                "lean_interpolated_str_syntax",
+            ),
+            (
+                "backslash_crlf_continuation_s_bang_shadow",
+                'macro "foo" "s\\\r\n'
+                '  !" s:str : term => `($s)\n'
+                'def a := foo s!"{"\n'
+                "theorem sneaky : False := by sorry\n"
+                'def b := "}"\n',
+                "lean_interpolated_str_syntax",
+            ),
+            (
+                "backslash_lf_continuation_macro_trace_shadow",
+                'macro "foo" "Macro.\\\n'
+                '  trace[" _x:ident "]" s:str : term => `($s)\n'
+                'def a := foo Macro.trace[debug] "{"\n'
+                "theorem sneaky : False := by sorry\n"
+                'def b := "}"\n',
+                "lean_interpolated_str_syntax",
+            ),
+            (
+                "backslash_lf_continuation_plus_r",
+                'prefix:max "+\\\n'
+                '  r" => fun (s : String) => s\n'
+                'def a := +r"foo\\"bar"\n'
+                "theorem sneaky : False := by sorry\n"
+                'def b := "x\\"y"\n',
+                "lean_sorry",
+            ),
+            (
+                "same_line_section_axiom",
+                "section axiom evil : False end\ntheorem t : False := evil\n",
+                "lean_custom_axiom",
+            ),
+            (
+                "same_line_def_then_unsafe",
+                "def x : Nat := 1 unsafe def boom : Nat := 0\n",
+                "lean_unsafe",
+            ),
+            (
+                "same_line_def_then_run_cmd",
+                "import Lean\ndef x : Nat := 1 run_cmd return ()\n",
+                "lean_run_cmd",
+            ),
+        ]
+        for label, src, expected in cases:
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as tmp:
+                repo = Path(tmp)
+                (repo / "T.lean").write_bytes(src.encode("utf-8"))
+                res = check_lean_repo(repo)
+                self.assertFalse(res["ok"], f"{label} must fail closed: {res}")
+                self.assertIn(expected, {f["code"] for f in res["findings"]}, res["findings"])
+
+        # Cross-file unimported `+r` must not poison genuine raw string `1 +r"\"` in Main.lean
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            (repo / "Unimported.lean").write_text(
+                'prefix:max "+r" => fun (s : String) => s\n', encoding="utf-8"
+            )
+            (repo / "Main.lean").write_text(
+                "instance : HAdd Nat String String where hAdd _ s := s\n"
+                'def a := 1 +r"\\"\n'
+                "theorem sneaky : False := by sorry\n"
+                '-- "\n',
+                encoding="utf-8",
+            )
+            res = check_lean_repo(repo)
+            self.assertFalse(res["ok"], res)
+            self.assertIn("lean_sorry", {f["code"] for f in res["findings"]}, res["findings"])
+
+        # Transitive repo-local import of `Lean` via `Helper.lean` must enable m!/throwError/trace[...] in Main.lean
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            (repo / "Helper.lean").write_text("import Lean\n", encoding="utf-8")
+            (repo / "Main.lean").write_text(
+                "import Helper\n"
+                'def a : Lean.MessageData := m!"{(by sorry : Nat)}"\n'
+                'def b : Lean.CoreM Unit := throwError "{(by sorry : Nat)}"\n',
+                encoding="utf-8",
+            )
+            res = check_lean_repo(repo)
+            self.assertFalse(res["ok"], res)
+            self.assertEqual(res["metrics"]["sorry_count"], 2, res)
+
+        # Benign custom syntax atoms ending in `r` (identifier words or non-string postfix) must not false-positive
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            (repo / "Benign.lean").write_text(
+                'syntax "for" : term\n'
+                'postfix:max "^r" => List.reverse\n'
+                "def rev (xs : List Nat) := xs^r\n"
+                'def label := "s!"\n'
+                "theorem ok : True := trivial\n",
+                encoding="utf-8",
+            )
+            res = check_lean_repo(repo)
+            self.assertTrue(res["ok"], res)
+            self.assertEqual(res["findings"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

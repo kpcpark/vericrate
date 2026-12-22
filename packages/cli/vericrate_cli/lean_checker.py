@@ -40,24 +40,20 @@ VALID_PALOMAR_RELATIONSHIPS: frozenset[str] = frozenset(
     }
 )
 
-_LEAN_DECL_PREFIX = (
-    r"(?m)^[ \t]*"
-    r"(?:(?:open|set_option|variable|universe)\b[^\n]*\bin[ \t]+)?"
-    r"(?:@\[[^\]]*\][ \t]*|(?:private|protected|noncomputable|local|scoped|meta)[ \t]+)*"
-)
+_LEAN_CMD_BOUNDARY = r"(?<![.\w'!?«`])"
 
 TRUST_BOUNDARY_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("sorry", re.compile(r"\b(?:sorry|sorryAx)\b")),
-    ("custom_axiom", re.compile(rf"{_LEAN_DECL_PREFIX}axiom\s+")),
+    ("custom_axiom", re.compile(rf"{_LEAN_CMD_BOUNDARY}axiom\s+")),
     ("native_decide", re.compile(r"\bnative_decide\b")),
     ("trust_compiler", re.compile(r"\b(?:ofReduceBool|ofReduceNat|trustCompiler)\b")),
-    ("unsafe", re.compile(rf"{_LEAN_DECL_PREFIX}(?:partial\s+)?unsafe\s+")),
+    ("unsafe", re.compile(rf"{_LEAN_CMD_BOUNDARY}unsafe\s+")),
     ("implemented_by", re.compile(r"(?:@|\battribute\s+)\[[^\]]*\bimplemented_by\b")),
     ("extern_attr", re.compile(r"(?:@|\battribute\s+)\[[^\]]*\bextern\b")),
     ("csimp_attr", re.compile(r"(?:@|\battribute\s+)\[[^\]]*\bcsimp\b")),
-    ("partial_def", re.compile(rf"{_LEAN_DECL_PREFIX}(?:unsafe\s+)?partial\s+def\b")),
+    ("partial_def", re.compile(rf"{_LEAN_CMD_BOUNDARY}partial\s+(?:unsafe\s+)?def\b")),
     ("io_call", re.compile(r"\bIO\.")),
-    ("run_cmd", re.compile(rf"{_LEAN_DECL_PREFIX}(?:run_cmd|run_elab|run_meta)\b")),
+    ("run_cmd", re.compile(rf"{_LEAN_CMD_BOUNDARY}(?:run_cmd|run_elab|run_meta)\b")),
     ("dbg_trace", re.compile(r"\bdbg_trace\b")),
     (
         "interpolated_str_syntax",
@@ -72,15 +68,87 @@ STATEMENT_IMPORT_RE = re.compile(
 _TOKEN_BOUNDARY_PREV_CHARS: frozenset[str] = frozenset({".", "`"})
 _ALWAYS_INTERP_PREFIXES: tuple[str, ...] = ("println!", "s!", "f!")
 _LEAN_IMPORT_INTERP_PREFIXES: tuple[str, ...] = ("throwError", "m!")
+_LEAN_IMPORT_AT_INTERP_KEYWORDS: tuple[str, ...] = ("throwErrorAt",)
+_LEAN_IMPORT_NAMED_INTERP_KEYWORDS: tuple[str, ...] = (
+    "throwNamedError",
+    "logNamedError",
+    "logNamedWarning",
+)
+_LEAN_IMPORT_NAMED_AT_INTERP_KEYWORDS: tuple[str, ...] = (
+    "throwNamedErrorAt",
+    "logNamedErrorAt",
+    "logNamedWarningAt",
+)
 _BUILTIN_INTERP_SHADOW_ATOMS: frozenset[str] = frozenset(
-    {"s!", "f!", "m!", "println!", "throwError", "Macro.trace["}
+    {
+        "s!",
+        "f!",
+        "m!",
+        "println!",
+        "throwError",
+        "throwErrorAt",
+        "throwNamedError",
+        "throwNamedErrorAt",
+        "logNamedError",
+        "logNamedErrorAt",
+        "logNamedWarning",
+        "logNamedWarningAt",
+        "Macro.trace[",
+        "trace[",
+    }
 )
 _CUSTOM_TOKEN_COLLISION_RE = re.compile(
-    r"(?:r#*$|(?:println!|throwError|Macro\.trace\[[^\]]*\]?|[sfm]!)$)"
+    r"(r#*$|(?:println!|throwError(?:At)?|(?:throw|log)Named(?:Error|Warning)(?:At)?|(?:Macro\.)?trace\[[^\]]*\]?|[sfm]!)$)"
 )
 _SYNTAX_DECL_KEYWORDS: frozenset[str] = frozenset(
     {"syntax", "macro", "notation", "prefix", "infix", "infixl", "infixr", "postfix", "elab"}
 )
+_LEAN_COMMAND_STARTERS: frozenset[str] = frozenset(
+    {
+        "def",
+        "theorem",
+        "lemma",
+        "example",
+        "axiom",
+        "abbrev",
+        "opaque",
+        "structure",
+        "inductive",
+        "class",
+        "instance",
+        "namespace",
+        "section",
+        "end",
+        "open",
+        "variable",
+        "universe",
+        "set_option",
+        "import",
+        "attribute",
+        "private",
+        "protected",
+        "public",
+        "local",
+        "scoped",
+        "noncomputable",
+        "partial",
+        "unsafe",
+        "meta",
+        "mutual",
+        "run_cmd",
+        "run_elab",
+        "run_meta",
+        "macro_rules",
+        "elab_rules",
+        "declare_syntax_cat",
+        "initialize",
+        "builtin_initialize",
+        "export",
+        "deriving",
+        "module",
+        "prelude",
+    }
+) | _SYNTAX_DECL_KEYWORDS
 _HEADER_MODIFIER_KEYWORDS: frozenset[str] = frozenset({"public", "private", "meta"})
 _LEAN_M_INTERP_EXACT_MODULES: frozenset[str] = frozenset(
     {
@@ -388,55 +456,325 @@ def _is_interp_prefix_follower(source: str, end: int) -> bool:
     return False
 
 
-def _match_builtin_interp_prefix(source: str, idx: int, *, allow_m: bool) -> int:
-    """Return length of a built-in Lean 4 `interpolatedStr` prefix (`s!`, `f!`, `println!`,
-    `Macro.trace[...]`, or `m!` / `throwError` when Lean message syntax is imported) at `idx`,
-    or 0 otherwise."""
-    if not _is_token_start(source, idx):
-        return 0
+def _is_shadowed_interp_atom(atom: str) -> bool:
+    return (
+        atom in _BUILTIN_INTERP_SHADOW_ATOMS
+        or atom.startswith("Macro.trace[")
+        or atom.startswith("trace[")
+    )
+
+
+def _is_colliding_custom_token(atom: str) -> bool:
+    """Return True iff `atom` has a non-empty, non-identifier prefix directly before a
+    Lean 4 raw-string (`r#*`) or built-in interpolated-string prefix."""
+    m = _CUSTOM_TOKEN_COLLISION_RE.search(atom)
+    if m is None or m.start() == 0:
+        return False
+    prev = atom[m.start() - 1]
+    return not _is_lean_id_rest(prev) and prev not in _TOKEN_BOUNDARY_PREV_CHARS
+
+
+def _skip_lean_ws_and_comments(source: str, pos: int) -> int:
+    """Advance `pos` past Lean whitespace, `--` line comments, and nested `/- ... -/` block comments."""
     n = len(source)
-    if source.startswith("Macro.trace[", idx):
-        j = idx + len("Macro.trace[")
-        has_ident = False
-        while j < n:
+    i = pos
+    while i < n:
+        ch = source[i]
+        nxt = source[i + 1] if i + 1 < n else ""
+        if ch.isspace():
+            i += 1
+            continue
+        if ch == "-" and nxt == "-":
+            nl = source.find("\n", i + 2)
+            i = n if nl == -1 else nl + 1
+            continue
+        if ch == "/" and nxt == "-":
+            depth = 1
+            i += 2
+            while i < n and depth > 0:
+                if source[i] == "/" and i + 1 < n and source[i + 1] == "-":
+                    depth += 1
+                    i += 2
+                elif source[i] == "-" and i + 1 < n and source[i + 1] == "/":
+                    depth -= 1
+                    i += 2
+                else:
+                    i += 1
+            continue
+        break
+    return i
+
+
+def _skip_lean_dotted_ident(source: str, pos: int) -> int:
+    """Skip a Lean dotted identifier (supporting `«...»` segments), returning end offset or -1."""
+    peeked = _peek_header_token(source, pos)
+    if peeked is None:
+        return -1
+    end = peeked[1]
+    if end < len(source) and source[end] == ".":
+        end += 1
+    return end
+
+
+def _skip_lean_max_term(source: str, pos: int) -> int:
+    """Skip a single Lean 4 `term:max` argument (for `throwErrorAt` / `*Named*At`), returning end offset or -1."""
+    n = len(source)
+    if pos >= n:
+        return -1
+    ch = source[pos]
+
+    def _skip_balanced(start: int, open_ch: str, close_ch: str) -> int:
+        depth = 1
+        j = start + 1
+        while j < n and depth > 0:
             c = source[j]
-            nxt_c = source[j + 1] if j + 1 < n else ""
-            if c == "]":
-                if has_ident and _is_interp_prefix_follower(source, j + 1):
-                    return (j + 1) - idx
-                break
-            if c == "-" and nxt_c == "-":
-                nl_pos = source.find("\n", j + 2)
-                if nl_pos == -1:
-                    break
-                j = nl_pos + 1
+            nc = source[j + 1] if j + 1 < n else ""
+            if c == "-" and nc == "-":
+                nl = source.find("\n", j + 2)
+                j = n if nl == -1 else nl + 1
                 continue
-            if c == "/" and nxt_c == "-":
-                depth = 1
+            if c == "/" and nc == "-":
+                bd = 1
                 j += 2
-                while j < n and depth > 0:
+                while j < n and bd > 0:
                     if source[j] == "/" and j + 1 < n and source[j + 1] == "-":
-                        depth += 1
+                        bd += 1
                         j += 2
                     elif source[j] == "-" and j + 1 < n and source[j + 1] == "/":
-                        depth -= 1
+                        bd -= 1
                         j += 2
                     else:
                         j += 1
                 continue
             if c == "«":
-                close_g = source.find("»", j + 1)
-                if close_g == -1 or "\n" in source[j:close_g]:
-                    break
-                has_ident = True
-                j = close_g + 1
+                eg = source.find("»", j + 1)
+                if eg == -1:
+                    return -1
+                j = eg + 1
                 continue
-            if c in ('"', "["):
-                break
-            if not c.isspace():
-                has_ident = True
+            if c == "r" and _is_token_start(source, j):
+                rj = j + 1
+                while rj < n and source[rj] == "#":
+                    rj += 1
+                if rj < n and source[rj] == '"':
+                    hashes = rj - (j + 1)
+                    rk = rj + 1
+                    closed = False
+                    while rk < n:
+                        ce = rk + 1 + hashes
+                        if source[rk] == '"' and (
+                            hashes == 0 or (ce <= n and source[rk + 1 : ce] == "#" * hashes)
+                        ):
+                            j = ce
+                            closed = True
+                            break
+                        rk += 1
+                    if not closed:
+                        return -1
+                    continue
+            if c == '"':
+                j += 1
+                while j < n:
+                    if source[j] == "\\" and j + 1 < n:
+                        j += 2
+                        continue
+                    if source[j] == '"':
+                        j += 1
+                        break
+                    j += 1
+                continue
+            if c == "'" and (j == 0 or not _is_lean_id_rest(source[j - 1])):
+                cm = LEAN_CHAR_LITERAL_RE.match(source, j)
+                if cm is not None:
+                    j = cm.end()
+                    continue
+            if c == open_ch:
+                depth += 1
+            elif c == close_ch:
+                depth -= 1
             j += 1
+        return j if depth == 0 else -1
 
+    delim_pairs = {"(": ")", "[": "]", "{": "}", "⟨": "⟩"}
+    i = pos
+    if ch in delim_pairs:
+        i = _skip_balanced(i, ch, delim_pairs[ch])
+        if i == -1:
+            return -1
+    elif ch == "$" and i + 1 < n:
+        if source[i + 1] in delim_pairs:
+            i = _skip_balanced(i + 1, source[i + 1], delim_pairs[source[i + 1]])
+        else:
+            i = _skip_lean_dotted_ident(source, i + 1)
+        if i == -1:
+            return -1
+    elif ch == "`" and i + 1 < n and (source[i + 1] == "«" or _is_lean_id_first(source[i + 1])):
+        i = _skip_lean_dotted_ident(source, i + 1)
+        if i == -1:
+            return -1
+    elif ch == "«" or _is_lean_id_first(ch):
+        i = _skip_lean_dotted_ident(source, i)
+        if i == -1:
+            return -1
+    elif ch.isdigit():
+        while i < n and (source[i].isalnum() or source[i] == "_"):
+            i += 1
+    else:
+        return -1
+
+    while i < n:
+        if source[i] == "." and i + 1 < n:
+            if source[i + 1].isdigit():
+                i += 2
+                while i < n and source[i].isdigit():
+                    i += 1
+                continue
+            if source[i + 1] == "«" or _is_lean_id_first(source[i + 1]):
+                nxt_end = _skip_lean_dotted_ident(source, i + 1)
+                if nxt_end == -1:
+                    break
+                i = nxt_end
+                continue
+        elif source[i] == "[":
+            nxt_end = _skip_balanced(i, "[", "]")
+            if nxt_end == -1:
+                return -1
+            i = nxt_end
+            continue
+        elif source[i] == "!":
+            i += 1
+            continue
+        break
+    return i
+
+
+def _match_bracket_trace_quote(source: str, idx: int, prefix: str) -> int:
+    """If `source[idx:]` starts with `prefix` (e.g. `Macro.trace[` or `trace[`) followed by
+    a trace-class identifier, `]`, whitespace/comments, and `"`, return the index of `"`; else -1."""
+    if not source.startswith(prefix, idx):
+        return -1
+    n = len(source)
+    j = idx + len(prefix)
+    has_ident = False
+    while j < n:
+        c = source[j]
+        nxt_c = source[j + 1] if j + 1 < n else ""
+        if c == "]":
+            if not has_ident:
+                return -1
+            q = _skip_lean_ws_and_comments(source, j + 1)
+            return q if (q < n and source[q] == '"') else -1
+        if c == "-" and nxt_c == "-":
+            nl_pos = source.find("\n", j + 2)
+            if nl_pos == -1:
+                return -1
+            j = nl_pos + 1
+            continue
+        if c == "/" and nxt_c == "-":
+            depth = 1
+            j += 2
+            while j < n and depth > 0:
+                if source[j] == "/" and j + 1 < n and source[j + 1] == "-":
+                    depth += 1
+                    j += 2
+                elif source[j] == "-" and j + 1 < n and source[j + 1] == "/":
+                    depth -= 1
+                    j += 2
+                else:
+                    j += 1
+            continue
+        if c == "«":
+            close_g = source.find("»", j + 1)
+            if close_g == -1 or "\n" in source[j:close_g]:
+                return -1
+            has_ident = True
+            j = close_g + 1
+            continue
+        if c in ('"', "["):
+            return -1
+        if not c.isspace():
+            has_ident = True
+        j += 1
+    return -1
+
+
+def _match_complex_interp_prefix(
+    source: str, idx: int, *, allow_m: bool
+) -> tuple[int, int] | None:
+    """Match a bracketed or multi-argument built-in `interpolatedStr` prefix at `idx`
+    (`Macro.trace[...]`, and when `allow_m=True`: `trace[...]`, `throwErrorAt <term>`,
+    `{throw,log}Named{Error,Warning} <ident>`, `{throw,log}Named{Error,Warning}At <term> <ident>`).
+
+    Returns `(keyword_len, opening_quote_idx)` if an interpolated string literal starts at
+    `opening_quote_idx`, or None otherwise.
+    """
+    if not _is_token_start(source, idx):
+        return None
+    n = len(source)
+
+    q = _match_bracket_trace_quote(source, idx, "Macro.trace[")
+    if q != -1:
+        return len("Macro.trace["), q
+
+    if not allow_m:
+        return None
+
+    q = _match_bracket_trace_quote(source, idx, "trace[")
+    if q != -1:
+        return len("trace["), q
+
+    def _kw_matches(kw: str) -> int:
+        end = idx + len(kw)
+        if end < n and source[idx:end] == kw and not _is_lean_id_rest(source[end]):
+            return end
+        return -1
+
+    for kw in _LEAN_IMPORT_AT_INTERP_KEYWORDS:
+        end = _kw_matches(kw)
+        if end != -1:
+            p = _skip_lean_ws_and_comments(source, end)
+            p = _skip_lean_max_term(source, p)
+            if p != -1:
+                q = _skip_lean_ws_and_comments(source, p)
+                if q < n and source[q] == '"':
+                    return len(kw), q
+            return None
+
+    for kw in _LEAN_IMPORT_NAMED_AT_INTERP_KEYWORDS:
+        end = _kw_matches(kw)
+        if end != -1:
+            p = _skip_lean_ws_and_comments(source, end)
+            p = _skip_lean_max_term(source, p)
+            if p != -1:
+                p = _skip_lean_ws_and_comments(source, p)
+                p = _skip_lean_dotted_ident(source, p)
+                if p != -1:
+                    q = _skip_lean_ws_and_comments(source, p)
+                    if q < n and source[q] == '"':
+                        return len(kw), q
+            return None
+
+    for kw in _LEAN_IMPORT_NAMED_INTERP_KEYWORDS:
+        end = _kw_matches(kw)
+        if end != -1:
+            p = _skip_lean_ws_and_comments(source, end)
+            p = _skip_lean_dotted_ident(source, p)
+            if p != -1:
+                q = _skip_lean_ws_and_comments(source, p)
+                if q < n and source[q] == '"':
+                    return len(kw), q
+            return None
+
+    return None
+
+
+def _match_builtin_interp_prefix(source: str, idx: int, *, allow_m: bool) -> int:
+    """Return length of a direct built-in Lean 4 `interpolatedStr` prefix (`s!`, `f!`,
+    `println!`, or `m!` / `throwError` when Lean message syntax is imported) at `idx`,
+    or 0 otherwise."""
+    if not _is_token_start(source, idx):
+        return 0
+    n = len(source)
     prefixes = (
         (*_ALWAYS_INTERP_PREFIXES, *_LEAN_IMPORT_INTERP_PREFIXES)
         if allow_m
@@ -487,6 +825,15 @@ def _decode_simple_lean_str(raw: str) -> str:
         elif esc == "t":
             out.append("\t")
             i += 2
+        elif esc == "\n":
+            # Lean 4 string line continuation: `\` + newline + leading spaces/tabs are stripped
+            i += 2
+            while i < n and raw[i] in (" ", "\t"):
+                i += 1
+        elif esc == "\r" and i + 2 < n and raw[i + 2] == "\n":
+            i += 3
+            while i < n and raw[i] in (" ", "\t"):
+                i += 1
         elif esc == "x" and i + 3 < n and all(c in "0123456789abcdefABCDEF" for c in raw[i + 2 : i + 4]):
             out.append(chr(int(raw[i + 2 : i + 4], 16)))
             i += 4
@@ -514,11 +861,8 @@ def _extract_custom_syntax_info(source: str) -> tuple[frozenset[str], list[tuple
     line = 1
     block_depth = 0
     in_header_decl = False
-    decl_indent = 0
     paren_depth = 0
-    line_prev_word = ""
-    line_prev_non_ws = ""
-    line_had_import = False
+    outer_paren_depth = 0
 
     def _skip_plain_string(pos: int) -> tuple[int, str, int]:
         # pos points to opening '"'
@@ -556,9 +900,6 @@ def _extract_custom_syntax_info(source: str) -> tuple[frozenset[str], list[tuple
                 i += 2
             elif ch == "\n":
                 line += 1
-                line_prev_word = ""
-                line_prev_non_ws = ""
-                line_had_import = False
                 i += 1
             else:
                 i += 1
@@ -576,11 +917,7 @@ def _extract_custom_syntax_info(source: str) -> tuple[frozenset[str], list[tuple
             end_g = source.find("»", i + 1)
             if end_g == -1:
                 break
-            nl = source.count("\n", i, end_g + 1)
-            line += nl
-            if nl:
-                line_prev_word = ""
-            line_prev_non_ws = "»"
+            line += source.count("\n", i, end_g + 1)
             i = end_g + 1
             continue
 
@@ -599,16 +936,20 @@ def _extract_custom_syntax_info(source: str) -> tuple[frozenset[str], list[tuple
                 continue
             if paren_depth == 0 and ch == "=" and nxt == ">":
                 in_header_decl = False
-                line_prev_word = ""
-                line_prev_non_ws = ">"
                 i += 2
                 continue
             if paren_depth == 0 and ch == ":" and nxt == "=":
                 in_header_decl = False
-                line_prev_word = ""
-                line_prev_non_ws = "="
                 i += 2
                 continue
+            if paren_depth == 0 and (ch == "#" or (ch == "@" and nxt == "[")):
+                in_header_decl = False
+                continue
+            if ch == "'" and (i == 0 or not _is_lean_id_rest(source[i - 1])):
+                cm = LEAN_CHAR_LITERAL_RE.match(source, i)
+                if cm is not None:
+                    i = cm.end()
+                    continue
             if ch == "r" and _is_token_start(source, i):
                 j = i + 1
                 while j < n and source[j] == "#":
@@ -630,9 +971,9 @@ def _extract_custom_syntax_info(source: str) -> tuple[frozenset[str], list[tuple
                             break
                         k += 1
                     atom = source[j + 1 : body_end].strip()
-                    if atom in _BUILTIN_INTERP_SHADOW_ATOMS or atom.startswith("Macro.trace["):
+                    if _is_shadowed_interp_atom(atom):
                         shadowed_atoms.append((atom_line, atom))
-                    elif len(atom) >= 2 and _CUSTOM_TOKEN_COLLISION_RE.search(atom):
+                    elif _is_colliding_custom_token(atom):
                         custom_tokens.add(atom)
                     i = k
                     continue
@@ -640,28 +981,31 @@ def _extract_custom_syntax_info(source: str) -> tuple[frozenset[str], list[tuple
                 atom_line = line
                 next_i, raw_body, nl = _skip_plain_string(i)
                 atom = _decode_simple_lean_str(raw_body).strip()
-                if atom in _BUILTIN_INTERP_SHADOW_ATOMS or atom.startswith("Macro.trace["):
+                if _is_shadowed_interp_atom(atom):
                     shadowed_atoms.append((atom_line, atom))
-                elif len(atom) >= 2 and _CUSTOM_TOKEN_COLLISION_RE.search(atom):
+                elif _is_colliding_custom_token(atom):
                     custom_tokens.add(atom)
                 line += nl
                 i = next_i
                 continue
+            if paren_depth == 0 and _is_lean_id_first(ch) and _is_token_start(source, i):
+                j = i + 1
+                while j < n and _is_lean_id_rest(source[j]):
+                    j += 1
+                word = source[i:j]
+                is_attached_binder = (
+                    j < n and source[j] == ":" and word not in _SYNTAX_DECL_KEYWORDS
+                )
+                if word in _LEAN_COMMAND_STARTERS and not is_attached_binder:
+                    in_header_decl = False
+                    if word in _SYNTAX_DECL_KEYWORDS:
+                        continue
+                    i = j
+                    continue
+                i = j
+                continue
             if ch == "\n":
                 line += 1
-                line_prev_word = ""
-                line_prev_non_ws = ""
-                line_had_import = False
-                i += 1
-                if paren_depth == 0:
-                    k = i
-                    while k < n and source[k] in (" ", "\t"):
-                        k += 1
-                    if k < n and source[k] not in ("\n", "\r") and not source.startswith(("--", "/-"), k):
-                        next_indent = k - i
-                        if next_indent <= decl_indent:
-                            in_header_decl = False
-                continue
             i += 1
             continue
 
@@ -683,71 +1027,51 @@ def _extract_custom_syntax_info(source: str) -> tuple[frozenset[str], list[tuple
                         k = close_end
                         break
                     k += 1
-                line_prev_word = ""
-                line_prev_non_ws = '"'
                 i = k
                 continue
 
         if ch == '"':
             next_i, _, nl = _skip_plain_string(i)
             line += nl
-            line_prev_word = ""
-            line_prev_non_ws = '"'
             i = next_i
             continue
 
         if ch == "'" and (i == 0 or not _is_lean_id_rest(source[i - 1])):
             cm = LEAN_CHAR_LITERAL_RE.match(source, i)
             if cm is not None:
-                line_prev_word = ""
-                line_prev_non_ws = "'"
                 i = cm.end()
                 continue
+
+        if ch in ("(", "[", "{"):
+            outer_paren_depth += 1
+            i += 1
+            continue
+        if ch in (")", "]", "}"):
+            if outer_paren_depth > 0:
+                outer_paren_depth -= 1
+            i += 1
+            continue
 
         if _is_lean_id_first(ch) and _is_token_start(source, i):
             j = i + 1
             while j < n and _is_lean_id_rest(source[j]):
                 j += 1
             word = source[i:j]
-            if word == "import":
-                line_had_import = True
-            if word in _SYNTAX_DECL_KEYWORDS and (
-                line_prev_non_ws == ""
-                or line_prev_non_ws == "]"
-                or line_had_import
-                or line_prev_word in ("local", "scoped", "private", "protected", "public", "meta", "in")
-            ):
+            if outer_paren_depth == 0 and word in _SYNTAX_DECL_KEYWORDS:
                 k = j
                 while k < n and source[k] in (" ", "\t"):
                     k += 1
                 next_ch = source[k] if k < n else ""
                 if next_ch not in ("=", ".", ",", ")", "]", "}", "+", "-", "*", "/", "<", ">", "&", "|"):
-                    line_start = source.rfind("\n", 0, i) + 1
-                    decl_indent = 0
-                    p = line_start
-                    while p < i and source[p] in (" ", "\t"):
-                        decl_indent += 1
-                        p += 1
                     in_header_decl = True
                     paren_depth = 0
-                    line_prev_word = word
-                    line_prev_non_ws = word[-1]
-                    line_had_import = False
                     i = j
                     continue
-            line_prev_word = word
-            line_prev_non_ws = word[-1]
             i = j
             continue
 
         if ch == "\n":
             line += 1
-            line_prev_word = ""
-            line_prev_non_ws = ""
-            line_had_import = False
-        elif not ch.isspace() and ch != "\ufeff":
-            line_prev_word = ""
-            line_prev_non_ws = ch
         i += 1
 
     return frozenset(custom_tokens), shadowed_atoms
@@ -787,6 +1111,98 @@ def _collect_repo_custom_tokens(
         file_tokens, _ = _extract_custom_syntax_info(raw)
         repo_custom_tokens.update(file_tokens)
     return frozenset(repo_custom_tokens)
+
+
+def _extract_header_imports(source: str) -> list[str]:
+    """Extract normalized module names from a Lean 4 file's header `import` directives."""
+    imports: list[str] = []
+    i = 0
+    n = len(source)
+    state = "start"
+    while i < n:
+        i = _skip_lean_ws_and_comments(source, i)
+        if i >= n:
+            break
+        if source[i] == "\ufeff":
+            i += 1
+            continue
+        peeked = _peek_header_token(source, i)
+        if peeked is None:
+            break
+        tok_text, tok_end = peeked
+        if state == "start":
+            if tok_text in ("module", "prelude"):
+                i = tok_end
+                continue
+            if tok_text in _HEADER_MODIFIER_KEYWORDS:
+                state = "after_mod"
+                i = tok_end
+                continue
+            if tok_text == "import":
+                state = "after_import"
+                i = tok_end
+                continue
+            break
+        if state == "after_mod":
+            if tok_text in _HEADER_MODIFIER_KEYWORDS:
+                i = tok_end
+                continue
+            if tok_text == "import":
+                state = "after_import"
+                i = tok_end
+                continue
+            break
+        if state == "after_import":
+            if tok_text == "all":
+                state = "after_import_all"
+                i = tok_end
+                continue
+            imports.append(_normalize_import_module(tok_text))
+            state = "start"
+            i = tok_end
+            continue
+        if state == "after_import_all":
+            imports.append(_normalize_import_module(tok_text))
+            state = "start"
+            i = tok_end
+            continue
+    return imports
+
+
+def _resolve_transitive_lean_m_files(
+    raw_by_rel: list[tuple[str, str]],
+) -> frozenset[str]:
+    """Return repo-relative `.lean` paths that directly or transitively (via repo-local
+    imports) bring Lean message / trace / named-error interpolation syntax into scope."""
+    imports_by_rel: dict[str, list[str]] = {}
+    mod_to_rels: dict[str, set[str]] = {}
+    has_m: set[str] = set()
+
+    for rel_posix, raw in raw_by_rel:
+        imps = _extract_header_imports(raw)
+        imports_by_rel[rel_posix] = imps
+        if any(_imports_lean_message_syntax(imp) for imp in imps):
+            has_m.add(rel_posix)
+        if rel_posix.endswith(".lean"):
+            parts = rel_posix[:-5].split("/")
+            for k in range(len(parts)):
+                candidate = ".".join(parts[k:])
+                if candidate:
+                    mod_to_rels.setdefault(candidate, set()).add(rel_posix)
+
+    changed = True
+    while changed:
+        changed = False
+        for rel_posix, imps in imports_by_rel.items():
+            if rel_posix in has_m:
+                continue
+            for imp in imps:
+                targets = mod_to_rels.get(imp)
+                if targets and (targets & has_m):
+                    has_m.add(rel_posix)
+                    changed = True
+                    break
+    return frozenset(has_m)
 
 
 def _peek_header_token(source: str, idx: int) -> tuple[str, int] | None:
@@ -862,21 +1278,29 @@ def lex_lean_source(
     *,
     strip_strings: bool = True,
     extra_custom_tokens: frozenset[str] = frozenset(),
+    use_local_custom_tokens: bool = True,
+    extra_allow_m: bool = False,
 ) -> LeanLexResult:
     """Lex Lean 4 source, stripping `--` line comments and nested `/- ... -/` block comments
     (and optionally string/raw-string/char literals) while:
       - treating `«...»` guillemet-escaped identifiers atomically,
-      - supporting `r#*"..."#*` raw string literals (without backslash escaping),
+      - supporting `r#*"..."#*` raw string literals (without backslash escaping; matching Lean 4
+        `tokenFnAux` precedence ahead of custom `TokenTable` entries),
       - recognizing custom multi-char syntax atoms (e.g., `+r`, `x′r`, `+s!`) atomically like
         Lean's `TokenTable`,
       - keeping live `{...}` expressions strictly inside Lean 4's built-in interpolated string
-        prefixes (`s!`, `f!`, `println!`, `Macro.trace[...]`, and `m!` / `throwError` only when
-        Lean message syntax is imported in the file header),
+        prefixes (`s!`, `f!`, `println!`, `Macro.trace[...]`, and when Lean message syntax is
+        imported directly or transitively: `m!`, `throwError`, `throwErrorAt`, `trace[...]`,
+        `throwNamedError*`, `logNamedError*`, `logNamedWarning*`),
       - preserving line numbers across `\\` + newline continuations,
       - reporting any unclosed comment, string, or guillemet at EOF for fail-closed handling.
     """
     local_custom_tokens, shadowed_atoms = _extract_custom_syntax_info(source)
-    all_custom_tokens = local_custom_tokens | extra_custom_tokens
+    all_custom_tokens = (
+        (local_custom_tokens | extra_custom_tokens)
+        if use_local_custom_tokens
+        else extra_custom_tokens
+    )
     ordered_custom_tokens = tuple(sorted(all_custom_tokens, key=lambda t: (-len(t), t)))
 
     out: list[str] = []
@@ -890,10 +1314,11 @@ def lex_lean_source(
     string_start_line = 1
     interp_stack: list[tuple[int, int]] = []  # (brace_depth, interp_start_line)
     expect_interp_str = False
+    pending_interp_quote_indices: set[int] = set()
     # Token-level Lean 4 header FSM: updates `has_lean_m_import` immediately (including same-line
     # `import Lean def ...` and multiline `public meta\nimport all «Lean».«Message»`).
     header_state = "start"  # "start" | "after_mod" | "after_import" | "after_import_all" | "done"
-    has_lean_m_import = False
+    has_lean_m_import = bool(extra_allow_m)
     unclosed_guillemet = False
     guillemet_start_line = 1
 
@@ -1058,14 +1483,7 @@ def lex_lean_source(
             i = end_idx + 1
             continue
 
-        if ordered_custom_tokens:
-            custom_len = _match_custom_token(source, i, ordered_custom_tokens)
-            if custom_len > 0:
-                expect_interp_str = False
-                out.append(source[i : i + custom_len])
-                i += custom_len
-                continue
-
+        # Raw string literals (`r#*"..."#*`) run BEFORE custom TokenTable matching (Lean/Parser/Basic.lean:1061)
         if ch == "r" and _is_token_start(source, i):
             j = i + 1
             while j < n and source[j] == "#":
@@ -1081,48 +1499,30 @@ def lex_lean_source(
                 i = j + 1
                 continue
 
+        if ordered_custom_tokens:
+            custom_len = _match_custom_token(source, i, ordered_custom_tokens)
+            if custom_len > 0:
+                expect_interp_str = False
+                out.append(source[i : i + custom_len])
+                i += custom_len
+                continue
+
+        complex_interp = _match_complex_interp_prefix(source, i, allow_m=has_lean_m_import)
+        if complex_interp is not None:
+            kw_len, quote_idx = complex_interp
+            expect_interp_str = False
+            pending_interp_quote_indices.add(quote_idx)
+            seg = source[i : i + kw_len]
+            out.append(seg)
+            line += seg.count("\n")
+            i += kw_len
+            continue
+
         interp_prefix_len = _match_builtin_interp_prefix(source, i, allow_m=has_lean_m_import)
         if interp_prefix_len > 0:
             expect_interp_str = True
             seg = source[i : i + interp_prefix_len]
-            if seg.startswith("Macro.trace[") and ("--" in seg or "/-" in seg):
-                # Strip comments inside Macro.trace[...] while preserving exact length and newlines
-                masked: list[str] = []
-                k = 0
-                m_len = len(seg)
-                b_depth = 0
-                while k < m_len:
-                    sc = seg[k]
-                    sn = seg[k + 1] if k + 1 < m_len else ""
-                    if b_depth > 0:
-                        if sc == "/" and sn == "-":
-                            b_depth += 1
-                            masked.append("  ")
-                            k += 2
-                        elif sc == "-" and sn == "/":
-                            b_depth -= 1
-                            masked.append("  ")
-                            k += 2
-                        elif sc == "\n":
-                            masked.append("\n")
-                            k += 1
-                        else:
-                            masked.append(" ")
-                            k += 1
-                    elif sc == "-" and sn == "-":
-                        while k < m_len and seg[k] != "\n":
-                            masked.append(" ")
-                            k += 1
-                    elif sc == "/" and sn == "-":
-                        b_depth = 1
-                        masked.append("  ")
-                        k += 2
-                    else:
-                        masked.append(sc)
-                        k += 1
-                out.append("".join(masked))
-            else:
-                out.append(seg)
+            out.append(seg)
             line += seg.count("\n")
             i += interp_prefix_len
             continue
@@ -1159,7 +1559,10 @@ def lex_lean_source(
                 i = char_match.end()
                 continue
         if ch == '"':
-            string_mode = "interp" if expect_interp_str else "plain"
+            is_pending_interp = i in pending_interp_quote_indices
+            if is_pending_interp:
+                pending_interp_quote_indices.discard(i)
+            string_mode = "interp" if (expect_interp_str or is_pending_interp) else "plain"
             expect_interp_str = False
             string_start_line = line
             out.append('"')
@@ -1459,8 +1862,8 @@ def check_lean_repo(repo_dir: Path) -> dict[str, Any]:
     custom_axiom_count = 0
     native_decide_count = 0
 
-    # Pre-collect custom multi-char syntax tokens across all repo `.lean` files so cross-file
-    # token definitions (e.g., `prefix:max "+r"` in Helper.lean used in Main.lean) are lexed atomically.
+    # Pre-collect custom multi-char syntax tokens and repo-local transitive `Lean.Message` imports
+    # across all repo `.lean` files so cross-file definitions and transitive imports are handled accurately.
     raw_by_path: list[tuple[Path, str, str]] = []
     for path in lean_files:
         rel_posix = path.relative_to(repo_dir).as_posix()
@@ -1469,11 +1872,43 @@ def check_lean_repo(repo_dir: Path) -> dict[str, Any]:
     frozen_repo_tokens = _collect_repo_custom_tokens(
         repo_dir, raw_texts=[raw for _, _, raw in raw_by_path]
     )
+    transitive_m_files = _resolve_transitive_lean_m_files(
+        [(rel_posix, raw) for _, rel_posix, raw in raw_by_path]
+    )
 
     for path, rel_posix, raw in raw_by_path:
         total_lines += len(raw.splitlines())
-        lex_res = lex_lean_source(raw, strip_strings=True, extra_custom_tokens=frozen_repo_tokens)
+        file_has_m = rel_posix in transitive_m_files
+        lex_res = lex_lean_source(
+            raw,
+            strip_strings=True,
+            extra_custom_tokens=frozen_repo_tokens,
+            extra_allow_m=file_has_m,
+        )
         cleaned = lex_res.text
+        cleaned_variants: list[str] = [cleaned]
+        if frozen_repo_tokens:
+            lex_std = lex_lean_source(
+                raw,
+                strip_strings=True,
+                extra_custom_tokens=frozenset(),
+                use_local_custom_tokens=False,
+                extra_allow_m=file_has_m,
+            )
+            if lex_std.text != cleaned:
+                cleaned_variants.append(lex_std.text)
+                findings.append(
+                    {
+                        "severity": "error",
+                        "code": "lean_custom_token_collision",
+                        "file": rel_posix,
+                        "line": 1,
+                        "message": (
+                            "Custom syntax token colliding with Lean raw/interpolated string syntax "
+                            "altered lexing in this file (ambiguous scope; fail-closed)"
+                        ),
+                    }
+                )
 
         if lex_res.unclosed_comment:
             findings.append(
@@ -1523,13 +1958,25 @@ def check_lean_repo(repo_dir: Path) -> dict[str, Any]:
         is_challenge = path.name == "Challenge.lean" or path.name.endswith("Challenge.lean")
         is_solution = path.name == "Solution.lean" or path.name.endswith("Solution.lean")
 
+        seen_file_findings: set[tuple[str, int]] = set()
         if is_statement:
             statement_files.append(path)
-            findings.extend(_check_statement_file(rel_posix, cleaned))
+            for variant in cleaned_variants:
+                for st_finding in _check_statement_file(rel_posix, variant):
+                    key = (st_finding["code"], int(st_finding["line"]))
+                    if key not in seen_file_findings:
+                        seen_file_findings.add(key)
+                        findings.append(st_finding)
         if is_challenge:
             challenge_files.append(path)
             # Challenge.lean must not import Solution
-            if re.search(r"(?:^|\n)\s*import\s+\S*Solution\b", cleaned):
+            if any(
+                re.search(
+                    r"(?:^|\n)\s*(?:(?:public|private|meta)\s+)*import(?:\s+all)?\s+\S*Solution\b",
+                    variant,
+                )
+                for variant in cleaned_variants
+            ):
                 findings.append(
                     {
                         "severity": "error",
@@ -1542,27 +1989,33 @@ def check_lean_repo(repo_dir: Path) -> dict[str, Any]:
         if is_solution:
             solution_files.append(path)
 
-        for code, pattern in TRUST_BOUNDARY_PATTERNS:
-            for match in pattern.finditer(cleaned):
-                # Allow `sorry` ONLY inside Challenge.lean template stubs (warn instead of error)
-                if code == "sorry" and is_challenge:
-                    continue
-                line_no = cleaned.count("\n", 0, match.start()) + 1
-                if code == "sorry":
-                    sorry_count += 1
-                elif code == "custom_axiom":
-                    custom_axiom_count += 1
-                elif code == "native_decide":
-                    native_decide_count += 1
-                findings.append(
-                    {
-                        "severity": "error",
-                        "code": f"lean_{code}",
-                        "file": rel_posix,
-                        "line": line_no,
-                        "message": f"Forbidden Lean trust-boundary token ({code}) detected",
-                    }
-                )
+        for variant in cleaned_variants:
+            for code, pattern in TRUST_BOUNDARY_PATTERNS:
+                for match in pattern.finditer(variant):
+                    # Allow `sorry` ONLY inside Challenge.lean template stubs (warn instead of error)
+                    if code == "sorry" and is_challenge:
+                        continue
+                    line_no = variant.count("\n", 0, match.start()) + 1
+                    finding_code = f"lean_{code}"
+                    key = (finding_code, line_no)
+                    if key in seen_file_findings:
+                        continue
+                    seen_file_findings.add(key)
+                    if code == "sorry":
+                        sorry_count += 1
+                    elif code == "custom_axiom":
+                        custom_axiom_count += 1
+                    elif code == "native_decide":
+                        native_decide_count += 1
+                    findings.append(
+                        {
+                            "severity": "error",
+                            "code": finding_code,
+                            "file": rel_posix,
+                            "line": line_no,
+                            "message": f"Forbidden Lean trust-boundary token ({code}) detected",
+                        }
+                    )
 
     # Guard Lake manifest files against symlink escapes before any downstream reader touches them
     _check_safe_repo_file(repo_dir / "lakefile.lean", repo_dir, findings, flagged_paths=flagged_symlinks)

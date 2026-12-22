@@ -13,7 +13,7 @@ VeriCrate is **100% free and open-source (MIT)**, built on a single `VerifiedIte
 
 ### 1. Run Verification Diagnostics (5 Check Modes — CLI or GitHub Action)
 
-Drop the zero-dependency composite GitHub Action into any repository (posts a structured audit summary to `$GITHUB_STEP_SUMMARY` and outputs `ok`, `tier-reached`, `bundle-sha256`, `receipt-json`, `receipt-path`, `receipt-file-sha256`, and `receipt-digest-sha256`):
+Drop the zero-dependency composite GitHub Action into any repository (posts a structured audit summary to `$GITHUB_STEP_SUMMARY` and outputs `ok`, `tier-reached`, `bundle-sha256`, `receipt-json`, and `receipt-path` on `@v0.2.3`; `receipt-file-sha256`, `receipt-digest-sha256`, Lake `srcDir` resolution, `metrics.src_dirs`, `metrics.audited_modules`, and the extended OIDC Step Summary ship on `main` / upcoming `v0.2.4+`):
 
 ```yaml
 - uses: kpcpark/vericrate@v0.2.3
@@ -22,7 +22,7 @@ Drop the zero-dependency composite GitHub Action into any repository (posts a st
     target: ./my-pack
 ```
 
-For **Tier 2 Lean 4 Kernel + GitHub OIDC Provenance** (zero-secret Sigstore attestation backed by `actions/attest-build-provenance@v2` and verified via `gh attestation verify`), see the runnable 0-Mathlib fixture in [`examples/lean-tier2-showcase/`](examples/lean-tier2-showcase/) and [`.github/workflows/tier2-oidc-showcase.yml`](.github/workflows/tier2-oidc-showcase.yml):
+For **Tier 2 Lean 4 Kernel + GitHub OIDC Provenance** (zero-secret Sigstore attestation backed by `actions/attest-build-provenance@v2` and verified via `gh attestation verify`), see the runnable 0-Mathlib fixture in [`examples/lean-tier2-showcase/`](examples/lean-tier2-showcase/) and [`.github/workflows/tier2-oidc-showcase.yml`](.github/workflows/tier2-oidc-showcase.yml). In OIDC-privileged jobs (`id-token: write`, `attestations: write`), pin `kpcpark/vericrate@<commit-sha>` (or `@v0.2.4+` once released) rather than mutable `@main`, and verify `elan-init.sh` by commit SHA + SHA-256 checksum before executing it:
 
 ```yaml
 permissions:
@@ -31,16 +31,31 @@ permissions:
   attestations: write
 
 steps:
-  - uses: actions/checkout@v4
-  # Install elan + pinned lean-toolchain, then run `lake build`
+  - uses: actions/checkout@v4 # pin to a commit SHA in production OIDC jobs
+  - name: Install elan (SHA + checksum pinned) and build Lean 4 project
+    run: |
+      set -euo pipefail
+      trap 'rm -f /tmp/elan-init.sh' EXIT
+      ELAN_COMMIT="a39a93da45933cf1244b1cda1a300b5804366a15"
+      ELAN_INIT_SHA256="4e745b036b1b79a11c88efd607032cf10bf81ed51eada7a8428078975cb26727"
+      if [ ! -x "$HOME/.elan/bin/elan" ]; then
+        curl -fsSL "https://raw.githubusercontent.com/leanprover/elan/${ELAN_COMMIT}/elan-init.sh" -o /tmp/elan-init.sh
+        echo "${ELAN_INIT_SHA256}  /tmp/elan-init.sh" | sha256sum -c -
+        sh /tmp/elan-init.sh -y --no-modify-path --default-toolchain none
+        rm -f /tmp/elan-init.sh
+      fi
+      export PATH="$HOME/.elan/bin:$PATH"
+      echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      elan toolchain install "$(tr -d '\r\n' < examples/lean-tier2-showcase/lean-toolchain)"
+      (cd examples/lean-tier2-showcase && lake build)
   - id: vericrate
-    uses: kpcpark/vericrate@main # use @v0.2.3 for flat layouts, or @main / next tag for Lake srcDir & extended OIDC summary
+    uses: kpcpark/vericrate@<commit-sha-or-v0.2.4+> # pin to commit SHA (or @v0.2.4+ once released) in OIDC jobs
     with:
       mode: lean-kernel
       target: ./examples/lean-tier2-showcase
       receipt-out: artifacts/tier2-lean-kernel-receipt.json
   - if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    uses: actions/attest-build-provenance@v2
+    uses: actions/attest-build-provenance@v2 # pin to commit SHA in production OIDC jobs
     with:
       subject-path: ${{ steps.vericrate.outputs.receipt-path }}
   - if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
@@ -50,10 +65,15 @@ steps:
       REPO_NAME: ${{ github.repository }}
       SIGNER_WORKFLOW: ${{ github.repository }}/.github/workflows/tier2-oidc-showcase.yml # match your workflow filename
     run: |
+      set -euo pipefail
       gh attestation verify "$RECEIPT_PATH" \
         --repo "$REPO_NAME" \
-        --signer-workflow "$SIGNER_WORKFLOW"
+        --signer-workflow "$SIGNER_WORKFLOW" \
+        --predicate-type https://slsa.dev/provenance/v1 \
+        --deny-self-hosted-runners
 ```
+
+> **Note:** Immediately after `actions/attest-build-provenance@v2`, the GitHub Attestations API can take a few seconds to index a new bundle; wrap `gh attestation verify` in a short retry loop (e.g., 5 attempts × 5s) as shown in [`.github/workflows/tier2-oidc-showcase.yml`](.github/workflows/tier2-oidc-showcase.yml).
 
 Or run locally via CLI with zero repo clone (`uvx vericrate` or `npx vericrate`, or after `pip install vericrate` / `npm i -g vericrate`):
 

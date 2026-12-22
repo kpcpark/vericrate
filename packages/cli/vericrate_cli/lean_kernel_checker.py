@@ -29,8 +29,9 @@ from typing import Any, Callable
 from . import ENGINE_VERSION
 from .lean_checker import (
     IGNORED_LEAN_DIRS,
-    LEAN_CHAR_LITERAL_RE,
+    _is_within_root,
     check_lean_repo,
+    lex_lean_source,
     strip_lean_comments_and_strings,
 )
 
@@ -44,6 +45,7 @@ HEX40_RE = re.compile(r"^[0-9a-f]{40}$")
 LEAN_IDENT_SEGMENT = r"[^\W\d][\w'!?]*"
 LEAN_IDENT_PATTERN = rf"{LEAN_IDENT_SEGMENT}(?:\.{LEAN_IDENT_SEGMENT})*"
 LEAN_IDENT_FULL_RE = re.compile(rf"^{LEAN_IDENT_PATTERN}$")
+LAKE_PKG_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]*$")
 
 # Matches `#print axioms` output lines from Lean 4 (including primed & Unicode names):
 #   'Demo.main_thm' depends on axioms: [propext, Classical.choice, Quot.sound]
@@ -79,10 +81,15 @@ LAKEFILE_SRCDIR_EXPR_RE = re.compile(
     r'\bsrcDir\s*:=\s*'
     r'(?:\(\s*)*'
     r'(?:(?:System\.)?FilePath\.mk\s+(?:\(\s*)*|⟨\s*)?'
-    r'("([^"\r\n]+)"(?:\s*/\s*"([^"\r\n]+)")*)'
+    r'((?:r#*)?"([^"\r\n]+)"#*(?:\s*/\s*(?:r#*)?"([^"\r\n]+)"#*)*)'
     r'(?![ \t]*/)'
 )
 WINDOWS_DRIVE_RE = re.compile(r"^[A-Za-z]:")
+
+
+def _is_variation_selector(ch: str) -> bool:
+    cp = ord(ch)
+    return (0xFE00 <= cp <= 0xFE0F) or (0xE0100 <= cp <= 0xE01EF)
 
 
 def _is_valid_lean_ident(name: str) -> bool:
@@ -90,9 +97,37 @@ def _is_valid_lean_ident(name: str) -> bool:
     if not name or not LEAN_IDENT_FULL_RE.fullmatch(name):
         return False
     for ch in name:
-        if unicodedata.category(ch)[0] in ("C", "Z"):
+        if unicodedata.category(ch)[0] in ("C", "Z") or _is_variation_selector(ch):
             return False
     return all(seg[0] == "_" or seg[0].isalpha() for seg in name.split("."))
+
+
+def _is_valid_lake_target(target: str) -> bool:
+    """Return True iff `target` is a safe Lake build target (blocks CLI flag/shell injection)."""
+    if not isinstance(target, str):
+        return False
+    cleaned = target.strip()
+    if not cleaned or cleaned != target or cleaned.startswith("-") or ".." in cleaned:
+        return False
+    for ch in cleaned:
+        if unicodedata.category(ch)[0] in ("C", "Z") or _is_variation_selector(ch):
+            return False
+
+    main_part = cleaned
+    if ":" in main_part:
+        parts = main_part.split(":")
+        if len(parts) != 2 or not parts[0] or not _is_valid_lean_ident(parts[1]):
+            return False
+        main_part = parts[0]
+
+    if "/" in main_part:
+        pkg_parts = main_part.split("/")
+        if len(pkg_parts) != 2:
+            return False
+        pkg_name, mod_target = pkg_parts
+        return bool(LAKE_PKG_NAME_RE.fullmatch(pkg_name)) and _is_valid_lean_ident(mod_target)
+
+    return _is_valid_lean_ident(main_part)
 
 
 def _normalize_theorem_name(raw: str) -> str:
@@ -232,77 +267,6 @@ def detect_git_commit_sha(
     return None
 
 
-def _strip_lean_comments_only(source: str) -> str:
-    """Strip Lean `--` line comments and nested `/- ... -/` block comments while preserving string literals."""
-    out: list[str] = []
-    i = 0
-    n = len(source)
-    block_depth = 0
-    in_string = False
-
-    while i < n:
-        ch = source[i]
-        nxt = source[i + 1] if i + 1 < n else ""
-
-        if block_depth > 0:
-            if ch == "/" and nxt == "-":
-                block_depth += 1
-                out.append("  ")
-                i += 2
-            elif ch == "-" and nxt == "/":
-                block_depth -= 1
-                out.append("  ")
-                i += 2
-            elif ch == "\n":
-                out.append("\n")
-                i += 1
-            else:
-                out.append(" ")
-                i += 1
-            continue
-
-        if in_string:
-            if ch == "\\" and i + 1 < n:
-                out.append(ch)
-                out.append(nxt)
-                i += 2
-            elif ch == '"':
-                in_string = False
-                out.append(ch)
-                i += 1
-            else:
-                out.append(ch)
-                i += 1
-            continue
-
-        if ch == "-" and nxt == "-":
-            while i < n and source[i] != "\n":
-                out.append(" ")
-                i += 1
-            continue
-        if ch == "/" and nxt == "-":
-            block_depth = 1
-            out.append("  ")
-            i += 2
-            continue
-        if ch == "'" and (i == 0 or (not source[i - 1].isalnum() and source[i - 1] not in ("_", "'"))):
-            char_match = LEAN_CHAR_LITERAL_RE.match(source, i)
-            if char_match is not None:
-                out.append(source[i : char_match.end()])
-                i = char_match.end()
-                continue
-        if ch == '"':
-            in_string = True
-            out.append(ch)
-            i += 1
-            continue
-
-        out.append(ch)
-        i += 1
-
-    return "".join(out)
-
-
 def _extract_lakefile_srcdir(block: str) -> str | None:
     """Extract a static string or `/` path-joined `srcDir` expression from a `lakefile.lean` block."""
     match = LAKEFILE_SRCDIR_EXPR_RE.search(block)
@@ -316,21 +280,32 @@ def _extract_lakefile_srcdir(block: str) -> str | None:
 
 def _safe_resolve_subdir(base_dir: Path, raw_subdir: str, repo_root: Path) -> Path | None:
     """Resolve a Lake `srcDir` value safely within `repo_root`, rejecting absolute, control-char, or escaping paths."""
-    if any(ord(ch) < 32 or ord(ch) == 127 for ch in raw_subdir):
+    if not isinstance(raw_subdir, str):
+        return None
+    if any(unicodedata.category(ch)[0] == "C" or _is_variation_selector(ch) for ch in raw_subdir):
         return None
     cleaned = raw_subdir.strip()
-    if not cleaned or cleaned == ".":
-        candidate = base_dir.resolve()
-        return candidate if candidate.is_relative_to(repo_root) else None
+    try:
+        resolved_repo = repo_root.resolve(strict=False)
+        if not cleaned or cleaned == ".":
+            if not _is_within_root(base_dir, resolved_repo):
+                return None
+            candidate = base_dir.resolve(strict=False)
+            return candidate if candidate.is_relative_to(resolved_repo) else None
 
-    norm = cleaned.replace("\\", "/")
-    if norm.startswith("/") or WINDOWS_DRIVE_RE.match(norm) or Path(norm).is_absolute():
-        return None
+        norm = cleaned.replace("\\", "/")
+        if norm.startswith("/") or WINDOWS_DRIVE_RE.match(norm) or Path(norm).is_absolute():
+            return None
 
-    candidate = (base_dir / norm).resolve()
-    if not candidate.is_relative_to(repo_root):
+        raw_candidate = base_dir / norm
+        if not _is_within_root(raw_candidate, resolved_repo):
+            return None
+        candidate = raw_candidate.resolve(strict=False)
+        if not candidate.is_relative_to(resolved_repo):
+            return None
+        return candidate
+    except (OSError, RuntimeError, ValueError):
         return None
-    return candidate
 
 
 def _finalize_src_roots(
@@ -346,15 +321,52 @@ def _finalize_src_roots(
     return sorted(roots, key=lambda p: (-len(p.parts), p.as_posix()))
 
 
-def discover_lake_src_dirs(repo_dir: Path) -> list[Path]:
-    """Discover Lake source root directories from `lakefile.lean` or `lakefile.toml` (deepest first)."""
+def discover_lake_src_dirs(
+    repo_dir: Path,
+    *,
+    errors: list[dict[str, Any]] | None = None,
+) -> list[Path]:
+    """Discover Lake source root directories from `lakefile.lean` or `lakefile.toml` (deepest first).
+
+    When `errors` is provided, records structured fail-closed error findings for escaping/invalid
+    `srcDir` entries, symlink escapes, or manifest parse failures instead of silently falling back.
+    """
     repo_root = repo_dir.resolve()
     lake_lean = repo_root / "lakefile.lean"
     lake_toml = repo_root / "lakefile.toml"
 
-    if lake_lean.is_file():
+    def _add_error(code: str, filename: str, message: str, line: int = 1) -> None:
+        if errors is not None:
+            errors.append(
+                {
+                    "severity": "error",
+                    "code": code,
+                    "file": filename,
+                    "line": line,
+                    "message": message,
+                }
+            )
+
+    if lake_lean.is_symlink() or lake_lean.is_file():
+        if not _is_within_root(lake_lean, repo_root):
+            _add_error(
+                "symlink_escape",
+                "lakefile.lean",
+                "Symlink 'lakefile.lean' resolves outside repository root or forms a loop (fail-closed)",
+            )
+            return [repo_root]
+        if not lake_lean.is_file():
+            return [repo_root]
+
         raw = lake_lean.read_text(encoding="utf-8-sig", errors="replace")
-        cleaned = _strip_lean_comments_only(raw)
+        lex_res = lex_lean_source(raw, strip_strings=False)
+        if lex_res.has_unclosed:
+            _add_error(
+                "lakefile_parse_error",
+                "lakefile.lean",
+                "Unclosed comment, string, or guillemet identifier in lakefile.lean (fail-closed)",
+            )
+        cleaned = lex_res.text
         matches = list(LAKEFILE_TOPLEVEL_DECL_RE.finditer(cleaned))
         blocks: list[tuple[str, str]] = []
         for idx, match in enumerate(matches):
@@ -370,6 +382,12 @@ def discover_lake_src_dirs(repo_dir: Path) -> list[Path]:
                     resolved = _safe_resolve_subdir(repo_root, raw_src, repo_root)
                     if resolved is not None:
                         pkg_root = resolved
+                    else:
+                        _add_error(
+                            "invalid_lake_srcdir",
+                            "lakefile.lean",
+                            f"Unsafe or escaping Lake package srcDir {raw_src!r} rejected (fail-closed)",
+                        )
 
         target_roots: list[Path] = []
         has_targets = False
@@ -382,6 +400,12 @@ def discover_lake_src_dirs(repo_dir: Path) -> list[Path]:
                     resolved = _safe_resolve_subdir(pkg_root, raw_src, repo_root)
                     if resolved is not None:
                         target_roots.append(resolved)
+                    else:
+                        _add_error(
+                            "invalid_lake_srcdir",
+                            "lakefile.lean",
+                            f"Unsafe or escaping Lake {kind} srcDir {raw_src!r} rejected (fail-closed)",
+                        )
                 else:
                     any_target_inherits_pkg = True
 
@@ -392,19 +416,49 @@ def discover_lake_src_dirs(repo_dir: Path) -> list[Path]:
             any_target_inherits_pkg=any_target_inherits_pkg,
         )
 
-    if lake_toml.is_file():
+    if lake_toml.is_symlink() or lake_toml.is_file():
+        if not _is_within_root(lake_toml, repo_root):
+            _add_error(
+                "symlink_escape",
+                "lakefile.toml",
+                "Symlink 'lakefile.toml' resolves outside repository root or forms a loop (fail-closed)",
+            )
+            return [repo_root]
+        if not lake_toml.is_file():
+            return [repo_root]
+
         raw = lake_toml.read_text(encoding="utf-8-sig", errors="replace")
         try:
             data = tomllib.loads(raw)
-        except tomllib.TOMLDecodeError:
+        except tomllib.TOMLDecodeError as exc:
+            _add_error(
+                "lakefile_toml_parse_error",
+                "lakefile.toml",
+                f"Failed to parse lakefile.toml: {exc}",
+            )
             return [repo_root]
 
         pkg_root = repo_root
-        pkg_raw = data.get("srcDir")
-        if isinstance(pkg_raw, str) and pkg_raw.strip():
-            resolved = _safe_resolve_subdir(repo_root, pkg_raw, repo_root)
-            if resolved is not None:
-                pkg_root = resolved
+        if "srcDir" in data and data.get("srcDir") is not None:
+            pkg_raw = data.get("srcDir")
+            if not isinstance(pkg_raw, str):
+                _add_error(
+                    "invalid_lake_srcdir",
+                    "lakefile.toml",
+                    f"Invalid non-string Lake package srcDir {pkg_raw!r} rejected (fail-closed)",
+                )
+            elif pkg_raw.strip() or any(
+                unicodedata.category(ch)[0] == "C" or _is_variation_selector(ch) for ch in pkg_raw
+            ):
+                resolved = _safe_resolve_subdir(repo_root, pkg_raw, repo_root)
+                if resolved is not None:
+                    pkg_root = resolved
+                else:
+                    _add_error(
+                        "invalid_lake_srcdir",
+                        "lakefile.toml",
+                        f"Unsafe or escaping Lake package srcDir {pkg_raw!r} rejected (fail-closed)",
+                    )
 
         target_roots = []
         has_targets = False
@@ -420,10 +474,28 @@ def discover_lake_src_dirs(repo_dir: Path) -> list[Path]:
             for entry in entries:
                 has_targets = True
                 t_raw = entry.get("srcDir")
-                if isinstance(t_raw, str) and t_raw.strip():
-                    resolved = _safe_resolve_subdir(pkg_root, t_raw, repo_root)
-                    if resolved is not None:
-                        target_roots.append(resolved)
+                if t_raw is not None:
+                    if not isinstance(t_raw, str):
+                        _add_error(
+                            "invalid_lake_srcdir",
+                            "lakefile.toml",
+                            f"Invalid non-string Lake {section_key} srcDir {t_raw!r} rejected (fail-closed)",
+                        )
+                    elif t_raw.strip() or any(
+                        unicodedata.category(ch)[0] == "C" or _is_variation_selector(ch)
+                        for ch in t_raw
+                    ):
+                        resolved = _safe_resolve_subdir(pkg_root, t_raw, repo_root)
+                        if resolved is not None:
+                            target_roots.append(resolved)
+                        else:
+                            _add_error(
+                                "invalid_lake_srcdir",
+                                "lakefile.toml",
+                                f"Unsafe or escaping Lake {section_key} srcDir {t_raw!r} rejected (fail-closed)",
+                            )
+                    else:
+                        any_target_inherits_pkg = True
                 else:
                     any_target_inherits_pkg = True
 
@@ -438,13 +510,19 @@ def discover_lake_src_dirs(repo_dir: Path) -> list[Path]:
 
 
 def _resolve_module_name(lean_file: Path, src_roots: list[Path]) -> str | None:
-    resolved_file = lean_file.resolve()
+    try:
+        resolved_file = lean_file.resolve(strict=True)
+    except (OSError, RuntimeError):
+        return None
     for root in src_roots:
-        if resolved_file.is_relative_to(root):
-            rel = resolved_file.relative_to(root).with_suffix("")
-            if rel.parts and all(part for part in rel.parts):
-                mod_name = ".".join(rel.parts)
-                return mod_name if _is_valid_lean_ident(mod_name) else None
+        try:
+            if resolved_file.is_relative_to(root):
+                rel = resolved_file.relative_to(root).with_suffix("")
+                if rel.parts and all(part for part in rel.parts):
+                    mod_name = ".".join(rel.parts)
+                    return mod_name if _is_valid_lean_ident(mod_name) else None
+        except ValueError:
+            continue
     return None
 
 
@@ -452,19 +530,80 @@ def _module_name_for_lean_file(
     lean_file: Path,
     repo_dir: Path,
     src_roots: list[Path] | None = None,
-) -> str:
+) -> str | None:
+    """Resolve a validated Lean module identifier for `lean_file` within `repo_dir`, or None if invalid/escaping."""
+    if not _is_within_root(lean_file, repo_dir):
+        return None
     roots = src_roots if src_roots is not None else discover_lake_src_dirs(repo_dir)
     resolved = _resolve_module_name(lean_file, roots)
     if resolved is not None:
         return resolved
-    rel = lean_file.resolve().relative_to(repo_dir.resolve()).with_suffix("")
-    return ".".join(rel.parts)
+    try:
+        resolved_repo = repo_dir.resolve(strict=False)
+        resolved_file = lean_file.resolve(strict=True)
+        if not resolved_file.is_relative_to(resolved_repo):
+            return None
+        rel = resolved_file.relative_to(resolved_repo).with_suffix("")
+    except (OSError, RuntimeError, ValueError):
+        return None
+    if not rel.parts or not all(part for part in rel.parts):
+        return None
+    mod_name = ".".join(rel.parts)
+    return mod_name if _is_valid_lean_ident(mod_name) else None
+
+
+def _check_srcdir_symlinks(repo_dir: Path, src_roots: list[Path]) -> list[dict[str, Any]]:
+    """Pre-check that no `.lean` file lexically inside a Lake `srcDir` escapes via symlinks."""
+    repo_root = repo_dir.resolve()
+    findings: list[dict[str, Any]] = []
+    for path in sorted(
+        repo_root.rglob("*.lean"),
+        key=lambda p: p.relative_to(repo_root).as_posix(),
+    ):
+        rel = path.relative_to(repo_root)
+        rel_posix = rel.as_posix()
+        if any(part in IGNORED_LEAN_DIRS for part in rel.parts):
+            continue
+        if rel.parts == ("lakefile.lean",):
+            continue
+
+        lexical_root: Path | None = None
+        for root in src_roots:
+            if path.is_relative_to(root):
+                lexical_root = root
+                break
+
+        if not _is_within_root(path, repo_root):
+            findings.append(
+                {
+                    "severity": "error",
+                    "code": "symlink_escape",
+                    "file": rel_posix,
+                    "line": 1,
+                    "message": f"Symlink {rel_posix!r} resolves outside repository root (fail-closed)",
+                }
+            )
+            continue
+        if lexical_root is not None and not _is_within_root(path, lexical_root):
+            findings.append(
+                {
+                    "severity": "error",
+                    "code": "symlink_escape",
+                    "file": rel_posix,
+                    "line": 1,
+                    "message": (
+                        f"Symlinked Lean file {rel_posix!r} inside Lake srcDir resolves outside its source root (fail-closed)"
+                    ),
+                }
+            )
+    return findings
 
 
 def discover_lean_theorems(
     repo_dir: Path,
     *,
     src_roots: list[Path] | None = None,
+    errors: list[dict[str, Any]] | None = None,
 ) -> tuple[list[str], list[tuple[str, str]]]:
     """Discover importable Lean modules and public theorem/lemma names across a repository."""
     repo_root = repo_dir.resolve()
@@ -479,10 +618,52 @@ def discover_lean_theorems(
         key=lambda p: p.relative_to(repo_root).as_posix(),
     ):
         rel = path.relative_to(repo_root)
+        rel_posix = rel.as_posix()
         if any(part in IGNORED_LEAN_DIRS for part in rel.parts):
             continue
         if rel.parts == ("lakefile.lean",):
             continue
+
+        lexical_root: Path | None = None
+        for root in roots:
+            if path.is_relative_to(root):
+                lexical_root = root
+                break
+
+        if not _is_within_root(path, repo_root):
+            if errors is not None:
+                errors.append(
+                    {
+                        "severity": "error",
+                        "code": "symlink_escape",
+                        "file": rel_posix,
+                        "line": 1,
+                        "message": f"Symlink {rel_posix!r} resolves outside repository root (fail-closed)",
+                    }
+                )
+            continue
+
+        if lexical_root is not None and not _is_within_root(path, lexical_root):
+            if errors is not None:
+                errors.append(
+                    {
+                        "severity": "error",
+                        "code": "symlink_escape",
+                        "file": rel_posix,
+                        "line": 1,
+                        "message": (
+                            f"Symlinked Lean file {rel_posix!r} inside Lake srcDir resolves outside its source root (fail-closed)"
+                        ),
+                    }
+                )
+            continue
+
+        try:
+            if not path.is_file():
+                continue
+        except OSError:
+            continue
+
         if path.name == "Challenge.lean" or path.name.endswith("Challenge.lean"):
             continue
 
@@ -505,7 +686,12 @@ def discover_lean_theorems(
                 continue
             sec_open = SECTION_OPEN_RE.match(line)
             if sec_open:
-                scope_stack.append(("section", sec_open.group(1)))
+                sec_name = sec_open.group(1)
+                if sec_name:
+                    for part in sec_name.split("."):
+                        scope_stack.append(("section", part))
+                else:
+                    scope_stack.append(("section", None))
                 continue
             if MUTUAL_OPEN_RE.match(line):
                 scope_stack.append(("mutual", None))
@@ -519,6 +705,7 @@ def discover_lean_theorems(
                     closing_parts = closing.split(".")
                     if (
                         len(closing_parts) == 1
+                        and scope_stack[-1][0] in ("namespace", "section")
                         and scope_stack[-1][1] == closing_parts[0]
                     ):
                         scope_stack.pop()
@@ -526,7 +713,8 @@ def discover_lean_theorems(
                         len(closing_parts) > 1
                         and len(scope_stack) >= len(closing_parts)
                         and all(
-                            scope_stack[-len(closing_parts) + i] == ("namespace", closing_parts[i])
+                            scope_stack[-len(closing_parts) + i][0] in ("namespace", "section")
+                            and scope_stack[-len(closing_parts) + i][1] == closing_parts[i]
                             for i in range(len(closing_parts))
                         )
                     ):
@@ -553,9 +741,19 @@ def discover_lean_theorems(
     return modules, theorems
 
 
-def parse_print_axioms_output(stdout: str) -> dict[str, list[str]]:
-    """Parse Lean 4 `#print axioms` output into `{theorem_name: [axiom, ...]}`."""
+def parse_print_axioms_output(
+    stdout: str,
+    *,
+    conflicts: list[str] | None = None,
+) -> dict[str, list[str]]:
+    """Parse Lean 4 `#print axioms` output into `{theorem_name: [axiom, ...]}`.
+
+    Never overwrites or erases previously observed axioms on duplicate theorem output
+    (unions axioms in encounter order and optionally records conflicting duplicates).
+    """
     parsed: dict[str, list[str]] = {}
+    first_seen: dict[str, frozenset[str]] = {}
+    seen_conflicts: set[str] = set()
     clean_out = ANSI_ESCAPE_RE.sub("", stdout)
     for line in clean_out.splitlines():
         m_dep = AXIOMS_DEPENDS_RE.match(line)
@@ -563,12 +761,31 @@ def parse_print_axioms_output(stdout: str) -> dict[str, list[str]]:
             thm = (m_dep.group(1) or m_dep.group(2)).strip()
             raw_list = m_dep.group(3).strip()
             axioms = [a.strip() for a in raw_list.split(",") if a.strip()] if raw_list else []
-            parsed[thm] = axioms
+            current_set = frozenset(axioms)
+            if thm in first_seen:
+                if first_seen[thm] != current_set and thm not in seen_conflicts:
+                    seen_conflicts.add(thm)
+                    if conflicts is not None:
+                        conflicts.append(thm)
+            else:
+                first_seen[thm] = current_set
+            existing = parsed.setdefault(thm, [])
+            for ax in axioms:
+                if ax not in existing:
+                    existing.append(ax)
             continue
         m_none = AXIOMS_NONE_RE.match(line)
         if m_none:
             thm = (m_none.group(1) or m_none.group(2)).strip()
-            parsed[thm] = []
+            current_set = frozenset()
+            if thm in first_seen:
+                if first_seen[thm] != current_set and thm not in seen_conflicts:
+                    seen_conflicts.add(thm)
+                    if conflicts is not None:
+                        conflicts.append(thm)
+            else:
+                first_seen[thm] = current_set
+            parsed.setdefault(thm, [])
     return parsed
 
 
@@ -599,6 +816,25 @@ def _structural_comparator_check(
 ) -> list[dict[str, Any]]:
     """Fallback deterministic structural signature match between Challenge.lean and Solution.lean."""
     findings: list[dict[str, Any]] = []
+    resolved_repo = repo_dir.resolve()
+    for label, target_path in (("Challenge", challenge_path), ("Solution", solution_path)):
+        if not _is_within_root(target_path, resolved_repo) or not target_path.is_file():
+            try:
+                rel_name = target_path.relative_to(resolved_repo).as_posix()
+            except ValueError:
+                rel_name = target_path.name
+            findings.append(
+                {
+                    "severity": "error",
+                    "code": "symlink_escape",
+                    "file": rel_name,
+                    "line": 1,
+                    "message": f"{label} file {rel_name!r} resolves outside repository root or is unreadable (fail-closed)",
+                }
+            )
+    if findings:
+        return findings
+
     chal_clean = strip_lean_comments_and_strings(
         challenge_path.read_text(encoding="utf-8-sig", errors="replace")
     )
@@ -618,7 +854,23 @@ def _structural_comparator_check(
         if m:
             sol_sigs[m.group(1)] = _normalize_sig(m.group(2))
 
-    sol_rel = solution_path.relative_to(repo_dir).as_posix()
+    chal_rel = challenge_path.relative_to(resolved_repo).as_posix()
+    sol_rel = solution_path.relative_to(resolved_repo).as_posix()
+    if not chal_sigs:
+        findings.append(
+            {
+                "severity": "error",
+                "code": "comparator_no_challenge_declarations",
+                "file": chal_rel,
+                "line": 1,
+                "message": (
+                    f"Could not extract any Challenge declaration signatures from {chal_rel} "
+                    "for structural comparator fallback (fail-closed)"
+                ),
+            }
+        )
+        return findings
+
     for name, expected_sig in chal_sigs.items():
         if name not in sol_sigs:
             findings.append(
@@ -714,9 +966,20 @@ def check_lean_kernel(
 
     # 1. Static Tier 1 pre-flight
     static_report = check_lean_repo(repo_dir)
+    static_error = static_report.get("error")
     toolchain = static_report.get("toolchain")
     static_metrics = dict(static_report.get("metrics") or {})
     findings: list[dict[str, Any]] = list(static_report.get("findings") or [])
+    if static_error:
+        findings.append(
+            {
+                "severity": "error",
+                "code": "repo_dir_not_found",
+                "file": ".",
+                "line": 1,
+                "message": str(static_error),
+            }
+        )
     commands: list[dict[str, Any]] = []
     axioms_by_theorem: dict[str, list[str]] = {}
     disallowed_axioms: list[dict[str, str]] = []
@@ -731,13 +994,18 @@ def check_lean_kernel(
     }
     comparator_mode = "not_applicable"
     lean4checker_mode = "not_run"
-    src_roots = discover_lake_src_dirs(repo_dir)
-    src_dir_rels = sorted(
-        {
-            "." if root == repo_dir else root.relative_to(repo_dir).as_posix()
-            for root in src_roots
-        }
-    )
+    src_dir_errors: list[dict[str, Any]] = []
+    if repo_dir.is_dir():
+        src_roots = discover_lake_src_dirs(repo_dir, errors=src_dir_errors)
+        src_dir_rels = sorted(
+            {
+                "." if root == repo_dir else root.relative_to(repo_dir).as_posix()
+                for root in src_roots
+            }
+        )
+    else:
+        src_roots = []
+        src_dir_rels = []
     audited_modules: list[str] = []
 
     def _finalize(ok: bool) -> dict[str, Any]:
@@ -758,7 +1026,7 @@ def check_lean_kernel(
         metrics["comparator_mode"] = comparator_mode
         metrics["src_dirs"] = src_dir_rels
         metrics["audited_modules"] = list(audited_modules)
-        return {
+        receipt: dict[str, Any] = {
             "schema_version": "1.0",
             "receipt_type": "lean-kernel-tier2",
             "ok": ok,
@@ -777,12 +1045,20 @@ def check_lean_kernel(
             "attestation": attestation,
             "findings": findings,
         }
+        if static_error:
+            receipt["error"] = str(static_error)
+        return receipt
 
     if not static_report.get("ok"):
         return _finalize(False)
 
-    # Verify Lake project manifest exists
-    has_lakefile = (repo_dir / "lakefile.lean").is_file() or (repo_dir / "lakefile.toml").is_file()
+    # Verify Lake project manifest exists safely inside repo_dir
+    lake_lean_path = repo_dir / "lakefile.lean"
+    lake_toml_path = repo_dir / "lakefile.toml"
+    has_lakefile = (
+        (lake_lean_path.is_file() and _is_within_root(lake_lean_path, repo_dir))
+        or (lake_toml_path.is_file() and _is_within_root(lake_toml_path, repo_dir))
+    )
     if not has_lakefile:
         findings.append(
             {
@@ -795,8 +1071,44 @@ def check_lean_kernel(
         )
         return _finalize(False)
 
+    # Fail closed on invalid/escaping Lake srcDir entries or manifest parse errors BEFORE running `lake build`
+    if src_dir_errors:
+        findings.extend(src_dir_errors)
+        return _finalize(False)
+
+    # Fail closed on symlinked .lean files inside a Lake srcDir escaping their source root BEFORE `lake build`
+    srcdir_symlink_errors = _check_srcdir_symlinks(repo_dir, src_roots)
+    if srcdir_symlink_errors:
+        findings.extend(srcdir_symlink_errors)
+        return _finalize(False)
+
+    # Validate explicit `lake build` targets BEFORE executing `lake build` (blocks CLI flag injection)
+    validated_build_targets: list[str] = []
+    if lake_build_targets is not None:
+        invalid_build_targets: list[str] = []
+        for raw_target in lake_build_targets:
+            if not _is_valid_lake_target(raw_target):
+                invalid_build_targets.append(str(raw_target))
+            else:
+                validated_build_targets.append(raw_target)
+        if invalid_build_targets:
+            checks["lake_build"] = "fail"
+            for bad_target in invalid_build_targets:
+                findings.append(
+                    {
+                        "severity": "error",
+                        "code": "invalid_lake_target",
+                        "file": ".",
+                        "line": 1,
+                        "message": (
+                            f"Invalid Lake build target {bad_target!r}; refusing to invoke `lake build` (fail-closed)"
+                        ),
+                    }
+                )
+            return _finalize(False)
+
     # 2. Real `lake build`
-    build_cmd = ["lake", "build", *(lake_build_targets or [])]
+    build_cmd = ["lake", "build", *validated_build_targets]
     build_res = exec_cmd(build_cmd, repo_dir, timeout_sec)
     commands.append(_record_command("lake_build", build_res))
 
@@ -880,15 +1192,23 @@ def check_lean_kernel(
             )
 
     # 3b. `#print axioms` audit strictly permitting ONLY propext / Classical.choice / Quot.sound
-    modules, discovered = discover_lean_theorems(repo_dir, src_roots=src_roots)
+    discovery_errors: list[dict[str, Any]] = []
+    modules, discovered = discover_lean_theorems(
+        repo_dir, src_roots=src_roots, errors=discovery_errors
+    )
+    if discovery_errors:
+        findings.extend(discovery_errors)
+
+    normalized_targets = [
+        raw_t.strip()
+        for raw_t in (target_theorems or [])
+        if isinstance(raw_t, str) and raw_t.strip()
+    ]
     invalid_theorems: list[str] = []
-    if target_theorems:
+    if normalized_targets:
         theorems_to_audit: list[str] = []
         seen_targets: set[str] = set()
-        for raw_t in target_theorems:
-            stripped_t = raw_t.strip()
-            if not stripped_t:
-                continue
+        for stripped_t in normalized_targets:
             cleaned_t = _normalize_theorem_name(stripped_t)
             if not cleaned_t or not _is_valid_lean_ident(cleaned_t):
                 invalid_theorems.append(stripped_t)
@@ -918,7 +1238,7 @@ def check_lean_kernel(
     audited_modules = list(modules_to_import)
 
     axiom_audit_ok = False
-    if invalid_theorems or invalid_modules:
+    if discovery_errors or invalid_theorems or invalid_modules:
         checks["axiom_audit"] = "fail"
         for bad_thm in invalid_theorems:
             findings.append(
@@ -967,7 +1287,8 @@ def check_lean_kernel(
                 }
             )
         else:
-            axioms_by_theorem = parse_print_axioms_output(ax_res.stdout)
+            axiom_conflicts: list[str] = []
+            axioms_by_theorem = parse_print_axioms_output(ax_res.stdout, conflicts=axiom_conflicts)
             missing_theorems = [thm for thm in theorems_to_audit if thm not in axioms_by_theorem]
             if not axioms_by_theorem:
                 checks["axiom_audit"] = "fail"
@@ -997,6 +1318,19 @@ def check_lean_kernel(
                                     ),
                                 }
                             )
+                for conflict_thm in axiom_conflicts:
+                    findings.append(
+                        {
+                            "severity": "error",
+                            "code": "axiom_audit_conflict",
+                            "file": ".",
+                            "line": 1,
+                            "message": (
+                                f"Conflicting duplicate `#print axioms` entries emitted for theorem {conflict_thm!r} "
+                                "(fail-closed)"
+                            ),
+                        }
+                    )
                 if missing_theorems:
                     findings.append(
                         {
@@ -1010,7 +1344,7 @@ def check_lean_kernel(
                             ),
                         }
                     )
-                if not disallowed_axioms and not missing_theorems:
+                if not disallowed_axioms and not missing_theorems and not axiom_conflicts:
                     checks["axiom_audit"] = "pass"
                     axiom_audit_ok = True
                 else:
@@ -1026,7 +1360,8 @@ def check_lean_kernel(
                 "message": (
                     "No public theorems/lemmas discovered for `#print axioms` standard-axiom audit "
                     "(fail-closed; `lean4checker` replays kernel type-checking but does not reject "
-                    "`sorryAx` or custom axioms — pass `--theorems` if declarations are macro-generated)"
+                    "`sorryAx` or custom axioms — pass `--theorem` (CLI) or `theorems` (Action input) "
+                    "if declarations are macro-generated)"
                 ),
             }
         )
@@ -1037,53 +1372,82 @@ def check_lean_kernel(
     if use_comparator and challenge_rels and solution_rels:
         chal_path = repo_dir / challenge_rels[0]
         sol_path = repo_dir / solution_rels[0]
-        chal_mod = _module_name_for_lean_file(chal_path, repo_dir, src_roots=src_roots)
-        sol_mod = _module_name_for_lean_file(sol_path, repo_dir, src_roots=src_roots)
 
-        comp_res = exec_cmd(["lake", "exe", "comparator", chal_mod, sol_mod], repo_dir, timeout_sec)
-        if _is_missing_lake_executable(comp_res):
-            comp_fallback = exec_cmd(["comparator", chal_mod, sol_mod], repo_dir, timeout_sec)
-            if not _is_missing_lake_executable(comp_fallback):
-                comp_res = comp_fallback
-                commands.append(_record_command("comparator", comp_res))
-                comparator_mode = "path-comparator"
-            else:
-                comparator_mode = "structural-fallback"
-                sig_findings = _structural_comparator_check(chal_path, sol_path, repo_dir)
-                findings.extend(sig_findings)
-                if sig_findings:
-                    checks["comparator_check"] = "fail"
-                else:
-                    checks["comparator_check"] = "pass"
-                    findings.append(
-                        {
-                            "severity": "warning",
-                            "code": "comparator_unavailable",
-                            "file": challenge_rels[0],
-                            "line": 1,
-                            "message": (
-                                "External Lean comparator binary not installed; verified theorem signatures structurally"
-                            ),
-                        }
-                    )
+        if not _is_within_root(chal_path, repo_dir) or not _is_within_root(sol_path, repo_dir):
+            checks["comparator_check"] = "fail"
+            findings.append(
+                {
+                    "severity": "error",
+                    "code": "symlink_escape",
+                    "file": challenge_rels[0] if not _is_within_root(chal_path, repo_dir) else solution_rels[0],
+                    "line": 1,
+                    "message": "Challenge or Solution file resolves outside repository root (fail-closed)",
+                }
+            )
         else:
-            commands.append(_record_command("comparator", comp_res))
-            comparator_mode = "lake-exe-comparator"
+            chal_mod = _module_name_for_lean_file(chal_path, repo_dir, src_roots=src_roots)
+            sol_mod = _module_name_for_lean_file(sol_path, repo_dir, src_roots=src_roots)
 
-        if comparator_mode in ("lake-exe-comparator", "path-comparator"):
-            if comp_res.returncode == 0 and not comp_res.timed_out:
-                checks["comparator_check"] = "pass"
-            else:
+            if chal_mod is None or sol_mod is None:
                 checks["comparator_check"] = "fail"
+                bad_rel = challenge_rels[0] if chal_mod is None else solution_rels[0]
                 findings.append(
                     {
                         "severity": "error",
-                        "code": "comparator_failed",
-                        "file": solution_rels[0],
+                        "code": "invalid_module_name",
+                        "file": bad_rel,
                         "line": 1,
-                        "message": f"Comparator rejected Challenge/Solution equivalence (exit code {comp_res.returncode})",
+                        "message": (
+                            f"Invalid Lean module identifier derived for {bad_rel!r}; "
+                            "refusing to invoke comparator (fail-closed)"
+                        ),
                     }
                 )
+            else:
+                comp_res = exec_cmd(["lake", "exe", "comparator", chal_mod, sol_mod], repo_dir, timeout_sec)
+                if _is_missing_lake_executable(comp_res):
+                    comp_fallback = exec_cmd(["comparator", chal_mod, sol_mod], repo_dir, timeout_sec)
+                    if not _is_missing_lake_executable(comp_fallback):
+                        comp_res = comp_fallback
+                        commands.append(_record_command("comparator", comp_res))
+                        comparator_mode = "path-comparator"
+                    else:
+                        comparator_mode = "structural-fallback"
+                        sig_findings = _structural_comparator_check(chal_path, sol_path, repo_dir)
+                        findings.extend(sig_findings)
+                        if sig_findings:
+                            checks["comparator_check"] = "fail"
+                        else:
+                            checks["comparator_check"] = "pass"
+                            findings.append(
+                                {
+                                    "severity": "warning",
+                                    "code": "comparator_unavailable",
+                                    "file": challenge_rels[0],
+                                    "line": 1,
+                                    "message": (
+                                        "External Lean comparator binary not installed; verified theorem signatures structurally"
+                                    ),
+                                }
+                            )
+                else:
+                    commands.append(_record_command("comparator", comp_res))
+                    comparator_mode = "lake-exe-comparator"
+
+                if comparator_mode in ("lake-exe-comparator", "path-comparator"):
+                    if comp_res.returncode == 0 and not comp_res.timed_out:
+                        checks["comparator_check"] = "pass"
+                    else:
+                        checks["comparator_check"] = "fail"
+                        findings.append(
+                            {
+                                "severity": "error",
+                                "code": "comparator_failed",
+                                "file": solution_rels[0],
+                                "line": 1,
+                                "message": f"Comparator rejected Challenge/Solution equivalence (exit code {comp_res.returncode})",
+                            }
+                        )
 
     has_error = any(f["severity"] == "error" for f in findings)
     kernel_verified = (

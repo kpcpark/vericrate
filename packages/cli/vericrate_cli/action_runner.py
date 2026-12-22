@@ -13,6 +13,7 @@ import os
 import re
 import secrets
 import sys
+import unicodedata
 from pathlib import Path
 from typing import Any
 
@@ -44,8 +45,44 @@ def _parse_bool(raw: str | None, default: bool) -> bool:
     raise ValueError(f"Invalid boolean value: {raw!r} (expected 'true' or 'false')")
 
 
+def _strip_md_controls(val: Any) -> str:
+    text = str(val).replace("\r\n", " ").replace("\r", " ").replace("\n", " ").replace("\t", " ")
+    out: list[str] = []
+    for ch in text:
+        cp = ord(ch)
+        if unicodedata.category(ch)[0] == "C":
+            continue
+        if (0xFE00 <= cp <= 0xFE0F) or (0xE0100 <= cp <= 0xE01EF):
+            continue
+        out.append(ch)
+    return "".join(out)
+
+
 def _escape_md_cell(val: Any) -> str:
-    return str(val).replace("|", "\\|").replace("\r\n", " ").replace("\r", " ").replace("\n", " ")
+    text = _strip_md_controls(val)
+    return (
+        text.replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace("[", "\\[")
+        .replace("]", "\\]")
+        .replace("|", "\\|")
+        .replace("`", "\\`")
+    )
+
+
+def _escape_md_code(val: Any) -> str:
+    """Wrap `val` in a GFM table-safe inline code span using a fence longer than any backtick run inside `val`."""
+    text = _strip_md_controls(val).replace("|", "\\|")
+    if not text:
+        return ""
+    max_bt = max((len(m.group(0)) for m in re.finditer(r"`+", text)), default=0)
+    fence = "`" * (max_bt + 1)
+    if text.startswith("`") or text.endswith("`") or (
+        text.startswith(" ") and text.endswith(" ") and text.strip()
+    ):
+        return f"{fence} {text} {fence}"
+    return f"{fence}{text}{fence}"
 
 
 def _oidc_status_label(ok: bool, oidc_available: bool, oidc_attested: bool) -> str:
@@ -105,29 +142,29 @@ def render_step_summary(
         "",
         "| Field | Value |",
         "| :--- | :--- |",
-        f"| **Mode** | `{_escape_md_cell(mode)}` |",
-        f"| **Target** | `{_escape_md_cell(target)}` |",
+        f"| **Mode** | {_escape_md_code(mode)} |",
+        f"| **Target** | {_escape_md_code(target)} |",
         f"| **Status** | **{status_label}** |",
-        f"| **Tier Reached** | `Tier {tier_reached}` |",
+        f"| **Tier Reached** | {_escape_md_code(f'Tier {tier_reached}')} |",
     ]
     if bundle_sha:
-        lines.append(f"| **Bundle SHA-256** | `{bundle_sha}` |")
+        lines.append(f"| **Bundle SHA-256** | {_escape_md_code(bundle_sha)} |")
     if result.get("id"):
         ver = result.get("version") or ""
         id_str = f"{result['id']} (v{ver})" if ver else str(result["id"])
-        lines.append(f"| **Item** | `{_escape_md_cell(id_str)}` |")
+        lines.append(f"| **Item** | {_escape_md_code(id_str)} |")
     if result.get("toolchain"):
-        lines.append(f"| **Toolchain** | `{_escape_md_cell(result['toolchain'])}` |")
+        lines.append(f"| **Toolchain** | {_escape_md_code(result['toolchain'])} |")
     if result.get("commit_sha"):
-        lines.append(f"| **Commit SHA** | `{_escape_md_cell(result['commit_sha'])}` |")
+        lines.append(f"| **Commit SHA** | {_escape_md_code(result['commit_sha'])} |")
     if result.get("rubric_version"):
-        lines.append(f"| **Rubric** | `{_escape_md_cell(result['rubric_version'])}` |")
+        lines.append(f"| **Rubric** | {_escape_md_code(result['rubric_version'])} |")
     if result.get("provider"):
         prov = f"{result['provider']} / {result.get('model') or ''}".strip(" /")
-        lines.append(f"| **BYOK Provider** | `{_escape_md_cell(prov)}` |")
-    lines.append(f"| **Engine** | `{_escape_md_cell(engine)}` |")
+        lines.append(f"| **BYOK Provider** | {_escape_md_code(prov)} |")
+    lines.append(f"| **Engine** | {_escape_md_code(engine)} |")
     if verified_at:
-        lines.append(f"| **Verified At** | `{_escape_md_cell(verified_at)}` |")
+        lines.append(f"| **Verified At** | {_escape_md_code(verified_at)} |")
     lines.append("")
 
     if mode == "pack":
@@ -138,9 +175,9 @@ def render_step_summary(
                 "",
                 "| Gate | Result |",
                 "| :--- | :--- |",
-                f"| Schema Validation (`VerifiedItem` v1) | `{_escape_md_cell(checks.get('schema_valid', 'unknown'))}` |",
-                f"| Tier 0 Safety Gate (AST / Unicode / Injection / SHA-256) | `{_escape_md_cell(checks.get('safety_gate', 'unknown'))}` |",
-                f"| Tier 1 Isolated Self-Test (`verify.py --self-test`) | `{_escape_md_cell(checks.get('verifier_tests', 'not_applicable'))}` |",
+                f"| Schema Validation (`VerifiedItem` v1) | {_escape_md_code(checks.get('schema_valid', 'unknown'))} |",
+                f"| Tier 0 Safety Gate (AST / Unicode / Injection / SHA-256) | {_escape_md_code(checks.get('safety_gate', 'unknown'))} |",
+                f"| Tier 1 Isolated Self-Test (`verify.py --self-test`) | {_escape_md_code(checks.get('verifier_tests', 'not_applicable'))} |",
                 "",
             ]
         )
@@ -149,9 +186,9 @@ def render_step_summary(
             [
                 "### Citation Audit Summary",
                 "",
-                f"- **Extracted:** {result.get('total_extracted', 0)} "
-                f"| **Verified:** {result.get('verified_count', 0)} "
-                f"| **Failed:** {result.get('failed_count', 0)}"
+                f"- **Extracted:** {_escape_md_cell(result.get('total_extracted', 0))} "
+                f"| **Verified:** {_escape_md_cell(result.get('verified_count', 0))} "
+                f"| **Failed:** {_escape_md_cell(result.get('failed_count', 0))}"
                 + (" *(offline extraction mode)*" if result.get("offline") else ""),
                 "",
             ]
@@ -167,9 +204,9 @@ def render_step_summary(
             for c in citations[:25]:
                 detail = c.get("title") or c.get("error") or "-"
                 lines.append(
-                    f"| {c.get('line', '-')} | `{_escape_md_cell(c.get('kind', ''))}` "
-                    f"| `{_escape_md_cell(c.get('identifier', ''))}` "
-                    f"| `{_escape_md_cell(c.get('status', 'unknown'))}` "
+                    f"| {_escape_md_cell(c.get('line', '-'))} | {_escape_md_code(c.get('kind', ''))} "
+                    f"| {_escape_md_code(c.get('identifier', ''))} "
+                    f"| {_escape_md_code(c.get('status', 'unknown'))} "
                     f"| {_escape_md_cell(str(detail)[:90])} |"
                 )
             lines.append("")
@@ -181,12 +218,12 @@ def render_step_summary(
                 "",
                 "| Metric | Value |",
                 "| :--- | :--- |",
-                f"| Lean Files / Lines | `{m.get('lean_files', 0)}` files / `{m.get('lean_lines', 0)}` lines |",
-                f"| `sorry` Count (non-Challenge) | `{m.get('sorry_count', 0)}` |",
-                f"| Custom `axiom` Count | `{m.get('custom_axiom_count', 0)}` |",
-                f"| `native_decide` Count | `{m.get('native_decide_count', 0)}` |",
-                f"| Statement Files | `{len(m.get('statement_files') or [])}` |",
-                f"| `formalization.yaml` Present | `{bool(m.get('has_formalization_yaml'))}` |",
+                f"| Lean Files / Lines | {_escape_md_code(m.get('lean_files', 0))} files / {_escape_md_code(m.get('lean_lines', 0))} lines |",
+                f"| `sorry` Count (non-Challenge) | {_escape_md_code(m.get('sorry_count', 0))} |",
+                f"| Custom `axiom` Count | {_escape_md_code(m.get('custom_axiom_count', 0))} |",
+                f"| `native_decide` Count | {_escape_md_code(m.get('native_decide_count', 0))} |",
+                f"| Statement Files | {_escape_md_code(len(m.get('statement_files') or []))} |",
+                f"| `formalization.yaml` Present | {_escape_md_code(bool(m.get('has_formalization_yaml')))} |",
                 "",
             ]
         )
@@ -209,19 +246,19 @@ def render_step_summary(
                 "",
                 "| Gate | Result |",
                 "| :--- | :--- |",
-                f"| Static Pre-Flight (`check lean`) | `{_escape_md_cell(checks.get('static_preflight', 'unknown'))}` |",
-                f"| `lake build` | `{_escape_md_cell(checks.get('lake_build', 'unknown'))}` |",
-                f"| Kernel Replay / Verification | `{_escape_md_cell(checks.get('kernel_check', 'unknown'))}` (`lean4checker`: `{_escape_md_cell(l4c_mode)}`) |",
-                f"| Standard Axioms Only (`propext`, `Classical.choice`, `Quot.sound`) | `{_escape_md_cell(checks.get('axiom_audit', 'unknown'))}` (`{theorems_audited}` theorem(s)) |",
-                f"| Challenge / Solution Comparator | `{_escape_md_cell(checks.get('comparator_check', 'not_applicable'))}` (`{_escape_md_cell(comp_mode)}`) |",
-                f"| GitHub OIDC Provenance Ready | `{oidc_available}` (attested=`{oidc_attested}`; `{_escape_md_cell(oidc_status)}`) |",
+                f"| Static Pre-Flight (`check lean`) | {_escape_md_code(checks.get('static_preflight', 'unknown'))} |",
+                f"| `lake build` | {_escape_md_code(checks.get('lake_build', 'unknown'))} |",
+                f"| Kernel Replay / Verification | {_escape_md_code(checks.get('kernel_check', 'unknown'))} (`lean4checker`: {_escape_md_code(l4c_mode)}) |",
+                f"| Standard Axioms Only (`propext`, `Classical.choice`, `Quot.sound`) | {_escape_md_code(checks.get('axiom_audit', 'unknown'))} (`{theorems_audited}` theorem(s)) |",
+                f"| Challenge / Solution Comparator | {_escape_md_code(checks.get('comparator_check', 'not_applicable'))} ({_escape_md_code(comp_mode)}) |",
+                f"| GitHub OIDC Provenance Ready | `{oidc_available}` (attested=`{oidc_attested}`; {_escape_md_code(oidc_status)}) |",
             ]
         )
         if src_dirs:
-            src_str = ", ".join(f"`{_escape_md_cell(s)}`" for s in src_dirs)
+            src_str = ", ".join(_escape_md_code(s) for s in src_dirs)
             lines.append(f"| Lake Source Dirs (`srcDir`) | {src_str} |")
         if audited_modules:
-            mod_str = ", ".join(f"`{_escape_md_cell(mod)}`" for mod in audited_modules[:15])
+            mod_str = ", ".join(_escape_md_code(mod) for mod in audited_modules[:15])
             if len(audited_modules) > 15:
                 mod_str += f" (+{len(audited_modules) - 15} more)"
             lines.append(f"| Audited Modules | {mod_str} |")
@@ -246,12 +283,12 @@ def render_step_summary(
                 ax_list = list(used_axioms or [])
                 disallowed = [ax for ax in ax_list if ax not in allowed_set]
                 ax_display = (
-                    ", ".join(f"`{_escape_md_cell(ax)}`" for ax in ax_list)
+                    ", ".join(_escape_md_code(ax) for ax in ax_list)
                     if ax_list
                     else "*(none — pure kernel term)*"
                 )
                 policy = "✅ standard" if not disallowed else f"❌ disallowed ({', '.join(_escape_md_cell(a) for a in disallowed)})"
-                lines.append(f"| `{_escape_md_cell(thm_name)}` | {ax_display} | {policy} |")
+                lines.append(f"| {_escape_md_code(thm_name)} | {ax_display} | {policy} |")
             if len(ordered_theorems) > 30:
                 lines.append(
                     f"| *(+{len(ordered_theorems) - 30} more theorem(s))* | *see JSON receipt below* | - |"
@@ -264,32 +301,32 @@ def render_step_summary(
                 "",
                 "| Field | Value |",
                 "| :--- | :--- |",
-                f"| **OIDC Status** | `{_escape_md_cell(oidc_status)}` |",
+                f"| **OIDC Status** | {_escape_md_code(oidc_status)} |",
                 f"| **OIDC Token Available** | `{oidc_available}` |",
                 f"| **OIDC Attested** | `{oidc_attested}` |",
-                f"| **Predicate Type** | `{_escape_md_cell(att.get('predicate_type', 'https://vericrate.dev/attestations/lean-kernel-v1'))}` |",
-                f"| **Subject Commit SHA** | `{_escape_md_cell(att.get('subject_commit_sha') or result.get('commit_sha') or '<unavailable>')}` |",
-                f"| **Receipt Payload SHA-256** | `{_escape_md_cell(att.get('receipt_digest_sha256') or '<unavailable>')}` |",
+                f"| **Predicate Type** | {_escape_md_code(att.get('predicate_type', 'https://vericrate.dev/attestations/lean-kernel-v1'))} |",
+                f"| **Subject Commit SHA** | {_escape_md_code(att.get('subject_commit_sha') or result.get('commit_sha') or '<unavailable>')} |",
+                f"| **Receipt Payload SHA-256** | {_escape_md_code(att.get('receipt_digest_sha256') or '<unavailable>')} |",
             ]
         )
         if receipt_path:
-            lines.append(f"| **Receipt Artifact Path** | `{_escape_md_cell(receipt_path)}` |")
+            lines.append(f"| **Receipt Artifact Path** | {_escape_md_code(receipt_path)} |")
         if receipt_file_sha256:
-            lines.append(f"| **Receipt Artifact SHA-256** | `{_escape_md_cell(receipt_file_sha256)}` |")
+            lines.append(f"| **Receipt Artifact SHA-256** | {_escape_md_code(receipt_file_sha256)} |")
         if att.get("github_repository"):
-            lines.append(f"| **GitHub Repository** | `{_escape_md_cell(att['github_repository'])}` |")
+            lines.append(f"| **GitHub Repository** | {_escape_md_code(att['github_repository'])} |")
         if att.get("github_run_id"):
             attempt = att.get("github_run_attempt")
             run_label = f"{att['github_run_id']} (attempt {attempt})" if attempt else str(att["github_run_id"])
-            lines.append(f"| **GitHub Run** | `{_escape_md_cell(run_label)}` |")
+            lines.append(f"| **GitHub Run** | {_escape_md_code(run_label)} |")
         if att.get("github_workflow_ref"):
-            lines.append(f"| **GitHub Workflow Ref** | `{_escape_md_cell(att['github_workflow_ref'])}` |")
+            lines.append(f"| **GitHub Workflow Ref** | {_escape_md_code(att['github_workflow_ref'])} |")
         lines.append(
-            f"| **Compatible Attestation Action** | `{_escape_md_cell(att.get('compatible_action', 'actions/attest-build-provenance@v2'))}` |"
+            f"| **Compatible Attestation Action** | {_escape_md_code(att.get('compatible_action', 'actions/attest-build-provenance@v2'))} |"
         )
         lines.append("")
 
-        if ok:
+        if ok and oidc_available and receipt_path:
             signer_wf = _extract_signer_workflow(att.get("github_workflow_ref"))
             artifact_name = _sanitize_artifact_name(receipt_path)
             repo_arg = _sanitize_gh_repo(att.get("github_repository"))
@@ -313,11 +350,11 @@ def render_step_summary(
                 "",
                 "| Metric | Value |",
                 "| :--- | :--- |",
-                f"| Verdict | `{_escape_md_cell(result.get('verdict', 'unknown'))}` |",
-                f"| Score | `{_escape_md_cell(result.get('score'))}` |",
+                f"| Verdict | {_escape_md_code(result.get('verdict', 'unknown'))} |",
+                f"| Score | {_escape_md_code(result.get('score'))} |",
                 f"| Dry-Run | `{bool(result.get('dry_run'))}` |",
-                f"| Prompt SHA-256 | `{_escape_md_cell(result.get('prompt_sha256', ''))}` |",
-                f"| Input SHA-256 | `{_escape_md_cell(result.get('input_sha256', ''))}` |",
+                f"| Prompt SHA-256 | {_escape_md_code(result.get('prompt_sha256', ''))} |",
+                f"| Input SHA-256 | {_escape_md_code(result.get('input_sha256', ''))} |",
                 "",
             ]
         )
@@ -335,9 +372,9 @@ def render_step_summary(
         for f in findings[:30]:
             loc = f"{f.get('file', '.')}:{f.get('line', 1)}"
             lines.append(
-                f"| `{_escape_md_cell(str(f.get('severity', 'error')).upper())}` "
-                f"| `{_escape_md_cell(loc)}` "
-                f"| `{_escape_md_cell(f.get('code', ''))}` "
+                f"| {_escape_md_code(str(f.get('severity', 'error')).upper())} "
+                f"| {_escape_md_code(loc)} "
+                f"| {_escape_md_code(f.get('code', ''))} "
                 f"| {_escape_md_cell(f.get('message', ''))} |"
             )
         lines.append("")
@@ -346,14 +383,16 @@ def render_step_summary(
         lines.extend([f"> **Error:** {_escape_md_cell(result['error'])}", ""])
 
     pretty_json = json.dumps(result, indent=2, ensure_ascii=False)
+    max_json_bt = max((len(m.group(0)) for m in re.finditer(r"`+", pretty_json)), default=0)
+    json_fence = "`" * max(3, max_json_bt + 1)
     lines.extend(
         [
             "<details>",
             "<summary>Machine-Readable Verification Receipt (JSON)</summary>",
             "",
-            "```json",
+            f"{json_fence}json",
             pretty_json,
-            "```",
+            json_fence,
             "",
             "</details>",
             "",

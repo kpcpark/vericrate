@@ -13,7 +13,8 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "packages" / "cli"))
 
-from vericrate_cli.action_runner import run_action
+from vericrate_cli.action_runner import _escape_md_cell, _escape_md_code, render_step_summary, run_action
+from vericrate_cli.yaml_lite import parse_yaml_lite
 
 
 def _parse_github_output(text: str) -> dict[str, str]:
@@ -452,6 +453,154 @@ class TestActionRunner(unittest.TestCase):
             self.assertIn("`Mod.thm_31`", table_section)
             self.assertIn("❌ disallowed (sorryAx)", table_section)
             self.assertIn("(+2 more theorem(s))", table_section)
+
+    def test_step_summary_neutralizes_markdown_html_and_code_span_breakout(self) -> None:
+        self.assertEqual(
+            _escape_md_cell('<img src=x onerror=alert(1)> [click](http://evil) | `x` & \u202e\x1b'),
+            r"&lt;img src=x onerror=alert(1)&gt; \[click\](http://evil) \| \`x\` &amp; ",
+        )
+        self.assertEqual(_escape_md_code("a`b"), "``a`b``")
+        self.assertEqual(_escape_md_code("`a|b`"), r"`` `a\|b` ``")
+
+        hostile_result = {
+            "ok": False,
+            "tier_reached": 0,
+            "bundle_sha256": "abc`|<script>alert(1)</script>`def",
+            "toolchain": "lean`4`<img src=x>",
+            "engine_version": "vericrate-cli/0.2.3",
+            "verified_at": "2026-12-22T17:00:00Z",
+            "allowed_axioms": ["propext"],
+            "checks": {
+                "static_preflight": "fail",
+                "lake_build": "not_applicable",
+                "kernel_check": "fail",
+                "axiom_audit": "fail",
+                "comparator_check": "not_applicable",
+                "oidc_attested": False,
+            },
+            "axioms_by_theorem": {
+                "Mod.`evil`": ["`<script>`|bad[link](http://evil)"],
+            },
+            "metrics": {
+                "theorems_audited": 1,
+                "src_dirs": ["src`|<svg onload=1>`"],
+                "audited_modules": ["Mod"],
+            },
+            "attestation": {
+                "oidc_available": False,
+                "oidc_attested": False,
+            },
+            "findings": [
+                {
+                    "severity": "error",
+                    "file": "a`|<script>`b.lean",
+                    "line": 1,
+                    "code": "bad`code",
+                    "message": "Injected ```\n</details><script>alert(1)</script> [x](y) \u202e",
+                }
+            ],
+            "error": "<script>boom()</script> [bad](https://evil.invalid)",
+        }
+
+        summary = render_step_summary(
+            "lean-kernel",
+            "target`|<script>`",
+            hostile_result,
+            0,
+            receipt_path="out`path.json",
+            receipt_file_sha256="sha`256",
+        )
+        # Split before the fenced JSON details block to inspect rendered Markdown cells & blockquotes
+        md_body, json_section = summary.split("<details>", 1)
+        self.assertNotIn("\u202e", md_body)
+        self.assertIn("&lt;script&gt;boom()&lt;/script&gt;", md_body)
+        self.assertIn(r"\[bad\](https://evil.invalid)", md_body)
+        self.assertIn("``abc`\\|<script>alert(1)</script>`def``", md_body)
+        self.assertIn("`` src`\\|<svg onload=1>` ``", md_body)
+        self.assertIn("``a`\\|<script>`b.lean:1``", md_body)
+        self.assertIn(r"❌ disallowed (\`&lt;script&gt;\`\|bad\[link\](http://evil))", md_body)
+        # JSON section must use a fence strictly longer than the triple backticks inside pretty_json
+        self.assertIn("````json\n", json_section)
+        self.assertIn("\n````\n", json_section)
+
+    def test_step_summary_gates_gh_attestation_verify_on_oidc_and_receipt_path(self) -> None:
+        base_ok = {
+            "ok": True,
+            "tier_reached": 2,
+            "commit_sha": "1" * 40,
+            "checks": {"static_preflight": "pass", "lake_build": "pass", "kernel_check": "pass", "axiom_audit": "pass"},
+            "axioms_by_theorem": {"M.t": []},
+            "metrics": {"theorems_audited": 1},
+            "attestation": {
+                "oidc_available": False,
+                "oidc_attested": False,
+                "github_repository": "kpcpark/vericrate",
+            },
+            "findings": [],
+        }
+        # OIDC unavailable -> omit verify command even when receipt_path is given
+        md_no_oidc = render_step_summary("lean-kernel", ".", base_ok, 2, receipt_path="receipt.json")
+        self.assertNotIn("gh attestation verify", md_no_oidc)
+
+        # OIDC available but no receipt_path -> omit verify command
+        ok_with_oidc = dict(base_ok)
+        ok_with_oidc["attestation"] = dict(base_ok["attestation"], oidc_available=True)
+        md_no_path = render_step_summary("lean-kernel", ".", ok_with_oidc, 2, receipt_path="")
+        self.assertNotIn("gh attestation verify", md_no_path)
+
+    def test_lean_kernel_action_forwards_theorems_and_skip_flags(self) -> None:
+        fake_res = {
+            "ok": True,
+            "tier_reached": 2,
+            "checks": {"static_preflight": "pass", "lake_build": "pass", "kernel_check": "pass", "axiom_audit": "pass"},
+            "axioms_by_theorem": {"Demo.a": [], "Demo.b": []},
+            "metrics": {"theorems_audited": 2},
+            "attestation": {"oidc_available": False, "oidc_attested": False, "receipt_digest_sha256": "a" * 64},
+            "findings": [],
+        }
+        with mock.patch("vericrate_cli.action_runner.check_lean_kernel", return_value=fake_res) as mocked:
+            code, outputs, _ = run_action(
+                {
+                    "INPUT_MODE": "lean-kernel",
+                    "INPUT_TARGET": "examples/lean-tier2-showcase",
+                    "INPUT_THEOREMS": " Demo.a , , Demo.b ",
+                    "INPUT_SKIP_LEAN4CHECKER": "true",
+                    "INPUT_SKIP_COMPARATOR": "true",
+                    "INPUT_FAIL_ON_ERROR": "true",
+                }
+            )
+        self.assertEqual(code, 0)
+        self.assertEqual(outputs["ok"], "true")
+        mocked.assert_called_once()
+        _, kwargs = mocked.call_args
+        self.assertEqual(kwargs["target_theorems"], ["Demo.a", "Demo.b"])
+        self.assertFalse(kwargs["use_lean4checker"])
+        self.assertFalse(kwargs["use_comparator"])
+
+    def test_action_yml_inputs_and_outputs_match_action_runner_parity(self) -> None:
+        action_text = (ROOT / "action.yml").read_text(encoding="utf-8")
+        action_doc = parse_yaml_lite(action_text)
+        inputs = action_doc["inputs"]
+        outputs_decl = action_doc["outputs"]
+        runner_src = (ROOT / "packages" / "cli" / "vericrate_cli" / "action_runner.py").read_text(
+            encoding="utf-8"
+        )
+
+        # Every declared input in action.yml must be passed as INPUT_<NAME> in action.yml and read in action_runner.py
+        for inp_name in inputs:
+            env_key = "INPUT_" + inp_name.upper().replace("-", "_")
+            self.assertIn(f"{env_key}:", action_text, f"action.yml must map input {inp_name!r} to {env_key}")
+            self.assertIn(f'"{env_key}"', runner_src, f"action_runner.py must read {env_key}")
+
+        # Every declared output in action.yml must be emitted by run_action()
+        _, emitted_outputs, _ = run_action(
+            {
+                "INPUT_MODE": "unknown-mode",
+                "INPUT_TARGET": ".",
+                "INPUT_FAIL_ON_ERROR": "false",
+            }
+        )
+        self.assertEqual(set(outputs_decl.keys()), set(emitted_outputs.keys()))
 
 
 if __name__ == "__main__":

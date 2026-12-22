@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -38,17 +39,23 @@ VALID_PALOMAR_RELATIONSHIPS: frozenset[str] = frozenset(
     }
 )
 
+_LEAN_DECL_PREFIX = (
+    r"(?m)^[ \t]*"
+    r"(?:(?:open|set_option|variable|universe)\b[^\n]*\bin[ \t]+)?"
+    r"(?:@\[[^\]]*\][ \t]*|(?:private|protected|noncomputable|local|scoped|meta)[ \t]+)*"
+)
+
 TRUST_BOUNDARY_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("sorry", re.compile(r"\bsorry\b")),
-    ("custom_axiom", re.compile(r"(?:^|\n)\s*(?:private\s+|protected\s+)?axiom\s+")),
+    ("custom_axiom", re.compile(rf"{_LEAN_DECL_PREFIX}axiom\s+")),
     ("native_decide", re.compile(r"\bnative_decide\b")),
-    ("unsafe", re.compile(r"(?:^|\n)\s*unsafe\s+")),
+    ("unsafe", re.compile(rf"{_LEAN_DECL_PREFIX}(?:partial[ \t]+)?unsafe\s+")),
     ("implemented_by", re.compile(r"@\[[^\]]*\bimplemented_by\b")),
     ("extern_attr", re.compile(r"@\[[^\]]*\bextern\b")),
     ("csimp_attr", re.compile(r"@\[[^\]]*\bcsimp\b")),
-    ("partial_def", re.compile(r"(?:^|\n)\s*(?:private\s+|protected\s+)?partial\s+def\b")),
+    ("partial_def", re.compile(rf"{_LEAN_DECL_PREFIX}(?:unsafe[ \t]+)?partial[ \t]+def\b")),
     ("io_call", re.compile(r"\bIO\.")),
-    ("run_cmd", re.compile(r"(?:^|\n)\s*run_cmd\b")),
+    ("run_cmd", re.compile(rf"{_LEAN_DECL_PREFIX}run_cmd\b")),
 ]
 
 TACTIC_PROOF_PATTERN = re.compile(r":=\s*by\b")
@@ -58,14 +65,65 @@ LEAN_CHAR_LITERAL_RE = re.compile(
 )
 
 
-def strip_lean_comments_and_strings(source: str) -> str:
-    """Strip Lean 4 `--` line comments, nested `/- ... -/` block comments, char literals, and string literals
-    while preserving newlines for accurate line numbering."""
+def _is_within_root(path: Path, root: Path) -> bool:
+    """Return True iff `path` resolves inside `root` without escaping via symlinks or symlink loops."""
+    try:
+        resolved_root = root.resolve(strict=False)
+        resolved_loose = path.resolve(strict=False)
+    except (OSError, RuntimeError):
+        return False
+    if not resolved_loose.is_relative_to(resolved_root):
+        return False
+    try:
+        resolved_strict = path.resolve(strict=True)
+    except FileNotFoundError:
+        try:
+            return not path.is_symlink()
+        except OSError:
+            return False
+    except (OSError, RuntimeError):
+        return False
+    return resolved_strict.is_relative_to(resolved_root)
+
+
+@dataclass(frozen=True)
+class LeanLexResult:
+    """Result of lexing Lean 4 source for comments, strings, raw strings, interpolations, and guillemets."""
+
+    text: str
+    unclosed_comment: bool = False
+    unclosed_string: bool = False
+    unclosed_guillemet: bool = False
+    unclosed_comment_line: int = 1
+    unclosed_string_line: int = 1
+    unclosed_guillemet_line: int = 1
+
+    @property
+    def has_unclosed(self) -> bool:
+        return self.unclosed_comment or self.unclosed_string or self.unclosed_guillemet
+
+
+def lex_lean_source(source: str, *, strip_strings: bool = True) -> LeanLexResult:
+    """Lex Lean 4 source, stripping `--` line comments and nested `/- ... -/` block comments
+    (and optionally string/raw-string/char literals) while:
+      - treating `«...»` guillemet-escaped identifiers atomically,
+      - supporting `r#*"..."#*` raw string literals (without backslash escaping),
+      - keeping live `{...}` expressions inside interpolated strings (`s!"..."`, `m!"..."`, etc.),
+      - preserving line numbers across `\\` + newline continuations,
+      - reporting any unclosed comment, string, or guillemet at EOF for fail-closed handling.
+    """
     out: list[str] = []
     i = 0
     n = len(source)
+    line = 1
     block_depth = 0
-    in_string = False
+    block_start_line = 1
+    string_mode: str | None = None  # "plain" or "interp"
+    raw_hash_count: int | None = None
+    string_start_line = 1
+    interp_stack: list[tuple[int, int]] = []  # (brace_depth, interp_start_line)
+    unclosed_guillemet = False
+    guillemet_start_line = 1
 
     while i < n:
         ch = source[i]
@@ -81,6 +139,7 @@ def strip_lean_comments_and_strings(source: str) -> str:
                 out.append("  ")
                 i += 2
             elif ch == "\n":
+                line += 1
                 out.append("\n")
                 i += 1
             else:
@@ -88,21 +147,122 @@ def strip_lean_comments_and_strings(source: str) -> str:
                 i += 1
             continue
 
-        if in_string:
-            if ch == "\\" and i + 1 < n:
-                out.append("  ")
-                i += 2
-            elif ch == '"':
-                in_string = False
-                out.append('"')
-                i += 1
+        if raw_hash_count is not None:
+            close_end = i + 1 + raw_hash_count
+            if ch == '"' and (
+                raw_hash_count == 0
+                or (
+                    close_end <= n
+                    and source[i + 1 : close_end] == "#" * raw_hash_count
+                )
+            ):
+                if strip_strings:
+                    out.append('"' + (" " * raw_hash_count))
+                else:
+                    out.append(source[i:close_end])
+                i = close_end
+                raw_hash_count = None
             elif ch == "\n":
+                line += 1
                 out.append("\n")
                 i += 1
             else:
-                out.append(" ")
+                out.append(" " if strip_strings else ch)
                 i += 1
             continue
+
+        if string_mode is not None:
+            if ch == "\\" and i + 1 < n:
+                if nxt == "\n":
+                    line += 1
+                    out.append(" \n" if strip_strings else "\\\n")
+                    i += 2
+                elif nxt == "\r" and i + 2 < n and source[i + 2] == "\n":
+                    line += 1
+                    out.append("  \n" if strip_strings else "\\\r\n")
+                    i += 3
+                else:
+                    out.append("  " if strip_strings else (ch + nxt))
+                    i += 2
+            elif ch == '"':
+                string_mode = None
+                out.append('"')
+                i += 1
+            elif string_mode == "interp" and ch == "{":
+                interp_stack.append((0, string_start_line))
+                string_mode = None
+                out.append("{")
+                i += 1
+            elif ch == "\n":
+                line += 1
+                out.append("\n")
+                i += 1
+            else:
+                out.append(" " if strip_strings else ch)
+                i += 1
+            continue
+
+        # Normal Lean code — handle guillemet identifiers and raw strings atomically first
+        if ch == "«":
+            guillemet_start_line = line
+            end_idx = source.find("»", i + 1)
+            if end_idx == -1:
+                unclosed_guillemet = True
+                out.append(source[i:])
+                line += source.count("\n", i)
+                i = n
+                break
+            seg = source[i : end_idx + 1]
+            out.append(seg)
+            line += seg.count("\n")
+            i = end_idx + 1
+            continue
+
+        if ch == "r" and (
+            i == 0
+            or (
+                not source[i - 1].isalnum()
+                and source[i - 1] not in ("_", "'", "!", "?")
+            )
+        ):
+            j = i + 1
+            while j < n and source[j] == "#":
+                j += 1
+            if j < n and source[j] == '"':
+                raw_hash_count = j - (i + 1)
+                string_start_line = line
+                if strip_strings:
+                    out.append(" " * (j - i) + '"')
+                else:
+                    out.append(source[i : j + 1])
+                i = j + 1
+                continue
+
+        if ch == "!" and nxt == '"':
+            string_mode = "interp"
+            string_start_line = line
+            out.append('!"')
+            i += 2
+            continue
+
+        if interp_stack:
+            if ch == "{":
+                depth, sline = interp_stack[-1]
+                interp_stack[-1] = (depth + 1, sline)
+                out.append("{")
+                i += 1
+                continue
+            if ch == "}":
+                depth, sline = interp_stack[-1]
+                if depth == 0:
+                    interp_stack.pop()
+                    string_mode = "interp"
+                    string_start_line = sline
+                else:
+                    interp_stack[-1] = (depth - 1, sline)
+                out.append("}")
+                i += 1
+                continue
 
         if ch == "-" and nxt == "-":
             while i < n and source[i] != "\n":
@@ -111,25 +271,67 @@ def strip_lean_comments_and_strings(source: str) -> str:
             continue
         if ch == "/" and nxt == "-":
             block_depth = 1
+            block_start_line = line
             out.append("  ")
             i += 2
             continue
-        if ch == "'" and (i == 0 or (not source[i - 1].isalnum() and source[i - 1] not in ("_", "'"))):
+        if ch == "'" and (
+            i == 0
+            or (
+                not source[i - 1].isalnum()
+                and source[i - 1] not in ("_", "'", "!", "?")
+            )
+        ):
             char_match = LEAN_CHAR_LITERAL_RE.match(source, i)
             if char_match is not None:
-                out.append(" " * (char_match.end() - i))
+                if strip_strings:
+                    out.append(" " * (char_match.end() - i))
+                else:
+                    out.append(source[i : char_match.end()])
                 i = char_match.end()
                 continue
         if ch == '"':
-            in_string = True
+            string_mode = "plain"
+            string_start_line = line
             out.append('"')
             i += 1
             continue
 
+        if ch == "\n":
+            line += 1
         out.append(ch)
         i += 1
 
-    return "".join(out)
+    unclosed_str = (
+        (string_mode is not None)
+        or (raw_hash_count is not None)
+        or bool(interp_stack)
+    )
+    final_str_line = (
+        string_start_line
+        if (string_mode is not None or raw_hash_count is not None)
+        else (interp_stack[-1][1] if interp_stack else 1)
+    )
+    return LeanLexResult(
+        text="".join(out),
+        unclosed_comment=block_depth > 0,
+        unclosed_string=unclosed_str,
+        unclosed_guillemet=unclosed_guillemet,
+        unclosed_comment_line=block_start_line,
+        unclosed_string_line=final_str_line,
+        unclosed_guillemet_line=guillemet_start_line,
+    )
+
+
+def strip_lean_comments_and_strings(source: str) -> str:
+    """Strip Lean 4 `--` line comments, nested `/- ... -/` block comments, char literals, and string/raw-string
+    literals while preserving live interpolated `{...}` expressions and newlines."""
+    return lex_lean_source(source, strip_strings=True).text
+
+
+def strip_lean_comments_only(source: str) -> str:
+    """Strip Lean 4 `--` line comments and nested `/- ... -/` block comments while preserving string literals."""
+    return lex_lean_source(source, strip_strings=False).text
 
 
 def _check_statement_file(rel_posix: str, cleaned: str) -> list[dict[str, Any]]:
@@ -265,6 +467,78 @@ def _check_review_guide_hashes(
     return findings
 
 
+def _check_safe_repo_file(
+    file_path: Path,
+    repo_dir: Path,
+    findings: list[dict[str, Any]],
+    *,
+    flagged_paths: set[str] | None = None,
+) -> bool:
+    """Return True iff `file_path` is a safe regular file resolving inside `repo_dir`.
+
+    Emits a fail-closed `symlink_escape` error finding before any read if `file_path`
+    is a symlink escaping `repo_dir`, dangling, or forming a symlink loop.
+    """
+    rel = file_path.relative_to(repo_dir).as_posix()
+    try:
+        is_link = file_path.is_symlink()
+    except OSError:
+        is_link = False
+
+    if is_link:
+        if not _is_within_root(file_path, repo_dir):
+            if flagged_paths is None or rel not in flagged_paths:
+                if flagged_paths is not None:
+                    flagged_paths.add(rel)
+                findings.append(
+                    {
+                        "severity": "error",
+                        "code": "symlink_escape",
+                        "file": rel,
+                        "line": 1,
+                        "message": (
+                            f"Symlink {rel!r} resolves outside repository root, is dangling, or forms a loop (fail-closed)"
+                        ),
+                    }
+                )
+            return False
+
+    try:
+        if not file_path.is_file():
+            return False
+    except OSError:
+        if flagged_paths is None or rel not in flagged_paths:
+            if flagged_paths is not None:
+                flagged_paths.add(rel)
+            findings.append(
+                {
+                    "severity": "error",
+                    "code": "symlink_escape",
+                    "file": rel,
+                    "line": 1,
+                    "message": f"Unable to inspect path {rel!r} safely inside repository root (fail-closed)",
+                }
+            )
+        return False
+
+    if not _is_within_root(file_path, repo_dir):
+        if flagged_paths is None or rel not in flagged_paths:
+            if flagged_paths is not None:
+                flagged_paths.add(rel)
+            findings.append(
+                {
+                    "severity": "error",
+                    "code": "symlink_escape",
+                    "file": rel,
+                    "line": 1,
+                    "message": f"Path {rel!r} resolves outside repository root (fail-closed)",
+                }
+            )
+        return False
+
+    return True
+
+
 def check_lean_repo(repo_dir: Path) -> dict[str, Any]:
     """Run fast static Lean 4 / Palomar pre-flight checks on a repository directory."""
     repo_dir = repo_dir.resolve()
@@ -279,14 +553,17 @@ def check_lean_repo(repo_dir: Path) -> dict[str, Any]:
             "findings": [],
         }
 
+    findings: list[dict[str, Any]] = []
+    flagged_symlinks: set[str] = set()
     lean_files: list[Path] = []
     for path in sorted(repo_dir.rglob("*.lean")):
         rel = path.relative_to(repo_dir)
         if any(part in IGNORED_LEAN_DIRS for part in rel.parts):
             continue
+        if not _check_safe_repo_file(path, repo_dir, findings, flagged_paths=flagged_symlinks):
+            continue
         lean_files.append(path)
 
-    findings: list[dict[str, Any]] = []
     statement_files: list[Path] = []
     challenge_files: list[Path] = []
     solution_files: list[Path] = []
@@ -299,7 +576,39 @@ def check_lean_repo(repo_dir: Path) -> dict[str, Any]:
         rel_posix = path.relative_to(repo_dir).as_posix()
         raw = path.read_text(encoding="utf-8-sig", errors="replace")
         total_lines += len(raw.splitlines())
-        cleaned = strip_lean_comments_and_strings(raw)
+        lex_res = lex_lean_source(raw, strip_strings=True)
+        cleaned = lex_res.text
+
+        if lex_res.unclosed_comment:
+            findings.append(
+                {
+                    "severity": "error",
+                    "code": "lean_unclosed_comment",
+                    "file": rel_posix,
+                    "line": lex_res.unclosed_comment_line,
+                    "message": "Unclosed Lean block comment (`/- ... -/`) at EOF (fail-closed)",
+                }
+            )
+        if lex_res.unclosed_string:
+            findings.append(
+                {
+                    "severity": "error",
+                    "code": "lean_unclosed_string",
+                    "file": rel_posix,
+                    "line": lex_res.unclosed_string_line,
+                    "message": "Unclosed Lean string literal at EOF (fail-closed)",
+                }
+            )
+        if lex_res.unclosed_guillemet:
+            findings.append(
+                {
+                    "severity": "error",
+                    "code": "lean_unclosed_guillemet",
+                    "file": rel_posix,
+                    "line": lex_res.unclosed_guillemet_line,
+                    "message": "Unclosed Lean guillemet-escaped identifier (`«...»`) at EOF (fail-closed)",
+                }
+            )
 
         is_statement = path.name.endswith("Statement.lean")
         is_challenge = path.name == "Challenge.lean" or path.name.endswith("Challenge.lean")
@@ -346,22 +655,41 @@ def check_lean_repo(repo_dir: Path) -> dict[str, Any]:
                     }
                 )
 
-    # Check formalization.yaml if present
+    # Guard Lake manifest files against symlink escapes before any downstream reader touches them
+    _check_safe_repo_file(repo_dir / "lakefile.lean", repo_dir, findings, flagged_paths=flagged_symlinks)
+    _check_safe_repo_file(repo_dir / "lakefile.toml", repo_dir, findings, flagged_paths=flagged_symlinks)
+
+    # Check formalization.yaml if present and safely inside repo_dir
     formalization_yaml = repo_dir / "formalization.yaml"
-    if formalization_yaml.is_file():
+    has_formalization_yaml = _check_safe_repo_file(
+        formalization_yaml, repo_dir, findings, flagged_paths=flagged_symlinks
+    )
+    if has_formalization_yaml:
         findings.extend(_check_formalization_yaml(formalization_yaml, repo_dir))
 
-    # Check REVIEW_GUIDE.md SHA-256 pinning if present
+    # Check REVIEW_GUIDE.md SHA-256 pinning if present and safely inside repo_dir
     review_guide = repo_dir / "REVIEW_GUIDE.md"
-    if review_guide.is_file():
+    has_review_guide = _check_safe_repo_file(
+        review_guide, repo_dir, findings, flagged_paths=flagged_symlinks
+    )
+    if has_review_guide:
         findings.extend(_check_review_guide_hashes(review_guide, statement_files, repo_dir))
 
     toolchain_file = repo_dir / "lean-toolchain"
-    toolchain = (
-        toolchain_file.read_text(encoding="utf-8-sig", errors="replace").strip()
-        if toolchain_file.is_file()
-        else None
-    )
+    toolchain: str | None = None
+    if _check_safe_repo_file(toolchain_file, repo_dir, findings, flagged_paths=flagged_symlinks):
+        toolchain = toolchain_file.read_text(encoding="utf-8-sig", errors="replace").strip()
+
+    if not lean_files and not any(f["code"] == "symlink_escape" for f in findings):
+        findings.append(
+            {
+                "severity": "error",
+                "code": "no_lean_files",
+                "file": ".",
+                "line": 1,
+                "message": "No .lean files found in repository directory",
+            }
+        )
 
     error_count = sum(1 for f in findings if f["severity"] == "error")
     return {
@@ -376,21 +704,11 @@ def check_lean_repo(repo_dir: Path) -> dict[str, Any]:
             "statement_files": [p.relative_to(repo_dir).as_posix() for p in statement_files],
             "challenge_files": [p.relative_to(repo_dir).as_posix() for p in challenge_files],
             "solution_files": [p.relative_to(repo_dir).as_posix() for p in solution_files],
-            "has_formalization_yaml": formalization_yaml.is_file(),
-            "has_review_guide": review_guide.is_file(),
+            "has_formalization_yaml": has_formalization_yaml,
+            "has_review_guide": has_review_guide,
             "sorry_count": sorry_count,
             "custom_axiom_count": custom_axiom_count,
             "native_decide_count": native_decide_count,
         },
-        "findings": findings
-        if lean_files
-        else [
-            {
-                "severity": "error",
-                "code": "no_lean_files",
-                "file": ".",
-                "line": 1,
-                "message": "No .lean files found in repository directory",
-            }
-        ],
+        "findings": findings,
     }

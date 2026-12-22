@@ -25,6 +25,13 @@ from .pack_checker import check_pack
 from .semantic_checker import SUPPORTED_PROVIDERS, check_semantic, get_open_rubric
 
 
+def _write_receipt_file(path: Path, data: dict[str, Any]) -> None:
+    """Write a deterministic UTF-8 LF-normalized JSON verification receipt."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = (json.dumps(data, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+    path.write_bytes(payload)
+
+
 def _print_result(data: dict[str, Any], as_json: bool, kind: str) -> None:
     if as_json:
         print(json.dumps(data, indent=2, ensure_ascii=False))
@@ -351,11 +358,7 @@ def main(argv: list[str] | None = None) -> int:
                     run_tests=not args.no_tests,
                 )
                 if args.receipt_out:
-                    args.receipt_out.parent.mkdir(parents=True, exist_ok=True)
-                    args.receipt_out.write_text(
-                        json.dumps(result, indent=2, ensure_ascii=False) + "\n",
-                        encoding="utf-8",
-                    )
+                    _write_receipt_file(args.receipt_out, result)
                 _print_result(result, args.json, "check pack")
                 return 0 if result["ok"] else 1
 
@@ -380,11 +383,7 @@ def main(argv: list[str] | None = None) -> int:
                     timeout_sec=args.timeout,
                 )
                 if args.receipt_out:
-                    args.receipt_out.parent.mkdir(parents=True, exist_ok=True)
-                    args.receipt_out.write_text(
-                        json.dumps(result, indent=2, ensure_ascii=False) + "\n",
-                        encoding="utf-8",
-                    )
+                    _write_receipt_file(args.receipt_out, result)
                 _print_result(result, args.json, "check lean-kernel")
                 return 0 if result["ok"] else 1
 
@@ -425,11 +424,7 @@ def main(argv: list[str] | None = None) -> int:
                     timeout_sec=args.timeout,
                 )
                 if args.receipt_out:
-                    args.receipt_out.parent.mkdir(parents=True, exist_ok=True)
-                    args.receipt_out.write_text(
-                        json.dumps(result, indent=2, ensure_ascii=False) + "\n",
-                        encoding="utf-8",
-                    )
+                    _write_receipt_file(args.receipt_out, result)
                 _print_result(result, args.json, "check semantic")
                 return 0 if result["ok"] else 1
 

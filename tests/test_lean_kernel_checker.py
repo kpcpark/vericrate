@@ -4,23 +4,44 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "packages" / "cli"))
 
+from vericrate_cli.cli import main as cli_main
 from vericrate_cli.lean_checker import check_lean_repo
 from vericrate_cli.lean_kernel_checker import (
     CommandResult,
+    _is_valid_lake_target,
+    _is_valid_lean_ident,
+    _module_name_for_lean_file,
+    _structural_comparator_check,
     check_lean_kernel,
     detect_git_commit_sha,
     discover_lake_src_dirs,
     discover_lean_theorems,
     parse_print_axioms_output,
 )
+
+
+def _symlinks_supported() -> bool:
+    with tempfile.TemporaryDirectory() as tmp:
+        p = Path(tmp)
+        (p / "t").write_text("x", encoding="utf-8")
+        try:
+            os.symlink(p / "t", p / "l")
+            return True
+        except OSError:
+            return False
+
+
+SYMLINKS_SUPPORTED = _symlinks_supported()
 
 
 def _create_lean_project(
@@ -754,6 +775,396 @@ class TestLeanKernelChecker(unittest.TestCase):
             repo_nul.mkdir()
             (repo_nul / "lakefile.toml").write_text('name = "x"\nsrcDir = "src\\u0000evil"\n', encoding="utf-8")
             self.assertEqual(discover_lake_src_dirs(repo_nul), [repo_nul.resolve()])
+
+    def test_lakefile_lean_takes_precedence_over_lakefile_toml_and_supports_dict_and_exe_srcdir(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "both-manifests"
+            (repo / "lean_src").mkdir(parents=True)
+            (repo / "toml_src").mkdir(parents=True)
+            (repo / "lakefile.lean").write_text(
+                'package demo where\n  srcDir := "lean_src"\nlean_lib Demo\n',
+                encoding="utf-8",
+            )
+            (repo / "lakefile.toml").write_text(
+                'name = "demo"\nsrcDir = "toml_src"\n[[lean_lib]]\nname = "Demo"\n',
+                encoding="utf-8",
+            )
+            self.assertEqual(discover_lake_src_dirs(repo), [(repo / "lean_src").resolve()])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "dict-and-exe"
+            (repo / "lib_src").mkdir(parents=True)
+            (repo / "exe_src").mkdir(parents=True)
+            (repo / "lakefile.toml").write_text(
+                'name = "demo"\n\n'
+                '[lean_lib.MyLib]\nsrcDir = "lib_src"\n\n'
+                '[[lean_exe]]\nname = "app"\nsrcDir = "exe_src"\n',
+                encoding="utf-8",
+            )
+            roots = discover_lake_src_dirs(repo)
+            self.assertEqual(
+                roots,
+                [(repo / "exe_src").resolve(), (repo / "lib_src").resolve()],
+            )
+
+    def test_toml_decode_error_and_unsafe_srcdir_fail_closed_before_lake_build(self) -> None:
+        bad_manifests = [
+            ("toml_syntax_error", 'name = "broken\n', "lakefile_toml_parse_error"),
+            ("traversal_srcdir", 'name = "x"\nsrcDir = "../../outside"\n', "invalid_lake_srcdir"),
+            ("absolute_srcdir", 'name = "x"\n[[lean_lib]]\nname = "A"\nsrcDir = "/etc"\n', "invalid_lake_srcdir"),
+            ("bidi_control_srcdir", 'name = "x"\nsrcDir = "src\u202eevil"\n', "invalid_lake_srcdir"),
+            ("variation_selector_srcdir", 'name = "x"\nsrcDir = "src\ufe00evil"\n', "invalid_lake_srcdir"),
+        ]
+        for label, toml_text, expected_code in bad_manifests:
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as tmp:
+                repo = Path(tmp) / "bad-manifest"
+                repo.mkdir()
+                (repo / "lakefile.toml").write_text(toml_text, encoding="utf-8")
+                (repo / "Main.lean").write_text("theorem t : True := trivial\n", encoding="utf-8")
+
+                lake_called = False
+
+                def mock_runner(cmd: list[str], cwd: Path, timeout_sec: int) -> CommandResult:
+                    nonlocal lake_called
+                    lake_called = True
+                    return CommandResult(cmd, 0, "ok", "")
+
+                res = check_lean_kernel(repo, runner=mock_runner, oidc_env={})
+                self.assertFalse(res["ok"], f"{label} must fail closed: {res}")
+                self.assertFalse(lake_called, f"{label}: lake build must not run on invalid manifest/srcDir")
+                self.assertIn(expected_code, {f["code"] for f in res["findings"]}, res["findings"])
+
+        # Also verify lakefile.lean escaping srcDir (including raw string) fails closed before lake build
+        for label, lean_manifest in (
+            ("lakefile_lean_traversal", 'package x where\n  srcDir := "../outside"\n'),
+            ("lakefile_lean_raw_traversal", 'package x where\n  srcDir := r#"../outside"#\n'),
+        ):
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as tmp:
+                repo = Path(tmp) / "bad-lakefile-lean"
+                repo.mkdir()
+                (repo / "lakefile.lean").write_text(lean_manifest, encoding="utf-8")
+                (repo / "Main.lean").write_text("theorem t : True := trivial\n", encoding="utf-8")
+                lake_called = False
+
+                def mock_runner(cmd: list[str], cwd: Path, timeout_sec: int) -> CommandResult:
+                    nonlocal lake_called
+                    lake_called = True
+                    return CommandResult(cmd, 0, "ok", "")
+
+                res = check_lean_kernel(repo, runner=mock_runner, oidc_env={})
+                self.assertFalse(res["ok"], f"{label} must fail closed: {res}")
+                self.assertFalse(lake_called)
+                self.assertIn("invalid_lake_srcdir", {f["code"] for f in res["findings"]})
+
+    def test_rejects_invalid_and_dash_prefixed_lake_build_targets_before_lake_build(self) -> None:
+        self.assertTrue(_is_valid_lake_target("Tier2Showcase"))
+        self.assertTrue(_is_valid_lake_target("Tier2Showcase.Proof"))
+        self.assertTrue(_is_valid_lake_target("Tier2Showcase:olean"))
+        self.assertTrue(_is_valid_lake_target("my-pkg/Tier2Showcase:olean"))
+        for bad in ("--old", "-f", "-Kenv=1", "", "   ", "../evil", "Foo;bar", "Foo\nbar", "Foo\ufe00"):
+            self.assertFalse(_is_valid_lake_target(bad), f"Must reject lake target {bad!r}")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _create_lean_project(Path(tmp))
+            lake_called = False
+
+            def mock_runner(cmd: list[str], cwd: Path, timeout_sec: int) -> CommandResult:
+                nonlocal lake_called
+                lake_called = True
+                return CommandResult(cmd, 0, "ok", "")
+
+            res = check_lean_kernel(
+                repo,
+                runner=mock_runner,
+                lake_build_targets=["--dir=/tmp/evil"],
+                oidc_env={},
+            )
+            self.assertFalse(res["ok"])
+            self.assertEqual(res["checks"]["lake_build"], "fail")
+            self.assertFalse(lake_called, "lake build must not execute on dash-prefixed target")
+            self.assertIn("invalid_lake_target", {f["code"] for f in res["findings"]})
+
+    def test_dash_prefixed_comparator_filename_fails_closed_without_invoking_comparator(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _create_lean_project(Path(tmp))
+            (repo / "-Challenge.lean").write_text(
+                "import DemoStatement\ntheorem chal_thm : DemoStmt := by sorry\n",
+                encoding="utf-8",
+            )
+            (repo / "Solution.lean").write_text(
+                "import DemoStatement\ntheorem chal_thm : DemoStmt := by intro n; exact Nat.add_zero n\n",
+                encoding="utf-8",
+            )
+            self.assertIsNone(_module_name_for_lean_file(repo / "-Challenge.lean", repo))
+
+            comparator_called = False
+
+            def mock_runner(cmd: list[str], cwd: Path, timeout_sec: int) -> CommandResult:
+                nonlocal comparator_called
+                if cmd[:2] == ["lake", "build"]:
+                    return CommandResult(cmd, 0, "ok", "")
+                if cmd[:3] == ["lake", "exe", "lean4checker"] or cmd == ["lean4checker"]:
+                    return CommandResult(cmd, 127, "", "unknown executable", not_found=True)
+                if cmd[:3] == ["lake", "env", "lean"]:
+                    return CommandResult(
+                        cmd,
+                        0,
+                        "'Demo.main_thm' depends on axioms: [propext]\n"
+                        "'chal_thm' depends on axioms: [propext]\n",
+                        "",
+                    )
+                if "comparator" in cmd:
+                    comparator_called = True
+                return CommandResult(cmd, 0, "ok", "")
+
+            res = check_lean_kernel(repo, runner=mock_runner, oidc_env={})
+            self.assertFalse(res["ok"])
+            self.assertEqual(res["checks"]["comparator_check"], "fail")
+            self.assertFalse(comparator_called, "comparator must not run on invalid/dash-prefixed module name")
+            self.assertIn("invalid_module_name", {f["code"] for f in res["findings"]})
+
+    def test_parse_print_axioms_never_erases_prior_axioms_and_detects_conflicts(self) -> None:
+        raw = (
+            "'Demo.main_thm' depends on axioms: [propext, sorryAx]\n"
+            "'Demo.main_thm' does not depend on any axioms\n"
+        )
+        conflicts: list[str] = []
+        parsed = parse_print_axioms_output(raw, conflicts=conflicts)
+        self.assertEqual(parsed["Demo.main_thm"], ["propext", "sorryAx"])
+        self.assertEqual(conflicts, ["Demo.main_thm"])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _create_lean_project(Path(tmp))
+
+            def mock_runner(cmd: list[str], cwd: Path, timeout_sec: int) -> CommandResult:
+                if cmd[:2] == ["lake", "build"]:
+                    return CommandResult(cmd, 0, "ok", "")
+                if cmd[:3] == ["lake", "exe", "lean4checker"] or cmd == ["lean4checker"]:
+                    return CommandResult(cmd, 127, "", "unknown executable", not_found=True)
+                if cmd[:3] == ["lake", "env", "lean"]:
+                    return CommandResult(
+                        cmd,
+                        0,
+                        "'Demo.main_thm' depends on axioms: [propext]\n"
+                        "'Demo.main_thm' does not depend on any axioms\n",
+                        "",
+                    )
+                return CommandResult(cmd, 127, "", "not found", not_found=True)
+
+            res = check_lean_kernel(repo, runner=mock_runner, oidc_env={})
+            self.assertFalse(res["ok"])
+            self.assertEqual(res["checks"]["axiom_audit"], "fail")
+            self.assertIn("axiom_audit_conflict", {f["code"] for f in res["findings"]})
+
+    def test_structural_comparator_fails_closed_when_challenge_has_zero_declarations(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _create_lean_project(Path(tmp))
+            (repo / "Challenge.lean").write_text("-- comment only, no declarations\n", encoding="utf-8")
+            (repo / "Solution.lean").write_text("theorem extra : True := trivial\n", encoding="utf-8")
+
+            sig_findings = _structural_comparator_check(
+                repo / "Challenge.lean", repo / "Solution.lean", repo
+            )
+            self.assertEqual([f["code"] for f in sig_findings], ["comparator_no_challenge_declarations"])
+
+    def test_variation_selectors_rejected_in_lean_ident(self) -> None:
+        self.assertFalse(_is_valid_lean_ident("Demo.main_thm\ufe00"))
+        self.assertFalse(_is_valid_lean_ident("Demo.main_thm\U000e0100"))
+        self.assertTrue(_is_valid_lean_ident("Demo.main_thm'"))
+
+    def test_no_theorems_audited_message_references_cli_theorem_flag(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _create_lean_project(Path(tmp))
+            (repo / "DemoProof.lean").write_text("def only_def : Nat := 1\n", encoding="utf-8")
+
+            def mock_runner(cmd: list[str], cwd: Path, timeout_sec: int) -> CommandResult:
+                if cmd[:2] == ["lake", "build"]:
+                    return CommandResult(cmd, 0, "ok", "")
+                if cmd[:3] == ["lake", "exe", "lean4checker"] or cmd == ["lean4checker"]:
+                    return CommandResult(cmd, 127, "", "unknown executable", not_found=True)
+                return CommandResult(cmd, 127, "", "unexpected", not_found=True)
+
+            res = check_lean_kernel(repo, runner=mock_runner, oidc_env={})
+            self.assertFalse(res["ok"])
+            no_thm = next(f for f in res["findings"] if f["code"] == "no_theorems_audited")
+            self.assertIn("--theorem", no_thm["message"])
+            self.assertNotIn("--theorems", no_thm["message"])
+
+    def test_missing_repo_dir_preserves_error_and_finding(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            missing = Path(tmp) / "does-not-exist"
+            res = check_lean_kernel(missing, oidc_env={})
+            self.assertFalse(res["ok"])
+            self.assertIn("error", res)
+            self.assertIn("Directory not found", res["error"])
+            self.assertIn("repo_dir_not_found", {f["code"] for f in res["findings"]})
+
+    def test_macro_generated_theorem_fallback_empty_theorem_normalization_and_dotted_section_pop(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _create_lean_project(Path(tmp))
+            (repo / "DemoProof.lean").write_text(
+                "import DemoStatement\n"
+                "namespace Outer\n"
+                "section Helper.Sub\n"
+                "end Helper.Sub\n"
+                "section Split.Sec\n"
+                "end Sec\n"
+                "end Split\n"
+                "theorem visible_thm : True := trivial\n"
+                "end Outer\n",
+                encoding="utf-8",
+            )
+            _, thms = discover_lean_theorems(repo)
+            self.assertIn(("DemoProof", "Outer.visible_thm"), thms)
+
+            captured: list[str] = []
+
+            def mock_runner(cmd: list[str], cwd: Path, timeout_sec: int) -> CommandResult:
+                if cmd[:2] == ["lake", "build"]:
+                    return CommandResult(cmd, 0, "ok", "")
+                if cmd[:3] == ["lake", "exe", "lean4checker"] or cmd == ["lean4checker"]:
+                    return CommandResult(cmd, 127, "", "unknown executable", not_found=True)
+                if cmd[:3] == ["lake", "env", "lean"]:
+                    src = Path(cmd[3]).read_text(encoding="utf-8")
+                    captured.append(src)
+                    if "MacroGen.thm" in src:
+                        return CommandResult(cmd, 0, "'MacroGen.thm' does not depend on any axioms\n", "")
+                    return CommandResult(cmd, 0, "'Outer.visible_thm' does not depend on any axioms\n", "")
+                return CommandResult(cmd, 127, "", "not found", not_found=True)
+
+            # Empty `--theorem ""` falls back consistently to auto-discovered theorems
+            res_empty = check_lean_kernel(repo, runner=mock_runner, target_theorems=[""], oidc_env={})
+            self.assertTrue(res_empty["ok"], res_empty)
+            self.assertIn("Outer.visible_thm", res_empty["axioms_by_theorem"])
+
+            # Macro-generated theorem not statically discovered imports all discovered modules
+            res_macro = check_lean_kernel(
+                repo, runner=mock_runner, target_theorems=["MacroGen.thm"], oidc_env={}
+            )
+            self.assertTrue(res_macro["ok"], res_macro)
+            self.assertIn("import DemoProof", captured[-1])
+            self.assertIn("#print axioms MacroGen.thm", captured[-1])
+
+    def test_path_lean4checker_lean4checker_failed_and_lake_build_timeout(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _create_lean_project(Path(tmp))
+
+            # 1. path-lean4checker success
+            def runner_path_l4c(cmd: list[str], cwd: Path, timeout_sec: int) -> CommandResult:
+                if cmd[:2] == ["lake", "build"]:
+                    return CommandResult(cmd, 0, "ok", "")
+                if cmd[:3] == ["lake", "exe", "lean4checker"]:
+                    return CommandResult(cmd, 1, "", "unknown executable lean4checker")
+                if cmd == ["lean4checker"]:
+                    return CommandResult(cmd, 0, "ok", "")
+                if cmd[:3] == ["lake", "env", "lean"]:
+                    return CommandResult(cmd, 0, "'Demo.main_thm' does not depend on any axioms\n", "")
+                return CommandResult(cmd, 127, "", "not found", not_found=True)
+
+            res_ok = check_lean_kernel(repo, runner=runner_path_l4c, oidc_env={})
+            self.assertTrue(res_ok["ok"], res_ok)
+            self.assertEqual(res_ok["metrics"]["lean4checker_mode"], "path-lean4checker")
+
+            # 2. lean4checker_failed
+            def runner_l4c_fail(cmd: list[str], cwd: Path, timeout_sec: int) -> CommandResult:
+                if cmd[:2] == ["lake", "build"]:
+                    return CommandResult(cmd, 0, "ok", "")
+                if cmd[:3] == ["lake", "exe", "lean4checker"]:
+                    return CommandResult(cmd, 1, "", "kernel type mismatch")
+                if cmd[:3] == ["lake", "env", "lean"]:
+                    return CommandResult(cmd, 0, "'Demo.main_thm' does not depend on any axioms\n", "")
+                return CommandResult(cmd, 127, "", "not found", not_found=True)
+
+            res_l4c = check_lean_kernel(repo, runner=runner_l4c_fail, oidc_env={})
+            self.assertFalse(res_l4c["ok"])
+            self.assertIn("lean4checker_failed", {f["code"] for f in res_l4c["findings"]})
+
+            # 3. lake_build_timeout
+            def runner_timeout(cmd: list[str], cwd: Path, timeout_sec: int) -> CommandResult:
+                return CommandResult(cmd, 124, "", "timed out", timed_out=True)
+
+            res_to = check_lean_kernel(repo, runner=runner_timeout, oidc_env={})
+            self.assertFalse(res_to["ok"])
+            self.assertEqual(res_to["checks"]["lake_build"], "fail")
+            self.assertIn("lake_build_timeout", {f["code"] for f in res_to["findings"]})
+
+    def test_symlink_in_srcdir_resolving_outside_srcdir_and_symlink_challenge_fail_closed_mocked(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            outside = base / "outside.lean"
+            outside.write_text("theorem ext : True := trivial\n", encoding="utf-8")
+
+            repo = base / "repo"
+            (repo / "src").mkdir(parents=True)
+            (repo / "other").mkdir(parents=True)
+            (repo / "lakefile.toml").write_text('name = "x"\nsrcDir = "src"\n', encoding="utf-8")
+            (repo / "src" / "Sneaky.lean").write_text("theorem s : True := trivial\n", encoding="utf-8")
+            (repo / "other" / "Sneaky.lean").write_text("theorem s : True := trivial\n", encoding="utf-8")
+            (repo / "src" / "Challenge.lean").write_text("theorem c : True := by sorry\n", encoding="utf-8")
+            (repo / "src" / "Solution.lean").write_text("theorem c : True := trivial\n", encoding="utf-8")
+
+            orig_resolve = Path.resolve
+            orig_is_symlink = Path.is_symlink
+
+            def fake_resolve(self: Path, strict: bool = False) -> Path:
+                if self.name == "Sneaky.lean" and self.parent.name == "src":
+                    return (repo / "other" / "Sneaky.lean").resolve()
+                if self.name == "Challenge.lean":
+                    return outside.resolve()
+                return orig_resolve(self, strict=strict)
+
+            def fake_is_symlink(self: Path) -> bool:
+                if self.name in ("Sneaky.lean", "Challenge.lean") and self.parent.name == "src":
+                    return True
+                return orig_is_symlink(self)
+
+            with mock.patch.object(Path, "resolve", fake_resolve), mock.patch.object(
+                Path, "is_symlink", fake_is_symlink
+            ):
+                errs: list[dict] = []
+                discover_lean_theorems(repo, errors=errs)
+                self.assertIn("symlink_escape", {e["code"] for e in errs})
+                self.assertIsNone(_module_name_for_lean_file(repo / "src" / "Challenge.lean", repo))
+                sig_errs = _structural_comparator_check(
+                    repo / "src" / "Challenge.lean", repo / "src" / "Solution.lean", repo
+                )
+                self.assertIn("symlink_escape", {e["code"] for e in sig_errs})
+
+    @unittest.skipUnless(SYMLINKS_SUPPORTED, "OS does not permit unprivileged symlinks")
+    def test_real_symlink_inside_srcdir_pointing_outside_srcdir_fails_closed_before_lake_build(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "repo"
+            (repo / "src").mkdir(parents=True)
+            (repo / "other").mkdir(parents=True)
+            (repo / "lakefile.toml").write_text('name = "x"\nsrcDir = "src"\n', encoding="utf-8")
+            (repo / "other" / "Target.lean").write_text("theorem hidden : True := trivial\n", encoding="utf-8")
+            os.symlink(repo / "other" / "Target.lean", repo / "src" / "Sneaky.lean")
+
+            errs: list[dict] = []
+            discover_lean_theorems(repo, errors=errs)
+            self.assertIn("symlink_escape", {e["code"] for e in errs})
+
+            lake_called = False
+
+            def mock_runner(cmd: list[str], cwd: Path, timeout_sec: int) -> CommandResult:
+                nonlocal lake_called
+                lake_called = True
+                return CommandResult(cmd, 0, "ok", "")
+
+            res = check_lean_kernel(repo, runner=mock_runner, oidc_env={})
+            self.assertFalse(res["ok"])
+            self.assertFalse(lake_called)
+            self.assertIn("symlink_escape", {f["code"] for f in res["findings"]})
+
+    def test_cli_receipt_out_writes_lf_only_bytes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            receipt_file = Path(tmp) / "cli-receipt.json"
+            pack_dir = ROOT / "packs" / "zero-error-financial-reconciler"
+            code = cli_main(["check", "pack", str(pack_dir), "--receipt-out", str(receipt_file)])
+            self.assertEqual(code, 0)
+            raw_bytes = receipt_file.read_bytes()
+            self.assertNotIn(b"\r\n", raw_bytes, "CLI --receipt-out must write LF-only UTF-8 bytes")
+            self.assertTrue(raw_bytes.endswith(b"\n"))
 
 
 if __name__ == "__main__":

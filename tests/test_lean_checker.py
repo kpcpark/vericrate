@@ -3,15 +3,37 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "packages" / "cli"))
 
-from vericrate_cli.lean_checker import check_lean_repo, strip_lean_comments_and_strings
+from vericrate_cli.lean_checker import (
+    _is_within_root,
+    check_lean_repo,
+    lex_lean_source,
+    strip_lean_comments_and_strings,
+    strip_lean_comments_only,
+)
+
+
+def _symlinks_supported() -> bool:
+    with tempfile.TemporaryDirectory() as tmp:
+        p = Path(tmp)
+        (p / "t").write_text("x", encoding="utf-8")
+        try:
+            os.symlink(p / "t", p / "l")
+            return True
+        except OSError:
+            return False
+
+
+SYMLINKS_SUPPORTED = _symlinks_supported()
 
 
 class TestLeanChecker(unittest.TestCase):
@@ -123,6 +145,220 @@ class TestLeanChecker(unittest.TestCase):
             self.assertFalse(res["ok"])
             self.assertEqual(res["metrics"]["sorry_count"], 1)
             self.assertIn("lean_sorry", {f["code"] for f in res["findings"]})
+
+    def test_raw_strings_guillemets_and_interpolated_strings_cannot_bypass_scanner(self) -> None:
+        cases = [
+            (
+                "raw_1_hash_odd_quote",
+                'def s := r#"hello " world"#\ntheorem sneaky : False := by sorry\n',
+                "lean_sorry",
+            ),
+            (
+                "raw_0_hash_trailing_backslash",
+                'def s := r"foo\\"\ntheorem sneaky : False := by sorry\n',
+                "lean_sorry",
+            ),
+            (
+                "guillemet_with_quote",
+                'def «a " b» : Nat := 1\ntheorem sneaky : False := by sorry\n',
+                "lean_sorry",
+            ),
+            (
+                "guillemet_with_block_comment",
+                "def «a /- b» : Nat := 1\ntheorem sneaky : False := by sorry\n",
+                "lean_sorry",
+            ),
+            (
+                "guillemet_with_line_comment",
+                "def «a -- b» : Nat := 1\ntheorem sneaky : False := by sorry\n",
+                "lean_sorry",
+            ),
+            (
+                "interpolated_s_bang_expr",
+                'def a : String := s!"val={(by sorry : Nat)}"\n',
+                "lean_sorry",
+            ),
+            (
+                "interpolated_nested_string_and_comment",
+                'def a : String := s!"prefix { let x := "}"; -- }\n  by sorry } suffix"\n',
+                "lean_sorry",
+            ),
+            (
+                "interpolated_nested_interp_native_decide",
+                'def a : String := s!"outer { s!"inner {(by native_decide : Bool)}" }"\n',
+                "lean_native_decide",
+            ),
+            (
+                "ident_bang_and_qmark_before_prime",
+                'def foo!\' : Nat := 1\ndef bar?\' : Char := \'"\'\ntheorem sneaky : False := by sorry\n',
+                "lean_sorry",
+            ),
+        ]
+        for label, src, expected_code in cases:
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as tmp:
+                repo = Path(tmp)
+                (repo / "Bypass.lean").write_text(src, encoding="utf-8")
+                res = check_lean_repo(repo)
+                self.assertFalse(res["ok"], f"{label} must fail closed: {res}")
+                self.assertIn(expected_code, {f["code"] for f in res["findings"]}, res["findings"])
+
+    def test_benign_raw_and_interpolated_string_text_does_not_false_positive(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            (repo / "Benign.lean").write_text(
+                'def r1 := r##"contains "# and sorry and axiom bad : False"##\n'
+                'def s1 (n : Nat) := s!"literal \\{sorry} text sorry {n + 1}"\n'
+                "theorem ok_thm : True := trivial\n",
+                encoding="utf-8",
+            )
+            res = check_lean_repo(repo)
+            self.assertTrue(res["ok"], res)
+            self.assertEqual(res["metrics"]["sorry_count"], 0)
+            self.assertEqual(res["metrics"]["custom_axiom_count"], 0)
+
+    def test_unclosed_comment_string_raw_string_and_guillemet_fail_closed(self) -> None:
+        cases = [
+            ("unclosed_block_comment", "theorem a : True := trivial\n/- never closed\n", "lean_unclosed_comment"),
+            ("unclosed_plain_string", 'def a := "never closed\n', "lean_unclosed_string"),
+            ("unclosed_raw_string", 'def a := r#"never closed\n', "lean_unclosed_string"),
+            ("unclosed_interp_brace", 'def a := s!"hello { 1\n', "lean_unclosed_string"),
+            ("unclosed_guillemet", "def «never_closed : Nat := 1\n", "lean_unclosed_guillemet"),
+        ]
+        for label, src, expected_code in cases:
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as tmp:
+                repo = Path(tmp)
+                (repo / "Unclosed.lean").write_text(src, encoding="utf-8")
+                res = check_lean_repo(repo)
+                self.assertFalse(res["ok"], f"{label} must fail closed: {res}")
+                self.assertIn(expected_code, {f["code"] for f in res["findings"]}, res["findings"])
+
+    def test_string_line_continuation_preserves_exact_line_numbers(self) -> None:
+        src = 'def s := "hello \\\n  world"\ntheorem sneaky : False := by sorry\n'
+        lex_res = lex_lean_source(src, strip_strings=True)
+        self.assertFalse(lex_res.has_unclosed)
+        self.assertEqual(len(lex_res.text.splitlines()), 3)
+        self.assertEqual(len(strip_lean_comments_only(src).splitlines()), 3)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            (repo / "Cont.lean").write_text(src, encoding="utf-8")
+            res = check_lean_repo(repo)
+            self.assertFalse(res["ok"])
+            sorry_findings = [f for f in res["findings"] if f["code"] == "lean_sorry"]
+            self.assertEqual(len(sorry_findings), 1)
+            self.assertEqual(sorry_findings[0]["line"], 3)
+
+    def test_trust_boundary_modifier_prefixes_detected(self) -> None:
+        cases = [
+            ("open_in_axiom", "open Foo in axiom bad : False\n", "lean_custom_axiom"),
+            ("attr_axiom", "@[simp] axiom bad : False\n", "lean_custom_axiom"),
+            ("noncomputable_axiom", "noncomputable axiom bad : False\n", "lean_custom_axiom"),
+            ("local_axiom", "local axiom bad : False\n", "lean_custom_axiom"),
+            ("scoped_axiom", "scoped axiom bad : False\n", "lean_custom_axiom"),
+            ("open_attr_private_unsafe", "open Foo in @[simp] private noncomputable unsafe def bad : Nat := 1\n", "lean_unsafe"),
+            ("local_partial_def", "local partial def loop : Nat := loop\n", "lean_partial_def"),
+            ("scoped_partial_def", "scoped partial def loop : Nat := loop\n", "lean_partial_def"),
+            ("noncomputable_partial_def", "noncomputable partial def loop : Nat := loop\n", "lean_partial_def"),
+            ("open_in_run_cmd", "open Lean in run_cmd return ()\n", "lean_run_cmd"),
+        ]
+        for label, src, expected_code in cases:
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as tmp:
+                repo = Path(tmp)
+                (repo / "Mod.lean").write_text(src, encoding="utf-8")
+                res = check_lean_repo(repo)
+                self.assertFalse(res["ok"], f"{label} must be rejected: {res}")
+                self.assertIn(expected_code, {f["code"] for f in res["findings"]}, res["findings"])
+
+    def test_challenge_file_allows_sorry_but_blocks_solution_import_and_axiom(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            (repo / "Challenge.lean").write_text(
+                "theorem chal_stub : True := by sorry\n",
+                encoding="utf-8",
+            )
+            res_ok = check_lean_repo(repo)
+            self.assertTrue(res_ok["ok"], res_ok)
+            self.assertEqual(res_ok["metrics"]["sorry_count"], 0)
+
+            (repo / "Challenge.lean").write_text(
+                "import MyPkg.Solution\n"
+                "axiom sneak : False\n"
+                "theorem chal_stub : False := by sorry\n",
+                encoding="utf-8",
+            )
+            res_bad = check_lean_repo(repo)
+            self.assertFalse(res_bad["ok"])
+            codes = {f["code"] for f in res_bad["findings"]}
+            self.assertIn("challenge_imports_solution", codes)
+            self.assertIn("lean_custom_axiom", codes)
+
+    def test_symlink_escape_and_loop_fail_closed_mocked(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            outside = base / "outside_secret.txt"
+            outside.write_text("TOP_SECRET_TOOLCHAIN\n", encoding="utf-8")
+            repo = base / "repo"
+            repo.mkdir()
+            (repo / "Good.lean").write_text("theorem ok : True := trivial\n", encoding="utf-8")
+            (repo / "lean-toolchain").write_text("leanprover/lean4:v4.36.0\n", encoding="utf-8")
+            (repo / "lakefile.toml").write_text('name = "demo"\n', encoding="utf-8")
+
+            orig_resolve = Path.resolve
+            orig_is_symlink = Path.is_symlink
+
+            def fake_resolve(self: Path, strict: bool = False) -> Path:
+                if self.name == "lean-toolchain":
+                    return outside.resolve()
+                if self.name == "lakefile.toml":
+                    raise RuntimeError("Symlink loop")
+                return orig_resolve(self, strict=strict)
+
+            def fake_is_symlink(self: Path) -> bool:
+                if self.name in ("lean-toolchain", "lakefile.toml"):
+                    return True
+                return orig_is_symlink(self)
+
+            with mock.patch.object(Path, "resolve", fake_resolve), mock.patch.object(
+                Path, "is_symlink", fake_is_symlink
+            ):
+                self.assertFalse(_is_within_root(repo / "lean-toolchain", repo))
+                self.assertFalse(_is_within_root(repo / "lakefile.toml", repo))
+                res = check_lean_repo(repo)
+
+            self.assertFalse(res["ok"])
+            self.assertIsNone(res["toolchain"])
+            symlink_files = {f["file"] for f in res["findings"] if f["code"] == "symlink_escape"}
+            self.assertIn("lean-toolchain", symlink_files)
+            self.assertIn("lakefile.toml", symlink_files)
+
+    @unittest.skipUnless(SYMLINKS_SUPPORTED, "OS does not permit unprivileged symlinks")
+    def test_real_symlinks_escaping_repo_root_fail_closed_without_exfiltration(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            outside_secret = base / "secret.txt"
+            outside_secret.write_text("SECRET_DO_NOT_READ\n", encoding="utf-8")
+            outside_lean = base / "outside.lean"
+            outside_lean.write_text("theorem ext : True := trivial\n", encoding="utf-8")
+
+            repo = base / "repo"
+            repo.mkdir()
+            (repo / "Good.lean").write_text("theorem ok : True := trivial\n", encoding="utf-8")
+            os.symlink(outside_lean, repo / "Escaped.lean")
+            os.symlink(outside_secret, repo / "lean-toolchain")
+            os.symlink(outside_secret, repo / "formalization.yaml")
+            os.symlink(outside_secret, repo / "REVIEW_GUIDE.md")
+            os.symlink(outside_secret, repo / "lakefile.toml")
+
+            res = check_lean_repo(repo)
+            self.assertFalse(res["ok"])
+            self.assertIsNone(res["toolchain"])
+            self.assertFalse(res["metrics"]["has_formalization_yaml"])
+            self.assertFalse(res["metrics"]["has_review_guide"])
+            symlink_files = {f["file"] for f in res["findings"] if f["code"] == "symlink_escape"}
+            self.assertEqual(
+                symlink_files,
+                {"Escaped.lean", "lean-toolchain", "formalization.yaml", "REVIEW_GUIDE.md", "lakefile.toml"},
+            )
 
 
 if __name__ == "__main__":

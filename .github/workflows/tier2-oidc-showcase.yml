@@ -8,6 +8,8 @@ on:
       - "packages/cli/vericrate_cli/lean_checker.py"
       - "packages/cli/vericrate_cli/lean_kernel_checker.py"
       - "packages/cli/vericrate_cli/action_runner.py"
+      - "packages/cli/vericrate_cli/cli.py"
+      - "packages/cli/vericrate_cli/yaml_lite.py"
       - "action.yml"
       - ".github/workflows/tier2-oidc-showcase.yml"
   pull_request:
@@ -17,6 +19,8 @@ on:
       - "packages/cli/vericrate_cli/lean_checker.py"
       - "packages/cli/vericrate_cli/lean_kernel_checker.py"
       - "packages/cli/vericrate_cli/action_runner.py"
+      - "packages/cli/vericrate_cli/cli.py"
+      - "packages/cli/vericrate_cli/yaml_lite.py"
       - "action.yml"
       - ".github/workflows/tier2-oidc-showcase.yml"
   workflow_dispatch:
@@ -33,15 +37,15 @@ jobs:
       attestations: write
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
 
       - name: Cache elan toolchains
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/.elan
           key: elan-${{ runner.os }}-${{ hashFiles('examples/lean-tier2-showcase/lean-toolchain') }}
@@ -49,8 +53,12 @@ jobs:
       - name: Install elan and pinned Lean 4 toolchain
         run: |
           set -euo pipefail
+          trap 'rm -f /tmp/elan-init.sh' EXIT
+          ELAN_COMMIT="a39a93da45933cf1244b1cda1a300b5804366a15"
+          ELAN_INIT_SHA256="4e745b036b1b79a11c88efd607032cf10bf81ed51eada7a8428078975cb26727"
           if [ ! -x "$HOME/.elan/bin/elan" ]; then
-            curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh -o /tmp/elan-init.sh
+            curl -fsSL "https://raw.githubusercontent.com/leanprover/elan/${ELAN_COMMIT}/elan-init.sh" -o /tmp/elan-init.sh
+            echo "${ELAN_INIT_SHA256}  /tmp/elan-init.sh" | sha256sum -c -
             sh /tmp/elan-init.sh -y --no-modify-path --default-toolchain none
             rm -f /tmp/elan-init.sh
           fi
@@ -68,7 +76,8 @@ jobs:
           lake --version
           lake build
 
-      # External repositories use `uses: kpcpark/vericrate@v0.2.3` (or `@main` / next tag);
+      # External repositories should pin `uses: kpcpark/vericrate@<commit-sha>` (or `@v0.2.4+` once released)
+      # for Lake `srcDir` resolution, `receipt-file-sha256`, `receipt-digest-sha256`, and the OIDC Step Summary;
       # inside this repository, `uses: ./` exercises the current commit's action.yml & CLI.
       - name: Run VeriCrate Tier 2 lean-kernel gate (kpcpark/vericrate)
         id: vericrate-tier2
@@ -152,7 +161,7 @@ jobs:
       - name: Attest Tier 2 receipt via GitHub OIDC (actions/attest-build-provenance@v2)
         id: attest-receipt
         if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
         with:
           subject-path: ${{ steps.vericrate-tier2.outputs.receipt-path }}
 
@@ -172,7 +181,9 @@ jobs:
           for attempt in 1 2 3 4 5; do
             if gh attestation verify "$RECEIPT_PATH" \
               --repo "$REPO_NAME" \
-              --signer-workflow "$SIGNER_WORKFLOW"; then
+              --signer-workflow "$SIGNER_WORKFLOW" \
+              --predicate-type https://slsa.dev/provenance/v1 \
+              --deny-self-hosted-runners; then
               verified=1
               break
             fi
@@ -194,13 +205,13 @@ jobs:
             echo "| **Signer Workflow** | \`${SIGNER_WORKFLOW}\` |"
             echo ""
             echo "\`\`\`bash"
-            echo "gh attestation verify $(basename "$RECEIPT_PATH") --repo ${REPO_NAME} --signer-workflow ${SIGNER_WORKFLOW}"
+            echo "gh attestation verify $(basename "$RECEIPT_PATH") --repo ${REPO_NAME} --signer-workflow ${SIGNER_WORKFLOW} --predicate-type https://slsa.dev/provenance/v1 --deny-self-hosted-runners"
             echo "\`\`\`"
             echo ""
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload Tier 2 Lean 4 verification receipt artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: tier2-lean-kernel-receipt
           path: ${{ steps.vericrate-tier2.outputs.receipt-path }}

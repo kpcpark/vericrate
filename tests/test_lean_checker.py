@@ -206,11 +206,14 @@ class TestLeanChecker(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
             (repo / "Benign.lean").write_text(
+                "def rel (a b : Nat) : Prop := a ≤ b\n"
+                'infix:50 " ≤r " => rel\n'
                 'def r1 := r##"contains "# and sorry and axiom bad : False"##\n'
                 'def s1 (n : Nat) := s!"literal \\{sorry} text sorry {n + 1}"\n'
                 'def f1 (n : Nat) := f! "literal \\{sorry} text {n + 1}"\n'
+                'def mt1 : Lean.MacroM Unit := Macro.trace[/- sorry -/ debug] "literal \\{sorry} ok"\n'
                 'def p1 : Nat := panic!"{"\n'
-                "theorem ok_thm : True := trivial\n",
+                "theorem ok_thm : 1 ≤r 2 := Nat.le_succ 1\n",
                 encoding="utf-8",
             )
             res = check_lean_repo(repo)
@@ -421,10 +424,17 @@ class TestLeanChecker(unittest.TestCase):
                 "lean_sorry",
             ),
             (
-                "guillemet_s_bang_non_interpolated_sorry",
-                'def a := «x»s!"{"\n'
+                "dotted_guillemet_s_bang_non_interpolated_sorry",
+                'def a := «x».s!"{"\n'
                 "theorem sneaky : False := by sorry\n"
                 'def t := "}"\n',
+                "lean_sorry",
+            ),
+            (
+                "guillemet_ident_followed_by_builtin_s_bang_interp_sorry",
+                "syntax ident term : term\n"
+                "macro_rules | `($_:ident $t:term) => `($t)\n"
+                'def a := «x»s!"{(by sorry : Nat)}"\n',
                 "lean_sorry",
             ),
             (
@@ -486,10 +496,18 @@ class TestLeanChecker(unittest.TestCase):
                 "lean_sorry",
             ),
             (
-                "guillemet_r_plain_string_sorry",
-                'def a := «x»r"foo\\"bar"\n'
+                "dotted_guillemet_r_plain_string_sorry",
+                'def a := «x».r"foo\\"bar"\n'
                 "theorem sneaky : False := by sorry\n"
-                'def b := ""\n',
+                'def b := "x\\"y"\n',
+                "lean_sorry",
+            ),
+            (
+                "guillemet_ident_followed_by_raw_string_sorry",
+                'macro _x:ident s:str : term => `($s)\n'
+                'def a := «x»r"foo\\"\n'
+                "theorem sneaky : False := by sorry\n"
+                'def b := "x\\"y"\n',
                 "lean_sorry",
             ),
             (
@@ -562,6 +580,179 @@ class TestLeanChecker(unittest.TestCase):
                 "def p := Lean.Parser.interpolatedStrFn\n",
                 "lean_interpolated_str_syntax",
             ),
+            (
+                "same_line_import_lean_m_bang_interp_sorry",
+                'import Lean def a : Lean.MessageData := m!"{(by sorry : Nat)}"\n',
+                "lean_sorry",
+            ),
+            (
+                "import_lean_meta_basic_m_bang_interp_sorry",
+                "import Lean.Meta.Basic\n"
+                'def a : Lean.MessageData := m!"{(by sorry : Nat)}"\n',
+                "lean_sorry",
+            ),
+            (
+                "import_lean_elab_command_m_bang_interp_sorry",
+                "import Lean.Elab.Command\n"
+                'def a : Lean.MessageData := m!"{(by sorry : Nat)}"\n',
+                "lean_sorry",
+            ),
+            (
+                "import_lean_elab_tactic_m_bang_interp_sorry",
+                "import Lean.Elab.Tactic\n"
+                'def a : Lean.MessageData := m!"{(by sorry : Nat)}"\n',
+                "lean_sorry",
+            ),
+            (
+                "import_lean_non_message_leaf_m_bang_plain_sorry",
+                "import Lean.Elab.InfoTree.Types\n"
+                'macro "m!" s:str : term => `($s)\n'
+                'def a := m!"{"\n'
+                "theorem sneaky : False := by sorry\n"
+                'def t := "}"\n',
+                "lean_sorry",
+            ),
+            (
+                "multiline_public_meta_import_lean_m_bang_sorry",
+                "module\npublic meta\nimport all «Lean».«Message»\n"
+                'meta def a : Lean.MessageData := m!"{(by sorry : Nat)}"\n',
+                "lean_sorry",
+            ),
+            (
+                "builtin_throwError_with_import_lean_interp_sorry",
+                "import Lean\n"
+                'def f : Lean.CoreM Unit := throwError "{(by sorry : Nat)}"\n',
+                "lean_sorry",
+            ),
+            (
+                "qualified_lean_throwError_plain_string_sorry",
+                "import Lean\n"
+                'def f : Lean.CoreM Unit := Lean.throwError "{"\n'
+                "theorem sneaky : False := by sorry\n"
+                'def b := "}"\n',
+                "lean_sorry",
+            ),
+            (
+                "builtin_macro_trace_no_import_lean_interp_sorry",
+                'def f : Lean.MacroM Unit := Macro.trace[debug] "{(by sorry : Nat)}"\n',
+                "lean_sorry",
+            ),
+            (
+                "builtin_macro_trace_multiline_bracket_interp_sorry",
+                'def f : Lean.MacroM Unit := Macro.trace[\n  debug] "{(by sorry : Nat)}"\n',
+                "lean_sorry",
+            ),
+            (
+                "dbg_trace_term_interp_blocked",
+                "theorem sneaky : True := by\n"
+                '  let _ : Nat := dbg_trace "{(by sorry : Nat)}"; 0\n'
+                "  trivial\n",
+                "lean_dbg_trace",
+            ),
+            (
+                "dbg_trace_tactic_plain_brace_blocked",
+                "theorem ok : True := by\n"
+                '  dbg_trace "{"\n'
+                "  trivial\n"
+                "theorem sneaky : False := by sorry\n"
+                'def b := "}"\n',
+                "lean_sorry",
+            ),
+            (
+                "macro_foo_s_bang_shadow_blocked",
+                'macro "foo" "s!" s:str : term => `($s)\n'
+                'def a := foo s!"{"\n'
+                "theorem sneaky : False := by sorry\n"
+                'def b := "}"\n',
+                "lean_interpolated_str_syntax",
+            ),
+            (
+                "macro_foo_println_bang_shadow_blocked",
+                'macro "foo" "println!" s:str : term => `($s)\n'
+                'def a := foo println!"{"\n'
+                "theorem sneaky : False := by sorry\n"
+                'def b := "}"\n',
+                "lean_interpolated_str_syntax",
+            ),
+            (
+                "macro_paren_and_raw_s_bang_shadow_blocked",
+                'macro ("foo" r#"s!"#) s:str : term => `($s)\n'
+                'def a := foo s!"{"\n'
+                "theorem sneaky : False := by sorry\n"
+                'def b := "}"\n',
+                "lean_interpolated_str_syntax",
+            ),
+            (
+                "same_line_import_init_macro_s_bang_shadow_blocked",
+                'import Init macro "foo" "s!" s:str : term => `($s)\n'
+                'def a := foo s!"{"\n'
+                "theorem sneaky : False := by sorry\n"
+                'def b := "}"\n',
+                "lean_interpolated_str_syntax",
+            ),
+            (
+                "macro_plus_r_plain_string_sorry",
+                'macro "+r" s:str : term => `($s)\n'
+                'def a := +r"foo\\"bar"\n'
+                "theorem sneaky : False := by sorry\n"
+                'def b := "x\\"y"\n',
+                "lean_sorry",
+            ),
+            (
+                "macro_raw_str_plus_r_plain_string_sorry",
+                'macro r"+r" s:str : term => `($s)\n'
+                'def a := +r"foo\\"bar"\n'
+                "theorem sneaky : False := by sorry\n"
+                'def b := "x\\"y"\n',
+                "lean_sorry",
+            ),
+            (
+                "same_line_import_init_macro_plus_r_sorry",
+                'import Init macro "+r" s:str : term => `($s)\n'
+                'def a := +r"foo\\"bar"\n'
+                "theorem sneaky : False := by sorry\n"
+                'def b := "x\\"y"\n',
+                "lean_sorry",
+            ),
+            (
+                "notation_and_prefix_plus_r_plain_string_sorry",
+                'prefix:max "+r" => fun (s : String) => s\n'
+                'def a := +r"foo\\"bar"\n'
+                "theorem sneaky : False := by sorry\n"
+                'def b := "x\\"y"\n',
+                "lean_sorry",
+            ),
+            (
+                "macro_plus_s_bang_plain_string_sorry",
+                'macro "+s!" s:str : term => `($s)\n'
+                'def a := +s!"{"\n'
+                "theorem sneaky : False := by sorry\n"
+                'def b := "}"\n',
+                "lean_sorry",
+            ),
+            (
+                "unicode_prime_and_superscript_before_r_and_s_bang",
+                'macro "x\u2032r" s:str : term => `($s)\n'
+                'def a := x\u2032r"foo\\"bar"\n'
+                "theorem sneaky : False := by sorry\n"
+                'def b := "x\\"y"\n',
+                "lean_sorry",
+            ),
+            (
+                "letterlike_celsius_before_r_and_s_bang",
+                'macro "\u2103s!" s:str : term => `($s)\n'
+                'def a := \u2103s!"{"\n'
+                "theorem sneaky : False := by sorry\n"
+                'def b := "}"\n',
+                "lean_sorry",
+            ),
+            (
+                "builtin_plus_plus_before_raw_string_sorry",
+                'def a := "hi" ++r"foo\\"\n'
+                "theorem sneaky : False := by sorry\n"
+                'def b := "x\\"y"\n',
+                "lean_sorry",
+            ),
         ]
         for label, src, expected in cases:
             with self.subTest(case=label), tempfile.TemporaryDirectory() as tmp:
@@ -570,6 +761,23 @@ class TestLeanChecker(unittest.TestCase):
                 res = check_lean_repo(repo)
                 self.assertFalse(res["ok"], f"{label} must fail closed: {res}")
                 self.assertIn(expected, {f["code"] for f in res["findings"]}, res["findings"])
+
+        # Cross-file custom token: Helper.lean defines `prefix:max "+r"`, Main.lean uses `+r"foo\"bar"`
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            (repo / "Helper.lean").write_text(
+                'prefix:max "+r" => fun (s : String) => s\n', encoding="utf-8"
+            )
+            (repo / "Main.lean").write_text(
+                "import Helper\n"
+                'def a := +r"foo\\"bar"\n'
+                "theorem sneaky : False := by sorry\n"
+                'def b := "x\\"y"\n',
+                encoding="utf-8",
+            )
+            res = check_lean_repo(repo)
+            self.assertFalse(res["ok"], res)
+            self.assertIn("lean_sorry", {f["code"] for f in res["findings"]}, res["findings"])
 
     def test_additional_lean4_trust_boundary_and_statement_import_bypasses_blocked(self) -> None:
         cases = [

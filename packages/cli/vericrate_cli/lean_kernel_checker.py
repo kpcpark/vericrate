@@ -84,14 +84,20 @@ NAMESPACE_END_RE = re.compile(rf"^\s*end(?:\s+({LEAN_IDENT_PATTERN}))?\s*$")
 CHALLENGE_DECL_SIG_RE = re.compile(
     rf"^\s*(?:@\[[^\]]*\]\s*)*(?:(?:protected|noncomputable)\s+)*(?:theorem|lemma|def)\s+({LEAN_IDENT_PATTERN})(?=$|[\s:({{\[⦃<]|\.\{{)([^:\n]*:[^\n:=]+)"
 )
-LAKEFILE_TOPLEVEL_DECL_RE = re.compile(
-    r"(?m)^(?:@\[[^\]]*\]\s*)*(?:(?:private|protected|local|scoped|noncomputable|partial|unsafe)\s+)*"
-    r"(package|lean_lib|lean_exe|require|script|target|extern_lib|input_file|input_dir|"
-    r"module_facet|package_facet|library_facet|test_driver|lint_driver|"
+LAKEFILE_TARGET_DECL_RE = re.compile(
+    r"(?<![.\w'!?«`])(package|lean_lib|lean_exe)\b(?!\s*(?::=|:|,|\)|\]|\}|\.|=>))"
+)
+LAKEFILE_OTHER_DECL_RE = re.compile(
+    r"(?m)^([ \t]*)(?:@\[[^\]]*\]\s*)*(?:(?:private|protected|local|scoped|noncomputable|partial|unsafe)\s+)*"
+    r"(require|script|target|extern_lib|input_file|input_dir|"
+    r"module_facet|package_facet|library_facet|test_driver|lint_driver|post_update|"
     r"def|abbrev|structure|inductive|class|instance|theorem|lemma|meta|macro|syntax|elab|"
     r"open|import|namespace|section|end|variable|set_option)\b"
 )
-LAKEFILE_SRCDIR_ASSIGN_RE = re.compile(r"\bsrcDir\s*:=")
+LAKEFILE_RAW_INTERNAL_ATTR_RE = re.compile(
+    r"(?:@|\battribute\s+)\[[^\]]*(?:«(?:package|lean_lib|lean_exe|target)»|\b(?:package|lean_lib|lean_exe|target)\b)"
+)
+LAKEFILE_SRCDIR_ASSIGN_RE = re.compile(r"(?:\bsrcDir\b|«srcDir»)\s*:=")
 WINDOWS_DRIVE_RE = re.compile(r"^[A-Za-z]:")
 
 
@@ -475,20 +481,104 @@ def _parse_lakefile_srcdir_rhs(block: str, start_idx: int) -> str | None:
     return "/".join(cleaned_segs)
 
 
-def _extract_lakefile_srcdir(block: str) -> tuple[bool, str | None]:
-    """Inspect a comment-stripped `lakefile.lean` block for `srcDir := ...`.
+def _extract_lakefile_srcdir(block: str, stripped_block: str | None = None) -> tuple[bool, str | None]:
+    """Inspect a comment-stripped `lakefile.lean` block for `srcDir := ...` (or `«srcDir» := ...`).
 
     Returns `(has_srcdir_assignment, parsed_value)`. When `has_srcdir_assignment` is True
     and `parsed_value` is None, the assignment was dynamic, duplicated, or unparseable
     and must fail closed.
     """
-    stripped = strip_lean_comments_and_strings(block)
+    stripped = stripped_block if stripped_block is not None else strip_lean_comments_and_strings(block)
     matches = list(LAKEFILE_SRCDIR_ASSIGN_RE.finditer(stripped))
     if not matches:
         return False, None
     if len(matches) > 1:
         return True, None
     return True, _parse_lakefile_srcdir_rhs(block, matches[0].end())
+
+
+def _split_lakefile_target_blocks(cleaned: str, stripped: str) -> list[tuple[str, str, str]]:
+    """Split a `lakefile.lean` into `(kind, cleaned_block, stripped_block)` slices for every
+    `package`, `lean_lib`, and `lean_exe` declaration, using string-stripped offsets so multiline
+    strings cannot split blocks, nested delimiters (`{}`, `()`, `[]`, `⟨⟩`) prevent inner clauses
+    from prematurely ending blocks, and indented/comment-prefixed/same-line declarations are captured."""
+    events: list[tuple[int, bool, str, int]] = []  # (start, is_target, kind, indent)
+
+    # Precompute delimiter nesting depth at every character offset in `stripped`
+    # (guillemet identifiers are skipped atomically so brackets inside `«...»` never skew depth).
+    n = len(stripped)
+    delim_depth = [0] * (n + 1)
+    cur_depth = 0
+    idx = 0
+    while idx < n:
+        ch = stripped[idx]
+        delim_depth[idx] = cur_depth
+        if ch == "«":
+            end_g = stripped.find("»", idx + 1)
+            if end_g == -1:
+                for k in range(idx + 1, n):
+                    delim_depth[k] = cur_depth
+                break
+            for k in range(idx + 1, end_g + 1):
+                delim_depth[k] = cur_depth
+            idx = end_g + 1
+            continue
+        if ch in ("{", "(", "[", "⟨"):
+            cur_depth += 1
+        elif ch in ("}", ")", "]", "⟩") and cur_depth > 0:
+            cur_depth -= 1
+        idx += 1
+    delim_depth[n] = cur_depth
+
+    for m in LAKEFILE_TARGET_DECL_RE.finditer(stripped):
+        start = m.start()
+        prefix_before = stripped[max(0, start - 32) : start].rstrip(" \t")
+        if prefix_before.endswith("post_update"):
+            continue
+        line_start = stripped.rfind("\n", 0, start) + 1
+        indent = 0
+        p = line_start
+        while p < start and stripped[p] in (" ", "\t"):
+            indent += 1
+            p += 1
+        events.append((start, True, m.group(1), indent))
+
+    for m in LAKEFILE_OTHER_DECL_RE.finditer(stripped):
+        events.append((m.start(), False, m.group(2), len(m.group(1))))
+
+    # Sort by offset; if a target and non-target ever share an offset, prefer target
+    events.sort(key=lambda e: (e[0], 0 if e[1] else 1))
+
+    blocks: list[tuple[str, str, str]] = []
+    active: tuple[str, int, int] | None = None  # (kind, start, indent)
+    for start, is_target, kind, indent in events:
+        if is_target:
+            if active is not None:
+                a_kind, a_start, _ = active
+                blocks.append((a_kind, cleaned[a_start:start], stripped[a_start:start]))
+            active = (kind, start, indent)
+        else:
+            if active is not None:
+                a_kind, a_start, a_indent = active
+                if start > a_start and indent <= a_indent and delim_depth[start] == 0:
+                    blocks.append((a_kind, cleaned[a_start:start], stripped[a_start:start]))
+                    active = None
+
+    if active is not None:
+        a_kind, a_start, _ = active
+        blocks.append((a_kind, cleaned[a_start:], stripped[a_start:]))
+    return blocks
+
+
+def _collect_toml_target_entries(section: dict[str, Any]) -> list[dict[str, Any]]:
+    """Collect target tables from a TOML `[lean_lib]` / `[lean_exe]` dict (including nested tables)."""
+    out: list[dict[str, Any]] = []
+    child_dicts = [v for v in section.values() if isinstance(v, dict)]
+    if "srcDir" in section or not child_dicts:
+        out.append(section)
+    for child in child_dicts:
+        out.extend(_collect_toml_target_entries(child))
+    return out
 
 
 def _safe_resolve_subdir(base_dir: Path, raw_subdir: str, repo_root: Path) -> Path | None:
@@ -580,6 +670,7 @@ def discover_lake_src_dirs(
 
         raw = lake_lean.read_text(encoding="utf-8-sig", errors="replace")
         lex_res = lex_lean_source(raw, strip_strings=False)
+        lex_stripped = lex_lean_source(raw, strip_strings=True)
         if lex_res.has_unclosed:
             _add_error(
                 "lakefile_parse_error",
@@ -587,16 +678,18 @@ def discover_lake_src_dirs(
                 "Unclosed comment, string, or guillemet identifier in lakefile.lean (fail-closed)",
             )
         cleaned = lex_res.text
-        matches = list(LAKEFILE_TOPLEVEL_DECL_RE.finditer(cleaned))
-        blocks: list[tuple[str, str]] = []
-        for idx, match in enumerate(matches):
-            start = match.start()
-            end = matches[idx + 1].start() if idx + 1 < len(matches) else len(cleaned)
-            blocks.append((match.group(1), cleaned[start:end]))
+        stripped_text = lex_stripped.text
+        if LAKEFILE_RAW_INTERNAL_ATTR_RE.search(stripped_text):
+            _add_error(
+                "invalid_lake_srcdir",
+                "lakefile.lean",
+                "Raw Lake internal declaration attribute (@[package]/@[lean_lib]/@[lean_exe]/@[target]) in lakefile.lean rejected (fail-closed)",
+            )
+        blocks = _split_lakefile_target_blocks(cleaned, stripped_text)
 
         pkg_root = repo_root
         pkg_count = 0
-        for kind, block in blocks:
+        for kind, block, sblock in blocks:
             if kind == "package":
                 pkg_count += 1
                 if pkg_count > 1:
@@ -606,7 +699,7 @@ def discover_lake_src_dirs(
                         "Duplicate Lake package declaration in lakefile.lean rejected (fail-closed)",
                     )
                     continue
-                has_src, raw_src = _extract_lakefile_srcdir(block)
+                has_src, raw_src = _extract_lakefile_srcdir(block, sblock)
                 if has_src:
                     if raw_src is None:
                         _add_error(
@@ -628,10 +721,10 @@ def discover_lake_src_dirs(
         target_roots: list[Path] = []
         has_targets = False
         any_target_inherits_pkg = False
-        for kind, block in blocks:
+        for kind, block, sblock in blocks:
             if kind in ("lean_lib", "lean_exe"):
                 has_targets = True
-                has_src, raw_src = _extract_lakefile_srcdir(block)
+                has_src, raw_src = _extract_lakefile_srcdir(block, sblock)
                 if has_src:
                     if raw_src is None:
                         _add_error(
@@ -722,11 +815,7 @@ def discover_lake_src_dirs(
                             f"Invalid non-table entry in Lake {section_key} array rejected (fail-closed)",
                         )
             elif isinstance(section, dict):
-                if "srcDir" in section:
-                    entries.append(section)
-                for v in section.values():
-                    if isinstance(v, dict):
-                        entries.append(v)
+                entries.extend(_collect_toml_target_entries(section))
             else:
                 _add_error(
                     "lakefile_toml_parse_error",

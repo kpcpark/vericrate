@@ -1328,6 +1328,7 @@ class TestLeanKernelChecker(unittest.TestCase):
             ("toml_pkg_dot_lake", 'name = "x"\nsrcDir = ".lake/packages/evil"\n'),
             ("toml_lib_dot_git", 'name = "x"\n[[lean_lib]]\nname = "A"\nsrcDir = ".git/hooks"\n'),
             ("toml_exe_node_modules", 'name = "x"\n[[lean_exe]]\nname = "app"\nsrcDir = "node_modules"\n'),
+            ("toml_nested_table_build", 'name = "x"\n[lean_lib.A.B]\nsrcDir = "build"\n'),
         ]
         for label, toml_src in toml_cases:
             with self.subTest(case=label), tempfile.TemporaryDirectory() as tmp:
@@ -1351,6 +1352,66 @@ class TestLeanKernelChecker(unittest.TestCase):
             ("lean_pkg_build", 'package x where\n  srcDir := "build"\n'),
             ("lean_pkg_joined_build", 'package x where\n  srcDir := "src" / "build"\n'),
             ("lean_lib_dot_lake", 'package x where\nlean_lib A where\n  srcDir := ".lake"\n'),
+            (
+                "lean_pkg_guillemet_srcdir_build",
+                'import Lake\nopen Lake DSL\npackage x where\n  «srcDir» := "build"\nlean_lib A\n',
+            ),
+            (
+                "lean_lib_guillemet_srcdir_build",
+                'import Lake\nopen Lake DSL\npackage x\nlean_lib A where\n  «srcDir» := "build"\n',
+            ),
+            (
+                "lean_pkg_block_comment_prefix",
+                'import Lake\nopen Lake DSL\ndef dummy := 0\n/- hi -/ package x where\n  srcDir := "build"\nlean_lib A\n',
+            ),
+            (
+                "lean_pkg_indented",
+                'import Lake\nopen Lake DSL\ndef dummy := 0\n  package x where\n    srcDir := "build"\nlean_lib A\n',
+            ),
+            (
+                "lean_section_indented_pkg_and_lib",
+                'import Lake\nopen Lake DSL\nsection\n  package x where\n    srcDir := "build"\n  lean_lib A\nend\n',
+            ),
+            (
+                "lean_lib_indented_after_def",
+                'import Lake\nopen Lake DSL\npackage x\ndef dummy := 0\n  lean_lib A where\n    srcDir := "build"\n',
+            ),
+            (
+                "lean_lib_open_in_same_line",
+                'import Lake\nopen Lake DSL\npackage x\nopen Lake in lean_lib A where\n  srcDir := "build"\n',
+            ),
+            (
+                "lean_same_line_pkg_and_lib",
+                'import Lake\nopen Lake DSL\npackage x lean_lib A where srcDir := "build"\n',
+            ),
+            (
+                "lean_same_line_def_and_pkg",
+                'import Lake\nopen Lake DSL\ndef d := 1 package x where srcDir := "build"\nlean_lib A\n',
+            ),
+            (
+                "lean_same_line_pkg_where_and_lib",
+                'import Lake\nopen Lake DSL\npackage x where lean_lib A where srcDir := "build"\n',
+            ),
+            (
+                "lean_multiline_str_col0_def_before_srcdir",
+                'import Lake\nopen Lake DSL\npackage x where\n  description := "\ndef dummy := 1\n"\n  srcDir := "build"\nlean_lib A\n',
+            ),
+            (
+                "lean_multiline_str_col0_def_before_traversal",
+                'import Lake\nopen Lake DSL\npackage x where\n  description := "\ndef dummy := 1\n"\n  srcDir := "../outside"\nlean_lib A\n',
+            ),
+            (
+                "lean_open_in_field_before_srcdir",
+                'import Lake\nopen Lake DSL\npackage x where\n  moreLeanArgs :=\n    open Std in #[]\n  srcDir := "build"\nlean_lib A\n',
+            ),
+            (
+                "lean_curly_brace_col0_open_before_srcdir",
+                'import Lake\nopen Lake DSL\npackage x {\n  moreLeanArgs :=\nopen Std in #[]\n  srcDir := "build"\n}\nlean_lib A\n',
+            ),
+            (
+                "lean_raw_internal_package_attr",
+                'import Lake\nopen Lake DSL\n@[«package»] abbrev _package : PackageDecl := { baseName := `x, origName := `x, keyName := .num `x 0, config := { srcDir := "build" } }\nlean_lib A\n',
+            ),
         ]
         for label, lean_src in lean_cases:
             with self.subTest(case=label), tempfile.TemporaryDirectory() as tmp:
@@ -1389,6 +1450,10 @@ class TestLeanKernelChecker(unittest.TestCase):
             (
                 "duplicate_lib_srcdir_nested_let",
                 'package ok where\nlean_lib Evil where\n  moreLeanArgs := let c := { srcDir := "safe" }; #[]\n  srcDir := "../outside"\n',
+            ),
+            (
+                "duplicate_pkg_srcdir_and_guillemet",
+                'package evil where\n  srcDir := "safe"\n  «srcDir» := "../outside"\n',
             ),
             (
                 "duplicate_package_blocks",

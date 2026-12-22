@@ -45,7 +45,7 @@ jobs:
           reg_files = sorted(Path("registry").glob("*.json"))
           assert len(reg_files) >= 1, "No registry files found"
           for rf in reg_files:
-              data = json.loads(rf.read_text(encoding="utf-8"))
+              data = json.loads(rf.read_text(encoding="utf-8-sig"))
               errs = validate_verified_item(data)
               assert not errs, f"{rf.name}: {errs}"
           print(f"Validated {len(reg_files)} /registry records successfully.")

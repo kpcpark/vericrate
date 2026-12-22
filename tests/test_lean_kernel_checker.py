@@ -239,6 +239,89 @@ class TestLeanKernelChecker(unittest.TestCase):
             self.assertIn("DemoProof", mods)
             self.assertIn(("DemoProof", "Demo.main_thm"), thms)
 
+    def test_discover_lean_theorems_handles_bom_and_sections_inside_namespace(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "lean-scopes"
+            repo.mkdir()
+            (repo / "BomFirst.lean").write_bytes(
+                b"\xef\xbb\xbftheorem bom_first : True := trivial\n"
+            )
+            (repo / "Scoped.lean").write_text(
+                "namespace MyNs\n"
+                "section Helper\n"
+                "end\n"
+                "noncomputable section\n"
+                "end\n"
+                "theorem inside_ns : True := trivial\n"
+                "end MyNs\n"
+                "namespace Outer.Inner\n"
+                "end Inner\n"
+                "theorem still_outer : True := trivial\n"
+                "end Outer\n",
+                encoding="utf-8",
+            )
+            _, thms = discover_lean_theorems(repo)
+            self.assertIn(("BomFirst", "bom_first"), thms)
+            self.assertIn(("Scoped", "MyNs.inside_ns"), thms)
+            self.assertIn(("Scoped", "Outer.still_outer"), thms)
+
+    def test_structural_comparator_detects_mismatch_with_utf8_bom_line1(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _create_lean_project(Path(tmp))
+            (repo / "Challenge.lean").write_bytes(
+                b"\xef\xbb\xbftheorem bom_chal : DemoStmt := by sorry\n"
+            )
+            (repo / "Solution.lean").write_bytes(
+                b"\xef\xbb\xbftheorem bom_chal : False := by trivial\n"
+            )
+
+            def mock_runner(cmd: list[str], cwd: Path, timeout_sec: int) -> CommandResult:
+                if cmd[:2] == ["lake", "build"]:
+                    return CommandResult(cmd, 0, "ok", "")
+                if cmd[:3] == ["lake", "exe", "lean4checker"] or cmd == ["lean4checker"]:
+                    return CommandResult(cmd, 127, "", "unknown executable", not_found=True)
+                if cmd[:3] == ["lake", "env", "lean"]:
+                    return CommandResult(
+                        cmd,
+                        0,
+                        "'Demo.main_thm' depends on axioms: [propext]\n"
+                        "'bom_chal' does not depend on any axioms\n",
+                        "",
+                    )
+                if cmd[:3] == ["lake", "exe", "comparator"] or cmd[:1] == ["comparator"]:
+                    return CommandResult(cmd, 127, "", "unknown executable comparator", not_found=True)
+                return CommandResult(cmd, 127, "", "not found", not_found=True)
+
+            res = check_lean_kernel(repo, runner=mock_runner, oidc_env={})
+            self.assertFalse(res["ok"])
+            self.assertEqual(res["checks"]["comparator_check"], "fail")
+            codes = {f["code"] for f in res["findings"]}
+            self.assertIn("comparator_signature_mismatch", codes)
+
+    def test_fail_closed_when_zero_public_theorems_even_if_lean4checker_passes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _create_lean_project(Path(tmp))
+            (repo / "DemoProof.lean").write_text(
+                "import DemoStatement\n"
+                "private theorem hidden_only : True := trivial\n",
+                encoding="utf-8",
+            )
+
+            def mock_runner(cmd: list[str], cwd: Path, timeout_sec: int) -> CommandResult:
+                if cmd[:2] == ["lake", "build"]:
+                    return CommandResult(cmd, 0, "ok", "")
+                if cmd[:3] == ["lake", "exe", "lean4checker"]:
+                    return CommandResult(cmd, 0, "lean4checker: ok", "")
+                return CommandResult(cmd, 127, "", "unexpected", not_found=True)
+
+            res = check_lean_kernel(repo, runner=mock_runner, oidc_env={})
+            self.assertFalse(res["ok"])
+            self.assertEqual(res["tier_reached"], 0)
+            self.assertEqual(res["checks"]["axiom_audit"], "fail")
+            self.assertEqual(res["checks"]["kernel_check"], "fail")
+            codes = {f["code"] for f in res["findings"]}
+            self.assertIn("no_theorems_audited", codes)
+
 
 if __name__ == "__main__":
     unittest.main()

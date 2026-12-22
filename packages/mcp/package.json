@@ -1,6 +1,6 @@
 {
   "name": "@vericrate/mcp",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "mcpName": "io.github.kpcpark/vericrate",
   "description": "Read-only Model Context Protocol (MCP) discovery server for VeriCrate /registry and /library.",
   "type": "module",

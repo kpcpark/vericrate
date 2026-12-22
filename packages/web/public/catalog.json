@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0",
-  "generated_at": "2026-12-22T00:01:09Z",
-  "engine_version": "vericrate-cli/0.2.2",
+  "generated_at": "2026-12-22T01:03:04Z",
+  "engine_version": "vericrate-cli/0.2.3",
   "base_url": "https://vericrate.pages.dev",
   "gate_url": "https://vericrate-gate.kpcpark.workers.dev",
   "counts": {
@@ -51,8 +51,8 @@
       ],
       "verification": {
         "tier_reached": 1,
-        "verified_at": "2026-12-21T23:23:45Z",
-        "engine_version": "vericrate-cli/0.2.2",
+        "verified_at": "2026-12-22T01:02:59Z",
+        "engine_version": "vericrate-cli/0.2.3",
         "checks": {
           "safety_gate": "pass",
           "schema_valid": "pass",
@@ -166,8 +166,8 @@
       ],
       "verification": {
         "tier_reached": 1,
-        "verified_at": "2026-12-21T23:23:46Z",
-        "engine_version": "vericrate-cli/0.2.2",
+        "verified_at": "2026-12-22T01:02:59Z",
+        "engine_version": "vericrate-cli/0.2.3",
         "checks": {
           "safety_gate": "pass",
           "schema_valid": "pass",
@@ -279,8 +279,8 @@
       ],
       "verification": {
         "tier_reached": 1,
-        "verified_at": "2026-12-21T23:23:46Z",
-        "engine_version": "vericrate-cli/0.2.2",
+        "verified_at": "2026-12-22T01:02:59Z",
+        "engine_version": "vericrate-cli/0.2.3",
         "checks": {
           "safety_gate": "pass",
           "schema_valid": "pass",
@@ -399,8 +399,8 @@
       ],
       "verification": {
         "tier_reached": 1,
-        "verified_at": "2026-12-21T23:23:47Z",
-        "engine_version": "vericrate-cli/0.2.2",
+        "verified_at": "2026-12-22T01:03:00Z",
+        "engine_version": "vericrate-cli/0.2.3",
         "checks": {
           "safety_gate": "pass",
           "schema_valid": "pass",
@@ -515,8 +515,8 @@
       ],
       "verification": {
         "tier_reached": 1,
-        "verified_at": "2026-12-21T23:23:47Z",
-        "engine_version": "vericrate-cli/0.2.2",
+        "verified_at": "2026-12-22T01:03:01Z",
+        "engine_version": "vericrate-cli/0.2.3",
         "checks": {
           "safety_gate": "pass",
           "schema_valid": "pass",
@@ -631,8 +631,8 @@
       ],
       "verification": {
         "tier_reached": 1,
-        "verified_at": "2026-12-21T23:23:49Z",
-        "engine_version": "vericrate-cli/0.2.2",
+        "verified_at": "2026-12-22T01:03:03Z",
+        "engine_version": "vericrate-cli/0.2.3",
         "checks": {
           "safety_gate": "pass",
           "schema_valid": "pass",
@@ -749,8 +749,8 @@
       ],
       "verification": {
         "tier_reached": 1,
-        "verified_at": "2026-12-21T23:23:45Z",
-        "engine_version": "vericrate-cli/0.2.2",
+        "verified_at": "2026-12-22T01:02:58Z",
+        "engine_version": "vericrate-cli/0.2.3",
         "checks": {
           "safety_gate": "pass",
           "schema_valid": "pass",
@@ -871,8 +871,8 @@
       ],
       "verification": {
         "tier_reached": 1,
-        "verified_at": "2026-12-21T23:23:47Z",
-        "engine_version": "vericrate-cli/0.2.2",
+        "verified_at": "2026-12-22T01:03:01Z",
+        "engine_version": "vericrate-cli/0.2.3",
         "checks": {
           "safety_gate": "pass",
           "schema_valid": "pass",
@@ -984,8 +984,8 @@
       ],
       "verification": {
         "tier_reached": 1,
-        "verified_at": "2026-12-21T23:23:48Z",
-        "engine_version": "vericrate-cli/0.2.2",
+        "verified_at": "2026-12-22T01:03:02Z",
+        "engine_version": "vericrate-cli/0.2.3",
         "checks": {
           "safety_gate": "pass",
           "schema_valid": "pass",
@@ -1099,8 +1099,8 @@
       ],
       "verification": {
         "tier_reached": 1,
-        "verified_at": "2026-12-21T23:23:48Z",
-        "engine_version": "vericrate-cli/0.2.2",
+        "verified_at": "2026-12-22T01:03:02Z",
+        "engine_version": "vericrate-cli/0.2.3",
         "checks": {
           "safety_gate": "pass",
           "schema_valid": "pass",
@@ -1227,8 +1227,8 @@
       ],
       "verification": {
         "tier_reached": 1,
-        "verified_at": "2026-12-21T23:23:49Z",
-        "engine_version": "vericrate-cli/0.2.2",
+        "verified_at": "2026-12-22T01:03:03Z",
+        "engine_version": "vericrate-cli/0.2.3",
         "checks": {
           "safety_gate": "pass",
           "schema_valid": "pass",
@@ -1375,8 +1375,8 @@
       ],
       "verification": {
         "tier_reached": 1,
-        "verified_at": "2026-12-21T23:23:50Z",
-        "engine_version": "vericrate-cli/0.2.2",
+        "verified_at": "2026-12-22T01:03:04Z",
+        "engine_version": "vericrate-cli/0.2.3",
         "checks": {
           "safety_gate": "pass",
           "schema_valid": "pass",

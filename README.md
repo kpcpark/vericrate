@@ -16,7 +16,7 @@ VeriCrate is **100% free and open-source (MIT)**, built on a single `VerifiedIte
 Drop the zero-dependency composite GitHub Action into any repository (posts a structured audit summary to `$GITHUB_STEP_SUMMARY` and outputs `ok`, `tier-reached`, `bundle-sha256`, `receipt-json`, and `receipt-path`):
 
 ```yaml
-- uses: kpcpark/vericrate@v0.2.2
+- uses: kpcpark/vericrate@v0.2.3
   with:
     mode: pack # pack | citations | lean | lean-kernel | semantic
     target: ./my-pack
@@ -118,7 +118,7 @@ AI agent packs and Lean 4 formal specifications use purpose-built verification g
 
 | Gate | Applies To | What Is Enforced |
 | :--- | :--- | :--- |
-| **Tier 0 · Safety & Schema Gate** | `/library` Packs | Mandatory fail-closed gate: extension allowlist (blocks `.sh`/`.ps1`/`.js`/binaries), path-traversal guard, Python AST blocker (RCE, `getattr`/`__builtins__`/`importlib` obfuscation, read-only write prevention, `.env`/SSH access), hidden Unicode/bidi/injection scan, `secrets_access: false`, schema validation, and canonical SHA-256 content pin |
+| **Tier 0 · Safety & Schema Gate** | `/library` Packs | Mandatory fail-closed gate: extension allowlist (blocks `.sh`/`.ps1`/`.js`/binaries), path-traversal guard, Python AST blocker (RCE, `getattr`/`__builtins__`/`importlib` obfuscation, read-only write prevention, `.env`/SSH access), hidden Unicode (Bidi, Tag Block `U+E0000–E007F`, Variation Selectors `U+FE00–FE0F`/`U+E0100–E01EF`), NFKC-normalized injection/exfil scan, `secrets_access: false`, schema validation, and [canonical SHA-256 content pin](docs/CANONICALIZATION.md) |
 | **Tier 1 · Deterministic Verifier / Static Pre-Flight** | `/library` Packs & `/registry` Specs | Isolated deterministic verifier self-tests (`verify.py --self-test`, completing standard pack verification), live arXiv/CrossRef/DataCite citation audit (`check citations`), or fast static Lean 4 / Palomar pre-flight (`check lean`) |
 | **Tier 2 · Lean Kernel & OIDC Attested** | `/registry` Lean 4 Specs | Reproducible `lake build`, `lean4checker`, `#print axioms` (strictly standard Lean axioms only), Challenge/Solution comparator, and `actions/attest-build-provenance` OIDC receipt pinned to exact 40-hex commit SHA (`check lean-kernel`) |
 | **Tier 3 · Optional BYOK Semantic Audit** | Optional (Both) | Published Open Rubric v1 (`vacuous_hypothesis`, `definition_gaming`, `claim_scope_inflation`, `untested_edge_cases`) across OpenAI (and OpenAI-compatible `--base-url`), Anthropic, and Gemini with deterministic `prompt_sha256` & `input_sha256` and fail-closed JSON validation (`check semantic`) |
@@ -132,12 +132,13 @@ AI agent packs and Lean 4 formal specifications use purpose-built verification g
 ```text
 vericrate/
 ├── AGENTS.md                         # Standalone clean-room rules & safety invariants
-├── action.yml                        # Reusable composite GitHub Action (kpcpark/vericrate@v0.2.2)
+├── action.yml                        # Reusable composite GitHub Action (kpcpark/vericrate@v0.2.3)
 ├── server.json                       # Official MCP Registry manifest (io.github.kpcpark/vericrate)
 ├── glama.json                        # Glama MCP directory ownership manifest
 ├── smithery.yaml                     # Smithery stdio MCP manifest
 ├── Dockerfile                        # Zero-dependency non-root container for @vericrate/mcp
 ├── docs/
+│   ├── CANONICALIZATION.md           # Normative bundle_sha256 canonicalization & Tier 0 spec
 │   ├── PHASE0_BLUEPRINT.md           # Technical blueprint & architecture
 │   ├── PHASE1A_DISTRIBUTION.md       # Distribution checklist & 29-repo badge table
 │   └── LAUNCH_KIT.md                 # Clean-room, zero-hype async launch post drafts

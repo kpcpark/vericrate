@@ -41,7 +41,7 @@ export const DEFAULT_CACHE_PATH = path.join(
 
 export const SERVER_INFO = {
   name: "vericrate-mcp",
-  version: "0.2.2",
+  version: "0.2.3",
 };
 
 const PROTOCOL_VERSION = "2024-11-05";

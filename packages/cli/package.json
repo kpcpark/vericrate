@@ -1,6 +1,6 @@
 {
   "name": "vericrate",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "VeriCrate 3-in-1 pre-flight diagnostics, 5-target AI agent pack installer, and static catalog builder.",
   "type": "module",
   "license": "MIT",

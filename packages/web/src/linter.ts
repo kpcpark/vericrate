@@ -70,10 +70,13 @@ export function decodeLocalLinterBytes(
 }
 
 const HIDDEN_RANGES: Array<[number, number]> = [
-  [0x202a, 0x202e],
-  [0x2066, 0x2069],
-  [0x200b, 0x200f],
-  [0x2060, 0x2064],
+  [0x202a, 0x202e], // Bidi embedding / override
+  [0x2066, 0x2069], // Bidi isolates
+  [0x200b, 0x200f], // Zero-width space, joiners, LRM/RLM
+  [0x2060, 0x2064], // Word joiner & invisible operators
+  [0xfe00, 0xfe0f], // Variation Selectors (steganographic smuggling)
+  [0xe0000, 0xe007f], // Unicode Tag Block (invisible ASCII tag smuggling)
+  [0xe0100, 0xe01ef], // Variation Selectors Supplement
 ];
 
 export const SAFE_DOC_HOSTS = new Set([
@@ -283,7 +286,7 @@ export const CLEAN_MANIFEST_SAMPLE = JSON.stringify(
     verification: {
       tier_reached: 1,
       verified_at: "2026-12-22T00:00:00Z",
-      engine_version: "vericrate-cli/0.2.2",
+      engine_version: "vericrate-cli/0.2.3",
       checks: { safety_gate: "pass", schema_valid: "pass" },
     },
     public_spec: {
@@ -434,10 +437,12 @@ export function lintBrowserInput(
     };
   }
 
-  // 1. Hidden Unicode / Bidi scan (all violating lines reported)
+  // 1. Hidden Unicode / Bidi / Tag / Variation Selector scan (codePointAt handles Astral Plane surrogate pairs)
   const hiddenSeenLines = new Set<number>();
-  for (let i = 0; i < text.length; i++) {
-    const cp = text.charCodeAt(i);
+  for (let i = 0; i < text.length; ) {
+    const cp = text.codePointAt(i);
+    if (cp === undefined) break;
+    const step = cp > 0xffff ? 2 : 1;
     if (
       (cp === 0xfeff && i > 0) ||
       cp === 0x061c ||
@@ -455,6 +460,7 @@ export function lintBrowserInput(
         });
       }
     }
+    i += step;
   }
 
   // Strip a single standard UTF-8 BOM at offset 0 for downstream parsing/regex parity with CLI
@@ -482,8 +488,12 @@ export function lintBrowserInput(
     };
   }
 
-  // 2. Shell exfil & prompt injection scan (all matching lines reported)
-  collectRuleMatches(scanText, [...SHELL_EXFIL_RULES, ...INJECTION_RULES], "error", findings);
+  // 2. Shell exfil & prompt injection scan (NFKC-normalized per line to defeat fullwidth/compatibility bypasses)
+  const normalizedScanText = scanText
+    .split("\n")
+    .map((line) => line.normalize("NFKC"))
+    .join("\n");
+  collectRuleMatches(normalizedScanText, [...SHELL_EXFIL_RULES, ...INJECTION_RULES], "error", findings);
 
   // 3. Manifest structural checks when in manifest mode (also extracts declared_hosts & network mode)
   const declaredHosts = new Set<string>();
@@ -591,11 +601,11 @@ export function lintBrowserInput(
   const urlRe = /https?:\/\/[^\s<>"'`)}\]]+/gi;
   const seenUrlHosts = new Set<string>();
   let um: RegExpExecArray | null;
-  while ((um = urlRe.exec(scanText)) !== null) {
+  while ((um = urlRe.exec(normalizedScanText)) !== null) {
     try {
       const host = new URL(um[0].replace(/[.,;:]+$/, "")).hostname.toLowerCase();
       if (!isHostAllowed(host, allowedHosts)) {
-        const line = lineAt(scanText, um.index);
+        const line = lineAt(normalizedScanText, um.index);
         const key = `${line}:${host}`;
         if (!seenUrlHosts.has(key)) {
           seenUrlHosts.add(key);

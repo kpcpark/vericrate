@@ -432,7 +432,7 @@ test("End-to-end Polar webhook -> Worker R2 License Gate -> Python CLI `vericrat
   const catalogServer = await startCatalogHttpServer({
     schema_version: "1.0",
     generated_at: "2026-12-22T00:00:00Z",
-    engine_version: "vericrate-cli/0.2.2",
+    engine_version: "vericrate-cli/0.2.3",
     base_url: "https://vericrate.pages.dev",
     gate_url: gateServer.url,
     counts: { total: 1, registry: 0, library: 1, formal_spec: 0, enterprise_sop: 1, technical_verification: 0 },

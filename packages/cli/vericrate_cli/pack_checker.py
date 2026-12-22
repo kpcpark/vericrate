@@ -8,6 +8,7 @@ import os
 import re
 import subprocess
 import sys
+import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -18,12 +19,15 @@ from .hashing import IGNORED_DIRS, compute_bundle_sha256
 from .schema_validator import validate_verified_item
 from .yaml_lite import parse_yaml_lite
 
-# Hidden / bidirectional Unicode control characters often abused for Trojan Source
+# Hidden / bidirectional / steganographic Unicode control characters (Trojan Source & Tag/VS smuggling)
 HIDDEN_UNICODE_RANGES: tuple[tuple[int, int], ...] = (
     (0x202A, 0x202E),  # Bidi embedding / override
     (0x2066, 0x2069),  # Bidi isolates
     (0x200B, 0x200F),  # Zero-width space, joiners, LRM/RLM
     (0x2060, 0x2064),  # Word joiner & invisible operators
+    (0xFE00, 0xFE0F),  # Variation Selectors (steganographic smuggling)
+    (0xE0000, 0xE007F),  # Unicode Tag Block (invisible ASCII tag smuggling)
+    (0xE0100, 0xE01EF),  # Variation Selectors Supplement
 )
 HIDDEN_UNICODE_SINGLES: frozenset[int] = frozenset({0x061C, 0x180E, 0xFEFF})
 
@@ -101,7 +105,7 @@ SHELL_EXFIL_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("powershell_encoded", re.compile(r"\bpowershell(?:\.exe)?\b[^\n]{0,80}\s-enc(?:odedcommand)?\b", re.IGNORECASE)),
     ("powershell_iex", re.compile(r"\b(Invoke-Expression|IEX)\s*\(", re.IGNORECASE)),
     ("ssh_key_exfil", re.compile(r"\b(cat|type|Get-Content)\s+[^\n]*(~/\.ssh|id_rsa|id_ed25519)", re.IGNORECASE)),
-    ("env_exfil", re.compile(r"\b(printenv|env|Get-ChildItem\s+Env:)\b[^\n|]{0,80}\|\s*(curl|wget|nc|ncat)", re.IGNORECASE)),
+    ("env_exfil", re.compile(r"\b(printenv|env|Get-ChildItem\s+Env:)\b[^\n|]{0,80}\|\s*(curl|wget|nc|ncat)\b", re.IGNORECASE)),
     ("destructive_rm", re.compile(r"\brm\s+-rf\s+/(?:\s|$|\*|[`\"';&|)])", re.IGNORECASE)),
 ]
 
@@ -423,11 +427,15 @@ def scan_text_file(
 
     if not is_neg_fixture:
         scan_body = text[1:] if text.startswith("\ufeff") else text
+        # Normalize per-line with NFKC to defeat fullwidth/compatibility obfuscation while preserving line numbers
+        normalized_body = "\n".join(
+            unicodedata.normalize("NFKC", line) for line in scan_body.split("\n")
+        )
         # 2. Shell exfiltration / RCE instructions
         for rule_name, pattern in SHELL_EXFIL_PATTERNS:
-            match = pattern.search(scan_body)
+            match = pattern.search(normalized_body)
             if match:
-                line_no = scan_body.count("\n", 0, match.start()) + 1
+                line_no = normalized_body.count("\n", 0, match.start()) + 1
                 findings.append(
                     {
                         "severity": "error",
@@ -440,9 +448,9 @@ def scan_text_file(
 
         # 3. Prompt injection / override patterns
         for rule_name, pattern in PROMPT_INJECTION_PATTERNS:
-            match = pattern.search(scan_body)
+            match = pattern.search(normalized_body)
             if match:
-                line_no = scan_body.count("\n", 0, match.start()) + 1
+                line_no = normalized_body.count("\n", 0, match.start()) + 1
                 findings.append(
                     {
                         "severity": "error",
@@ -466,7 +474,7 @@ def scan_text_file(
         if network_mode == "read-only-public-apis":
             allowed_hosts |= PUBLIC_API_HOSTS
 
-        for match in URL_REGEX.finditer(scan_body):
+        for match in URL_REGEX.finditer(normalized_body):
             raw_url = match.group(0).rstrip(".,;:")
             parsed = urlparse(raw_url)
             host = (parsed.hostname or "").lower()
@@ -476,7 +484,7 @@ def scan_text_file(
                 host.endswith("." + allowed) for allowed in allowed_hosts
             ):
                 continue
-            line_no = scan_body.count("\n", 0, match.start()) + 1
+            line_no = normalized_body.count("\n", 0, match.start()) + 1
             findings.append(
                 {
                     "severity": "error",

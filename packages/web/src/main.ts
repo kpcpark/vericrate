@@ -341,7 +341,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: kpcpark/vericrate@v0.2.2
+      - uses: kpcpark/vericrate@v0.2.3
         with:
           mode: lean-kernel
           target: ${target}
@@ -361,7 +361,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: kpcpark/vericrate@v0.2.2
+      - uses: kpcpark/vericrate@v0.2.3
         with:
           mode: semantic
           target: ${target}
@@ -386,7 +386,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: kpcpark/vericrate@v0.2.2
+      - uses: kpcpark/vericrate@v0.2.3
         with:
           mode: ${state.diagMode}
           target: ${target}${extraWith}`;
@@ -395,10 +395,10 @@ jobs:
 function linterPassHint(mode: AppState["linterMode"], proofFree: boolean): string {
   if (mode === "lean") {
     return proofFree
-      ? "Checked hidden Unicode/bidi, sorry, custom axioms, native_decide, unsafe, @[implemented_by]/@[extern]/@[csimp], partial def, IO., run_cmd, and proof-free *Statement.lean isolation."
-      : "Checked hidden Unicode/bidi, sorry, custom axioms, native_decide, unsafe, @[implemented_by]/@[extern]/@[csimp], partial def, IO., and run_cmd.";
+      ? "Checked hidden Unicode (bidi/tag/variation selectors), sorry, custom axioms, native_decide, unsafe, @[implemented_by]/@[extern]/@[csimp], partial def, IO., run_cmd, and proof-free *Statement.lean isolation."
+      : "Checked hidden Unicode (bidi/tag/variation selectors), sorry, custom axioms, native_decide, unsafe, @[implemented_by]/@[extern]/@[csimp], partial def, IO., and run_cmd.";
   }
-  return "Checked hidden Unicode/bidi, prompt overrides, pipe-to-shell exfil, and external host notices.";
+  return "Checked hidden Unicode (bidi/tag/variation selectors), NFKC-normalized prompt overrides & shell exfil, and external host notices.";
 }
 
 function renderFindingBoxInner(

@@ -49,6 +49,7 @@ THEOREM_DECL_RE = re.compile(
 )
 PRIVATE_THEOREM_RE = re.compile(r"^\s*(?:@\[[^\]]*\]\s*)*private\s+(?:theorem|lemma)\b")
 NAMESPACE_OPEN_RE = re.compile(r"^\s*namespace\s+([A-Za-z_][A-Za-z0-9_.']*)\b")
+SECTION_OPEN_RE = re.compile(r"^\s*(?:noncomputable\s+)?section(?:\s+([A-Za-z_][A-Za-z0-9_.']*))?\s*$")
 NAMESPACE_END_RE = re.compile(r"^\s*end(?:\s+([A-Za-z_][A-Za-z0-9_.']*))?\s*$")
 CHALLENGE_DECL_SIG_RE = re.compile(
     r"^\s*(?:@\[[^\]]*\]\s*)*(?:protected\s+)?(?:theorem|lemma|def)\s+([A-Za-z_][A-Za-z0-9_.']*)\b([^:\n]*:[^\n:=]+)"
@@ -200,27 +201,50 @@ def discover_lean_theorems(repo_dir: Path) -> tuple[list[str], list[tuple[str, s
 
         mod_name = _module_name_for_lean_file(path, repo_dir)
         modules.append(mod_name)
-        raw = path.read_text(encoding="utf-8", errors="replace")
+        raw = path.read_text(encoding="utf-8-sig", errors="replace")
         cleaned = strip_lean_comments_and_strings(raw)
 
-        ns_stack: list[str] = []
+        scope_stack: list[tuple[str, str | None]] = []
         for line in cleaned.splitlines():
             ns_open = NAMESPACE_OPEN_RE.match(line)
             if ns_open:
-                ns_stack.append(ns_open.group(1))
+                for part in ns_open.group(1).split("."):
+                    scope_stack.append(("namespace", part))
+                continue
+            sec_open = SECTION_OPEN_RE.match(line)
+            if sec_open:
+                scope_stack.append(("section", sec_open.group(1)))
                 continue
             ns_end = NAMESPACE_END_RE.match(line)
-            if ns_end and ns_stack:
+            if ns_end and scope_stack:
                 closing = ns_end.group(1)
-                if closing is None or closing == ns_stack[-1]:
-                    ns_stack.pop()
+                if closing is None:
+                    scope_stack.pop()
+                else:
+                    closing_parts = closing.split(".")
+                    if (
+                        len(closing_parts) == 1
+                        and scope_stack[-1][1] == closing_parts[0]
+                    ):
+                        scope_stack.pop()
+                    elif (
+                        len(closing_parts) > 1
+                        and len(scope_stack) >= len(closing_parts)
+                        and all(
+                            scope_stack[-len(closing_parts) + i] == ("namespace", closing_parts[i])
+                            for i in range(len(closing_parts))
+                        )
+                    ):
+                        for _ in closing_parts:
+                            scope_stack.pop()
                 continue
             if PRIVATE_THEOREM_RE.match(line):
                 continue
             m = THEOREM_DECL_RE.match(line)
             if m:
                 raw_name = m.group(2)
-                full_name = f"{'.'.join(ns_stack)}.{raw_name}" if ns_stack else raw_name
+                active_ns = [name for kind, name in scope_stack if kind == "namespace" and name]
+                full_name = f"{'.'.join(active_ns)}.{raw_name}" if active_ns else raw_name
                 theorems.append((mod_name, full_name))
 
     return modules, theorems
@@ -273,10 +297,10 @@ def _structural_comparator_check(
     """Fallback deterministic structural signature match between Challenge.lean and Solution.lean."""
     findings: list[dict[str, Any]] = []
     chal_clean = strip_lean_comments_and_strings(
-        challenge_path.read_text(encoding="utf-8", errors="replace")
+        challenge_path.read_text(encoding="utf-8-sig", errors="replace")
     )
     sol_clean = strip_lean_comments_and_strings(
-        solution_path.read_text(encoding="utf-8", errors="replace")
+        solution_path.read_text(encoding="utf-8-sig", errors="replace")
     )
 
     chal_sigs: dict[str, str] = {}
@@ -606,21 +630,20 @@ def check_lean_kernel(
                 else:
                     checks["axiom_audit"] = "fail"
     else:
-        if lean4checker_passed:
-            checks["axiom_audit"] = "not_applicable"
-        else:
-            checks["axiom_audit"] = "fail"
-            findings.append(
-                {
-                    "severity": "error",
-                    "code": "no_theorems_audited",
-                    "file": ".",
-                    "line": 1,
-                    "message": (
-                        "Neither `lean4checker` nor any public theorem `#print axioms` audit ran (fail-closed)"
-                    ),
-                }
-            )
+        checks["axiom_audit"] = "fail"
+        findings.append(
+            {
+                "severity": "error",
+                "code": "no_theorems_audited",
+                "file": ".",
+                "line": 1,
+                "message": (
+                    "No public theorems/lemmas discovered for `#print axioms` standard-axiom audit "
+                    "(fail-closed; `lean4checker` replays kernel type-checking but does not reject "
+                    "`sorryAx` or custom axioms — pass `--theorems` if declarations are macro-generated)"
+                ),
+            }
+        )
 
     # 4. Comparator check when Challenge.lean and Solution.lean both exist
     challenge_rels = list(static_metrics.get("challenge_files") or [])
@@ -680,7 +703,7 @@ def check_lean_kernel(
     kernel_verified = (
         checks["lake_build"] == "pass"
         and not lean4checker_failed
-        and (lean4checker_passed or axiom_audit_ok)
+        and axiom_audit_ok
         and checks["comparator_check"] in ("pass", "not_applicable")
         and not has_error
     )

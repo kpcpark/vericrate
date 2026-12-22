@@ -64,7 +64,13 @@ TRUST_BOUNDARY_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
 TACTIC_PROOF_PATTERN = re.compile(r":=\s*by\b")
 _TOKEN_BOUNDARY_PREV_CHARS: frozenset[str] = frozenset({".", "`"})
 _ALWAYS_INTERP_PREFIXES: tuple[str, ...] = ("println!", "s!", "f!")
-_LEAN_IMPORT_INTERP_PREFIXES: tuple[str, ...] = ("throwError", "m!")
+_LEAN_IMPORT_INTERP_PREFIXES: tuple[str, ...] = (
+    "throwError",
+    "m!",
+    "reportIssue!",
+    "reportDbgIssue!",
+    "reportEMatchIssue!",
+)
 _LEAN_IMPORT_AT_INTERP_KEYWORDS: tuple[str, ...] = ("throwErrorAt",)
 _LEAN_IMPORT_NAMED_INTERP_KEYWORDS: tuple[str, ...] = (
     "throwNamedError",
@@ -90,12 +96,16 @@ _BUILTIN_INTERP_SHADOW_ATOMS: frozenset[str] = frozenset(
         "logNamedErrorAt",
         "logNamedWarning",
         "logNamedWarningAt",
+        "reportIssue!",
+        "reportDbgIssue!",
+        "reportEMatchIssue!",
         "Macro.trace[",
         "trace[",
+        "trace_goal[",
     }
 )
 _CUSTOM_TOKEN_COLLISION_RE = re.compile(
-    r"(r#*$|(?:println!|throwError(?:At)?|(?:throw|log)Named(?:Error|Warning)(?:At)?|(?:Macro\.)?trace\[[^\]]*\]?|[sfm]!)$)"
+    r"(r#*$|(?:println!|throwError(?:At)?|(?:throw|log)Named(?:Error|Warning)(?:At)?|report(?:Dbg|EMatch)?Issue!|(?:Macro\.)?trace\[[^\]]*\]?|trace_goal\[[^\]]*\]?|[sfm]!)$)"
 )
 _SYNTAX_DECL_KEYWORDS: frozenset[str] = frozenset(
     {
@@ -171,6 +181,23 @@ _LEAN_AT_TERM_STARTERS: frozenset[str] = frozenset(
     {"if", "match", "fun", "let", "have", "show", "do", "by"}
 )
 _LEAN_AT_CLOSE_DELIMS: frozenset[str] = frozenset({")", "]", "}", "⟩", "›", ",", ";"})
+_LEAN_AT_UNPARSEABLE_MAX_TERM_STARTERS: frozenset[str] = frozenset(
+    {"StateRefT", "inferInstanceAs", "haveI", "letI", "fun"}
+)
+_LEAN_AT_BENIGN_COMBINATORS: tuple[str, ...] = (
+    "++",
+    "<|>",
+    ">>=",
+    ">>",
+    "|>",
+    "<*>",
+    "<*",
+    "*>",
+    "&&",
+    "||",
+    ":",
+)
+_STX_QUOT_CATS: frozenset[str] = frozenset({"stx", "syntax", "macroArg", "notationItem"})
 _LEAN_M_INTERP_EXACT_MODULES: frozenset[str] = frozenset(
     {
         "Lean",
@@ -482,6 +509,7 @@ def _is_shadowed_interp_atom(atom: str) -> bool:
         atom in _BUILTIN_INTERP_SHADOW_ATOMS
         or atom.startswith("Macro.trace[")
         or atom.startswith("trace[")
+        or atom.startswith("trace_goal[")
     )
 
 
@@ -534,6 +562,239 @@ def _skip_lean_dotted_ident(source: str, pos: int) -> int:
     return peeked[1]
 
 
+def _skip_lean_raw_str(source: str, start: int) -> int:
+    """Skip a Lean 4 raw string literal `r#*"..."#*` starting at `start`, returning end offset or -1."""
+    n = len(source)
+    rj = start + 1
+    while rj < n and source[rj] == "#":
+        rj += 1
+    if rj >= n or source[rj] != '"':
+        return -1
+    hashes = rj - (start + 1)
+    rk = rj + 1
+    while rk < n:
+        ce = rk + 1 + hashes
+        if source[rk] == '"' and (
+            hashes == 0 or (ce <= n and source[rk + 1 : ce] == "#" * hashes)
+        ):
+            return ce
+        rk += 1
+    return -1
+
+
+def _skip_lean_plain_str(source: str, start: int) -> int:
+    """Skip a Lean 4 plain string literal starting at opening `"` at `start`, returning end offset or -1."""
+    n = len(source)
+    j = start + 1
+    while j < n:
+        if source[j] == "\\" and j + 1 < n:
+            j += 2
+            continue
+        if source[j] == '"':
+            return j + 1
+        j += 1
+    return -1
+
+
+def _skip_lean_balanced(
+    source: str,
+    start: int,
+    open_ch: str,
+    close_ch: str,
+    *,
+    allow_m: bool = True,
+    ordered_custom_tokens: tuple[str, ...] = (),
+    _depth: int = 0,
+) -> int:
+    """Skip a balanced delimiter group starting at `start`, respecting Lean comments, strings,
+    raw strings, char literals, guillemets, and nested interpolated strings."""
+    n = len(source)
+    depth = 1
+    j = start + 1
+    interp_mode = False
+    interp_stack: list[int] = []
+    expect_interp_str = False
+    pending_interp_quote_indices: set[int] = set()
+    while j < n and depth > 0:
+        c = source[j]
+        nc = source[j + 1] if j + 1 < n else ""
+        if interp_mode:
+            if c == "\\" and j + 1 < n:
+                j += 2
+            elif c == '"':
+                interp_mode = False
+                j += 1
+            elif c == "{":
+                interp_stack.append(0)
+                interp_mode = False
+                j += 1
+            else:
+                j += 1
+            continue
+        if c == "-" and nc == "-":
+            nl = source.find("\n", j + 2)
+            j = n if nl == -1 else nl + 1
+            continue
+        if c == "/" and nc == "-":
+            bd = 1
+            j += 2
+            while j < n and bd > 0:
+                if source[j] == "/" and j + 1 < n and source[j + 1] == "-":
+                    bd += 1
+                    j += 2
+                elif source[j] == "-" and j + 1 < n and source[j + 1] == "/":
+                    bd -= 1
+                    j += 2
+                else:
+                    j += 1
+            continue
+        if c == "«":
+            expect_interp_str = False
+            eg = source.find("»", j + 1)
+            if eg == -1:
+                return -1
+            j = eg + 1
+            continue
+        if c == "r" and _is_token_start(source, j):
+            raw_end = _skip_lean_raw_str(source, j)
+            if raw_end != -1:
+                expect_interp_str = False
+                j = raw_end
+                continue
+            rj = j + 1
+            while rj < n and source[rj] == "#":
+                rj += 1
+            if rj < n and source[rj] == '"':
+                return -1
+        if ordered_custom_tokens:
+            clen = _match_custom_token(source, j, ordered_custom_tokens)
+            if clen > 0:
+                expect_interp_str = False
+                j += clen
+                continue
+        if _depth < 16:
+            c_interp = _match_complex_interp_prefix(
+                source,
+                j,
+                allow_m=allow_m,
+                ordered_custom_tokens=ordered_custom_tokens,
+                _depth=_depth + 1,
+            )
+            if c_interp is not None:
+                kw_len, q_idx = c_interp
+                expect_interp_str = False
+                pending_interp_quote_indices.add(q_idx)
+                j += kw_len
+                continue
+        ip_len = _match_builtin_interp_prefix(source, j, allow_m=allow_m)
+        if ip_len > 0:
+            expect_interp_str = True
+            j += ip_len
+            continue
+        if interp_stack:
+            if c == "{":
+                expect_interp_str = False
+                interp_stack[-1] += 1
+                j += 1
+                continue
+            if c == "}":
+                expect_interp_str = False
+                if interp_stack[-1] == 0:
+                    interp_stack.pop()
+                    interp_mode = True
+                else:
+                    interp_stack[-1] -= 1
+                j += 1
+                continue
+        if c == "'" and (j == 0 or not _is_lean_id_rest(source[j - 1])):
+            cm = LEAN_CHAR_LITERAL_RE.match(source, j)
+            if cm is not None:
+                expect_interp_str = False
+                j = cm.end()
+                continue
+        if c == '"':
+            is_pending = j in pending_interp_quote_indices
+            if is_pending:
+                pending_interp_quote_indices.discard(j)
+            if expect_interp_str or is_pending:
+                interp_mode = True
+                expect_interp_str = False
+                j += 1
+                continue
+            expect_interp_str = False
+            ps_end = _skip_lean_plain_str(source, j)
+            if ps_end == -1:
+                return -1
+            j = ps_end
+            continue
+        if c == open_ch:
+            expect_interp_str = False
+            depth += 1
+        elif c == close_ch:
+            expect_interp_str = False
+            depth -= 1
+        elif not c.isspace():
+            expect_interp_str = False
+        j += 1
+    return j if (depth == 0 and not interp_mode and not interp_stack) else -1
+
+
+def _skip_lean_interp_str(
+    source: str,
+    quote_pos: int,
+    *,
+    allow_m: bool = True,
+    ordered_custom_tokens: tuple[str, ...] = (),
+    _depth: int = 0,
+) -> int:
+    """Skip a Lean 4 interpolated string literal starting at opening `"` at `quote_pos`, returning end offset or -1."""
+    n = len(source)
+    j = quote_pos + 1
+    while j < n:
+        c = source[j]
+        if c == "\\" and j + 1 < n:
+            j += 2
+            continue
+        if c == '"':
+            return j + 1
+        if c == "{":
+            j = _skip_lean_balanced(
+                source,
+                j,
+                "{",
+                "}",
+                allow_m=allow_m,
+                ordered_custom_tokens=ordered_custom_tokens,
+                _depth=_depth,
+            )
+            if j == -1:
+                return -1
+            continue
+        j += 1
+    return -1
+
+
+def _skip_lean_max_term_prefixes(source: str, pos: int) -> int:
+    """Advance `pos` past built-in Lean 4 `term:max` leading prefixes (`@`, `↑`, `⇑`, `↥`, `no_index`)."""
+    n = len(source)
+    i = pos
+    while i < n:
+        if source[i] in ("@", "\u2191", "\u21d1", "\u21a5"):
+            i = _skip_lean_ws_and_comments(source, i + 1)
+            continue
+        if (
+            source.startswith("no_index", i)
+            and _is_token_start(source, i)
+            and (i + 8 >= n or not _is_lean_id_rest(source[i + 8]))
+        ):
+            ws_after = _skip_lean_ws_and_comments(source, i + 8)
+            if ws_after > i + 8:
+                i = ws_after
+                continue
+        break
+    return i
+
+
 def _skip_lean_max_term(
     source: str,
     pos: int,
@@ -544,195 +805,30 @@ def _skip_lean_max_term(
 ) -> int:
     """Skip a single Lean 4 `term:max` argument (for `throwErrorAt` / `*Named*At`), returning end offset or -1."""
     n = len(source)
-    i = pos
-    while i < n and source[i] in ("@", "\u2191", "\u21d1", "\u21a5"):
-        i = _skip_lean_ws_and_comments(source, i + 1)
+    i = _skip_lean_max_term_prefixes(source, pos)
     if i >= n:
         return -1
     ch = source[i]
-
-    def _skip_raw_str(start: int) -> int:
-        rj = start + 1
-        while rj < n and source[rj] == "#":
-            rj += 1
-        if rj >= n or source[rj] != '"':
-            return -1
-        hashes = rj - (start + 1)
-        rk = rj + 1
-        while rk < n:
-            ce = rk + 1 + hashes
-            if source[rk] == '"' and (
-                hashes == 0 or (ce <= n and source[rk + 1 : ce] == "#" * hashes)
-            ):
-                return ce
-            rk += 1
-        return -1
-
-    def _skip_plain_str(start: int) -> int:
-        # start points to opening '"'
-        j = start + 1
-        while j < n:
-            if source[j] == "\\" and j + 1 < n:
-                j += 2
-                continue
-            if source[j] == '"':
-                return j + 1
-            j += 1
-        return -1
+    is_num_lit = False
 
     def _skip_balanced(start: int, open_ch: str, close_ch: str) -> int:
-        depth = 1
-        j = start + 1
-        interp_mode = False
-        interp_stack: list[int] = []
-        expect_interp_str = False
-        pending_interp_quote_indices: set[int] = set()
-        while j < n and depth > 0:
-            c = source[j]
-            nc = source[j + 1] if j + 1 < n else ""
-            if interp_mode:
-                if c == "\\" and j + 1 < n:
-                    j += 2
-                elif c == '"':
-                    interp_mode = False
-                    j += 1
-                elif c == "{":
-                    interp_stack.append(0)
-                    interp_mode = False
-                    j += 1
-                else:
-                    j += 1
-                continue
-            if c == "-" and nc == "-":
-                nl = source.find("\n", j + 2)
-                j = n if nl == -1 else nl + 1
-                continue
-            if c == "/" and nc == "-":
-                bd = 1
-                j += 2
-                while j < n and bd > 0:
-                    if source[j] == "/" and j + 1 < n and source[j + 1] == "-":
-                        bd += 1
-                        j += 2
-                    elif source[j] == "-" and j + 1 < n and source[j + 1] == "/":
-                        bd -= 1
-                        j += 2
-                    else:
-                        j += 1
-                continue
-            if c == "«":
-                expect_interp_str = False
-                eg = source.find("»", j + 1)
-                if eg == -1:
-                    return -1
-                j = eg + 1
-                continue
-            if c == "r" and _is_token_start(source, j):
-                raw_end = _skip_raw_str(j)
-                if raw_end != -1:
-                    expect_interp_str = False
-                    j = raw_end
-                    continue
-                rj = j + 1
-                while rj < n and source[rj] == "#":
-                    rj += 1
-                if rj < n and source[rj] == '"':
-                    return -1
-            if ordered_custom_tokens:
-                clen = _match_custom_token(source, j, ordered_custom_tokens)
-                if clen > 0:
-                    expect_interp_str = False
-                    j += clen
-                    continue
-            if _depth < 16:
-                c_interp = _match_complex_interp_prefix(
-                    source,
-                    j,
-                    allow_m=allow_m,
-                    ordered_custom_tokens=ordered_custom_tokens,
-                    _depth=_depth + 1,
-                )
-                if c_interp is not None:
-                    kw_len, q_idx = c_interp
-                    expect_interp_str = False
-                    pending_interp_quote_indices.add(q_idx)
-                    j += kw_len
-                    continue
-            ip_len = _match_builtin_interp_prefix(source, j, allow_m=allow_m)
-            if ip_len > 0:
-                expect_interp_str = True
-                j += ip_len
-                continue
-            if interp_stack:
-                if c == "{":
-                    expect_interp_str = False
-                    interp_stack[-1] += 1
-                    j += 1
-                    continue
-                if c == "}":
-                    expect_interp_str = False
-                    if interp_stack[-1] == 0:
-                        interp_stack.pop()
-                        interp_mode = True
-                    else:
-                        interp_stack[-1] -= 1
-                    j += 1
-                    continue
-            if c == "'" and (j == 0 or not _is_lean_id_rest(source[j - 1])):
-                cm = LEAN_CHAR_LITERAL_RE.match(source, j)
-                if cm is not None:
-                    expect_interp_str = False
-                    j = cm.end()
-                    continue
-            if c == '"':
-                is_pending = j in pending_interp_quote_indices
-                if is_pending:
-                    pending_interp_quote_indices.discard(j)
-                if expect_interp_str or is_pending:
-                    interp_mode = True
-                    expect_interp_str = False
-                    j += 1
-                    continue
-                expect_interp_str = False
-                ps_end = _skip_plain_str(j)
-                if ps_end == -1:
-                    return -1
-                j = ps_end
-                continue
-            if c == open_ch:
-                expect_interp_str = False
-                depth += 1
-            elif c == close_ch:
-                expect_interp_str = False
-                depth -= 1
-            elif not c.isspace():
-                expect_interp_str = False
-            j += 1
-        return j if (depth == 0 and not interp_mode and not interp_stack) else -1
-
-    def _skip_interp_str(quote_pos: int) -> int:
-        # quote_pos points to opening '"' of an interpolated string literal
-        j = quote_pos + 1
-        while j < n:
-            c = source[j]
-            if c == "\\" and j + 1 < n:
-                j += 2
-                continue
-            if c == '"':
-                return j + 1
-            if c == "{":
-                j = _skip_balanced(j, "{", "}")
-                if j == -1:
-                    return -1
-                continue
-            j += 1
-        return -1
+        return _skip_lean_balanced(
+            source,
+            start,
+            open_ch,
+            close_ch,
+            allow_m=allow_m,
+            ordered_custom_tokens=ordered_custom_tokens,
+            _depth=_depth,
+        )
 
     delim_pairs = {"(": ")", "[": "]", "{": "}", "⟨": "⟩", "‹": "›"}
     if ch in delim_pairs:
         i = _skip_balanced(i, ch, delim_pairs[ch])
         if i == -1:
             return -1
+    elif ch == "\u00b7":
+        i += 1
     elif ch == "#" and i + 1 < n and source[i + 1] == "[":
         i = _skip_balanced(i + 1, "[", "]")
         if i == -1:
@@ -779,7 +875,7 @@ def _skip_lean_max_term(
         if i == -1:
             return -1
     elif ch == "r" and _is_token_start(source, i):
-        raw_end = _skip_raw_str(i)
+        raw_end = _skip_lean_raw_str(source, i)
         if raw_end != -1:
             i = raw_end
         else:
@@ -787,7 +883,7 @@ def _skip_lean_max_term(
             if i == -1:
                 return -1
     elif ch == '"':
-        i = _skip_plain_str(i)
+        i = _skip_lean_plain_str(source, i)
         if i == -1:
             return -1
     elif ch == "'" and (i == 0 or not _is_lean_id_rest(source[i - 1])):
@@ -805,7 +901,13 @@ def _skip_lean_max_term(
     ):
         q_pos = _skip_lean_ws_and_comments(source, i + 2)
         if q_pos < n and source[q_pos] == '"':
-            i = _skip_interp_str(q_pos)
+            i = _skip_lean_interp_str(
+                source,
+                q_pos,
+                allow_m=allow_m,
+                ordered_custom_tokens=ordered_custom_tokens,
+                _depth=_depth,
+            )
             if i == -1:
                 return -1
         else:
@@ -817,31 +919,55 @@ def _skip_lean_max_term(
         if i == -1:
             return -1
     elif ch.isdigit():
-        while i < n and (source[i].isalnum() or source[i] == "_"):
-            i += 1
+        is_num_lit = True
+        if ch == "0" and i + 1 < n and source[i + 1] in ("x", "X", "b", "B", "o", "O"):
+            i += 2
+            while i < n and (source[i].isalnum() or source[i] == "_"):
+                i += 1
+        else:
+            while i < n and (source[i].isdigit() or source[i] == "_"):
+                i += 1
+            if i + 1 < n and source[i] == "." and source[i + 1].isdigit():
+                is_num_lit = False
+                i += 2
+                while i < n and (source[i].isdigit() or source[i] == "_"):
+                    i += 1
+            if i < n and source[i] in ("e", "E"):
+                exp_j = i + 1
+                if exp_j < n and source[exp_j] in ("+", "-"):
+                    exp_j += 1
+                if exp_j < n and source[exp_j].isdigit():
+                    is_num_lit = False
+                    i = exp_j + 1
+                    while i < n and (source[i].isdigit() or source[i] == "_"):
+                        i += 1
     else:
         return -1
 
     while i < n:
         if source[i] == "." and i + 1 < n:
             if source[i + 1].isdigit():
+                is_num_lit = False
                 i += 2
                 while i < n and source[i].isdigit():
                     i += 1
                 continue
             if source[i + 1] == "{":
+                is_num_lit = False
                 nxt_end = _skip_balanced(i + 1, "{", "}")
                 if nxt_end == -1:
                     return -1
                 i = nxt_end
                 continue
             if source[i + 1] == "«" or _is_lean_id_first(source[i + 1]):
+                is_num_lit = False
                 nxt_end = _skip_lean_dotted_ident(source, i + 1)
                 if nxt_end == -1:
                     break
                 i = nxt_end
                 continue
         elif source[i] == "[":
+            is_num_lit = False
             nxt_end = _skip_balanced(i, "[", "]")
             if nxt_end == -1:
                 return -1
@@ -861,15 +987,49 @@ def _skip_lean_max_term(
                     return -1
                 i = proof_end
             continue
+        elif source[i] == "#":
+            if i + 2 < n and source[i + 1] == "'" and not source[i + 2].isspace():
+                if _depth >= 16:
+                    return -1
+                is_num_lit = False
+                rhs_end = _skip_lean_max_term(
+                    source,
+                    i + 2,
+                    allow_m=allow_m,
+                    ordered_custom_tokens=ordered_custom_tokens,
+                    _depth=_depth + 1,
+                )
+                if rhs_end == -1:
+                    return -1
+                i = rhs_end
+                continue
+            if is_num_lit and i + 1 < n and not source[i + 1].isspace():
+                if _depth >= 16:
+                    return -1
+                is_num_lit = False
+                rhs_end = _skip_lean_max_term(
+                    source,
+                    i + 1,
+                    allow_m=allow_m,
+                    ordered_custom_tokens=ordered_custom_tokens,
+                    _depth=_depth + 1,
+                )
+                if rhs_end == -1:
+                    return -1
+                i = rhs_end
+                continue
         elif source[i] in ("!", "?"):
+            is_num_lit = False
             i += 1
             continue
         elif source.startswith("\u207b\u00b9", i):
+            is_num_lit = False
             i += 2
             continue
         else:
             ws_i = _skip_lean_ws_and_comments(source, i)
             if ws_i > i and source.startswith("\u207b\u00b9", ws_i):
+                is_num_lit = False
                 i = ws_i + 2
                 continue
         break
@@ -940,12 +1100,21 @@ def _has_bare_string_ahead(source: str, pos: int) -> bool:
 
 
 def _skip_named_error_ident(source: str, pos: int) -> int:
-    """Skip a `*Named*At` error-name identifier (dotted ident or `$ident` antiquotation)."""
+    """Skip a `*Named*At` error-name identifier (dotted ident or `$ident[:cat]` antiquotation)."""
     n = len(source)
     if pos >= n:
         return -1
     if source[pos] == "$" and pos + 1 < n:
-        return _skip_lean_dotted_ident(source, pos + 1)
+        end = _skip_lean_dotted_ident(source, pos + 1)
+        if end == -1:
+            return -1
+        if (
+            end + 1 < n
+            and source[end] == ":"
+            and (source[end + 1] == "«" or _is_lean_id_first(source[end + 1]))
+        ):
+            return _skip_lean_dotted_ident(source, end + 1)
+        return end
     return _skip_lean_dotted_ident(source, pos)
 
 
@@ -967,9 +1136,7 @@ def _matches_custom_syntax_atom_span(
         return False
     if source[start:end] in custom_syntax_atoms:
         return True
-    i = start
-    while i < end and source[i] in ("@", "\u2191", "\u21d1", "\u21a5"):
-        i = _skip_lean_ws_and_comments(source, i + 1)
+    i = _skip_lean_max_term_prefixes(source, start)
     return i < end and source[i:end] in custom_syntax_atoms
 
 
@@ -1057,6 +1224,17 @@ def _match_complex_interp_prefix(
     if q != -1:
         return len("trace["), q
 
+    q = _match_bracket_trace_quote(source, idx, "trace_goal[")
+    if q != -1:
+        return len("trace_goal["), q
+
+    kw_col = idx - (source.rfind("\n", 0, idx) + 1)
+    ordered_syntax_atoms: tuple[str, ...] = (
+        tuple(sorted(custom_syntax_atoms, key=lambda t: (-len(t), t)))
+        if custom_syntax_atoms
+        else ()
+    )
+
     def _kw_matches(kw: str) -> int:
         end = idx + len(kw)
         if end < n and source[idx:end] == kw and not _is_lean_id_rest(source[end]):
@@ -1066,6 +1244,20 @@ def _match_complex_interp_prefix(
     def _flag_if_string_ahead(scan_pos: int) -> None:
         if unparseable_offsets is not None and _has_bare_string_ahead(source, scan_pos):
             unparseable_offsets.append(idx)
+
+    def _starts_custom_syntax_atom(pos: int) -> bool:
+        if not ordered_syntax_atoms or pos >= n:
+            return False
+        return _match_custom_token(source, pos, ordered_syntax_atoms) > 0
+
+    def _is_unparseable_builtin_max_starter(pos: int) -> bool:
+        pos = _skip_lean_max_term_prefixes(source, pos)
+        if pos >= n:
+            return False
+        if source[pos] == "\u03bb":
+            return True
+        word = _peek_ident_word(source, pos)
+        return word is not None and word in _LEAN_AT_UNPARSEABLE_MAX_TERM_STARTERS
 
     def _is_expr_boundary(pos: int) -> bool:
         if pos >= n:
@@ -1077,19 +1269,68 @@ def _match_complex_interp_prefix(
             return True
         return False
 
-    def _check_extra_max_term_chain(start_end: int, start_q: int) -> bool:
-        """Scan any same-line or deeper-indented continuation of `term:max` arguments.
-        Returns True iff a bare string literal `"` (or custom syntax atom ahead of `"`) is reached."""
-        kw_col = idx - (source.rfind("\n", 0, idx) + 1)
+    def _is_same_or_deeper_line(prev_end: int, pos: int) -> bool:
+        if "\n" not in source[prev_end:pos]:
+            return True
+        cur_col = pos - (source.rfind("\n", 0, pos) + 1)
+        return cur_col > kw_col
+
+    def _has_suspicious_quote_continuation(
+        quote_pos: int, *, expect_named_ident: bool
+    ) -> bool:
+        """Return True iff the string literal at `quote_pos` is followed by another bare string
+        literal (or custom syntax / named-error ident ahead of a bare string), indicating `quote_pos`
+        may belong to a custom `term:max` argument rather than the `*At` macro's own `interpolatedStr`."""
+        if _depth >= 16:
+            return True
+        after_str = _skip_lean_interp_str(
+            source,
+            quote_pos,
+            allow_m=allow_m,
+            ordered_custom_tokens=ordered_custom_tokens,
+            _depth=_depth + 1,
+        )
+        if after_str == -1:
+            return True
+        after_q = _skip_lean_ws_and_comments(source, after_str)
+        if after_q >= n:
+            return False
+        if source[after_q] == '"':
+            return True
+        same_or_deeper = _is_same_or_deeper_line(after_str, after_q)
+        if _starts_custom_syntax_atom(after_q) and (
+            same_or_deeper or not _is_expr_boundary(after_q)
+        ):
+            if _has_bare_string_ahead(source, after_q):
+                return True
+        if expect_named_ident and same_or_deeper:
+            id_end = _skip_named_error_ident(source, after_q)
+            if id_end != -1:
+                id_q = _skip_lean_ws_and_comments(source, id_end)
+                if id_q < n and source[id_q] == '"':
+                    return True
+        return False
+
+    def _check_extra_max_term_chain(
+        start_end: int, start_q: int, *, multiline_already: bool = False
+    ) -> bool:
+        """Scan any continuation of `term:max` arguments.
+        Returns True iff a bare string literal `"` (or unparseable / custom syntax ahead of `"`) is reached."""
         cur_end = start_end
         cur_q = start_q
         for _ in range(16):
+            if cur_q >= n:
+                return False
+            if source[cur_q] == '"':
+                return True
+            same_or_deeper = _is_same_or_deeper_line(cur_end, cur_q)
+            if _starts_custom_syntax_atom(cur_q):
+                if same_or_deeper or multiline_already or not _is_expr_boundary(cur_q):
+                    return _has_bare_string_ahead(source, cur_q)
             if _is_expr_boundary(cur_q):
                 return False
-            if "\n" in source[cur_end:cur_q]:
-                cur_col = cur_q - (source.rfind("\n", 0, cur_q) + 1)
-                if cur_col <= kw_col:
-                    return False
+            if not same_or_deeper and not multiline_already:
+                return False
             word_q = _peek_ident_word(source, cur_q)
             if (
                 word_q is not None
@@ -1105,14 +1346,21 @@ def _match_complex_interp_prefix(
                 _depth=_depth,
             )
             if nxt_p == -1:
-                return False
+                if any(
+                    source.startswith(comb, cur_q) for comb in _LEAN_AT_BENIGN_COMBINATORS
+                ):
+                    return False
+                return _has_bare_string_ahead(source, cur_q)
             if _matches_custom_syntax_atom_span(source, cur_q, nxt_p, custom_syntax_atoms):
                 return _has_bare_string_ahead(source, nxt_p)
             nxt_q = _skip_lean_ws_and_comments(source, nxt_p)
             if nxt_q < n and source[nxt_q] == '"':
                 return True
-            if nxt_q == nxt_p and nxt_q < n and source[nxt_p] not in _LEAN_AT_CLOSE_DELIMS and source[nxt_p] != "(":
-                return _has_bare_string_ahead(source, nxt_p)
+            if nxt_q == nxt_p and nxt_q < n:
+                if _starts_custom_syntax_atom(nxt_p):
+                    return _has_bare_string_ahead(source, nxt_p)
+                if source[nxt_p] not in _LEAN_AT_CLOSE_DELIMS and source[nxt_p] != "(":
+                    return _has_bare_string_ahead(source, nxt_p)
             cur_end = nxt_p
             cur_q = nxt_q
         return _has_bare_string_ahead(source, cur_q)
@@ -1121,6 +1369,11 @@ def _match_complex_interp_prefix(
         end = _kw_matches(kw)
         if end != -1:
             arg_start = _skip_lean_ws_and_comments(source, end)
+            if _starts_custom_syntax_atom(arg_start) or _is_unparseable_builtin_max_starter(
+                arg_start
+            ):
+                _flag_if_string_ahead(arg_start)
+                return None
             if _is_expr_boundary(arg_start):
                 return None
             p1 = _skip_lean_max_term(
@@ -1133,20 +1386,30 @@ def _match_complex_interp_prefix(
             if p1 == -1:
                 _flag_if_string_ahead(arg_start)
                 return None
-            q1 = _skip_lean_ws_and_comments(source, p1)
-            if q1 < n and source[q1] == '"':
-                return len(kw), q1
             if _matches_custom_syntax_atom_span(source, arg_start, p1, custom_syntax_atoms):
                 _flag_if_string_ahead(p1)
                 return None
+            q1 = _skip_lean_ws_and_comments(source, p1)
+            if q1 < n and source[q1] == '"':
+                if _has_suspicious_quote_continuation(q1, expect_named_ident=False):
+                    if unparseable_offsets is not None:
+                        unparseable_offsets.append(idx)
+                    return None
+                return len(kw), q1
             if q1 >= n:
                 return None
             if q1 == p1:
+                if _starts_custom_syntax_atom(p1):
+                    _flag_if_string_ahead(p1)
+                    return None
                 if source[p1] in _LEAN_AT_CLOSE_DELIMS:
                     return None
                 if source[p1] != "(":
                     _flag_if_string_ahead(p1)
                     return None
+            if _starts_custom_syntax_atom(q1):
+                _flag_if_string_ahead(q1)
+                return None
             if _is_expr_boundary(q1):
                 return None
             word1 = _peek_ident_word(source, q1)
@@ -1178,10 +1441,15 @@ def _match_complex_interp_prefix(
                 if unparseable_offsets is not None:
                     unparseable_offsets.append(idx)
                 return None
-            if q2 == p2 and q2 < n and source[p2] not in _LEAN_AT_CLOSE_DELIMS and source[p2] != "(":
-                _flag_if_string_ahead(p2)
-                return None
-            if _check_extra_max_term_chain(p2, q2):
+            if q2 == p2 and q2 < n:
+                if _starts_custom_syntax_atom(p2):
+                    _flag_if_string_ahead(p2)
+                    return None
+                if source[p2] not in _LEAN_AT_CLOSE_DELIMS and source[p2] != "(":
+                    _flag_if_string_ahead(p2)
+                    return None
+            q1_dedent = not _is_same_or_deeper_line(p1, q1)
+            if _check_extra_max_term_chain(p2, q2, multiline_already=q1_dedent):
                 if unparseable_offsets is not None:
                     unparseable_offsets.append(idx)
             return None
@@ -1190,6 +1458,11 @@ def _match_complex_interp_prefix(
         end = _kw_matches(kw)
         if end != -1:
             arg_start = _skip_lean_ws_and_comments(source, end)
+            if _starts_custom_syntax_atom(arg_start) or _is_unparseable_builtin_max_starter(
+                arg_start
+            ):
+                _flag_if_string_ahead(arg_start)
+                return None
             if _is_expr_boundary(arg_start):
                 return None
             p1 = _skip_lean_max_term(
@@ -1202,13 +1475,22 @@ def _match_complex_interp_prefix(
             if p1 == -1:
                 _flag_if_string_ahead(arg_start)
                 return None
+            if _matches_custom_syntax_atom_span(source, arg_start, p1, custom_syntax_atoms):
+                _flag_if_string_ahead(p1)
+                return None
             q1 = _skip_lean_ws_and_comments(source, p1)
             if q1 >= n:
                 return None
             if q1 == p1:
+                if _starts_custom_syntax_atom(p1):
+                    _flag_if_string_ahead(p1)
+                    return None
                 if source[p1] in _LEAN_AT_CLOSE_DELIMS:
                     return None
                 _flag_if_string_ahead(p1)
+                return None
+            if _starts_custom_syntax_atom(q1):
+                _flag_if_string_ahead(q1)
                 return None
             if _is_expr_boundary(q1):
                 return None
@@ -1216,22 +1498,30 @@ def _match_complex_interp_prefix(
             if p2 == -1:
                 _flag_if_string_ahead(q1)
                 return None
-            q2 = _skip_lean_ws_and_comments(source, p2)
-            if q2 < n and source[q2] == '"':
-                return len(kw), q2
-            if _matches_custom_syntax_atom_span(source, arg_start, p1, custom_syntax_atoms) or _matches_custom_syntax_atom_span(
-                source, q1, p2, custom_syntax_atoms
-            ):
+            if _matches_custom_syntax_atom_span(source, q1, p2, custom_syntax_atoms):
                 _flag_if_string_ahead(p2)
                 return None
+            q2 = _skip_lean_ws_and_comments(source, p2)
+            if q2 < n and source[q2] == '"':
+                if _has_suspicious_quote_continuation(q2, expect_named_ident=True):
+                    if unparseable_offsets is not None:
+                        unparseable_offsets.append(idx)
+                    return None
+                return len(kw), q2
             if q2 >= n:
                 return None
             if q2 == p2:
+                if _starts_custom_syntax_atom(p2):
+                    _flag_if_string_ahead(p2)
+                    return None
                 if source[p2] in _LEAN_AT_CLOSE_DELIMS:
                     return None
                 if source[p2] != "(":
                     _flag_if_string_ahead(p2)
                     return None
+            if _starts_custom_syntax_atom(q2):
+                _flag_if_string_ahead(q2)
+                return None
             if _is_expr_boundary(q2):
                 return None
             p3 = _skip_lean_max_term(
@@ -1252,10 +1542,17 @@ def _match_complex_interp_prefix(
                 if unparseable_offsets is not None:
                     unparseable_offsets.append(idx)
                 return None
-            if q3 == p3 and q3 < n and source[p3] not in _LEAN_AT_CLOSE_DELIMS and source[p3] != "(":
-                _flag_if_string_ahead(p3)
-                return None
-            if _check_extra_max_term_chain(p3, q3):
+            if q3 == p3 and q3 < n:
+                if _starts_custom_syntax_atom(p3):
+                    _flag_if_string_ahead(p3)
+                    return None
+                if source[p3] not in _LEAN_AT_CLOSE_DELIMS and source[p3] != "(":
+                    _flag_if_string_ahead(p3)
+                    return None
+            q1_dedent = (not _is_same_or_deeper_line(p1, q1)) or (
+                not _is_same_or_deeper_line(p2, q2)
+            )
+            if _check_extra_max_term_chain(p3, q3, multiline_already=q1_dedent):
                 if unparseable_offsets is not None:
                     unparseable_offsets.append(idx)
             return None
@@ -1377,17 +1674,24 @@ def _extract_custom_syntax_info(
     *,
     extra_allow_m: bool = False,
     extra_custom_tokens: frozenset[str] = frozenset(),
+    extra_syntax_atoms: frozenset[str] = frozenset(),
 ) -> tuple[frozenset[str], list[tuple[int, str]], frozenset[str]]:
-    """Scan Lean 4 `syntax`/`macro`/`notation`/`prefix`/`infix*`/`postfix`/`elab`/`binder_predicate` headers
-    (outside comments, strings, raw strings, interpolated strings, and guillemets) for:
+    """Scan Lean 4 `syntax`/`macro`/`notation`/`prefix`/`infix*`/`postfix`/`elab`/`binder_predicate`
+    headers and `` `(stx| ...) `` syntax quotations (outside comments, strings, raw strings,
+    interpolated strings, and guillemets) for:
       1. multi-char custom token atoms colliding with raw-string (`r#*`) or interpolated-string
          prefixes (so `lex_lean_source` can consume them atomically like Lean's `TokenTable`),
       2. custom syntax rules that reuse built-in interpolated-string atoms (`s!`, `f!`, `m!`,
-         `println!`, `throwError`, `Macro.trace[`), returned as `(line_no, atom)` for fail-closed reporting, and
-      3. declared custom syntax atoms (used to flag custom word `term:max` syntax inside `*At` macros).
+         `println!`, `throwError`, `reportIssue!`, `Macro.trace[`, `trace[`, `trace_goal[`),
+         returned as `(line_no, atom)` for fail-closed reporting, and
+      3. declared custom syntax atoms (used to flag custom `term:max` / `stx` syntax).
     """
     custom_tokens: set[str] = set()
     syntax_atoms: set[str] = set()
+    known_syntax_atoms: set[str] = set(extra_syntax_atoms)
+    ordered_syntax_atoms: tuple[str, ...] = tuple(
+        sorted(known_syntax_atoms, key=lambda t: (-len(t), t))
+    )
     known_custom_tokens: set[str] = set(extra_custom_tokens)
     ordered_custom_tokens: tuple[str, ...] = tuple(
         sorted(known_custom_tokens, key=lambda t: (-len(t), t))
@@ -1398,6 +1702,7 @@ def _extract_custom_syntax_info(
     line = 1
     block_depth = 0
     in_header_decl = False
+    in_stx_quot = False
     paren_depth = 0
     interp_mode = False
     interp_stack: list[int] = []  # brace depth per nested interpolation hole
@@ -1406,6 +1711,15 @@ def _extract_custom_syntax_info(
     has_lean_m_import = bool(extra_allow_m) or any(
         _imports_lean_message_syntax(imp) for imp in _extract_header_imports(source)
     )
+
+    def _add_syntax_atom(atom: str) -> None:
+        nonlocal ordered_syntax_atoms
+        if not atom:
+            return
+        syntax_atoms.add(atom)
+        if atom not in known_syntax_atoms:
+            known_syntax_atoms.add(atom)
+            ordered_syntax_atoms = tuple(sorted(known_syntax_atoms, key=lambda t: (-len(t), t)))
 
     def _add_custom_token(atom: str) -> None:
         nonlocal ordered_custom_tokens
@@ -1506,9 +1820,13 @@ def _extract_custom_syntax_info(
                 expect_interp_str = False
                 if paren_depth == 0:
                     in_header_decl = False
+                    in_stx_quot = False
                     i += 1
                     continue
                 paren_depth -= 1
+                if paren_depth == 0 and in_stx_quot:
+                    in_header_decl = False
+                    in_stx_quot = False
                 i += 1
                 continue
             if paren_depth == 0 and ch == "=" and nxt == ">":
@@ -1521,7 +1839,13 @@ def _extract_custom_syntax_info(
                 in_header_decl = False
                 i += 2
                 continue
-            if paren_depth == 0 and ch == "|" and (i == 0 or source[i - 1] != "<") and nxt != ">":
+            if (
+                paren_depth == 0
+                and ch == "|"
+                and (i == 0 or source[i - 1] != "<")
+                and nxt != ">"
+                and "|" not in known_syntax_atoms
+            ):
                 expect_interp_str = False
                 in_header_decl = False
                 i += 1
@@ -1558,8 +1882,7 @@ def _extract_custom_syntax_info(
                             break
                         k += 1
                     atom = source[j + 1 : body_end].strip()
-                    if atom:
-                        syntax_atoms.add(atom)
+                    _add_syntax_atom(atom)
                     if _is_shadowed_interp_atom(atom):
                         shadowed_atoms.append((atom_line, atom))
                     elif _is_colliding_custom_token(atom):
@@ -1607,8 +1930,7 @@ def _extract_custom_syntax_info(
                 atom_line = line
                 next_i, raw_body, nl = _skip_plain_string(i)
                 atom = _decode_simple_lean_str(raw_body).strip()
-                if atom:
-                    syntax_atoms.add(atom)
+                _add_syntax_atom(atom)
                 if _is_shadowed_interp_atom(atom):
                     shadowed_atoms.append((atom_line, atom))
                 elif _is_colliding_custom_token(atom):
@@ -1730,6 +2052,20 @@ def _extract_custom_syntax_info(
                 i = cm.end()
                 continue
 
+        if not interp_stack and ch == "`" and nxt == "(":
+            cat_start = _skip_lean_ws_and_comments(source, i + 2)
+            cat_peek = _peek_header_token(source, cat_start)
+            if cat_peek is not None and _normalize_import_module(cat_peek[0]) in _STX_QUOT_CATS:
+                bar_pos = _skip_lean_ws_and_comments(source, cat_peek[1])
+                if bar_pos < n and source[bar_pos] == "|":
+                    expect_interp_str = False
+                    in_header_decl = True
+                    in_stx_quot = True
+                    paren_depth = 1
+                    line += source.count("\n", i, bar_pos + 1)
+                    i = bar_pos + 1
+                    continue
+
         if _is_lean_id_first(ch) and _is_token_start(source, i):
             expect_interp_str = False
             j = i + 1
@@ -1742,8 +2078,13 @@ def _extract_custom_syntax_info(
                 if (
                     next_ch not in ("=", ".", ",", ")", "]", "}", "+", "-", "*", "/", "<", ">", "&", "|")
                     or _starts_non_reserved_symbol(source, k)
+                    or (
+                        bool(ordered_syntax_atoms)
+                        and _match_custom_token(source, k, ordered_syntax_atoms) > 0
+                    )
                 ):
                     in_header_decl = True
+                    in_stx_quot = False
                     paren_depth = 0
                     if word == "syntax":
                         # `syntax <ident> := <stxItem>+` syntax abbreviation: advance past `:=`
@@ -1789,18 +2130,22 @@ def _collect_repo_custom_tokens(
         resolved_m: frozenset[str],
     ) -> frozenset[str]:
         tokens: set[str] = set()
-        max_passes = max(1, len(items))
+        atoms: set[str] = set()
+        max_passes = max(2, len(items) + 1)
         for _ in range(max_passes):
-            prev_count = len(tokens)
-            seeded = frozenset(tokens)
+            prev_counts = (len(tokens), len(atoms))
+            seeded_tokens = frozenset(tokens)
+            seeded_atoms = frozenset(atoms)
             for rel_posix, raw in items:
-                file_tokens, _, _ = _extract_custom_syntax_info(
+                file_tokens, _, file_atoms = _extract_custom_syntax_info(
                     raw,
                     extra_allow_m=(rel_posix is not None and rel_posix in resolved_m),
-                    extra_custom_tokens=seeded,
+                    extra_custom_tokens=seeded_tokens,
+                    extra_syntax_atoms=seeded_atoms,
                 )
                 tokens.update(file_tokens)
-            if len(tokens) == prev_count:
+                atoms.update(file_atoms)
+            if (len(tokens), len(atoms)) == prev_counts:
                 break
         return frozenset(tokens)
 
@@ -1945,12 +2290,7 @@ def _collect_transitive_syntax_atoms(
 
     for rel_posix, raw in raw_by_rel:
         imports_by_rel[rel_posix] = _extract_header_imports(raw)
-        _, _, file_atoms = _extract_custom_syntax_info(
-            raw,
-            extra_allow_m=(rel_posix in m_files),
-            extra_custom_tokens=extra_custom_tokens,
-        )
-        atoms_by_rel[rel_posix] = set(file_atoms)
+        atoms_by_rel[rel_posix] = set()
         if rel_posix.endswith(".lean"):
             parts = rel_posix[:-5].split("/")
             for k in range(len(parts)):
@@ -1958,15 +2298,25 @@ def _collect_transitive_syntax_atoms(
                 if candidate:
                     mod_to_rels.setdefault(candidate, set()).add(rel_posix)
 
+    raw_map = dict(raw_by_rel)
     changed = True
     while changed:
         changed = False
         for rel_posix, imps in imports_by_rel.items():
             cur = atoms_by_rel[rel_posix]
             before = len(cur)
+            imported_atoms: set[str] = set()
             for imp in imps:
                 for target in mod_to_rels.get(imp, ()):
-                    cur.update(atoms_by_rel.get(target, ()))
+                    imported_atoms.update(atoms_by_rel.get(target, ()))
+            cur.update(imported_atoms)
+            _, _, file_atoms = _extract_custom_syntax_info(
+                raw_map[rel_posix],
+                extra_allow_m=(rel_posix in m_files),
+                extra_custom_tokens=extra_custom_tokens,
+                extra_syntax_atoms=frozenset(imported_atoms),
+            )
+            cur.update(file_atoms)
             if len(cur) != before:
                 changed = True
 
@@ -2069,6 +2419,7 @@ def lex_lean_source(
         source,
         extra_allow_m=extra_allow_m,
         extra_custom_tokens=extra_custom_tokens if use_local_custom_tokens else frozenset(),
+        extra_syntax_atoms=extra_syntax_atoms if use_local_custom_tokens else frozenset(),
     )
     all_custom_tokens = (
         (local_custom_tokens | extra_custom_tokens)

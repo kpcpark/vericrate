@@ -807,7 +807,16 @@ def verify_markdown_brief(text: str, *, live: bool = False) -> dict[str, Any]:
 
 def verify_file(path: Path, *, live: bool = False) -> dict[str, Any]:
     """Auto-detect JSON vs Markdown brief and run deterministic verification."""
-    text = path.read_text(encoding="utf-8")
+    try:
+        text = path.read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeDecodeError) as exc:
+        return {
+            "ok": False,
+            "format": "unknown",
+            "references_checked": 0,
+            "claims_checked": 0,
+            "errors": [f"file_read_error:{exc}"],
+        }
     suffix = path.suffix.lower()
     if suffix == ".json" or (suffix not in (".md", ".markdown", ".txt") and text.lstrip().startswith("{")):
         try:

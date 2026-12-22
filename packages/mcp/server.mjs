@@ -41,7 +41,7 @@ export const DEFAULT_CACHE_PATH = path.join(
 
 export const SERVER_INFO = {
   name: "vericrate-mcp",
-  version: "0.2.1",
+  version: "0.2.2",
 };
 
 const PROTOCOL_VERSION = "2024-11-05";
@@ -63,7 +63,8 @@ export function loadCatalog(catalogPath = process.env.VERICRATE_CATALOG_PATH || 
   if (!fs.existsSync(resolved)) {
     throw new Error(`VeriCrate catalog not found at ${resolved}. Run 'vericrate build-catalog' or pass --catalog-url.`);
   }
-  const parsed = JSON.parse(fs.readFileSync(resolved, "utf-8"));
+  const raw = fs.readFileSync(resolved, "utf-8").replace(/^\uFEFF/, "");
+  const parsed = JSON.parse(raw);
   return validateCatalogDocument(parsed, resolved);
 }
 
@@ -72,7 +73,8 @@ function readCachedCatalog(cachePath) {
   const resolved = path.resolve(cachePath);
   if (!fs.existsSync(resolved)) return null;
   try {
-    const parsed = JSON.parse(fs.readFileSync(resolved, "utf-8"));
+    const raw = fs.readFileSync(resolved, "utf-8").replace(/^\uFEFF/, "");
+    const parsed = JSON.parse(raw);
     return validateCatalogDocument(parsed, resolved);
   } catch {
     return null;
@@ -434,7 +436,21 @@ export function handleToolCall(name, args = {}, catalog) {
 }
 
 export function processJsonRpcRequest(req, catalog) {
+  if (!req || typeof req !== "object" || Array.isArray(req)) {
+    return {
+      jsonrpc: "2.0",
+      id: null,
+      error: { code: -32600, message: "Invalid Request: expected a JSON-RPC object." },
+    };
+  }
   const { id, method, params } = req;
+  if (typeof method !== "string" || !method) {
+    return {
+      jsonrpc: "2.0",
+      id: id ?? null,
+      error: { code: -32600, message: "Invalid Request: missing string 'method'." },
+    };
+  }
 
   if (method === "notifications/initialized") {
     return null;
@@ -467,7 +483,9 @@ export function processJsonRpcRequest(req, catalog) {
   if (method === "tools/call") {
     try {
       const toolName = params?.name;
-      const toolArgs = params?.arguments || {};
+      const rawArgs = params?.arguments;
+      const toolArgs =
+        rawArgs && typeof rawArgs === "object" && !Array.isArray(rawArgs) ? rawArgs : {};
       const payload = handleToolCall(toolName, toolArgs, catalog);
       const isErr = payload && payload.ok === false;
       return {

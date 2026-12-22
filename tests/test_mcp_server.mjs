@@ -291,3 +291,54 @@ test("MCP discovery manifests (server.json, glama.json, smithery.yaml) match @ve
   assert.match(dockerfile, /USER node/);
   assert.match(dockerfile, /ENTRYPOINT \["node", "\/app\/packages\/mcp\/server\.mjs"\]/);
 });
+
+test("MCP stdio server handles malformed, null, non-object JSON-RPC, empty queries, missing slugs, and BOM catalog", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vericrate-mcp-edge-"));
+  const bomCatalog = path.join(tmpDir, "bom-catalog.json");
+  fs.writeFileSync(bomCatalog, "\uFEFF" + fs.readFileSync(catalogPath, "utf-8"), "utf-8");
+
+  try {
+    const rawLines = [
+      "{invalid json",
+      "null",
+      "[]",
+      "123",
+      JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "get_item_receipt", arguments: { slug: "no-such-slug" } } }),
+      JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "search_vericrate", arguments: { query: "" } } }),
+      JSON.stringify({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "search_vericrate", arguments: null } }),
+    ];
+
+    const result = await new Promise((resolve, reject) => {
+      const child = spawn(process.execPath, [serverPath], {
+        env: { ...process.env, VERICRATE_CATALOG_PATH: bomCatalog },
+        stdio: ["pipe", "pipe", "pipe"],
+      });
+      let stdout = "";
+      let stderr = "";
+      child.stdout.on("data", (d) => (stdout += d.toString("utf-8")));
+      child.stderr.on("data", (d) => (stderr += d.toString("utf-8")));
+      child.on("error", reject);
+      child.on("close", (code) => resolve({ code, stdout, stderr }));
+      for (const line of rawLines) child.stdin.write(line + "\n");
+      child.stdin.end();
+    });
+
+    assert.equal(result.code, 0, `Unexpected exit ${result.code}: ${result.stderr}`);
+    assert.equal(result.stderr, "");
+    const responses = result.stdout
+      .trim()
+      .split(/\r?\n/)
+      .map((l) => JSON.parse(l));
+    assert.equal(responses.length, 7);
+    assert.equal(responses[0].error.code, -32700);
+    assert.equal(responses[1].error.code, -32600);
+    assert.equal(responses[2].error.code, -32600);
+    assert.equal(responses[3].error.code, -32600);
+    assert.equal(responses[4].result.isError, true);
+    assert.equal(JSON.parse(responses[4].result.content[0].text).ok, false);
+    assert.equal(JSON.parse(responses[5].result.content[0].text).total_matches, 41);
+    assert.equal(JSON.parse(responses[6].result.content[0].text).total_matches, 41);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

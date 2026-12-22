@@ -11,11 +11,9 @@ function escHtml(value: string): string {
 
 function isSafeUrl(rawUrl: string): boolean {
   const trimmed = rawUrl.trim();
-  return (
-    trimmed.startsWith("https://") ||
-    trimmed.startsWith("http://") ||
-    trimmed.startsWith("/")
-  );
+  if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return false;
+  if (/^https?:\/\//i.test(trimmed)) return true;
+  return trimmed.startsWith("/") && !trimmed.startsWith("//") && !trimmed.startsWith("/\\");
 }
 
 function renderInline(raw: string): string {
@@ -34,8 +32,8 @@ function renderInline(raw: string): string {
   safe = safe.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_m, label: string, url: string) => {
     const unescapedUrl = url.replace(/&amp;/g, "&");
     if (!isSafeUrl(unescapedUrl)) return label;
-    const isExternal = unescapedUrl.startsWith("http://") || unescapedUrl.startsWith("https://");
-    const attrs = isExternal ? ` target="_blank" rel="noopener"` : "";
+    const isExternal = /^https?:\/\//i.test(unescapedUrl);
+    const attrs = isExternal ? ` target="_blank" rel="noopener noreferrer"` : "";
     return `<a href="${escHtml(unescapedUrl)}"${attrs}>${label}</a>`;
   });
 
@@ -88,7 +86,8 @@ function isTableSeparator(line: string): boolean {
 }
 
 function stripFrontmatter(md: string): string {
-  const normalized = md.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+  const withoutBom = md.charCodeAt(0) === 0xfeff ? md.slice(1) : md;
+  const normalized = withoutBom.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
   if (!normalized.startsWith("---\n")) return normalized;
   const endIdx = normalized.indexOf("\n---\n", 4);
   if (endIdx === -1) return normalized;

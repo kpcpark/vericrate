@@ -810,7 +810,7 @@ def verify_file(
 ) -> dict[str, Any]:
     try:
         raw_text = path.read_text(encoding="utf-8-sig")
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         return {"ok": False, "errors": [f"file_read_error:{exc}"]}
 
     if path.suffix.lower() == ".csv":

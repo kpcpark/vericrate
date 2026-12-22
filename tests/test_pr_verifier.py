@@ -108,6 +108,27 @@ class TestPrSubmissionVerifier(unittest.TestCase):
         self.assertIn("contents: read", text)
         self.assertNotIn("pull-requests: write", text)
 
+    def test_multilingual_bcp47_and_bom_pack_passes_pr_verification(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "repo"
+            shutil.copytree(ROOT / "schemas", repo / "schemas")
+            pdir = _create_clean_pack(repo / "packs")
+            mpath = pdir / "vericrate.json"
+            manifest = json.loads(mpath.read_text(encoding="utf-8"))
+            manifest["languages"] = ["ko", "ja", "zh-Hans", "de", "ar", "en"]
+            manifest["title"] = "다국어 검증 팩 (Multilingual Audit Pack)"
+            manifest["summary"] = "한국어·日本語·中文·Deutsch·العربية BCP-47 검증 팩입니다."
+            mpath.write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+            manifest["bundle_sha256"] = compute_bundle_sha256(pdir)[0]
+            # Write with UTF-8 BOM to ensure PR verifier handles Windows BOM manifests
+            mpath.write_bytes(
+                b"\xef\xbb\xbf" + (json.dumps(manifest, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+            )
+
+            report = verify_pr_submissions(repo, ["packs/demo-safety-pack/vericrate.json"])
+            self.assertTrue(report["ok"], report)
+            self.assertEqual(report["checked_packs"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

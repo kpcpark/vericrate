@@ -5,7 +5,7 @@
   "track": "technical-verification",
   "version": "1.0.0",
   "title": "Third-Party Agent Skill & MCP Security Auditor",
-  "bundle_sha256": "96eb629a33b80744c1eced4e137703d547f1af54c950804544b15f155a0db082",
+  "bundle_sha256": "99a641e55d24a93ca3249f2b9f18f94bad2b4f1030cc7a5e76c8f889a49bf259",
   "commit_sha": null,
   "repository_url": null,
   "permissions": {
@@ -16,8 +16,8 @@
   },
   "verification": {
     "tier_reached": 1,
-    "verified_at": "2026-12-21T22:19:49Z",
-    "engine_version": "vericrate-cli/0.2.1",
+    "verified_at": "2026-12-21T23:23:45Z",
+    "engine_version": "vericrate-cli/0.2.2",
     "checks": {
       "safety_gate": "pass",
       "schema_valid": "pass",

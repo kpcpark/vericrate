@@ -23,7 +23,7 @@ import {
 } from "./crypto.mjs";
 import { detectProvider, normalizeMorEvent, verifyMorWebhook } from "./webhooks.mjs";
 
-export const WORKER_VERSION = "0.2.1";
+export const WORKER_VERSION = "0.2.2";
 
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",

@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0",
-  "generated_at": "2026-12-21T22:19:51Z",
-  "engine_version": "vericrate-cli/0.2.1",
+  "generated_at": "2026-12-22T00:01:09Z",
+  "engine_version": "vericrate-cli/0.2.2",
   "base_url": "https://vericrate.pages.dev",
   "gate_url": "https://vericrate-gate.kpcpark.workers.dev",
   "counts": {
@@ -31,7 +31,7 @@
         "url": "https://github.com/kpcpark"
       },
       "license": "MIT",
-      "bundle_sha256": "124e8af100b8a939a9055f69716c7bb6dcd569aa22cb777a35fecda7fb16422f",
+      "bundle_sha256": "d10627cf386595ff596e69598e7188fe7bb902e65b609cfe1d3533edf3442db1",
       "pricing": {
         "mode": "free",
         "price_usd": 0
@@ -51,8 +51,8 @@
       ],
       "verification": {
         "tier_reached": 1,
-        "verified_at": "2026-12-21T22:19:49Z",
-        "engine_version": "vericrate-cli/0.2.1",
+        "verified_at": "2026-12-21T23:23:45Z",
+        "engine_version": "vericrate-cli/0.2.2",
         "checks": {
           "safety_gate": "pass",
           "schema_valid": "pass",
@@ -146,7 +146,7 @@
         "url": "https://github.com/kpcpark"
       },
       "license": "MIT",
-      "bundle_sha256": "63583ab5e596d6e22d3138326faa4b6e5f5c09c30f10bf2eb7ee4787d09bce19",
+      "bundle_sha256": "88804fa981e589fffd7a8a7d925f7c01946ea1d2d90e82abbbb3625b2b8551c5",
       "pricing": {
         "mode": "free",
         "price_usd": 0
@@ -166,8 +166,8 @@
       ],
       "verification": {
         "tier_reached": 1,
-        "verified_at": "2026-12-21T22:19:49Z",
-        "engine_version": "vericrate-cli/0.2.1",
+        "verified_at": "2026-12-21T23:23:46Z",
+        "engine_version": "vericrate-cli/0.2.2",
         "checks": {
           "safety_gate": "pass",
           "schema_valid": "pass",
@@ -259,7 +259,7 @@
         "url": "https://github.com/kpcpark"
       },
       "license": "MIT",
-      "bundle_sha256": "a4dd033e61610943d458b38ec12f025f22f68dab6b4baa85545e4ec8b0db106a",
+      "bundle_sha256": "f4a443edf1e7abbd6307254a992f78b9d59ec36b55e4ec20760d2ca69b7b300c",
       "pricing": {
         "mode": "free",
         "price_usd": 0
@@ -279,8 +279,8 @@
       ],
       "verification": {
         "tier_reached": 1,
-        "verified_at": "2026-12-21T22:19:49Z",
-        "engine_version": "vericrate-cli/0.2.1",
+        "verified_at": "2026-12-21T23:23:46Z",
+        "engine_version": "vericrate-cli/0.2.2",
         "checks": {
           "safety_gate": "pass",
           "schema_valid": "pass",
@@ -379,7 +379,7 @@
         "url": "https://github.com/kpcpark"
       },
       "license": "MIT",
-      "bundle_sha256": "830416b9c409a96d33d303f2294315d7e0549e4d9381c7ac31af430faa2024dd",
+      "bundle_sha256": "02f0b988a45c3bc04bf6ad037181e768ed147966f1b23ab0b6dd695cb0c4b06f",
       "pricing": {
         "mode": "free",
         "price_usd": 0
@@ -399,8 +399,8 @@
       ],
       "verification": {
         "tier_reached": 1,
-        "verified_at": "2026-12-21T22:19:49Z",
-        "engine_version": "vericrate-cli/0.2.1",
+        "verified_at": "2026-12-21T23:23:47Z",
+        "engine_version": "vericrate-cli/0.2.2",
         "checks": {
           "safety_gate": "pass",
           "schema_valid": "pass",
@@ -495,7 +495,7 @@
         "url": "https://github.com/kpcpark"
       },
       "license": "MIT",
-      "bundle_sha256": "8abef78e120d6426fbaa38ee0f022d61a21f702d561ee45dff8ec2183bd85132",
+      "bundle_sha256": "5b4746d7e99910fe5635bcac6dd2af0c436c08453c868313b9e1d53ca18f8764",
       "pricing": {
         "mode": "free",
         "price_usd": 0
@@ -515,8 +515,8 @@
       ],
       "verification": {
         "tier_reached": 1,
-        "verified_at": "2026-12-21T22:19:49Z",
-        "engine_version": "vericrate-cli/0.2.1",
+        "verified_at": "2026-12-21T23:23:47Z",
+        "engine_version": "vericrate-cli/0.2.2",
         "checks": {
           "safety_gate": "pass",
           "schema_valid": "pass",
@@ -611,7 +611,7 @@
         "url": "https://github.com/kpcpark"
       },
       "license": "MIT",
-      "bundle_sha256": "2020683c758d3fe3572abc6956f002f7092c1fedb30f263f65cfc543d0993d30",
+      "bundle_sha256": "9f4bf8b0703137758e0f531e449c1e5461055d55b279d11926c47dbe729d040a",
       "pricing": {
         "mode": "free",
         "price_usd": 0
@@ -631,8 +631,8 @@
       ],
       "verification": {
         "tier_reached": 1,
-        "verified_at": "2026-12-21T22:19:50Z",
-        "engine_version": "vericrate-cli/0.2.1",
+        "verified_at": "2026-12-21T23:23:49Z",
+        "engine_version": "vericrate-cli/0.2.2",
         "checks": {
           "safety_gate": "pass",
           "schema_valid": "pass",
@@ -729,7 +729,7 @@
         "url": "https://github.com/kpcpark"
       },
       "license": "MIT",
-      "bundle_sha256": "96eb629a33b80744c1eced4e137703d547f1af54c950804544b15f155a0db082",
+      "bundle_sha256": "99a641e55d24a93ca3249f2b9f18f94bad2b4f1030cc7a5e76c8f889a49bf259",
       "pricing": {
         "mode": "free",
         "price_usd": 0
@@ -749,8 +749,8 @@
       ],
       "verification": {
         "tier_reached": 1,
-        "verified_at": "2026-12-21T22:19:49Z",
-        "engine_version": "vericrate-cli/0.2.1",
+        "verified_at": "2026-12-21T23:23:45Z",
+        "engine_version": "vericrate-cli/0.2.2",
         "checks": {
           "safety_gate": "pass",
           "schema_valid": "pass",
@@ -851,7 +851,7 @@
         "url": "https://github.com/kpcpark"
       },
       "license": "MIT",
-      "bundle_sha256": "bc120a523669f1e125fe6473ceb69a10ba4743de43be81aa5df35949e920ecee",
+      "bundle_sha256": "e27d0d413cae9328becdb8fa357564ec67b7e783132ff3f4ae721b2a6e2967b5",
       "pricing": {
         "mode": "free",
         "price_usd": 0
@@ -871,8 +871,8 @@
       ],
       "verification": {
         "tier_reached": 1,
-        "verified_at": "2026-12-21T22:19:50Z",
-        "engine_version": "vericrate-cli/0.2.1",
+        "verified_at": "2026-12-21T23:23:47Z",
+        "engine_version": "vericrate-cli/0.2.2",
         "checks": {
           "safety_gate": "pass",
           "schema_valid": "pass",
@@ -964,7 +964,7 @@
         "url": "https://github.com/kpcpark"
       },
       "license": "MIT",
-      "bundle_sha256": "f4dfd7f8beedb144fc32c6f6bcef376655ab3eaebe5ef1788978f0962c3ff060",
+      "bundle_sha256": "efe1a6a315d1ab8bf6e95d5d0748e48536a9b7f02a54dac30ba06f587c355537",
       "pricing": {
         "mode": "free",
         "price_usd": 0
@@ -984,8 +984,8 @@
       ],
       "verification": {
         "tier_reached": 1,
-        "verified_at": "2026-12-21T22:19:50Z",
-        "engine_version": "vericrate-cli/0.2.1",
+        "verified_at": "2026-12-21T23:23:48Z",
+        "engine_version": "vericrate-cli/0.2.2",
         "checks": {
           "safety_gate": "pass",
           "schema_valid": "pass",
@@ -1079,7 +1079,7 @@
         "url": "https://github.com/kpcpark"
       },
       "license": "MIT",
-      "bundle_sha256": "eaeb253d2c4dddbfe90b45a547fd910e1d3fc8d5bec9910c4ef26d53b60835c2",
+      "bundle_sha256": "82257de427674d5bd228b6e237d06efb29c6c20b642e18f1ebfb5ccf280cbe53",
       "pricing": {
         "mode": "free",
         "price_usd": 0
@@ -1099,8 +1099,8 @@
       ],
       "verification": {
         "tier_reached": 1,
-        "verified_at": "2026-12-21T22:19:50Z",
-        "engine_version": "vericrate-cli/0.2.1",
+        "verified_at": "2026-12-21T23:23:48Z",
+        "engine_version": "vericrate-cli/0.2.2",
         "checks": {
           "safety_gate": "pass",
           "schema_valid": "pass",
@@ -1207,7 +1207,7 @@
         "url": "https://github.com/kpcpark"
       },
       "license": "MIT",
-      "bundle_sha256": "1e202f8b63aa05a62c537a47e36ea5e11cd7cd7b430b533cabbd119e6b2954d8",
+      "bundle_sha256": "14b2cf750455c7f465ea123c478e095c11a84c4bf2cb1f974390683042ecf8d1",
       "pricing": {
         "mode": "free",
         "price_usd": 0
@@ -1227,8 +1227,8 @@
       ],
       "verification": {
         "tier_reached": 1,
-        "verified_at": "2026-12-21T22:19:50Z",
-        "engine_version": "vericrate-cli/0.2.1",
+        "verified_at": "2026-12-21T23:23:49Z",
+        "engine_version": "vericrate-cli/0.2.2",
         "checks": {
           "safety_gate": "pass",
           "schema_valid": "pass",
@@ -1355,7 +1355,7 @@
         "url": "https://github.com/kpcpark"
       },
       "license": "MIT",
-      "bundle_sha256": "8bc8fcc2e69e1f2e82beff3466d61654f73aa377c96aadcf3eb6854ea8d41781",
+      "bundle_sha256": "88303c6289138d0a97e275a1f37f98465c4700fec7f861f769f93284703b7e24",
       "pricing": {
         "mode": "free",
         "price_usd": 0
@@ -1375,8 +1375,8 @@
       ],
       "verification": {
         "tier_reached": 1,
-        "verified_at": "2026-12-21T22:19:51Z",
-        "engine_version": "vericrate-cli/0.2.1",
+        "verified_at": "2026-12-21T23:23:50Z",
+        "engine_version": "vericrate-cli/0.2.2",
         "checks": {
           "safety_gate": "pass",
           "schema_valid": "pass",

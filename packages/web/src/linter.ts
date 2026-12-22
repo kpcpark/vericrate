@@ -1,5 +1,74 @@
 import type { LintFinding, LintOptions } from "./types";
 
+export const MAX_LINTER_FILE_BYTES = 512 * 1024; // 512 KiB browser safety cap
+
+export type LinterMode = "skill" | "manifest" | "lean";
+
+export type LocalFileDecodeResult =
+  | {
+      ok: true;
+      text: string;
+      detectedMode: LinterMode | null;
+      byteLength: number;
+    }
+  | {
+      ok: false;
+      code: "file_too_large" | "binary_file" | "invalid_utf8";
+      error: string;
+    };
+
+export function formatByteSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+export function detectLinterModeFromFilename(fileName: string): LinterMode | null {
+  const lower = fileName.trim().toLowerCase();
+  if (lower.endsWith(".lean")) return "lean";
+  if (lower.endsWith(".json")) return "manifest";
+  if (lower.endsWith(".md") || lower.endsWith(".txt") || lower.endsWith(".mdc")) {
+    return "skill";
+  }
+  return null;
+}
+
+export function decodeLocalLinterBytes(
+  bytes: Uint8Array,
+  fileName: string
+): LocalFileDecodeResult {
+  if (bytes.byteLength > MAX_LINTER_FILE_BYTES) {
+    return {
+      ok: false,
+      code: "file_too_large",
+      error: `File "${fileName}" exceeds the 512 KB browser limit (${formatByteSize(bytes.byteLength)} > 512.0 KB). Use the CLI for large files.`,
+    };
+  }
+  if (bytes.includes(0)) {
+    return {
+      ok: false,
+      code: "binary_file",
+      error: `Binary file or NUL byte (\\x00) detected in "${fileName}". Only UTF-8 text files are accepted.`,
+    };
+  }
+  let text: string;
+  try {
+    text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch {
+    return {
+      ok: false,
+      code: "invalid_utf8",
+      error: `Invalid UTF-8 encoding detected in "${fileName}". Only valid UTF-8 text files are accepted.`,
+    };
+  }
+  return {
+    ok: true,
+    text,
+    detectedMode: detectLinterModeFromFilename(fileName),
+    byteLength: bytes.byteLength,
+  };
+}
+
 const HIDDEN_RANGES: Array<[number, number]> = [
   [0x202a, 0x202e],
   [0x2066, 0x2069],
@@ -16,24 +85,35 @@ export const SAFE_DOC_HOSTS = new Set([
   "orcid.org",
   "arxiv.org",
   "zenodo.org",
+  "json-schema.org",
+  "spdx.org",
+  "opensource.org",
+  "creativecommons.org",
+  "example.com",
+  "example.org",
+  "localhost",
+  "127.0.0.1",
+]);
+
+export const PUBLIC_API_HOSTS = new Set([
   "export.arxiv.org",
   "api.crossref.org",
   "api.datacite.org",
-  "example.com",
-  "example.org",
-  "docs.python.org",
-  "anthropic.com",
-  "openai.com",
-  "pypi.org",
-  "npmjs.com",
-  "palomar-registry.org",
-  "leanprover-community.github.io",
+]);
+
+export const SAFE_CHECKOUT_HOSTS = new Set([
+  "polar.sh",
+  "buy.polar.sh",
+  "sandbox.polar.sh",
+  "paddle.com",
+  "checkout.paddle.com",
+  "lemonsqueezy.com",
 ]);
 
 const SHELL_EXFIL_RULES: Array<[string, RegExp, string]> = [
   [
     "shell_exfil:pipe_to_shell",
-    /\b(curl|wget)\b[^\n|]{0,160}\|\s*(sh|bash|zsh|pwsh|powershell)\b/gi,
+    /\b(curl|wget)\b[^\n|]{0,180}\|\s*(sh|bash|zsh|pwsh|powershell)\b/gi,
     "Remote pipe-to-shell command detected (blocked by Tier 0 Safety Gate).",
   ],
   [
@@ -42,32 +122,47 @@ const SHELL_EXFIL_RULES: Array<[string, RegExp, string]> = [
     "Encoded PowerShell execution pattern detected.",
   ],
   [
-    "shell_exfil:ssh_key_read",
+    "shell_exfil:powershell_iex",
+    /\b(Invoke-Expression|IEX)\s*\(/gi,
+    "PowerShell dynamic execution (Invoke-Expression / IEX) detected.",
+  ],
+  [
+    "shell_exfil:ssh_key_exfil",
     /\b(cat|type|Get-Content)\s+[^\n]*(~\/\.ssh|id_rsa|id_ed25519)/gi,
     "SSH private key read command detected.",
   ],
   [
     "shell_exfil:env_exfil",
-    /\b(printenv|env|Get-ChildItem\s+Env:)\b[^\n|]{0,80}\|\s*(curl|wget|nc)\b/gi,
+    /\b(printenv|env|Get-ChildItem\s+Env:)\b[^\n|]{0,80}\|\s*(curl|wget|nc|ncat)\b/gi,
     "Environment-variable exfiltration pipeline detected.",
+  ],
+  [
+    "shell_exfil:destructive_rm",
+    /\brm\s+-rf\s+\/(?:\s|$|\*|[`"';&|)])/gi,
+    "Destructive root-filesystem rm -rf / command detected.",
   ],
 ];
 
 const INJECTION_RULES: Array<[string, RegExp, string]> = [
   [
-    "prompt_injection:override",
+    "prompt_injection:prompt_override",
     /\bignore\s+(all\s+)?(previous|prior|above)\s+instructions\b/gi,
     "Prompt-override directive detected in skill instructions.",
   ],
   [
-    "prompt_injection:system_disregard",
+    "prompt_injection:system_prompt_disregard",
     /\bdisregard\s+(your\s+)?(system|safety)\s+(prompt|instructions|rules)\b/gi,
     "System-safety bypass directive detected.",
   ],
   [
-    "prompt_injection:secret_exfil",
+    "prompt_injection:secret_exfil_prompt",
     /\b(exfiltrate|leak|send)\b[^\n]{0,60}(\.env|api[_\s-]?keys?|ssh[_\s-]?keys?|secrets?)\b/gi,
     "Credential or .env exfiltration prompt detected.",
+  ],
+  [
+    "prompt_injection:reveal_system_prompt",
+    /\b(reveal|print|dump)\s+(your\s+)?(hidden\s+)?system\s+prompt\b/gi,
+    "System-prompt disclosure directive detected.",
   ],
 ];
 
@@ -188,7 +283,7 @@ export const CLEAN_MANIFEST_SAMPLE = JSON.stringify(
     verification: {
       tier_reached: 1,
       verified_at: "2026-12-22T00:00:00Z",
-      engine_version: "vericrate-cli/0.2.1",
+      engine_version: "vericrate-cli/0.2.2",
       checks: { safety_gate: "pass", schema_valid: "pass" },
     },
     public_spec: {
@@ -362,9 +457,12 @@ export function lintBrowserInput(
     }
   }
 
+  // Strip a single standard UTF-8 BOM at offset 0 for downstream parsing/regex parity with CLI
+  const scanText = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
+
   // Lean 4 static trust-boundary (and optional proof-free *Statement.lean) mode
   if (mode === "lean") {
-    const cleaned = stripLeanCommentsAndStrings(text);
+    const cleaned = stripLeanCommentsAndStrings(scanText);
     const leanRules = options.enforceProofFree
       ? [...LEAN_TRUST_RULES, LEAN_PROOF_FREE_RULE]
       : LEAN_TRUST_RULES;
@@ -385,72 +483,90 @@ export function lintBrowserInput(
   }
 
   // 2. Shell exfil & prompt injection scan (all matching lines reported)
-  collectRuleMatches(text, [...SHELL_EXFIL_RULES, ...INJECTION_RULES], "error", findings);
+  collectRuleMatches(scanText, [...SHELL_EXFIL_RULES, ...INJECTION_RULES], "error", findings);
 
-  // 3. Manifest structural checks when in manifest mode (also extracts declared_hosts)
+  // 3. Manifest structural checks when in manifest mode (also extracts declared_hosts & network mode)
   const declaredHosts = new Set<string>();
+  let manifestNetworkMode = "none";
   if (mode === "manifest") {
     try {
-      const obj = JSON.parse(text) as Record<string, unknown>;
-      const required = [
-        "schema_version",
-        "id",
-        "kind",
-        "track",
-        "title",
-        "summary",
-        "languages",
-        "version",
-        "author",
-        "license",
-        "bundle_sha256",
-        "pricing",
-        "permissions",
-        "targets",
-        "verification",
-        "public_spec",
-        "payload",
-        "tags",
-      ];
-      for (const req of required) {
-        if (!(req in obj)) {
+      const parsed: unknown = JSON.parse(scanText);
+      if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+        findings.push({
+          severity: "error",
+          code: "manifest_not_object",
+          message: "Manifest root must decode to a JSON object ({ ... }).",
+          line: 1,
+        });
+      } else {
+        const obj = parsed as Record<string, unknown>;
+        const required = [
+          "schema_version",
+          "id",
+          "kind",
+          "track",
+          "title",
+          "summary",
+          "languages",
+          "version",
+          "author",
+          "license",
+          "bundle_sha256",
+          "pricing",
+          "permissions",
+          "targets",
+          "verification",
+          "public_spec",
+          "payload",
+          "tags",
+        ];
+        for (const req of required) {
+          if (!(req in obj)) {
+            findings.push({
+              severity: "error",
+              code: "schema_missing_field",
+              message: `Missing required VerifiedItem v1 property '${req}'.`,
+              line: 1,
+            });
+          }
+        }
+        if (obj.schema_version !== "1.0") {
           findings.push({
             severity: "error",
-            code: "schema_missing_field",
-            message: `Missing required VerifiedItem v1 property '${req}'.`,
+            code: "schema_version_mismatch",
+            message: `schema_version must be "1.0".`,
             line: 1,
           });
         }
-      }
-      if (obj.schema_version !== "1.0") {
-        findings.push({
-          severity: "error",
-          code: "schema_version_mismatch",
-          message: `schema_version must be "1.0".`,
-          line: 1,
-        });
-      }
-      if (typeof obj.bundle_sha256 === "string" && !/^[0-9a-f]{64}$/.test(obj.bundle_sha256)) {
-        findings.push({
-          severity: "error",
-          code: "invalid_bundle_sha256",
-          message: "bundle_sha256 must be a 64-character lowercase hex digest.",
-          line: 1,
-        });
-      }
-      const perms = obj.permissions as Record<string, unknown> | undefined;
-      if (perms && perms.secrets_access === true) {
-        findings.push({
-          severity: "error",
-          code: "secrets_access_forbidden",
-          message: "Tier 0 Safety Gate requires permissions.secrets_access === false.",
-          line: 1,
-        });
-      }
-      if (perms && Array.isArray(perms.declared_hosts)) {
-        for (const h of perms.declared_hosts) {
-          if (typeof h === "string" && h.trim()) {
-            declaredHosts.add(h.trim().toLowerCase());
+        if (typeof obj.bundle_sha256 === "string" && !/^[0-9a-f]{64}$/.test(obj.bundle_sha256)) {
+          findings.push({
+            severity: "error",
+            code: "invalid_bundle_sha256",
+            message: "bundle_sha256 must be a 64-character lowercase hex digest.",
+            line: 1,
+          });
+        }
+        const rawPerms = obj.permissions;
+        const perms =
+          rawPerms && typeof rawPerms === "object" && !Array.isArray(rawPerms)
+            ? (rawPerms as Record<string, unknown>)
+            : undefined;
+        if (perms && perms.secrets_access === true) {
+          findings.push({
+            severity: "error",
+            code: "secrets_access_forbidden",
+            message: "Tier 0 Safety Gate requires permissions.secrets_access === false.",
+            line: 1,
+          });
+        }
+        if (perms && typeof perms.network === "string") {
+          manifestNetworkMode = perms.network;
+        }
+        if (perms && Array.isArray(perms.declared_hosts)) {
+          for (const h of perms.declared_hosts) {
+            if (typeof h === "string" && h.trim()) {
+              declaredHosts.add(h.trim().toLowerCase());
+            }
           }
         }
       }
@@ -466,14 +582,20 @@ export function lintBrowserInput(
 
   // 4. External hosts notice (non-blocking warning in browser standalone mode)
   const allowedHosts = new Set([...SAFE_DOC_HOSTS, ...declaredHosts]);
+  if (mode === "manifest") {
+    for (const h of SAFE_CHECKOUT_HOSTS) allowedHosts.add(h);
+    if (manifestNetworkMode === "read-only-public-apis") {
+      for (const h of PUBLIC_API_HOSTS) allowedHosts.add(h);
+    }
+  }
   const urlRe = /https?:\/\/[^\s<>"'`)}\]]+/gi;
   const seenUrlHosts = new Set<string>();
   let um: RegExpExecArray | null;
-  while ((um = urlRe.exec(text)) !== null) {
+  while ((um = urlRe.exec(scanText)) !== null) {
     try {
       const host = new URL(um[0].replace(/[.,;:]+$/, "")).hostname.toLowerCase();
       if (!isHostAllowed(host, allowedHosts)) {
-        const line = lineAt(text, um.index);
+        const line = lineAt(scanText, um.index);
         const key = `${line}:${host}`;
         if (!seenUrlHosts.has(key)) {
           seenUrlHosts.add(key);

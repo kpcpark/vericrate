@@ -91,6 +91,26 @@ class TestLeanChecker(unittest.TestCase):
         self.assertNotIn("sorry", cleaned)
         self.assertEqual(len(cleaned.splitlines()), 3)
 
+    def test_utf8_bom_lean_and_formalization_yaml_parse_cleanly(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            (repo / "BomStatement.lean").write_bytes(
+                b"\xef\xbb\xbfimport Mathlib.Data.Nat.Basic\ndef BomStmt : Prop := True\n"
+            )
+            (repo / "formalization.yaml").write_bytes(
+                b"\xef\xbb\xbfid: bom-demo\nrelationship: exact\n"
+            )
+            (repo / "lean-toolchain").write_bytes(b"\xef\xbb\xbfleanprover/lean4:v4.36.0\n")
+            res = check_lean_repo(repo)
+            self.assertTrue(res["ok"], res)
+            self.assertEqual(res["toolchain"], "leanprover/lean4:v4.36.0")
+
+            # Leading BOM must not hide a line-1 custom axiom
+            (repo / "Axiom.lean").write_bytes(b"\xef\xbb\xbfaxiom hidden_by_bom : False\n")
+            res_ax = check_lean_repo(repo)
+            self.assertFalse(res_ax["ok"])
+            self.assertIn("lean_custom_axiom", {f["code"] for f in res_ax["findings"]})
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1762,7 +1762,17 @@ def verify_file(path: Path) -> dict[str, Any]:
         }
 
     suffix = path.suffix.lower()
-    raw = path.read_text(encoding="utf-8-sig")
+    try:
+        raw = path.read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeDecodeError) as exc:
+        msg = f"file_read_error:{exc}"
+        return {
+            "ok": False,
+            "format": suffix.lstrip(".") or "unknown",
+            "computed": {},
+            "errors": [msg],
+            "findings": [{"severity": "error", "code": "file_read_error", "message": msg}],
+        }
 
     if suffix == ".json":
         try:

@@ -573,7 +573,10 @@ def verify_file(file_path: Path) -> dict[str, Any]:
     if not file_path.is_file():
         return {"ok": False, "errors": [f"file_not_found:{file_path.name}"]}
     suffix = file_path.suffix.lower()
-    text = file_path.read_text(encoding="utf-8")
+    try:
+        text = file_path.read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeDecodeError) as exc:
+        return {"ok": False, "errors": [f"file_read_error:{exc}"]}
     if suffix == ".json":
         try:
             payload = json.loads(text)

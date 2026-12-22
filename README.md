@@ -16,7 +16,7 @@ VeriCrate is **100% free and open-source (MIT)**, built on a single `VerifiedIte
 Drop the zero-dependency composite GitHub Action into any repository (posts a structured audit summary to `$GITHUB_STEP_SUMMARY` and outputs `ok`, `tier-reached`, `bundle-sha256`, `receipt-json`, and `receipt-path`):
 
 ```yaml
-- uses: kpcpark/vericrate@v0.2.1
+- uses: kpcpark/vericrate@v0.2.2
   with:
     mode: pack # pack | citations | lean | lean-kernel | semantic
     target: ./my-pack
@@ -132,7 +132,7 @@ AI agent packs and Lean 4 formal specifications use purpose-built verification g
 ```text
 vericrate/
 ├── AGENTS.md                         # Standalone clean-room rules & safety invariants
-├── action.yml                        # Reusable composite GitHub Action (kpcpark/vericrate@v0.2.1)
+├── action.yml                        # Reusable composite GitHub Action (kpcpark/vericrate@v0.2.2)
 ├── server.json                       # Official MCP Registry manifest (io.github.kpcpark/vericrate)
 ├── glama.json                        # Glama MCP directory ownership manifest
 ├── smithery.yaml                     # Smithery stdio MCP manifest

@@ -553,7 +553,30 @@ def verify_target(target: Path, review_guide_path: Path | None = None) -> dict[s
     suffix = target.suffix.lower()
     if suffix == ".json":
         try:
-            payload = json.loads(target.read_text(encoding="utf-8"))
+            raw_json = target.read_text(encoding="utf-8-sig")
+        except (OSError, UnicodeDecodeError) as exc:
+            return {
+                "ok": False,
+                "input_kind": "json",
+                "target": target.as_posix(),
+                "statement_sha256": "",
+                "imports": [],
+                "declarations": [],
+                "review_guide_checked": False,
+                "review_guide_hashes": [],
+                "errors": ["file_read_error"],
+                "findings": [
+                    {
+                        "code": "file_read_error",
+                        "file": target.name,
+                        "line": 1,
+                        "token": "",
+                        "message": f"Failed to decode UTF-8 JSON input: {exc}",
+                    }
+                ],
+            }
+        try:
+            payload = json.loads(raw_json)
         except json.JSONDecodeError as exc:
             return {
                 "ok": False,

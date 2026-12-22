@@ -110,6 +110,8 @@ def _split_key_value(content: str) -> tuple[str, str] | None:
 
 def parse_yaml_lite(text: str) -> Any:
     """Parse a clean YAML subset (mappings, sequences, scalars, block strings)."""
+    if text.startswith("\ufeff"):
+        text = text[1:]
     raw_lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     lines: list[tuple[int, str]] = []
     for raw in raw_lines:

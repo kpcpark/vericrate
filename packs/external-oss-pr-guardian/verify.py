@@ -708,11 +708,59 @@ def verify_markdown(text: str) -> dict[str, Any]:
 
 
 def verify_path(target: Path) -> dict[str, Any]:
-    raw = target.read_text(encoding="utf-8")
+    if not target.is_file():
+        return {
+            "ok": False,
+            "format": "unknown",
+            "files_checked": 0,
+            "claims_checked": 0,
+            "errors": [f"file_not_found:{target.name}"],
+            "warnings": [],
+        }
+    try:
+        raw = target.read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeDecodeError) as exc:
+        return {
+            "ok": False,
+            "format": "unknown",
+            "files_checked": 0,
+            "claims_checked": 0,
+            "errors": [f"file_read_error:{exc}"],
+            "warnings": [],
+        }
     suffix = target.suffix.lower()
     if suffix in (".md", ".markdown", ".txt"):
         return verify_markdown(raw)
-    return verify_pr(json.loads(raw))
+    if suffix == ".json":
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            return {
+                "ok": False,
+                "format": "json",
+                "files_checked": 0,
+                "claims_checked": 0,
+                "errors": [f"invalid_json:{exc.msg}"],
+                "warnings": [],
+            }
+        if not isinstance(parsed, dict):
+            return {
+                "ok": False,
+                "format": "json",
+                "files_checked": 0,
+                "claims_checked": 0,
+                "errors": ["json_root_must_be_object"],
+                "warnings": [],
+            }
+        return verify_pr(parsed)
+    return {
+        "ok": False,
+        "format": "unknown",
+        "files_checked": 0,
+        "claims_checked": 0,
+        "errors": [f"unsupported_file_extension:{suffix or 'none'}"],
+        "warnings": [],
+    }
 
 
 def self_test() -> dict[str, Any]:

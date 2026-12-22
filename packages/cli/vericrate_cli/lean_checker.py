@@ -159,7 +159,7 @@ def _check_formalization_yaml(yaml_path: Path, repo_dir: Path) -> list[dict[str,
     findings: list[dict[str, Any]] = []
     rel = yaml_path.relative_to(repo_dir).as_posix()
     try:
-        data = parse_yaml_lite(yaml_path.read_text(encoding="utf-8"))
+        data = parse_yaml_lite(yaml_path.read_text(encoding="utf-8-sig"))
     except Exception as exc:
         return [
             {
@@ -288,7 +288,7 @@ def check_lean_repo(repo_dir: Path) -> dict[str, Any]:
 
     for path in lean_files:
         rel_posix = path.relative_to(repo_dir).as_posix()
-        raw = path.read_text(encoding="utf-8", errors="replace")
+        raw = path.read_text(encoding="utf-8-sig", errors="replace")
         total_lines += len(raw.splitlines())
         cleaned = strip_lean_comments_and_strings(raw)
 
@@ -349,7 +349,7 @@ def check_lean_repo(repo_dir: Path) -> dict[str, Any]:
 
     toolchain_file = repo_dir / "lean-toolchain"
     toolchain = (
-        toolchain_file.read_text(encoding="utf-8", errors="replace").strip()
+        toolchain_file.read_text(encoding="utf-8-sig", errors="replace").strip()
         if toolchain_file.is_file()
         else None
     )

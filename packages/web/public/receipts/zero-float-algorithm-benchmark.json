@@ -5,7 +5,7 @@
   "track": "technical-verification",
   "version": "1.0.0",
   "title": "Zero-Float Algorithm Crossover & Exact Benchmark Auditor",
-  "bundle_sha256": "8bc8fcc2e69e1f2e82beff3466d61654f73aa377c96aadcf3eb6854ea8d41781",
+  "bundle_sha256": "88303c6289138d0a97e275a1f37f98465c4700fec7f861f769f93284703b7e24",
   "commit_sha": null,
   "repository_url": null,
   "permissions": {
@@ -16,8 +16,8 @@
   },
   "verification": {
     "tier_reached": 1,
-    "verified_at": "2026-12-21T22:19:51Z",
-    "engine_version": "vericrate-cli/0.2.1",
+    "verified_at": "2026-12-21T23:23:50Z",
+    "engine_version": "vericrate-cli/0.2.2",
     "checks": {
       "safety_gate": "pass",
       "schema_valid": "pass",

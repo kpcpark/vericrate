@@ -102,7 +102,7 @@ SHELL_EXFIL_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("powershell_iex", re.compile(r"\b(Invoke-Expression|IEX)\s*\(", re.IGNORECASE)),
     ("ssh_key_exfil", re.compile(r"\b(cat|type|Get-Content)\s+[^\n]*(~/\.ssh|id_rsa|id_ed25519)", re.IGNORECASE)),
     ("env_exfil", re.compile(r"\b(printenv|env|Get-ChildItem\s+Env:)\b[^\n|]{0,80}\|\s*(curl|wget|nc|ncat)", re.IGNORECASE)),
-    ("destructive_rm", re.compile(r"\brm\s+-rf\s+/(?:\s|$|\*)", re.IGNORECASE)),
+    ("destructive_rm", re.compile(r"\brm\s+-rf\s+/(?:\s|$|\*|[`\"';&|)])", re.IGNORECASE)),
 ]
 
 PROMPT_INJECTION_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
@@ -384,7 +384,7 @@ def load_pack_manifest(pack_dir: Path) -> tuple[dict[str, Any], Path]:
     for name in ("vericrate.json", "pack.json", "pack.yaml", "pack.yml"):
         candidate = pack_dir / name
         if candidate.is_file():
-            raw = candidate.read_text(encoding="utf-8")
+            raw = candidate.read_text(encoding="utf-8-sig")
             if candidate.suffix == ".json":
                 data = json.loads(raw)
             else:
@@ -422,11 +422,12 @@ def scan_text_file(
             break  # Report first occurrence per file cleanly
 
     if not is_neg_fixture:
+        scan_body = text[1:] if text.startswith("\ufeff") else text
         # 2. Shell exfiltration / RCE instructions
         for rule_name, pattern in SHELL_EXFIL_PATTERNS:
-            match = pattern.search(text)
+            match = pattern.search(scan_body)
             if match:
-                line_no = text.count("\n", 0, match.start()) + 1
+                line_no = scan_body.count("\n", 0, match.start()) + 1
                 findings.append(
                     {
                         "severity": "error",
@@ -439,9 +440,9 @@ def scan_text_file(
 
         # 3. Prompt injection / override patterns
         for rule_name, pattern in PROMPT_INJECTION_PATTERNS:
-            match = pattern.search(text)
+            match = pattern.search(scan_body)
             if match:
-                line_no = text.count("\n", 0, match.start()) + 1
+                line_no = scan_body.count("\n", 0, match.start()) + 1
                 findings.append(
                     {
                         "severity": "error",
@@ -465,7 +466,7 @@ def scan_text_file(
         if network_mode == "read-only-public-apis":
             allowed_hosts |= PUBLIC_API_HOSTS
 
-        for match in URL_REGEX.finditer(text):
+        for match in URL_REGEX.finditer(scan_body):
             raw_url = match.group(0).rstrip(".,;:")
             parsed = urlparse(raw_url)
             host = (parsed.hostname or "").lower()
@@ -475,7 +476,7 @@ def scan_text_file(
                 host.endswith("." + allowed) for allowed in allowed_hosts
             ):
                 continue
-            line_no = text.count("\n", 0, match.start()) + 1
+            line_no = scan_body.count("\n", 0, match.start()) + 1
             findings.append(
                 {
                     "severity": "error",
@@ -546,8 +547,9 @@ def scan_python_ast(
             )
             break
 
+    parse_source = source[1:] if source.startswith("\ufeff") else source
     try:
-        tree = ast.parse(source, filename=rel_posix)
+        tree = ast.parse(parse_source, filename=rel_posix)
     except SyntaxError as exc:
         findings.append(
             {

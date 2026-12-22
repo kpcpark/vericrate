@@ -1,6 +1,6 @@
 # VeriCrate Phase 1A — Distribution & Free Inbound Magnets Checklist
 
-> **Release Target:** `v0.2.1` | **Live Site:** https://vericrate.pages.dev | **Repository:** https://github.com/kpcpark/vericrate
+> **Release Target:** `v0.2.2` | **Live Site:** https://vericrate.pages.dev | **Repository:** https://github.com/kpcpark/vericrate
 
 ---
 
@@ -8,8 +8,8 @@
 
 | Channel | Artifact / Entrypoint | Automated Status | Remaining One-Time Manual Auth / Click |
 | :--- | :--- | :--- | :--- |
-| **GitHub Action (5-Mode)** | [`action.yml`](../action.yml) (`uses: kpcpark/vericrate@v0.2.1`) | Live on `v0.2.1` tag; tested in CI across `pack`, `citations`, `lean`, `lean-kernel`, `semantic` | Optional: check **"Publish this Action to the GitHub Marketplace"** in the `v0.2.1` GitHub Release edit page |
-| **GitHub Release (`v0.2.1`)** | [`.github/workflows/release.yml`](../.github/workflows/release.yml) | Auto-publishes Python wheel/sdist, npm `.tgz` tarballs, and `SHA256SUMS.txt` on `v*` tag push | None (automated via `GITHUB_TOKEN`) |
+| **GitHub Action (5-Mode)** | [`action.yml`](../action.yml) (`uses: kpcpark/vericrate@v0.2.2`) | Live on `v0.2.2` tag; tested in CI across `pack`, `citations`, `lean`, `lean-kernel`, `semantic` | Optional: check **"Publish this Action to the GitHub Marketplace"** in the `v0.2.2` GitHub Release edit page |
+| **GitHub Release (`v0.2.2`)** | [`.github/workflows/release.yml`](../.github/workflows/release.yml) | Auto-publishes Python wheel/sdist, npm `.tgz` tarballs, and `SHA256SUMS.txt` on `v*` tag push | None (automated via `GITHUB_TOKEN`) |
 | **PyPI (`vericrate`)** | [`packages/cli/pyproject.toml`](../packages/cli/pyproject.toml) | Wheel & sdist verified locally; release job supports OIDC Trusted Publishing & `PYPI_API_TOKEN` | Add Pending Publisher on PyPI (`kpcpark/vericrate`, `release.yml`) + set repo variable `ENABLE_PYPI_TRUSTED_PUBLISHING=true` (or set `PYPI_API_TOKEN` secret) |
 | **npm (`vericrate` & `@vericrate/mcp`)** | [`packages/cli/package.json`](../packages/cli/package.json), [`packages/mcp/package.json`](../packages/mcp/package.json) | `npm pack --dry-run` verified; `mcpName` set for MCP Registry ownership | Create `@vericrate` npm org (free public scope) & add `NPM_TOKEN` repo secret (or run `npm publish --access public`) |
 | **Official MCP Registry** | [`server.json`](../server.json) (`io.github.kpcpark/vericrate`) | Schema-aligned (`2025-12-11/server.schema.json`) + `mcpName` matched | After `@vericrate/mcp` is on npm: run `mcp-publisher login github && mcp-publisher publish` |
@@ -30,7 +30,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: kpcpark/vericrate@v0.2.1
+      - uses: kpcpark/vericrate@v0.2.2
         with:
           mode: lean # pack | citations | lean | lean-kernel | semantic
           target: .

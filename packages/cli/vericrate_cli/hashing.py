@@ -80,13 +80,13 @@ def compute_bundle_sha256(pack_dir: Path) -> tuple[str, list[str]]:
     for rel_posix, full_path in rel_files:
         included.append(rel_posix)
         if "/" not in rel_posix and full_path.name in MANIFEST_NAMES:
-            raw_manifest = json.loads(full_path.read_text(encoding="utf-8"))
+            raw_manifest = json.loads(full_path.read_text(encoding="utf-8-sig"))
             payload = canonical_manifest_for_hash(raw_manifest)
         elif (
             full_path.suffix.lower() in TEXT_EXTENSIONS
             or full_path.name in TEXT_FILENAMES
         ):
-            text = full_path.read_text(encoding="utf-8")
+            text = full_path.read_text(encoding="utf-8-sig")
             normalized = text.replace("\r\n", "\n").replace("\r", "\n")
             payload = normalized.encode("utf-8")
         else:

@@ -495,7 +495,56 @@ def verify_target(target: Path) -> dict[str, Any]:
     if target.is_dir():
         return verify_repo(target)
     if target.is_file() and target.suffix.lower() == ".json":
-        return verify_submission(json.loads(target.read_text(encoding="utf-8")))
+        try:
+            raw = target.read_text(encoding="utf-8-sig")
+        except (OSError, UnicodeDecodeError) as exc:
+            return {
+                "ok": False,
+                "mode": "json",
+                "errors": ["file_read_error"],
+                "findings": [
+                    {
+                        "severity": "error",
+                        "code": "file_read_error",
+                        "file": target.name,
+                        "line": 1,
+                        "message": f"Cannot decode UTF-8 JSON file: {exc}",
+                    }
+                ],
+            }
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            return {
+                "ok": False,
+                "mode": "json",
+                "errors": ["invalid_json"],
+                "findings": [
+                    {
+                        "severity": "error",
+                        "code": "invalid_json",
+                        "file": target.name,
+                        "line": exc.lineno or 1,
+                        "message": f"Malformed JSON: {exc.msg}",
+                    }
+                ],
+            }
+        if not isinstance(parsed, dict):
+            return {
+                "ok": False,
+                "mode": "json",
+                "errors": ["json_root_must_be_object"],
+                "findings": [
+                    {
+                        "severity": "error",
+                        "code": "json_root_must_be_object",
+                        "file": target.name,
+                        "line": 1,
+                        "message": "Submission JSON root must be an object",
+                    }
+                ],
+            }
+        return verify_submission(parsed)
     return {
         "ok": False,
         "errors": ["unsupported_target"],

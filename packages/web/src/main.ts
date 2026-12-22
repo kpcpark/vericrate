@@ -5,7 +5,10 @@ import {
   CLEAN_MANIFEST_SAMPLE,
   CLEAN_SKILL_SAMPLE,
   MALICIOUS_SKILL_SAMPLE,
+  MAX_LINTER_FILE_BYTES,
   THREAT_LEAN_SAMPLE,
+  decodeLocalLinterBytes,
+  formatByteSize,
   lintBrowserInput,
 } from "./linter";
 import { renderSafeMarkdown } from "./markdown";
@@ -28,6 +31,7 @@ interface AppState {
   linterMode: "skill" | "manifest" | "lean";
   linterText: string;
   leanProofFree: boolean;
+  linterFileNotice: { kind: "info" | "error"; text: string } | null;
   // Filter states
   regQuery: string;
   regTier: string;
@@ -63,6 +67,7 @@ const state: AppState = {
   linterMode: "skill",
   linterText: CLEAN_SKILL_SAMPLE,
   leanProofFree: false,
+  linterFileNotice: null,
   regQuery: "",
   regTier: "all",
   regSort: "tier",
@@ -79,6 +84,7 @@ const state: AppState = {
 
 const textCache = new Map<string, string>();
 const selectedFailFixtureByPack = new Map<string, string>();
+let linterFileLoadSeq = 0;
 
 function esc(value: unknown): string {
   return String(value ?? "")
@@ -335,7 +341,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: kpcpark/vericrate@v0.2.1
+      - uses: kpcpark/vericrate@v0.2.2
         with:
           mode: lean-kernel
           target: ${target}
@@ -355,7 +361,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: kpcpark/vericrate@v0.2.1
+      - uses: kpcpark/vericrate@v0.2.2
         with:
           mode: semantic
           target: ${target}
@@ -380,7 +386,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: kpcpark/vericrate@v0.2.1
+      - uses: kpcpark/vericrate@v0.2.2
         with:
           mode: ${state.diagMode}
           target: ${target}${extraWith}`;
@@ -641,7 +647,9 @@ function renderHome(catalog: CatalogDoc): string {
         <div class="panel">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
             <span style="font-weight:700;">2. Live Browser Quick Linter</span>
-            <div style="display:flex;gap:6px;">
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <input type="file" id="linter-file-input" class="sr-only" tabindex="-1" aria-hidden="true" accept=".md,.txt,.mdc,.json,.lean" />
+              <button type="button" class="btn btn-sm" id="load-local-file" title="Load a local UTF-8 file (max 512 KB, 100% browser-local)">Load File</button>
               <button type="button" class="btn btn-sm" id="load-clean-sample">Clean Sample</button>
               <button type="button" class="btn btn-sm" id="load-bad-sample">Threat Sample</button>
             </div>
@@ -651,6 +659,11 @@ function renderHome(catalog: CatalogDoc): string {
             <button type="button" class="tab-btn ${state.linterMode === "manifest" ? "active" : ""}" data-linter-mode="manifest">vericrate.json</button>
             <button type="button" class="tab-btn ${state.linterMode === "lean" ? "active" : ""}" data-linter-mode="lean">Lean 4 (.lean)</button>
           </div>
+          ${
+            state.linterFileNotice
+              ? `<div id="linter-file-notice" class="linter-file-notice ${state.linterFileNotice.kind}" role="${state.linterFileNotice.kind === "error" ? "alert" : "status"}">${esc(state.linterFileNotice.text)}</div>`
+              : ""
+          }
           ${
             state.linterMode === "lean"
               ? `<label class="linter-option">
@@ -1849,6 +1862,7 @@ function wireEvents(): void {
     btn.addEventListener("click", () => {
       state.linterMode = btn.getAttribute("data-linter-mode") as AppState["linterMode"];
       state.linterText = defaultLinterSample(state.linterMode, false);
+      state.linterFileNotice = null;
       render();
     });
   });
@@ -1858,18 +1872,94 @@ function wireEvents(): void {
     refreshLinterOutput();
   });
 
+  const fileInput = document.getElementById("linter-file-input") as HTMLInputElement | null;
+  document.getElementById("load-local-file")?.addEventListener("click", () => {
+    fileInput?.click();
+  });
+
+  fileInput?.addEventListener("change", () => {
+    const file = fileInput.files?.[0];
+    fileInput.value = "";
+    if (!file) return;
+
+    if (file.size > MAX_LINTER_FILE_BYTES) {
+      state.linterFileNotice = {
+        kind: "error",
+        text: `File "${file.name}" exceeds the 512 KB browser limit (${formatByteSize(file.size)} > 512.0 KB). Use the CLI for large files.`,
+      };
+      render();
+      return;
+    }
+
+    const seq = ++linterFileLoadSeq;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (seq !== linterFileLoadSeq) return;
+      const buf = reader.result;
+      if (!(buf instanceof ArrayBuffer)) {
+        state.linterFileNotice = {
+          kind: "error",
+          text: `Could not read "${file.name}" locally in browser.`,
+        };
+        if (state.route === "/") render();
+        return;
+      }
+      const decoded = decodeLocalLinterBytes(new Uint8Array(buf), file.name);
+      if (!decoded.ok) {
+        state.linterFileNotice = {
+          kind: "error",
+          text: decoded.error,
+        };
+        if (state.route === "/") render();
+        return;
+      }
+      if (decoded.detectedMode) {
+        state.linterMode = decoded.detectedMode;
+      }
+      state.linterText = decoded.text;
+      const modeLabel =
+        state.linterMode === "lean"
+          ? "Lean 4 (.lean)"
+          : state.linterMode === "manifest"
+            ? "vericrate.json"
+            : "SKILL.md";
+      state.linterFileNotice = {
+        kind: "info",
+        text: `Loaded "${file.name}" (${formatByteSize(decoded.byteLength)}) locally via FileReader · Mode: ${modeLabel} · 0 bytes uploaded.`,
+      };
+      if (state.route === "/") render();
+    };
+    reader.onerror = () => {
+      if (seq !== linterFileLoadSeq) return;
+      state.linterFileNotice = {
+        kind: "error",
+        text: `Failed to read local file "${file.name}" in browser.`,
+      };
+      if (state.route === "/") render();
+    };
+    reader.readAsArrayBuffer(file);
+  });
+
   document.getElementById("load-clean-sample")?.addEventListener("click", () => {
     state.linterText = defaultLinterSample(state.linterMode, false);
+    state.linterFileNotice = null;
     render();
   });
 
   document.getElementById("load-bad-sample")?.addEventListener("click", () => {
     state.linterText = defaultLinterSample(state.linterMode, true);
+    state.linterFileNotice = null;
     render();
   });
 
-  document.getElementById("linter-textarea")?.addEventListener("input", (e) => {
+  const linterTextarea = document.getElementById("linter-textarea") as HTMLTextAreaElement | null;
+  if (linterTextarea && linterTextarea.value !== state.linterText) {
+    linterTextarea.value = state.linterText;
+  }
+  linterTextarea?.addEventListener("input", (e) => {
     state.linterText = (e.target as HTMLTextAreaElement).value;
+    state.linterFileNotice = null;
+    document.getElementById("linter-file-notice")?.remove();
     refreshLinterOutput();
   });
 

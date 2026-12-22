@@ -219,7 +219,7 @@ def build_catalog(
     if registry_dir.is_dir():
         for reg_file in sorted(registry_dir.glob("*.json")):
             try:
-                record = json.loads(reg_file.read_text(encoding="utf-8"))
+                record = json.loads(reg_file.read_text(encoding="utf-8-sig"))
             except Exception as exc:
                 errors.append({"file": str(reg_file), "error": f"JSON parse error: {exc}"})
                 continue
@@ -253,7 +253,7 @@ def build_catalog(
                     }
                 )
                 continue
-            manifest = json.loads((pack_dir / "vericrate.json").read_text(encoding="utf-8"))
+            manifest = json.loads((pack_dir / "vericrate.json").read_text(encoding="utf-8-sig"))
             item_id = manifest["id"]
             if item_id in seen_ids:
                 errors.append({"pack": pack_dir.name, "error": f"Duplicate id {item_id!r}"})

@@ -16,7 +16,7 @@
     "url": "https://github.com/kpcpark"
   },
   "license": "MIT",
-  "bundle_sha256": "124e8af100b8a939a9055f69716c7bb6dcd569aa22cb777a35fecda7fb16422f",
+  "bundle_sha256": "d10627cf386595ff596e69598e7188fe7bb902e65b609cfe1d3533edf3442db1",
   "pricing": {
     "mode": "free",
     "price_usd": 0
@@ -36,8 +36,8 @@
   ],
   "verification": {
     "tier_reached": 1,
-    "verified_at": "2026-12-21T22:19:49Z",
-    "engine_version": "vericrate-cli/0.2.1",
+    "verified_at": "2026-12-21T23:23:45Z",
+    "engine_version": "vericrate-cli/0.2.2",
     "checks": {
       "safety_gate": "pass",
       "schema_valid": "pass",

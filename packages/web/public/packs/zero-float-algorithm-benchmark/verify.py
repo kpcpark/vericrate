@@ -522,7 +522,10 @@ def verify_file(path: Path) -> dict[str, Any]:
     if not path.is_file():
         return {"ok": False, "errors": [f"file_not_found:{path.name}"]}
 
-    raw_text = path.read_text(encoding="utf-8")
+    try:
+        raw_text = path.read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeDecodeError) as exc:
+        return {"ok": False, "errors": [f"file_read_error:{exc}"]}
     suffix = path.suffix.lower()
     if suffix == ".csv":
         return verify_csv(raw_text)

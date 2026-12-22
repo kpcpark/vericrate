@@ -112,7 +112,7 @@ def _build_global_uniqueness_index(
                 continue
             rel = f"packs/{pack_dir.name}/vericrate.json"
             try:
-                data = json.loads(mpath.read_text(encoding="utf-8"))
+                data = json.loads(mpath.read_text(encoding="utf-8-sig"))
             except Exception:
                 continue
             if not isinstance(data, dict):
@@ -129,7 +129,7 @@ def _build_global_uniqueness_index(
         for reg_file in sorted(reg_dir.glob("*.json")):
             rel = f"registry/{reg_file.name}"
             try:
-                data = json.loads(reg_file.read_text(encoding="utf-8"))
+                data = json.loads(reg_file.read_text(encoding="utf-8-sig"))
             except Exception:
                 continue
             if not isinstance(data, dict):
@@ -201,7 +201,7 @@ def verify_pr_submissions(
         manifest_file = pack_dir / "vericrate.json"
         if manifest_file.is_file():
             try:
-                m_obj = json.loads(manifest_file.read_text(encoding="utf-8"))
+                m_obj = json.loads(manifest_file.read_text(encoding="utf-8-sig"))
                 if isinstance(m_obj, dict) and isinstance(m_obj.get("bundle_sha256"), str):
                     declared_pack_sha = m_obj["bundle_sha256"].lower()
             except Exception:
@@ -251,7 +251,7 @@ def verify_pr_submissions(
         }
 
         try:
-            data = json.loads(reg_file.read_text(encoding="utf-8"))
+            data = json.loads(reg_file.read_text(encoding="utf-8-sig"))
         except Exception as exc:
             findings.append(
                 {

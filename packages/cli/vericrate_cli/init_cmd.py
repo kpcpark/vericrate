@@ -44,7 +44,7 @@ def _detect_license(directory: Path) -> str:
 
 
 def _extract_heading_and_summary(md_path: Path, fallback_title: str) -> tuple[str, str]:
-    text = md_path.read_text(encoding="utf-8", errors="replace")
+    text = md_path.read_text(encoding="utf-8-sig", errors="replace")
     # Strip YAML frontmatter if present
     if text.startswith("---"):
         parts = text.split("---", 2)
@@ -231,7 +231,7 @@ def init_manifest(
 
     if formalization_yaml.is_file():
         try:
-            fdata = parse_yaml_lite(formalization_yaml.read_text(encoding="utf-8"))
+            fdata = parse_yaml_lite(formalization_yaml.read_text(encoding="utf-8-sig"))
             if isinstance(fdata, dict) and fdata.get("title"):
                 title = str(fdata["title"])[:140]
         except Exception:

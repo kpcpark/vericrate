@@ -833,8 +833,9 @@ def audit_file(
 
     suffix = path.suffix.lower()
     if suffix == ".json":
+        json_text = raw_text[1:] if raw_text.startswith("\ufeff") else raw_text
         try:
-            parsed = json.loads(raw_text)
+            parsed = json.loads(json_text)
         except json.JSONDecodeError as exc:
             findings = [
                 {

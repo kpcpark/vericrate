@@ -625,7 +625,10 @@ def verify_file(path: Path) -> dict[str, Any]:
         return {"ok": False, "error": f"File not found: {path}"}
 
     ext = path.suffix.lower()
-    raw = path.read_text(encoding="utf-8")
+    try:
+        raw = path.read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeDecodeError) as exc:
+        return {"ok": False, "error": f"Cannot read UTF-8 file: {exc}"}
 
     if ext == ".json":
         try:

@@ -77,6 +77,9 @@ jobs:
           npm ci
           npm run build
 
+      - name: Run web linter, markdown security & local file-loader tests
+        run: node --test tests/test_web_security.mjs
+
       - name: Verify required static endpoints exist in dist/
         run: |
           test -f packages/web/dist/index.html

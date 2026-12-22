@@ -5,7 +5,7 @@
   "track": "enterprise-sop",
   "version": "1.0.0",
   "title": "B2B Vendor Security Questionnaire Evidence Mapper",
-  "bundle_sha256": "63583ab5e596d6e22d3138326faa4b6e5f5c09c30f10bf2eb7ee4787d09bce19",
+  "bundle_sha256": "88804fa981e589fffd7a8a7d925f7c01946ea1d2d90e82abbbb3625b2b8551c5",
   "commit_sha": null,
   "repository_url": null,
   "permissions": {
@@ -16,8 +16,8 @@
   },
   "verification": {
     "tier_reached": 1,
-    "verified_at": "2026-12-21T22:19:49Z",
-    "engine_version": "vericrate-cli/0.2.1",
+    "verified_at": "2026-12-21T23:23:46Z",
+    "engine_version": "vericrate-cli/0.2.2",
     "checks": {
       "safety_gate": "pass",
       "schema_valid": "pass",

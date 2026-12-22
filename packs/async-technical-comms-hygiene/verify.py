@@ -103,7 +103,8 @@ def _parse_inline_list(raw: str) -> list[str]:
 
 def parse_text_draft(raw_text: str, *, input_format: str = "markdown") -> dict[str, Any]:
     """Parse a Markdown (.md) or plain-text (.txt) draft with optional YAML frontmatter."""
-    normalized = raw_text.replace("\r\n", "\n").replace("\r", "\n")
+    cleaned = raw_text[1:] if raw_text.startswith("\ufeff") else raw_text
+    normalized = cleaned.replace("\r\n", "\n").replace("\r", "\n")
     data: dict[str, Any] = {
         "input_format": input_format,
         "allow_live_meeting": False,
@@ -146,7 +147,9 @@ def parse_text_draft(raw_text: str, *, input_format: str = "markdown") -> dict[s
 
 def load_draft(path: Path) -> dict[str, Any]:
     """Load a .json, .md, or .txt communication draft from disk (read-only)."""
-    raw = path.read_text(encoding="utf-8")
+    if not path.is_file():
+        raise FileNotFoundError(f"Draft file not found: {path}")
+    raw = path.read_text(encoding="utf-8-sig")
     suffix = path.suffix.lower()
     if suffix == ".json":
         parsed = json.loads(raw)
@@ -160,10 +163,13 @@ def load_draft(path: Path) -> dict[str, Any]:
         return parse_text_draft(raw, input_format="text")
     stripped = raw.lstrip()
     if stripped.startswith("{"):
-        parsed = json.loads(raw)
-        if isinstance(parsed, dict):
-            parsed.setdefault("input_format", "json")
-            return parsed
+        try:
+            parsed = json.loads(raw)
+            if isinstance(parsed, dict):
+                parsed.setdefault("input_format", "json")
+                return parsed
+        except json.JSONDecodeError:
+            pass
     return parse_text_draft(raw, input_format="text")
 
 
@@ -388,7 +394,11 @@ def main(argv: list[str]) -> int:
         )
         return 1
 
-    draft = load_draft(Path(target))
+    try:
+        draft = load_draft(Path(target))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
+        print(json.dumps({"ok": False, "error": str(exc)}, indent=2, ensure_ascii=False))
+        return 1
     if allow_live_meeting:
         draft["allow_live_meeting"] = True
     if strict_emails_override is not None:

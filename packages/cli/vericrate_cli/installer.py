@@ -167,7 +167,7 @@ def _try_resolve_local_source(
     for candidate in candidates:
         manifest_path = candidate / "vericrate.json"
         if manifest_path.is_file():
-            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
             return candidate, manifest
 
     registry_candidates: list[Path] = []
@@ -179,7 +179,7 @@ def _try_resolve_local_source(
 
     for reg_file in registry_candidates:
         if reg_file.is_file():
-            manifest = json.loads(reg_file.read_text(encoding="utf-8"))
+            manifest = json.loads(reg_file.read_text(encoding="utf-8-sig"))
             return reg_file.parent, manifest
 
     return None
@@ -193,7 +193,7 @@ def _fetch_remote_catalog(catalog_url: str, *, timeout: int = 20) -> dict[str, A
         max_bytes=MAX_BUNDLE_BYTES,
     )
     try:
-        doc = json.loads(raw.decode("utf-8"))
+        doc = json.loads(raw.decode("utf-8-sig"))
     except Exception as exc:
         raise ValueError(f"Invalid catalog JSON from {catalog_url}: {exc}") from exc
     if not isinstance(doc, dict) or not isinstance(doc.get("items"), list):
@@ -261,7 +261,7 @@ def _download_public_pack(
     if not manifest_path.is_file():
         raise FileNotFoundError(f"Downloaded pack {slug!r} is missing vericrate.json")
     try:
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
     except Exception as exc:
         raise ValueError(f"Downloaded vericrate.json for {slug!r} is not valid JSON: {exc}") from exc
 
@@ -321,7 +321,7 @@ def _download_gated_pack(
         max_bytes=MAX_BUNDLE_BYTES,
     )
     try:
-        envelope = json.loads(raw.decode("utf-8"))
+        envelope = json.loads(raw.decode("utf-8-sig"))
     except Exception as exc:
         raise ValueError(f"Invalid JSON response from license gate {endpoint}: {exc}") from exc
 
@@ -359,7 +359,7 @@ def _download_gated_pack(
     manifest_path = staging_dir / "vericrate.json"
     if not manifest_path.is_file():
         raise FileNotFoundError(f"Gated bundle for {slug!r} is missing vericrate.json")
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
     if manifest.get("id") != slug or manifest.get("bundle_sha256") != expected_sha:
         raise ValueError(
             f"Integrity check failed for gated pack {slug!r}: manifest does not match catalog pin {expected_sha}"
@@ -727,7 +727,7 @@ def install_pack(
         skill_path = _resolve_staging_path(pack_dir, str(manifest["payload"]["entrypoint"]))
         if not skill_path.is_file():
             raise FileNotFoundError(f"Pack entrypoint not found: {skill_path}")
-        raw_skill = skill_path.read_text(encoding="utf-8")
+        raw_skill = skill_path.read_text(encoding="utf-8-sig")
         skill_body = _strip_frontmatter(raw_skill)
         has_verifier = (pack_dir / "verify.py").is_file()
         has_examples = (pack_dir / "examples").is_dir()
@@ -930,7 +930,7 @@ def _scan_local_manifests(root: Path) -> list[dict[str, Any]]:
         for child in sorted(pdir.iterdir()):
             mpath = child / "vericrate.json"
             if child.is_dir() and mpath.is_file():
-                data = json.loads(mpath.read_text(encoding="utf-8"))
+                data = json.loads(mpath.read_text(encoding="utf-8-sig"))
                 item_id = data.get("id")
                 if item_id and item_id not in seen:
                     seen.add(item_id)
@@ -938,7 +938,7 @@ def _scan_local_manifests(root: Path) -> list[dict[str, Any]]:
     reg_dirs = [root / "registry"] if (root / "registry").is_dir() else []
     for rdir in reg_dirs:
         for reg_file in sorted(rdir.glob("*.json")):
-            data = json.loads(reg_file.read_text(encoding="utf-8"))
+            data = json.loads(reg_file.read_text(encoding="utf-8-sig"))
             item_id = data.get("id")
             if item_id and item_id not in seen:
                 seen.add(item_id)
@@ -962,13 +962,13 @@ def load_catalog(
     if source_root is not None:
         sr = source_root.resolve()
         if sr.is_file():
-            doc = json.loads(sr.read_text(encoding="utf-8"))
+            doc = json.loads(sr.read_text(encoding="utf-8-sig"))
             if not isinstance(doc, dict) or not isinstance(doc.get("items"), list):
                 raise ValueError(f"Malformed VeriCrate catalog file: {sr}")
             return doc, "local"
         for candidate in (sr / "catalog.json", sr / "packages" / "web" / "public" / "catalog.json"):
             if candidate.is_file():
-                doc = json.loads(candidate.read_text(encoding="utf-8"))
+                doc = json.loads(candidate.read_text(encoding="utf-8-sig"))
                 if not isinstance(doc, dict) or not isinstance(doc.get("items"), list):
                     raise ValueError(f"Malformed VeriCrate catalog file: {candidate}")
                 return doc, "local"
@@ -982,7 +982,7 @@ def load_catalog(
         if repo_root is not None:
             local_catalog = repo_root / "packages" / "web" / "public" / "catalog.json"
             if local_catalog.is_file():
-                doc = json.loads(local_catalog.read_text(encoding="utf-8"))
+                doc = json.loads(local_catalog.read_text(encoding="utf-8-sig"))
                 if isinstance(doc, dict) and isinstance(doc.get("items"), list):
                     return doc, "local"
             scanned = _scan_local_manifests(repo_root)

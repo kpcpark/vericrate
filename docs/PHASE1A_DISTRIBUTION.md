@@ -36,7 +36,54 @@ jobs:
           target: .
 ```
 
-Outputs exposed to downstream steps: `ok`, `tier-reached`, `bundle-sha256`, `receipt-json` (plus a full audit table in `$GITHUB_STEP_SUMMARY`).
+Outputs exposed to downstream steps: `ok`, `tier-reached`, `bundle-sha256`, `receipt-json`, `receipt-path`, `receipt-file-sha256`, and `receipt-digest-sha256` (plus a full audit table and OIDC provenance summary in `$GITHUB_STEP_SUMMARY`).
+
+### 2.1 Tier 2 Lean 4 Kernel + GitHub OIDC Attestation Workflow
+
+For Lean 4 repositories (including Lake projects with `srcDir` in `lakefile.toml` or `lakefile.lean`), pair `mode: lean-kernel` with `actions/attest-build-provenance@v2` and verify cryptographically via `gh attestation verify`. See the runnable 0-Mathlib fixture in [`examples/lean-tier2-showcase/`](../examples/lean-tier2-showcase/) and live reference workflow [`.github/workflows/tier2-oidc-showcase.yml`](../.github/workflows/tier2-oidc-showcase.yml):
+
+```yaml
+name: VeriCrate Tier 2 Lean 4 & OIDC Provenance
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  lean-tier2-oidc:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install elan & build Lean 4 project
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh -o /tmp/elan-init.sh
+          sh /tmp/elan-init.sh -y --no-modify-path --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+          "$HOME/.elan/bin/elan" toolchain install "$(tr -d '\r\n' < lean-toolchain)"
+          "$HOME/.elan/bin/lake" build
+      - name: Run VeriCrate Tier 2 lean-kernel gate
+        id: vericrate
+        uses: kpcpark/vericrate@main # use @v0.2.3 for flat layouts, or @main / next tag for Lake srcDir & OIDC summary
+        with:
+          mode: lean-kernel
+          target: .
+          receipt-out: artifacts/tier2-lean-kernel-receipt.json
+      - name: Attest Tier 2 receipt via GitHub OIDC
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: ${{ steps.vericrate.outputs.receipt-path }}
+      - name: Verify live OIDC attestation
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh attestation verify "${{ steps.vericrate.outputs.receipt-path }}" \
+            --repo "${{ github.repository }}" \
+            --signer-workflow "${{ github.repository }}/.github/workflows/tier2-oidc-showcase.yml" # match this workflow's filename
+```
 
 ---
 

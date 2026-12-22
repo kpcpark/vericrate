@@ -79,6 +79,12 @@ outputs:
   receipt-path:
     description: "Path where the JSON verification receipt was written (when receipt-out is set)."
     value: ${{ steps.vericrate-run.outputs.receipt-path }}
+  receipt-file-sha256:
+    description: "SHA-256 hex digest of the written receipt-out file (matches actions/attest-build-provenance subject digest)."
+    value: ${{ steps.vericrate-run.outputs.receipt-file-sha256 }}
+  receipt-digest-sha256:
+    description: "Canonical SHA-256 hex digest of the Tier 2 attestation payload (populated in 'lean-kernel' mode)."
+    value: ${{ steps.vericrate-run.outputs.receipt-digest-sha256 }}
 
 runs:
   using: "composite"

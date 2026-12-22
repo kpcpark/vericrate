@@ -1,0 +1,7 @@
+name = "lean-tier2-showcase"
+version = "0.1.0"
+srcDir = "src"
+defaultTargets = ["Tier2Showcase"]
+
+[[lean_lib]]
+name = "Tier2Showcase"

@@ -1,0 +1,185 @@
+name: VeriCrate Tier 2 Lean 4 & OIDC Showcase
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "examples/lean-tier2-showcase/**"
+      - "packages/cli/vericrate_cli/lean_checker.py"
+      - "packages/cli/vericrate_cli/lean_kernel_checker.py"
+      - "packages/cli/vericrate_cli/action_runner.py"
+      - "action.yml"
+      - ".github/workflows/tier2-oidc-showcase.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "examples/lean-tier2-showcase/**"
+      - "packages/cli/vericrate_cli/lean_checker.py"
+      - "packages/cli/vericrate_cli/lean_kernel_checker.py"
+      - "packages/cli/vericrate_cli/action_runner.py"
+      - "action.yml"
+      - ".github/workflows/tier2-oidc-showcase.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tier2-oidc-showcase:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Cache elan toolchains
+        uses: actions/cache@v4
+        with:
+          path: ~/.elan
+          key: elan-${{ runner.os }}-${{ hashFiles('examples/lean-tier2-showcase/lean-toolchain') }}
+
+      - name: Install elan and pinned Lean 4 toolchain
+        run: |
+          set -euo pipefail
+          if [ ! -x "$HOME/.elan/bin/elan" ]; then
+            curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh -o /tmp/elan-init.sh
+            sh /tmp/elan-init.sh -y --no-modify-path --default-toolchain none
+            rm -f /tmp/elan-init.sh
+          fi
+          export PATH="$HOME/.elan/bin:$PATH"
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+          TOOLCHAIN="$(tr -d '\r\n' < examples/lean-tier2-showcase/lean-toolchain)"
+          elan toolchain install "$TOOLCHAIN"
+          elan toolchain list
+
+      - name: Build 0-Mathlib Lean 4 showcase with lake build
+        working-directory: examples/lean-tier2-showcase
+        run: |
+          set -euo pipefail
+          lean --version
+          lake --version
+          lake build
+
+      # External repositories use `uses: kpcpark/vericrate@v0.2.3` (or `@main` / next tag);
+      # inside this repository, `uses: ./` exercises the current commit's action.yml & CLI.
+      - name: Run VeriCrate Tier 2 lean-kernel gate (kpcpark/vericrate)
+        id: vericrate-tier2
+        uses: ./
+        with:
+          mode: lean-kernel
+          target: examples/lean-tier2-showcase
+          receipt-out: artifacts/tier2-lean-kernel-receipt.json
+          fail-on-error: "true"
+
+      - name: Assert Tier 2 receipt invariants
+        env:
+          STEP_OK: ${{ steps.vericrate-tier2.outputs.ok }}
+          STEP_TIER: ${{ steps.vericrate-tier2.outputs.tier-reached }}
+          RECEIPT_PATH: ${{ steps.vericrate-tier2.outputs.receipt-path }}
+          RECEIPT_FILE_SHA256: ${{ steps.vericrate-tier2.outputs.receipt-file-sha256 }}
+          RECEIPT_DIGEST_SHA256: ${{ steps.vericrate-tier2.outputs.receipt-digest-sha256 }}
+          EXPECTED_SHA: ${{ github.sha }}
+          EXPECT_OIDC: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+        run: |
+          python - <<'PY'
+          import hashlib, json, os
+          from pathlib import Path
+
+          assert os.environ["STEP_OK"] == "true", os.environ["STEP_OK"]
+          assert os.environ["STEP_TIER"] == "2", os.environ["STEP_TIER"]
+
+          receipt_path = Path(os.environ["RECEIPT_PATH"])
+          assert receipt_path.is_file(), f"Missing receipt file: {receipt_path}"
+          raw_bytes = receipt_path.read_bytes()
+          actual_file_sha = hashlib.sha256(raw_bytes).hexdigest()
+          assert os.environ["RECEIPT_FILE_SHA256"] == actual_file_sha, (
+              os.environ["RECEIPT_FILE_SHA256"],
+              actual_file_sha,
+          )
+
+          receipt = json.loads(raw_bytes.decode("utf-8"))
+          assert receipt["ok"] is True
+          assert receipt["tier_reached"] == 2
+          assert receipt["commit_sha"] == os.environ["EXPECTED_SHA"].lower()
+          assert receipt["checks"]["static_preflight"] == "pass"
+          assert receipt["checks"]["lake_build"] == "pass"
+          assert receipt["checks"]["kernel_check"] == "pass"
+          assert receipt["checks"]["axiom_audit"] == "pass"
+          assert receipt["disallowed_axioms"] == []
+          assert receipt["metrics"]["src_dirs"] == ["src"], receipt["metrics"]
+          assert receipt["metrics"]["audited_modules"] == ["Tier2Showcase.Proof"], receipt["metrics"]
+          assert receipt["metrics"]["theorems_audited"] == 4, receipt["metrics"]
+          assert receipt["axioms_by_theorem"]["Tier2Showcase.sumUpTo_succ"] == []
+          assert receipt["attestation"]["receipt_digest_sha256"] == os.environ["RECEIPT_DIGEST_SHA256"]
+          if os.environ.get("EXPECT_OIDC") == "true":
+              assert receipt["attestation"]["oidc_available"] is True, receipt["attestation"]
+          print(
+              f"Verified Tier 2 receipt ({receipt['metrics']['theorems_audited']} theorems, "
+              f"file_sha256={actual_file_sha}, payload_sha256={receipt['attestation']['receipt_digest_sha256']})."
+          )
+          PY
+
+      - name: Attest Tier 2 receipt via GitHub OIDC (actions/attest-build-provenance@v2)
+        id: attest-receipt
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: ${{ steps.vericrate-tier2.outputs.receipt-path }}
+
+      - name: Verify live GitHub OIDC provenance with gh attestation verify
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RECEIPT_PATH: ${{ steps.vericrate-tier2.outputs.receipt-path }}
+          RECEIPT_FILE_SHA256: ${{ steps.vericrate-tier2.outputs.receipt-file-sha256 }}
+          REPO_NAME: ${{ github.repository }}
+          SIGNER_WORKFLOW: ${{ github.repository }}/.github/workflows/tier2-oidc-showcase.yml
+          ATTESTATION_URL: ${{ steps.attest-receipt.outputs.attestation-url }}
+          ATTESTATION_ID: ${{ steps.attest-receipt.outputs.attestation-id }}
+        run: |
+          set -euo pipefail
+          verified=0
+          for attempt in 1 2 3 4 5; do
+            if gh attestation verify "$RECEIPT_PATH" \
+              --repo "$REPO_NAME" \
+              --signer-workflow "$SIGNER_WORKFLOW"; then
+              verified=1
+              break
+            fi
+            echo "Attestation not yet queryable via GitHub API (attempt ${attempt}/5); retrying in 5s..."
+            sleep 5
+          done
+          if [ "$verified" -ne 1 ]; then
+            echo "::error::gh attestation verify failed after 5 attempts."
+            exit 1
+          fi
+          {
+            echo "### Verified GitHub OIDC Build Provenance"
+            echo ""
+            echo "| Field | Value |"
+            echo "| :--- | :--- |"
+            echo "| **Attestation ID** | \`${ATTESTATION_ID:-n/a}\` |"
+            echo "| **Attestation URL** | ${ATTESTATION_URL:-n/a} |"
+            echo "| **Receipt Artifact SHA-256** | \`${RECEIPT_FILE_SHA256}\` |"
+            echo "| **Signer Workflow** | \`${SIGNER_WORKFLOW}\` |"
+            echo ""
+            echo "\`\`\`bash"
+            echo "gh attestation verify $(basename "$RECEIPT_PATH") --repo ${REPO_NAME} --signer-workflow ${SIGNER_WORKFLOW}"
+            echo "\`\`\`"
+            echo ""
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Tier 2 Lean 4 verification receipt artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tier2-lean-kernel-receipt
+          path: ${{ steps.vericrate-tier2.outputs.receipt-path }}
+          retention-days: 30

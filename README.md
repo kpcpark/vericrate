@@ -13,13 +13,41 @@ VeriCrate is **100% free and open-source (MIT)**, built on a single `VerifiedIte
 
 ### 1. Run Verification Diagnostics (5 Check Modes — CLI or GitHub Action)
 
-Drop the zero-dependency composite GitHub Action into any repository (posts a structured audit summary to `$GITHUB_STEP_SUMMARY` and outputs `ok`, `tier-reached`, `bundle-sha256`, `receipt-json`, and `receipt-path`):
+Drop the zero-dependency composite GitHub Action into any repository (posts a structured audit summary to `$GITHUB_STEP_SUMMARY` and outputs `ok`, `tier-reached`, `bundle-sha256`, `receipt-json`, `receipt-path`, `receipt-file-sha256`, and `receipt-digest-sha256`):
 
 ```yaml
 - uses: kpcpark/vericrate@v0.2.3
   with:
     mode: pack # pack | citations | lean | lean-kernel | semantic
     target: ./my-pack
+```
+
+For **Tier 2 Lean 4 Kernel + GitHub OIDC Provenance** (zero-secret Sigstore attestation backed by `actions/attest-build-provenance@v2` and verified via `gh attestation verify`), see the runnable 0-Mathlib fixture in [`examples/lean-tier2-showcase/`](examples/lean-tier2-showcase/) and [`.github/workflows/tier2-oidc-showcase.yml`](.github/workflows/tier2-oidc-showcase.yml):
+
+```yaml
+permissions:
+  contents: read
+  id-token: write
+  attestations: write
+
+steps:
+  - uses: actions/checkout@v4
+  # Install elan + pinned lean-toolchain, then run `lake build`
+  - id: vericrate
+    uses: kpcpark/vericrate@main # use @v0.2.3 for flat layouts, or @main / next tag for Lake srcDir & extended OIDC summary
+    with:
+      mode: lean-kernel
+      target: ./examples/lean-tier2-showcase
+      receipt-out: artifacts/tier2-lean-kernel-receipt.json
+  - uses: actions/attest-build-provenance@v2
+    with:
+      subject-path: ${{ steps.vericrate.outputs.receipt-path }}
+  - env:
+      GH_TOKEN: ${{ github.token }}
+    run: |
+      gh attestation verify "${{ steps.vericrate.outputs.receipt-path }}" \
+        --repo "${{ github.repository }}" \
+        --signer-workflow "${{ github.repository }}/.github/workflows/tier2-oidc-showcase.yml" # match your workflow filename
 ```
 
 Or run locally via CLI with zero repo clone (`uvx vericrate` or `npx vericrate`, or after `pip install vericrate` / `npm i -g vericrate`):
@@ -147,7 +175,10 @@ vericrate/
 │   └── workflows/
 │       ├── ci.yml                    # Automated CI verification, Action test & web build pipeline
 │       ├── pr-submission-verify.yml  # Safe read-only PR auto-verifier for /packs and /registry
-│       └── release.yml               # Zero-secret 4-channel v* release (GitHub, PyPI, npm, MCP Registry)
+│       ├── release.yml               # Zero-secret 4-channel v* release (GitHub, PyPI, npm, MCP Registry)
+│       └── tier2-oidc-showcase.yml   # Live Tier 2 Lean 4 kernel + GitHub OIDC attestation showcase
+├── examples/
+│   └── lean-tier2-showcase/          # 0-Mathlib Lean 4 fixture (srcDir, Statement/Proof split, 0 sorry)
 ├── schemas/verified-item.schema.json # VerifiedItem v1 JSON Schema (Draft 2020-12)
 ├── packages/
 │   ├── cli/                          # 5-mode checker, list/info/add/remove manager, PR verifier, catalog builder

@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "packages" / "cli"))
@@ -200,6 +202,180 @@ class TestActionRunner(unittest.TestCase):
             lk_receipt = json.loads(lk_receipt_file.read_text(encoding="utf-8"))
             self.assertEqual(lk_receipt["receipt_type"], "lean-kernel-tier2")
             self.assertEqual(lk_receipt["attestation"]["compatible_action"], "actions/attest-build-provenance@v2")
+
+    def test_lean_kernel_step_summary_renders_oidc_provenance_and_axioms_table(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out_file = Path(tmp) / "gh_output.txt"
+            summary_file = Path(tmp) / "gh_summary.md"
+            receipt_file = Path(tmp) / "tier2-receipt.json"
+            payload_digest = "e" * 64
+            commit_sha = "1" * 40
+
+            fake_result = {
+                "schema_version": "1.0",
+                "receipt_type": "lean-kernel-tier2",
+                "ok": True,
+                "tier_reached": 2,
+                "repo_dir": str(ROOT / "examples" / "lean-tier2-showcase"),
+                "commit_sha": commit_sha,
+                "toolchain": "leanprover/lean4:v4.36.0",
+                "verified_at": "2026-12-22T17:00:00Z",
+                "engine_version": "vericrate-cli/0.2.3",
+                "allowed_axioms": ["Classical.choice", "Quot.sound", "propext"],
+                "checks": {
+                    "static_preflight": "pass",
+                    "lake_build": "pass",
+                    "kernel_check": "pass",
+                    "axiom_audit": "pass",
+                    "comparator_check": "not_applicable",
+                    "oidc_attested": False,
+                },
+                "axioms_by_theorem": {
+                    "Tier2Showcase.sumUpTo_succ": [],
+                    "Tier2Showcase.classical_witness": ["propext", "Classical.choice", "Quot.sound"],
+                },
+                "disallowed_axioms": [],
+                "commands": [],
+                "metrics": {
+                    "theorems_audited": 2,
+                    "disallowed_axiom_count": 0,
+                    "lean4checker_mode": "unavailable",
+                    "comparator_mode": "not_applicable",
+                    "src_dirs": ["src"],
+                    "audited_modules": ["Tier2Showcase.Proof"],
+                },
+                "attestation": {
+                    "oidc_available": True,
+                    "oidc_attested": False,
+                    "predicate_type": "https://vericrate.dev/attestations/lean-kernel-v1",
+                    "subject_commit_sha": commit_sha,
+                    "receipt_digest_sha256": payload_digest,
+                    "github_repository": "kpcpark/vericrate",
+                    "github_run_id": "99887766",
+                    "github_run_attempt": "1",
+                    "github_workflow_ref": "kpcpark/vericrate/.github/workflows/tier2-oidc-showcase.yml@refs/heads/main",
+                    "compatible_action": "actions/attest-build-provenance@v2",
+                },
+                "findings": [],
+            }
+
+            with mock.patch("vericrate_cli.action_runner.check_lean_kernel", return_value=fake_result):
+                code, outputs, _ = run_action(
+                    {
+                        "INPUT_MODE": "lean-kernel",
+                        "INPUT_TARGET": "examples/lean-tier2-showcase",
+                        "INPUT_RECEIPT_OUT": str(receipt_file),
+                        "INPUT_FAIL_ON_ERROR": "true",
+                        "GITHUB_OUTPUT": str(out_file),
+                        "GITHUB_STEP_SUMMARY": str(summary_file),
+                    }
+                )
+
+            self.assertEqual(code, 0)
+            self.assertEqual(outputs["ok"], "true")
+            self.assertEqual(outputs["tier-reached"], "2")
+            self.assertEqual(outputs["receipt-path"], str(receipt_file))
+            self.assertEqual(outputs["receipt-digest-sha256"], payload_digest)
+            expected_file_sha = hashlib.sha256(receipt_file.read_bytes()).hexdigest()
+            self.assertEqual(outputs["receipt-file-sha256"], expected_file_sha)
+
+            written = _parse_github_output(out_file.read_text(encoding="utf-8"))
+            self.assertEqual(written["receipt-file-sha256"], expected_file_sha)
+            self.assertEqual(written["receipt-digest-sha256"], payload_digest)
+
+            summary = summary_file.read_text(encoding="utf-8")
+            self.assertIn("### Tier 2 Lean 4 Kernel & OIDC Verification", summary)
+            self.assertIn("### Audited Theorems & Standard Axioms", summary)
+            self.assertIn("Tier2Showcase.sumUpTo_succ", summary)
+            self.assertIn("*(none — pure kernel term)*", summary)
+            self.assertIn("✅ standard", summary)
+            self.assertIn("`Tier2Showcase.Proof`", summary)
+            self.assertIn("### GitHub OIDC Provenance Summary", summary)
+            self.assertIn("ready (attest next with actions/attest-build-provenance@v2)", summary)
+            self.assertIn("https://vericrate.dev/attestations/lean-kernel-v1", summary)
+            self.assertIn(payload_digest, summary)
+            self.assertIn(expected_file_sha, summary)
+            self.assertIn("99887766 (attempt 1)", summary)
+            self.assertIn(
+                "gh attestation verify tier2-receipt.json --repo kpcpark/vericrate "
+                "--signer-workflow kpcpark/vericrate/.github/workflows/tier2-oidc-showcase.yml",
+                summary,
+            )
+
+    def test_lean_kernel_step_summary_renders_disallowed_axioms_and_omits_verify_cmd_on_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            summary_file = Path(tmp) / "gh_summary.md"
+            fake_fail = {
+                "schema_version": "1.0",
+                "receipt_type": "lean-kernel-tier2",
+                "ok": False,
+                "tier_reached": 0,
+                "repo_dir": "/tmp/bad-lean",
+                "commit_sha": "2" * 40,
+                "toolchain": "leanprover/lean4:v4.36.0",
+                "verified_at": "2026-12-22T17:00:00Z",
+                "engine_version": "vericrate-cli/0.2.3",
+                "allowed_axioms": ["Classical.choice", "Quot.sound", "propext"],
+                "checks": {
+                    "static_preflight": "pass",
+                    "lake_build": "pass",
+                    "kernel_check": "fail",
+                    "axiom_audit": "fail",
+                    "comparator_check": "not_applicable",
+                    "oidc_attested": False,
+                },
+                "axioms_by_theorem": {
+                    "Bad.leaky_thm": ["propext", "sorryAx"],
+                },
+                "disallowed_axioms": [{"theorem": "Bad.leaky_thm", "axiom": "sorryAx"}],
+                "commands": [],
+                "metrics": {
+                    "theorems_audited": 1,
+                    "disallowed_axiom_count": 1,
+                    "lean4checker_mode": "unavailable",
+                    "comparator_mode": "not_applicable",
+                    "src_dirs": ["."],
+                    "audited_modules": ["Bad"],
+                },
+                "attestation": {
+                    "oidc_available": True,
+                    "oidc_attested": False,
+                    "predicate_type": "https://vericrate.dev/attestations/lean-kernel-v1",
+                    "subject_commit_sha": "2" * 40,
+                    "receipt_digest_sha256": "f" * 64,
+                    "github_repository": "kpcpark/vericrate",
+                    "github_run_id": "111",
+                    "github_run_attempt": "1",
+                    "github_workflow_ref": "kpcpark/vericrate/.github/workflows/tier2-oidc-showcase.yml@refs/heads/main",
+                    "compatible_action": "actions/attest-build-provenance@v2",
+                },
+                "findings": [
+                    {
+                        "severity": "error",
+                        "code": "disallowed_axiom",
+                        "file": ".",
+                        "line": 1,
+                        "message": "Theorem 'Bad.leaky_thm' depends on non-standard axiom 'sorryAx'",
+                    }
+                ],
+            }
+
+            with mock.patch("vericrate_cli.action_runner.check_lean_kernel", return_value=fake_fail):
+                code, outputs, _ = run_action(
+                    {
+                        "INPUT_MODE": "lean-kernel",
+                        "INPUT_TARGET": "/tmp/bad-lean",
+                        "INPUT_FAIL_ON_ERROR": "false",
+                        "GITHUB_STEP_SUMMARY": str(summary_file),
+                    }
+                )
+
+            self.assertEqual(code, 0)
+            self.assertEqual(outputs["ok"], "false")
+            summary = summary_file.read_text(encoding="utf-8")
+            self.assertIn("❌ disallowed (sorryAx)", summary)
+            self.assertIn("not_eligible (verification failed)", summary)
+            self.assertNotIn("gh attestation verify", summary)
 
 
 if __name__ == "__main__":

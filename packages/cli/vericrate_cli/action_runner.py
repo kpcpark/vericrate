@@ -7,8 +7,10 @@ Executes with zero external Python dependencies, emits structured outputs to
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import re
 import secrets
 import sys
 from pathlib import Path
@@ -18,9 +20,11 @@ from . import ENGINE_VERSION
 from .citation_checker import check_citations
 from .cli import _print_result
 from .lean_checker import check_lean_repo
-from .lean_kernel_checker import check_lean_kernel
+from .lean_kernel_checker import ALLOWED_STANDARD_AXIOMS, check_lean_kernel
 from .pack_checker import check_pack
 from .semantic_checker import check_semantic
+
+SAFE_CLI_TOKEN_RE = re.compile(r"^[A-Za-z0-9._/@:-]+$")
 
 VALID_MODES = ("pack", "citations", "lean", "lean-kernel", "semantic")
 
@@ -40,7 +44,34 @@ def _escape_md_cell(val: Any) -> str:
     return str(val).replace("|", "\\|").replace("\r\n", " ").replace("\n", " ")
 
 
-def render_step_summary(mode: str, target: str, result: dict[str, Any], tier_reached: int) -> str:
+def _oidc_status_label(ok: bool, oidc_available: bool, oidc_attested: bool) -> str:
+    if not ok:
+        return "not_eligible (verification failed)"
+    if oidc_attested:
+        return "attested"
+    if oidc_available:
+        return "ready (attest next with actions/attest-build-provenance@v2)"
+    return "unavailable (requires GitHub Actions id-token: write)"
+
+
+def _extract_signer_workflow(workflow_ref: Any) -> str:
+    if not isinstance(workflow_ref, str) or not workflow_ref.strip():
+        return ""
+    candidate = workflow_ref.strip().split("@", 1)[0]
+    if SAFE_CLI_TOKEN_RE.fullmatch(candidate) and "/.github/workflows/" in candidate:
+        return candidate
+    return ""
+
+
+def render_step_summary(
+    mode: str,
+    target: str,
+    result: dict[str, Any],
+    tier_reached: int,
+    *,
+    receipt_path: str = "",
+    receipt_file_sha256: str = "",
+) -> str:
     """Render a clean GitHub Step Summary Markdown report for any diagnostic mode."""
     ok = bool(result.get("ok"))
     status_label = "PASS" if ok else "FAIL"
@@ -142,6 +173,16 @@ def render_step_summary(mode: str, target: str, result: dict[str, Any], tier_rea
     elif mode == "lean-kernel":
         checks = result.get("checks") or {}
         att = result.get("attestation") or {}
+        m = result.get("metrics") or {}
+        oidc_available = bool(att.get("oidc_available"))
+        oidc_attested = bool(checks.get("oidc_attested") or att.get("oidc_attested"))
+        oidc_status = _oidc_status_label(ok, oidc_available, oidc_attested)
+        src_dirs = [str(s) for s in (m.get("src_dirs") or []) if s]
+        audited_modules = [str(mod) for mod in (m.get("audited_modules") or []) if mod]
+        l4c_mode = str(m.get("lean4checker_mode") or "not_run")
+        comp_mode = str(m.get("comparator_mode") or "not_applicable")
+        theorems_audited = int(m.get("theorems_audited") or len(result.get("axioms_by_theorem") or {}))
+
         lines.extend(
             [
                 "### Tier 2 Lean 4 Kernel & OIDC Verification",
@@ -150,13 +191,96 @@ def render_step_summary(mode: str, target: str, result: dict[str, Any], tier_rea
                 "| :--- | :--- |",
                 f"| Static Pre-Flight (`check lean`) | `{_escape_md_cell(checks.get('static_preflight', 'unknown'))}` |",
                 f"| `lake build` | `{_escape_md_cell(checks.get('lake_build', 'unknown'))}` |",
-                f"| Kernel Replay / Verification | `{_escape_md_cell(checks.get('kernel_check', 'unknown'))}` |",
-                f"| Standard Axioms Only (`propext`, `Classical.choice`, `Quot.sound`) | `{_escape_md_cell(checks.get('axiom_audit', 'unknown'))}` |",
-                f"| Challenge / Solution Comparator | `{_escape_md_cell(checks.get('comparator_check', 'not_applicable'))}` |",
-                f"| GitHub OIDC Provenance Ready | `{bool(att.get('oidc_available'))}` (attested=`{bool(checks.get('oidc_attested'))}`) |",
-                "",
+                f"| Kernel Replay / Verification | `{_escape_md_cell(checks.get('kernel_check', 'unknown'))}` (`lean4checker`: `{_escape_md_cell(l4c_mode)}`) |",
+                f"| Standard Axioms Only (`propext`, `Classical.choice`, `Quot.sound`) | `{_escape_md_cell(checks.get('axiom_audit', 'unknown'))}` (`{theorems_audited}` theorem(s)) |",
+                f"| Challenge / Solution Comparator | `{_escape_md_cell(checks.get('comparator_check', 'not_applicable'))}` (`{_escape_md_cell(comp_mode)}`) |",
+                f"| GitHub OIDC Provenance Ready | `{oidc_available}` (attested=`{oidc_attested}`; `{_escape_md_cell(oidc_status)}`) |",
             ]
         )
+        if src_dirs:
+            src_str = ", ".join(f"`{_escape_md_cell(s)}`" for s in src_dirs)
+            lines.append(f"| Lake Source Dirs (`srcDir`) | {src_str} |")
+        if audited_modules:
+            mod_str = ", ".join(f"`{_escape_md_cell(mod)}`" for mod in audited_modules[:15])
+            if len(audited_modules) > 15:
+                mod_str += f" (+{len(audited_modules) - 15} more)"
+            lines.append(f"| Audited Modules | {mod_str} |")
+        lines.append("")
+
+        axioms_by_theorem = result.get("axioms_by_theorem") or {}
+        if axioms_by_theorem:
+            allowed_set = set(result.get("allowed_axioms") or ALLOWED_STANDARD_AXIOMS)
+            lines.extend(
+                [
+                    "### Audited Theorems & Standard Axioms",
+                    "",
+                    "| Theorem | Axioms | Policy |",
+                    "| :--- | :--- | :--- |",
+                ]
+            )
+            for thm_name, used_axioms in list(axioms_by_theorem.items())[:30]:
+                ax_list = list(used_axioms or [])
+                disallowed = [ax for ax in ax_list if ax not in allowed_set]
+                ax_display = (
+                    ", ".join(f"`{_escape_md_cell(ax)}`" for ax in ax_list)
+                    if ax_list
+                    else "*(none — pure kernel term)*"
+                )
+                policy = "✅ standard" if not disallowed else f"❌ disallowed ({', '.join(_escape_md_cell(a) for a in disallowed)})"
+                lines.append(f"| `{_escape_md_cell(thm_name)}` | {ax_display} | {policy} |")
+            lines.append("")
+
+        lines.extend(
+            [
+                "### GitHub OIDC Provenance Summary",
+                "",
+                "| Field | Value |",
+                "| :--- | :--- |",
+                f"| **OIDC Status** | `{_escape_md_cell(oidc_status)}` |",
+                f"| **OIDC Token Available** | `{oidc_available}` |",
+                f"| **OIDC Attested** | `{oidc_attested}` |",
+                f"| **Predicate Type** | `{_escape_md_cell(att.get('predicate_type', 'https://vericrate.dev/attestations/lean-kernel-v1'))}` |",
+                f"| **Subject Commit SHA** | `{_escape_md_cell(att.get('subject_commit_sha') or result.get('commit_sha') or '<unavailable>')}` |",
+                f"| **Receipt Payload SHA-256** | `{_escape_md_cell(att.get('receipt_digest_sha256') or '<unavailable>')}` |",
+            ]
+        )
+        if receipt_path:
+            lines.append(f"| **Receipt Artifact Path** | `{_escape_md_cell(receipt_path)}` |")
+        if receipt_file_sha256:
+            lines.append(f"| **Receipt Artifact SHA-256** | `{_escape_md_cell(receipt_file_sha256)}` |")
+        if att.get("github_repository"):
+            lines.append(f"| **GitHub Repository** | `{_escape_md_cell(att['github_repository'])}` |")
+        if att.get("github_run_id"):
+            attempt = att.get("github_run_attempt")
+            run_label = f"{att['github_run_id']} (attempt {attempt})" if attempt else str(att["github_run_id"])
+            lines.append(f"| **GitHub Run** | `{_escape_md_cell(run_label)}` |")
+        if att.get("github_workflow_ref"):
+            lines.append(f"| **GitHub Workflow Ref** | `{_escape_md_cell(att['github_workflow_ref'])}` |")
+        lines.append(
+            f"| **Compatible Attestation Action** | `{_escape_md_cell(att.get('compatible_action', 'actions/attest-build-provenance@v2'))}` |"
+        )
+        lines.append("")
+
+        if ok:
+            gh_repo = str(att.get("github_repository") or "").strip()
+            signer_wf = _extract_signer_workflow(att.get("github_workflow_ref"))
+            artifact_name = Path(receipt_path).name if receipt_path else "tier2-lean-kernel-receipt.json"
+            if not SAFE_CLI_TOKEN_RE.fullmatch(artifact_name):
+                artifact_name = "tier2-lean-kernel-receipt.json"
+            repo_arg = gh_repo if SAFE_CLI_TOKEN_RE.fullmatch(gh_repo) else "<owner/repo>"
+            verify_cmd = f"gh attestation verify {artifact_name} --repo {repo_arg}"
+            if signer_wf:
+                verify_cmd += f" --signer-workflow {signer_wf}"
+            lines.extend(
+                [
+                    "Verify the attested receipt after `actions/attest-build-provenance@v2`:",
+                    "",
+                    "```bash",
+                    verify_cmd,
+                    "```",
+                    "",
+                ]
+            )
     elif mode == "semantic":
         lines.extend(
             [
@@ -287,13 +411,18 @@ def run_action(env: dict[str, str] | None = None) -> tuple[int, dict[str, str], 
 
     bundle_sha256 = str(result.get("bundle_sha256") or "")
     receipt_json = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
+    att_obj = result.get("attestation") if isinstance(result.get("attestation"), dict) else {}
+    receipt_digest_sha256 = str(att_obj.get("receipt_digest_sha256") or "")
 
     written_receipt_path = ""
+    receipt_file_sha256 = ""
     if receipt_out_raw:
         out_path = Path(receipt_out_raw)
         out_path.parent.mkdir(parents=True, exist_ok=True)
-        out_path.write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        receipt_bytes = (json.dumps(result, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+        out_path.write_bytes(receipt_bytes)
         written_receipt_path = str(out_path)
+        receipt_file_sha256 = hashlib.sha256(receipt_bytes).hexdigest()
 
     outputs = {
         "ok": "true" if ok else "false",
@@ -301,9 +430,18 @@ def run_action(env: dict[str, str] | None = None) -> tuple[int, dict[str, str], 
         "bundle-sha256": bundle_sha256,
         "receipt-json": receipt_json,
         "receipt-path": written_receipt_path,
+        "receipt-file-sha256": receipt_file_sha256,
+        "receipt-digest-sha256": receipt_digest_sha256,
     }
 
-    summary_md = render_step_summary(mode, target, result, tier_reached)
+    summary_md = render_step_summary(
+        mode,
+        target,
+        result,
+        tier_reached,
+        receipt_path=written_receipt_path,
+        receipt_file_sha256=receipt_file_sha256,
+    )
 
     gh_output = environ.get("GITHUB_OUTPUT")
     if gh_output:

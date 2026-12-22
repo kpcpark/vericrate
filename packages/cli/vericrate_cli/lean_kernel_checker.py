@@ -19,6 +19,7 @@ import re
 import subprocess
 import tempfile
 import time
+import tomllib
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -45,15 +46,24 @@ AXIOMS_NONE_RE = re.compile(
 )
 
 THEOREM_DECL_RE = re.compile(
-    r"^\s*(?:@\[[^\]]*\]\s*)*(?:protected\s+)?(theorem|lemma)\s+([A-Za-z_][A-Za-z0-9_.']*)\b"
+    r"^\s*(?:@\[[^\]]*\]\s*)*(?:protected\s+)?(?:noncomputable\s+)?(theorem|lemma)\s+([A-Za-z_][A-Za-z0-9_.']*)\b"
 )
-PRIVATE_THEOREM_RE = re.compile(r"^\s*(?:@\[[^\]]*\]\s*)*private\s+(?:theorem|lemma)\b")
+PRIVATE_THEOREM_RE = re.compile(
+    r"^\s*(?:@\[[^\]]*\]\s*)*private\s+(?:noncomputable\s+)?(?:theorem|lemma)\b"
+)
 NAMESPACE_OPEN_RE = re.compile(r"^\s*namespace\s+([A-Za-z_][A-Za-z0-9_.']*)\b")
 SECTION_OPEN_RE = re.compile(r"^\s*(?:noncomputable\s+)?section(?:\s+([A-Za-z_][A-Za-z0-9_.']*))?\s*$")
 NAMESPACE_END_RE = re.compile(r"^\s*end(?:\s+([A-Za-z_][A-Za-z0-9_.']*))?\s*$")
 CHALLENGE_DECL_SIG_RE = re.compile(
     r"^\s*(?:@\[[^\]]*\]\s*)*(?:protected\s+)?(?:theorem|lemma|def)\s+([A-Za-z_][A-Za-z0-9_.']*)\b([^:\n]*:[^\n:=]+)"
 )
+LAKEFILE_DECL_RE = re.compile(
+    r"(?m)^[ \t]*(?:@\[[^\]]*\]\s*)*(package|lean_lib|lean_exe)\b"
+)
+LAKEFILE_SRCDIR_RE = re.compile(
+    r'\bsrcDir\s*:=\s*(?:(?:System\.)?FilePath\.mk\s+|⟨\s*)?"([^"\r\n]+)"(?:\s*⟩)?'
+)
+WINDOWS_DRIVE_RE = re.compile(r"^[A-Za-z]:")
 
 
 @dataclass(frozen=True)
@@ -142,16 +152,22 @@ def detect_git_commit_sha(
     if HEX40_RE.fullmatch(gh_sha):
         return gh_sha
 
-    git_entry = repo_dir / ".git"
+    resolved_repo = repo_dir.resolve()
     git_dir: Path | None = None
-    if git_entry.is_dir():
-        git_dir = git_entry
-    elif git_entry.is_file():
-        content = git_entry.read_text(encoding="utf-8", errors="replace").strip()
-        if content.startswith("gitdir:"):
-            raw_dir = content.split(":", 1)[1].strip()
-            candidate = Path(raw_dir)
-            git_dir = candidate if candidate.is_absolute() else (repo_dir / candidate).resolve()
+    for candidate_root in (resolved_repo, *resolved_repo.parents):
+        git_entry = candidate_root / ".git"
+        if git_entry.is_dir():
+            git_dir = git_entry
+            break
+        if git_entry.is_file():
+            content = git_entry.read_text(encoding="utf-8", errors="replace").strip()
+            if content.startswith("gitdir:"):
+                raw_dir = content.split(":", 1)[1].strip()
+                candidate = Path(raw_dir)
+                git_dir = (
+                    candidate if candidate.is_absolute() else (candidate_root / candidate).resolve()
+                )
+                break
 
     if git_dir is None or not git_dir.is_dir():
         return None
@@ -180,27 +196,247 @@ def detect_git_commit_sha(
     return None
 
 
-def _module_name_for_lean_file(lean_file: Path, repo_dir: Path) -> str:
-    rel = lean_file.relative_to(repo_dir).with_suffix("")
+def _strip_lean_comments_only(source: str) -> str:
+    """Strip Lean `--` line comments and nested `/- ... -/` block comments while preserving string literals."""
+    out: list[str] = []
+    i = 0
+    n = len(source)
+    block_depth = 0
+    in_string = False
+
+    while i < n:
+        ch = source[i]
+        nxt = source[i + 1] if i + 1 < n else ""
+
+        if block_depth > 0:
+            if ch == "/" and nxt == "-":
+                block_depth += 1
+                out.append("  ")
+                i += 2
+            elif ch == "-" and nxt == "/":
+                block_depth -= 1
+                out.append("  ")
+                i += 2
+            elif ch == "\n":
+                out.append("\n")
+                i += 1
+            else:
+                out.append(" ")
+                i += 1
+            continue
+
+        if in_string:
+            if ch == "\\" and i + 1 < n:
+                out.append(ch)
+                out.append(nxt)
+                i += 2
+            elif ch == '"':
+                in_string = False
+                out.append(ch)
+                i += 1
+            else:
+                out.append(ch)
+                i += 1
+            continue
+
+        if ch == "-" and nxt == "-":
+            while i < n and source[i] != "\n":
+                out.append(" ")
+                i += 1
+            continue
+        if ch == "/" and nxt == "-":
+            block_depth = 1
+            out.append("  ")
+            i += 2
+            continue
+        if ch == '"':
+            in_string = True
+            out.append(ch)
+            i += 1
+            continue
+
+        out.append(ch)
+        i += 1
+
+    return "".join(out)
+
+
+def _safe_resolve_subdir(base_dir: Path, raw_subdir: str, repo_root: Path) -> Path | None:
+    """Resolve a Lake `srcDir` value safely within `repo_root`, rejecting absolute or escaping paths."""
+    cleaned = raw_subdir.strip()
+    if not cleaned or cleaned == ".":
+        candidate = base_dir.resolve()
+        return candidate if candidate.is_relative_to(repo_root) else None
+
+    norm = cleaned.replace("\\", "/")
+    if norm.startswith("/") or WINDOWS_DRIVE_RE.match(norm) or Path(norm).is_absolute():
+        return None
+
+    candidate = (base_dir / norm).resolve()
+    if not candidate.is_relative_to(repo_root):
+        return None
+    return candidate
+
+
+def _finalize_src_roots(
+    pkg_root: Path,
+    target_roots: list[Path],
+    *,
+    has_targets: bool,
+    any_target_inherits_pkg: bool,
+) -> list[Path]:
+    roots: set[Path] = set(target_roots)
+    if (not has_targets) or any_target_inherits_pkg or (not target_roots):
+        roots.add(pkg_root)
+    return sorted(roots, key=lambda p: (-len(p.parts), p.as_posix()))
+
+
+def discover_lake_src_dirs(repo_dir: Path) -> list[Path]:
+    """Discover Lake source root directories from `lakefile.lean` or `lakefile.toml` (deepest first)."""
+    repo_root = repo_dir.resolve()
+    lake_lean = repo_root / "lakefile.lean"
+    lake_toml = repo_root / "lakefile.toml"
+
+    if lake_lean.is_file():
+        raw = lake_lean.read_text(encoding="utf-8-sig", errors="replace")
+        cleaned = _strip_lean_comments_only(raw)
+        matches = list(LAKEFILE_DECL_RE.finditer(cleaned))
+        blocks: list[tuple[str, str]] = []
+        for idx, match in enumerate(matches):
+            start = match.start()
+            end = matches[idx + 1].start() if idx + 1 < len(matches) else len(cleaned)
+            blocks.append((match.group(1), cleaned[start:end]))
+
+        pkg_root = repo_root
+        for kind, block in blocks:
+            if kind == "package":
+                m_src = LAKEFILE_SRCDIR_RE.search(block)
+                if m_src:
+                    resolved = _safe_resolve_subdir(repo_root, m_src.group(1), repo_root)
+                    if resolved is not None:
+                        pkg_root = resolved
+
+        target_roots: list[Path] = []
+        has_targets = False
+        any_target_inherits_pkg = False
+        for kind, block in blocks:
+            if kind in ("lean_lib", "lean_exe"):
+                has_targets = True
+                m_src = LAKEFILE_SRCDIR_RE.search(block)
+                if m_src:
+                    resolved = _safe_resolve_subdir(pkg_root, m_src.group(1), repo_root)
+                    if resolved is not None:
+                        target_roots.append(resolved)
+                else:
+                    any_target_inherits_pkg = True
+
+        return _finalize_src_roots(
+            pkg_root,
+            target_roots,
+            has_targets=has_targets,
+            any_target_inherits_pkg=any_target_inherits_pkg,
+        )
+
+    if lake_toml.is_file():
+        raw = lake_toml.read_text(encoding="utf-8-sig", errors="replace")
+        try:
+            data = tomllib.loads(raw)
+        except tomllib.TOMLDecodeError:
+            return [repo_root]
+
+        pkg_root = repo_root
+        pkg_raw = data.get("srcDir")
+        if isinstance(pkg_raw, str) and pkg_raw.strip():
+            resolved = _safe_resolve_subdir(repo_root, pkg_raw, repo_root)
+            if resolved is not None:
+                pkg_root = resolved
+
+        target_roots = []
+        has_targets = False
+        any_target_inherits_pkg = False
+        for section_key in ("lean_lib", "lean_exe"):
+            section = data.get(section_key)
+            entries: list[dict[str, Any]] = []
+            if isinstance(section, list):
+                entries = [e for e in section if isinstance(e, dict)]
+            elif isinstance(section, dict):
+                entries = [v for v in section.values() if isinstance(v, dict)]
+
+            for entry in entries:
+                has_targets = True
+                t_raw = entry.get("srcDir")
+                if isinstance(t_raw, str) and t_raw.strip():
+                    resolved = _safe_resolve_subdir(pkg_root, t_raw, repo_root)
+                    if resolved is not None:
+                        target_roots.append(resolved)
+                else:
+                    any_target_inherits_pkg = True
+
+        return _finalize_src_roots(
+            pkg_root,
+            target_roots,
+            has_targets=has_targets,
+            any_target_inherits_pkg=any_target_inherits_pkg,
+        )
+
+    return [repo_root]
+
+
+def _resolve_module_name(lean_file: Path, src_roots: list[Path]) -> str | None:
+    resolved_file = lean_file.resolve()
+    for root in src_roots:
+        if resolved_file.is_relative_to(root):
+            rel = resolved_file.relative_to(root).with_suffix("")
+            if rel.parts and all(part for part in rel.parts):
+                return ".".join(rel.parts)
+    return None
+
+
+def _module_name_for_lean_file(
+    lean_file: Path,
+    repo_dir: Path,
+    src_roots: list[Path] | None = None,
+) -> str:
+    roots = src_roots if src_roots is not None else discover_lake_src_dirs(repo_dir)
+    resolved = _resolve_module_name(lean_file, roots)
+    if resolved is not None:
+        return resolved
+    rel = lean_file.resolve().relative_to(repo_dir.resolve()).with_suffix("")
     return ".".join(rel.parts)
 
 
-def discover_lean_theorems(repo_dir: Path) -> tuple[list[str], list[tuple[str, str]]]:
+def discover_lean_theorems(
+    repo_dir: Path,
+    *,
+    src_roots: list[Path] | None = None,
+) -> tuple[list[str], list[tuple[str, str]]]:
     """Discover importable Lean modules and public theorem/lemma names across a repository."""
+    repo_root = repo_dir.resolve()
+    roots = src_roots if src_roots is not None else discover_lake_src_dirs(repo_root)
     modules: list[str] = []
+    seen_modules: set[str] = set()
     theorems: list[tuple[str, str]] = []
+    seen_theorems: set[tuple[str, str]] = set()
 
-    for path in sorted(repo_dir.rglob("*.lean")):
-        rel = path.relative_to(repo_dir)
+    for path in sorted(
+        repo_root.rglob("*.lean"),
+        key=lambda p: p.relative_to(repo_root).as_posix(),
+    ):
+        rel = path.relative_to(repo_root)
         if any(part in IGNORED_LEAN_DIRS for part in rel.parts):
             continue
-        if path.name == "lakefile.lean":
+        if rel.parts == ("lakefile.lean",):
             continue
         if path.name == "Challenge.lean" or path.name.endswith("Challenge.lean"):
             continue
 
-        mod_name = _module_name_for_lean_file(path, repo_dir)
-        modules.append(mod_name)
+        mod_name = _resolve_module_name(path, roots)
+        if mod_name is None:
+            continue
+        if mod_name not in seen_modules:
+            seen_modules.add(mod_name)
+            modules.append(mod_name)
+
         raw = path.read_text(encoding="utf-8-sig", errors="replace")
         cleaned = strip_lean_comments_and_strings(raw)
 
@@ -243,9 +479,15 @@ def discover_lean_theorems(repo_dir: Path) -> tuple[list[str], list[tuple[str, s
             m = THEOREM_DECL_RE.match(line)
             if m:
                 raw_name = m.group(2)
-                active_ns = [name for kind, name in scope_stack if kind == "namespace" and name]
-                full_name = f"{'.'.join(active_ns)}.{raw_name}" if active_ns else raw_name
-                theorems.append((mod_name, full_name))
+                if raw_name.startswith("_root_."):
+                    full_name = raw_name[len("_root_.") :]
+                else:
+                    active_ns = [name for kind, name in scope_stack if kind == "namespace" and name]
+                    full_name = f"{'.'.join(active_ns)}.{raw_name}" if active_ns else raw_name
+                entry = (mod_name, full_name)
+                if entry not in seen_theorems:
+                    seen_theorems.add(entry)
+                    theorems.append(entry)
 
     return modules, theorems
 
@@ -425,6 +667,14 @@ def check_lean_kernel(
     }
     comparator_mode = "not_applicable"
     lean4checker_mode = "not_run"
+    src_roots = discover_lake_src_dirs(repo_dir)
+    src_dir_rels = sorted(
+        {
+            "." if root == repo_dir else root.relative_to(repo_dir).as_posix()
+            for root in src_roots
+        }
+    )
+    audited_modules: list[str] = []
 
     def _finalize(ok: bool) -> dict[str, Any]:
         attestation = _build_oidc_attestation(
@@ -442,6 +692,8 @@ def check_lean_kernel(
         metrics["disallowed_axiom_count"] = len(disallowed_axioms)
         metrics["lean4checker_mode"] = lean4checker_mode
         metrics["comparator_mode"] = comparator_mode
+        metrics["src_dirs"] = src_dir_rels
+        metrics["audited_modules"] = list(audited_modules)
         return {
             "schema_version": "1.0",
             "receipt_type": "lean-kernel-tier2",
@@ -564,16 +816,31 @@ def check_lean_kernel(
             )
 
     # 3b. `#print axioms` audit strictly permitting ONLY propext / Classical.choice / Quot.sound
-    modules, discovered = discover_lean_theorems(repo_dir)
-    theorems_to_audit = (
-        list(target_theorems)
-        if target_theorems
-        else [full_name for _, full_name in discovered]
-    )
+    modules, discovered = discover_lean_theorems(repo_dir, src_roots=src_roots)
+    if target_theorems:
+        theorems_to_audit = list(dict.fromkeys(t.strip() for t in target_theorems if t.strip()))
+        discovered_mods_by_thm: dict[str, list[str]] = {}
+        for mod, full_name in discovered:
+            discovered_mods_by_thm.setdefault(full_name, []).append(mod)
+        if theorems_to_audit and all(t in discovered_mods_by_thm for t in theorems_to_audit):
+            modules_to_import = list(
+                dict.fromkeys(
+                    mod
+                    for t in theorems_to_audit
+                    for mod in discovered_mods_by_thm[t]
+                )
+            )
+        else:
+            modules_to_import = list(modules)
+    else:
+        theorems_to_audit = list(dict.fromkeys(full_name for _, full_name in discovered))
+        modules_to_import = list(dict.fromkeys(mod for mod, _ in discovered))
+
+    audited_modules = list(modules_to_import)
 
     axiom_audit_ok = False
     if theorems_to_audit:
-        audit_lines = [f"import {mod}" for mod in modules]
+        audit_lines = [f"import {mod}" for mod in modules_to_import]
         audit_lines.extend(f"#print axioms {thm}" for thm in theorems_to_audit)
         audit_source = "\n".join(audit_lines) + "\n"
 
@@ -596,6 +863,7 @@ def check_lean_kernel(
             )
         else:
             axioms_by_theorem = parse_print_axioms_output(ax_res.stdout)
+            missing_theorems = [thm for thm in theorems_to_audit if thm not in axioms_by_theorem]
             if not axioms_by_theorem:
                 checks["axiom_audit"] = "fail"
                 findings.append(
@@ -624,7 +892,20 @@ def check_lean_kernel(
                                     ),
                                 }
                             )
-                if not disallowed_axioms:
+                if missing_theorems:
+                    findings.append(
+                        {
+                            "severity": "error",
+                            "code": "axiom_audit_incomplete",
+                            "file": ".",
+                            "line": 1,
+                            "message": (
+                                f"Missing `#print axioms` output for requested theorem(s): {', '.join(missing_theorems)} "
+                                "(fail-closed)"
+                            ),
+                        }
+                    )
+                if not disallowed_axioms and not missing_theorems:
                     checks["axiom_audit"] = "pass"
                     axiom_audit_ok = True
                 else:
@@ -651,8 +932,8 @@ def check_lean_kernel(
     if use_comparator and challenge_rels and solution_rels:
         chal_path = repo_dir / challenge_rels[0]
         sol_path = repo_dir / solution_rels[0]
-        chal_mod = _module_name_for_lean_file(chal_path, repo_dir)
-        sol_mod = _module_name_for_lean_file(sol_path, repo_dir)
+        chal_mod = _module_name_for_lean_file(chal_path, repo_dir, src_roots=src_roots)
+        sol_mod = _module_name_for_lean_file(sol_path, repo_dir, src_roots=src_roots)
 
         comp_res = exec_cmd(["lake", "exe", "comparator", chal_mod, sol_mod], repo_dir, timeout_sec)
         if _is_missing_lake_executable(comp_res):

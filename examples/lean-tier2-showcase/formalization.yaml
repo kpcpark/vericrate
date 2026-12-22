@@ -1,0 +1,4 @@
+id: vericrate-lean-tier2-showcase
+title: VeriCrate Tier 2 Lean 4 Kernel & GitHub OIDC Showcase
+relationship: exact
+toolchain: leanprover/lean4:v4.36.0

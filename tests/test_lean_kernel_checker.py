@@ -12,9 +12,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "packages" / "cli"))
 
+from vericrate_cli.lean_checker import check_lean_repo
 from vericrate_cli.lean_kernel_checker import (
     CommandResult,
     check_lean_kernel,
+    detect_git_commit_sha,
+    discover_lake_src_dirs,
     discover_lean_theorems,
     parse_print_axioms_output,
 )
@@ -321,6 +324,275 @@ class TestLeanKernelChecker(unittest.TestCase):
             self.assertEqual(res["checks"]["kernel_check"], "fail")
             codes = {f["code"] for f in res["findings"]}
             self.assertIn("no_theorems_audited", codes)
+
+    def test_discover_lake_src_dirs_toml_pkg_and_lib_srcdir(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "multi-srcdir"
+            (repo / "src" / "sub").mkdir(parents=True)
+            (repo / "lakefile.toml").write_text(
+                'name = "multi"\n'
+                'srcDir = "src"\n\n'
+                '[[lean_lib]]\nname = "LibA"\n\n'
+                '[[lean_lib]]\nname = "LibB"\nsrcDir = "sub"\n',
+                encoding="utf-8",
+            )
+            (repo / "src" / "LibA.lean").write_text("theorem thm_a : True := trivial\n", encoding="utf-8")
+            (repo / "src" / "sub" / "LibB.lean").write_text(
+                "theorem thm_b : True := trivial\n", encoding="utf-8"
+            )
+            (repo / "Outside.lean").write_text("theorem outside_thm : True := trivial\n", encoding="utf-8")
+
+            roots = discover_lake_src_dirs(repo)
+            self.assertEqual(roots, [(repo / "src" / "sub").resolve(), (repo / "src").resolve()])
+
+            mods, thms = discover_lean_theorems(repo)
+            self.assertEqual(mods, ["LibA", "LibB"])
+            self.assertEqual(thms, [("LibA", "thm_a"), ("LibB", "thm_b")])
+
+    def test_discover_lake_src_dirs_toml_lib_only_srcdir(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "lib-only-srcdir"
+            (repo / "src" / "Showcase").mkdir(parents=True)
+            (repo / "lakefile.toml").write_text(
+                'name = "showcase"\n'
+                'defaultTargets = ["Showcase"]\n\n'
+                '[[lean_lib]]\nname = "Showcase"\nsrcDir = "src"\n',
+                encoding="utf-8",
+            )
+            (repo / "src" / "Showcase" / "Proof.lean").write_text(
+                "namespace Showcase\ntheorem ok_thm : True := trivial\nend Showcase\n",
+                encoding="utf-8",
+            )
+            (repo / "Scratch.lean").write_text("theorem ignored : True := trivial\n", encoding="utf-8")
+
+            roots = discover_lake_src_dirs(repo)
+            self.assertEqual(roots, [(repo / "src").resolve()])
+            mods, thms = discover_lean_theorems(repo)
+            self.assertEqual(mods, ["Showcase.Proof"])
+            self.assertEqual(thms, [("Showcase.Proof", "Showcase.ok_thm")])
+
+    def test_discover_lake_src_dirs_lean_manifest_ignores_comments_and_handles_filepath_syntax(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "lakefile-lean"
+            (repo / "src" / "core").mkdir(parents=True)
+            (repo / "src" / "extra").mkdir(parents=True)
+            (repo / "lakefile.lean").write_text(
+                "import Lake\n"
+                "open Lake DSL\n"
+                '-- package fake where srcDir := "ignored_line"\n'
+                '/- nested /- srcDir := "ignored_block" -/ -/\n'
+                'package «demo» where\n  srcDir := "src"\n\n'
+                '@[default_target]\nlean_lib Core where\n  srcDir := ⟨"core"⟩\n\n'
+                'lean_lib Extra where\n  srcDir := FilePath.mk "extra"\n\n'
+                "lean_lib MainLib\n",
+                encoding="utf-8",
+            )
+            (repo / "src" / "MainLib.lean").write_text("theorem main_t : True := trivial\n", encoding="utf-8")
+            (repo / "src" / "core" / "Core.lean").write_text("theorem core_t : True := trivial\n", encoding="utf-8")
+            (repo / "src" / "extra" / "Extra.lean").write_text("theorem extra_t : True := trivial\n", encoding="utf-8")
+
+            roots = discover_lake_src_dirs(repo)
+            self.assertEqual(
+                roots,
+                [
+                    (repo / "src" / "core").resolve(),
+                    (repo / "src" / "extra").resolve(),
+                    (repo / "src").resolve(),
+                ],
+            )
+            mods, thms = discover_lean_theorems(repo)
+            self.assertEqual(mods, ["MainLib", "Core", "Extra"])
+            self.assertEqual(thms, [("MainLib", "main_t"), ("Core", "core_t"), ("Extra", "extra_t")])
+
+    def test_discover_lake_src_dirs_rejects_path_traversal(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "traversal-srcdir"
+            repo.mkdir()
+            (repo / "lakefile.toml").write_text(
+                'name = "evil"\n'
+                'srcDir = "../../outside"\n\n'
+                '[[lean_lib]]\nname = "Abs"\nsrcDir = "/etc"\n',
+                encoding="utf-8",
+            )
+            roots = discover_lake_src_dirs(repo)
+            self.assertEqual(roots, [repo.resolve()])
+
+    def test_srcdir_check_lean_kernel_imports_resolved_modules_and_comparator_modules(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "srcdir-full"
+            (repo / "src" / "Showcase").mkdir(parents=True)
+            (repo / "scripts").mkdir(parents=True)
+            (repo / "lean-toolchain").write_text("leanprover/lean4:v4.36.0\n", encoding="utf-8")
+            (repo / "lakefile.toml").write_text(
+                'name = "showcase"\nsrcDir = "src"\ndefaultTargets = ["Showcase"]\n\n'
+                '[[lean_lib]]\nname = "Showcase"\n',
+                encoding="utf-8",
+            )
+            (repo / "src" / "Showcase" / "Statement.lean").write_text(
+                "namespace Showcase\ndef MainStmt : Prop := True\nend Showcase\n",
+                encoding="utf-8",
+            )
+            (repo / "src" / "Showcase" / "Proof.lean").write_text(
+                "import Showcase.Statement\n"
+                "namespace Showcase\n"
+                "theorem main_thm : MainStmt := by trivial\n"
+                "theorem _root_.root_thm : True := trivial\n"
+                "end Showcase\n",
+                encoding="utf-8",
+            )
+            (repo / "src" / "Showcase.lean").write_text(
+                "import Showcase.Statement\nimport Showcase.Proof\n",
+                encoding="utf-8",
+            )
+            (repo / "src" / "Challenge.lean").write_text(
+                "import Showcase.Statement\ntheorem chal_thm : Showcase.MainStmt := by sorry\n",
+                encoding="utf-8",
+            )
+            (repo / "src" / "Solution.lean").write_text(
+                "import Showcase.Statement\ntheorem chal_thm : Showcase.MainStmt := by trivial\n",
+                encoding="utf-8",
+            )
+            (repo / "scripts" / "outside.lean").write_text(
+                "def helperVal : Nat := 1\n",
+                encoding="utf-8",
+            )
+
+            captured_audit_source: list[str] = []
+            captured_comparator_cmd: list[list[str]] = []
+
+            def mock_runner(cmd: list[str], cwd: Path, timeout_sec: int) -> CommandResult:
+                if cmd[:2] == ["lake", "build"]:
+                    return CommandResult(cmd, 0, "Build completed successfully.", "")
+                if cmd[:3] == ["lake", "exe", "lean4checker"] or cmd == ["lean4checker"]:
+                    return CommandResult(cmd, 127, "", "unknown executable lean4checker", not_found=True)
+                if cmd[:3] == ["lake", "env", "lean"]:
+                    captured_audit_source.append(Path(cmd[3]).read_text(encoding="utf-8"))
+                    return CommandResult(
+                        cmd,
+                        0,
+                        "'Showcase.main_thm' does not depend on any axioms\n"
+                        "'root_thm' does not depend on any axioms\n"
+                        "'chal_thm' depends on axioms: [propext]\n",
+                        "",
+                    )
+                if cmd[:3] == ["lake", "exe", "comparator"]:
+                    captured_comparator_cmd.append(list(cmd))
+                    return CommandResult(cmd, 0, "ok", "")
+                return CommandResult(cmd, 127, "", f"unexpected: {cmd}", not_found=True)
+
+            res = check_lean_kernel(repo, runner=mock_runner, oidc_env={})
+            self.assertTrue(res["ok"], res)
+            self.assertEqual(res["tier_reached"], 2)
+            self.assertEqual(res["metrics"]["src_dirs"], ["src"])
+            self.assertEqual(res["metrics"]["audited_modules"], ["Showcase.Proof", "Solution"])
+            self.assertEqual(len(captured_audit_source), 1)
+            audit_src = captured_audit_source[0]
+            self.assertIn("import Showcase.Proof", audit_src)
+            self.assertIn("import Solution", audit_src)
+            self.assertNotIn("import src.", audit_src)
+            self.assertNotIn("import Showcase\n", audit_src)
+            self.assertNotIn("import scripts.outside", audit_src)
+            self.assertNotIn("import Challenge", audit_src)
+            self.assertIn("#print axioms Showcase.main_thm", audit_src)
+            self.assertIn("#print axioms root_thm", audit_src)
+            self.assertIn("#print axioms chal_thm", audit_src)
+            self.assertEqual(
+                captured_comparator_cmd,
+                [["lake", "exe", "comparator", "Challenge", "Solution"]],
+            )
+
+    def test_axiom_audit_incomplete_is_fail_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _create_lean_project(Path(tmp), with_challenge_solution=True)
+
+            def mock_runner(cmd: list[str], cwd: Path, timeout_sec: int) -> CommandResult:
+                if cmd[:2] == ["lake", "build"]:
+                    return CommandResult(cmd, 0, "ok", "")
+                if cmd[:3] == ["lake", "exe", "lean4checker"] or cmd == ["lean4checker"]:
+                    return CommandResult(cmd, 127, "", "unknown executable", not_found=True)
+                if cmd[:3] == ["lake", "env", "lean"]:
+                    # Omit `challenge_thm` even though exit code is 0
+                    return CommandResult(cmd, 0, "'Demo.main_thm' depends on axioms: [propext]\n", "")
+                if cmd[:3] == ["lake", "exe", "comparator"]:
+                    return CommandResult(cmd, 0, "ok", "")
+                return CommandResult(cmd, 127, "", "not found", not_found=True)
+
+            res = check_lean_kernel(repo, runner=mock_runner, oidc_env={})
+            self.assertFalse(res["ok"])
+            self.assertEqual(res["tier_reached"], 0)
+            self.assertEqual(res["checks"]["axiom_audit"], "fail")
+            codes = {f["code"] for f in res["findings"]}
+            self.assertIn("axiom_audit_incomplete", codes)
+
+    def test_detect_git_commit_sha_walks_parent_directories(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "monorepo"
+            subproj = root / "examples" / "nested-lean"
+            subproj.mkdir(parents=True)
+            git_dir = root / ".git"
+            (git_dir / "refs" / "heads").mkdir(parents=True)
+            (git_dir / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+            (git_dir / "refs" / "heads" / "main").write_text("c" * 40 + "\n", encoding="utf-8")
+
+            self.assertEqual(detect_git_commit_sha(subproj, env={}), "c" * 40)
+
+    def test_real_showcase_fixture_static_preflight_and_module_discovery(self) -> None:
+        showcase = ROOT / "examples" / "lean-tier2-showcase"
+        self.assertTrue(showcase.is_dir(), f"Missing showcase fixture: {showcase}")
+
+        static_res = check_lean_repo(showcase)
+        self.assertTrue(static_res["ok"], static_res)
+        self.assertEqual(static_res["metrics"]["sorry_count"], 0)
+        self.assertEqual(static_res["metrics"]["custom_axiom_count"], 0)
+        self.assertTrue(static_res["metrics"]["has_formalization_yaml"])
+        self.assertTrue(static_res["metrics"]["has_review_guide"])
+        self.assertEqual(static_res["metrics"]["statement_files"], ["src/Tier2Showcase/Statement.lean"])
+
+        roots = discover_lake_src_dirs(showcase)
+        self.assertEqual(roots, [(showcase / "src").resolve()])
+
+        mods, thms = discover_lean_theorems(showcase)
+        self.assertIn("Tier2Showcase.Proof", mods)
+        self.assertNotIn("src.Tier2Showcase.Proof", mods)
+        self.assertEqual(
+            thms,
+            [
+                ("Tier2Showcase.Proof", "Tier2Showcase.sumUpTo_succ"),
+                ("Tier2Showcase.Proof", "Tier2Showcase.sumUpTo_formula"),
+                ("Tier2Showcase.Proof", "Tier2Showcase.reverse_involutive"),
+                ("Tier2Showcase.Proof", "Tier2Showcase.classical_witness"),
+            ],
+        )
+
+        captured_audit: list[str] = []
+
+        def mock_runner(cmd: list[str], cwd: Path, timeout_sec: int) -> CommandResult:
+            if cmd[:2] == ["lake", "build"]:
+                return CommandResult(cmd, 0, "Build completed successfully.", "")
+            if cmd[:3] == ["lake", "exe", "lean4checker"] or cmd == ["lean4checker"]:
+                return CommandResult(cmd, 127, "", "unknown executable lean4checker", not_found=True)
+            if cmd[:3] == ["lake", "env", "lean"]:
+                captured_audit.append(Path(cmd[3]).read_text(encoding="utf-8"))
+                return CommandResult(
+                    cmd,
+                    0,
+                    "'Tier2Showcase.sumUpTo_succ' does not depend on any axioms\n"
+                    "'Tier2Showcase.sumUpTo_formula' depends on axioms: [propext]\n"
+                    "'Tier2Showcase.reverse_involutive' depends on axioms: [propext]\n"
+                    "'Tier2Showcase.classical_witness' depends on axioms: [propext, Classical.choice, Quot.sound]\n",
+                    "",
+                )
+            return CommandResult(cmd, 127, "", f"unexpected: {cmd}", not_found=True)
+
+        res = check_lean_kernel(showcase, runner=mock_runner, oidc_env={"GITHUB_SHA": "d" * 40})
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["tier_reached"], 2)
+        self.assertEqual(res["metrics"]["src_dirs"], ["src"])
+        self.assertEqual(res["metrics"]["audited_modules"], ["Tier2Showcase.Proof"])
+        self.assertEqual(res["metrics"]["theorems_audited"], 4)
+        self.assertEqual(len(captured_audit), 1)
+        self.assertIn("import Tier2Showcase.Proof", captured_audit[0])
+        self.assertNotIn("import src.", captured_audit[0])
 
 
 if __name__ == "__main__":

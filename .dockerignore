@@ -1,5 +1,6 @@
 .git
 .github
+.agents
 node_modules
 packages/web/node_modules
 packages/web/dist

@@ -1,48 +1,105 @@
 # VeriCrate — Project Constitution & Operating Rules (`AGENTS.md`)
 
-`C:\Users\pc\Downloads\vericrate`의 상시 운영 헌법이다. 본 저장소는 **완전 독립·클린룸 상업/오픈 인프라 프로젝트**이며, 타 로컬 연구·비공개 저장소 및 외부 학술 프로젝트와 물리·코드·브랜딩 면에서 100% 격리한다.
+본 저장소(VeriCrate 모노레포 루트)의 상시 운영 헌법이다. **완전 독립·클린룸 상업/오픈 인프라 프로젝트**로서 타 로컬 연구·비공개 저장소 및 외부 학술 프로젝트와 물리·코드·브랜딩 면에서 100% 격리한다.
 
 ---
 
 ## 1. 제품 정체성 & 핵심 아키텍처
 
 - **브랜드:** **VeriCrate** (`vericrate`) — *The verified registry and package manager for formal specifications and audit-ready AI agent packs.*
-- **Dual-Wing 단일 코어 구조 (`VerifiedItem` v1, [`schemas/verified-item.schema.json`](schemas/verified-item.schema.json)):**
-  - **Wing 1 (`/registry`):** 학술 Lean 4 · 형식 명세 · 라이브 인용 검증 레지스트리(초고속 기계 검증 + GitHub OIDC 서명 + Palomar 호환 사전진단).
-  - **Wing 2 (`/library`):** 전문가·기업 실무자 및 AI 에이전트용 **즉시 장착형 검증 AI 매뉴얼·스킬 팩 마켓** — **Track A (Audit-Ready 기업 실무 SOP 50%) + Track B (기술·검증 팩 50%)**, 영어 시드 카탈로그 + 판매자·기여자 언어 자유(표준 BCP-47 다국어 태그 지원).
-  - **공통 진입 자석 (3-in-1 60초 무료 사전진단 CLI/Action):** ① Lean/Palomar 사전진단, ② 라이브 인용·스코프 감사기(arXiv/CrossRef/DataCite), ③ `SKILL.md`/AI 팩 보안·스키마 린터.
-- **초저비용 스택 (`$0/월` 시작):** Cloudflare Pages + Workers + R2 (Phase 0 정적 사이트·CLI·MCP 우선 → Phase 1 Supabase Auth/DB·비수탁 MoR/웹훅 결제·BYOK/크레딧 패스트트랙 확장).
-- **설계 정본:** [`docs/PHASE0_BLUEPRINT.md`](docs/PHASE0_BLUEPRINT.md).
+- **Dual-Wing 단일 코어 (`VerifiedItem` v1, [`schemas/verified-item.schema.json`](schemas/verified-item.schema.json)):**
+  - **Wing 1 (`/registry`):** Lean 4 · 형식 명세 · 라이브 인용 검증 레지스트리(기계 검증 + GitHub OIDC + Palomar 사전진단).
+  - **Wing 2 (`/library`):** 즉시 장착형 검증 AI 매뉴얼·스킬 팩 — **Track A (기업 SOP 50%) + Track B (기술·검증 50%)**, 영어 시드 + 기여자 언어 자유(BCP-47).
+  - **공통 진입 자석 (5-Mode CLI/Action):** ① AI 팩 보안·결정론적 검증(`pack`), ② 라이브 arXiv/CrossRef/DataCite 인용 감사(`citations`), ③ Lean/Palomar 정적 사전진단(`lean`), ④ Tier 2 커널·공리·OIDC(`lean-kernel`), ⑤ Tier 3 BYOK 의미 감사(`semantic`).
+- **초저비용 스택 (`$0/월` 시작):** Cloudflare Pages + Workers(`vericrate-gate`) + R2/KV(무카드 무료 계층 지원).
 
 ---
 
 ## 2. 불변 격리 · 보안 · 신뢰 경계 (Fail-Closed)
 
 1. **100% 클린룸 격리 & 브랜딩 방화벽:**
-   - 외부 비공개 로컬 저장소·비공개 도구·내부 연구 워크플로우 용어 및 미공개 원고를 본 저장소에 절대 복사·참조·노출하지 않는다.
-   - 공개 페이지·README·프로필에는 사실 기반 개인 약력(*"Independent researcher; author of open-source Lean 4 verified repositories; open-source formal-economics contributor"*)만 표기하며, 특정 대학·외부 오픈소스 조직·레지스트리와의 공식 제휴나 보증을 암시하지 않는다.
-   - 타 플랫폼 비공개 API 크롤링·상표 사칭을 금지하며, 오직 공개 오픈소스(MIT 등) 저장소·Zenodo DOI·제작자 직접 제출물만 적법하게 인덱싱한다.
+   - 외부 비공개 저장소·도구·내부 워크플로우 용어·미공개 원고·개인 로컬 절대경로를 추적 파일·커밋·PR에 절대 복사·참조·노출 금지.
+   - 공개 약력은 사실 기반(*"Independent researcher; author of open-source Lean 4 verified repositories; open-source formal-economics contributor"*)만 표기하며 대학·외부 조직 공식 제휴/보증 암시 금지.
+   - 비공개 API 크롤링·상표 사칭 금지; 공개 MIT·Zenodo DOI·직접 제출물만 인덱싱.
 2. **Tier 0 Safety Gate (모든 `/library` 팩 필수 · Fail-Closed):**
-   - 모든 팩 버전은 번들 **SHA-256 콘텐츠 해시로 불변 동결**한다(사후 무검증 교체 금지).
-   - 동봉 검증 스크립트에 대해 정적 AST/정규식 스캔으로 `subprocess`, `os.system`, `eval`, `exec`, `.env`/키 파일 읽기, 미선언 외부 네트워크 호출을 차단한다.
-   - `SKILL.md`/지시문에서 숨은 유니코드/양방향(bidi) 제어 문자·프롬프트 인젝션/유출 패턴을 정적 스캔한다.
-   - 모든 팩은 명시적 `permissions` 매니페스트(`network`, `shell`, `filesystem`, `secrets_access`)를 공개 카드에 표기한다.
+   - 정규화 **SHA-256(`bundle_sha256`) 불변 동결**, Tier 0 실패 시 `verify.py` 무실행.
+   - AST/정규식으로 `subprocess`, `os.system`, `eval`, `exec`, 리플렉션(`getattr`/`__builtins__`/`importlib`), `.env`/SSH 읽기, 미선언 네트워크, 비허용 확장자(`.sh`/`.ps1`/`.js`/바이너리) 차단.
+   - `SKILL.md` 숨은 유니코드(Bidi, Tag Block `U+E0000–E007F`, Variation Selectors) 및 NFKC 인젝션/유출 패턴 차단 + `permissions`(`network`, `shell`, `filesystem`, `secrets_access: false`) 공개.
 3. **Public Spec / Gated Payload 분리:**
-   - 문제 정의·방지 실패 유형·권한 카드·검증 영수증·입출력 스키마·설치 명령은 SEO·`/llms.txt`·MCP 검색을 위해 항상 공개한다.
-   - 유료 팩(Phase 1+)의 본체 지시문·테스트 벡터·업데이트 피드만 라이선스 토큰으로 보호한다(무료 팩은 100% 원클릭 공개).
+   - 문제 정의·방지 실패 유형·권한 카드·검증 영수증·설치 명령은 항상 공개하고, 유료 번들(`tmp/*-bundle.json`, R2/KV 페이로드)은 절대 `packages/web/public/packs/`에 복사·커밋 금지.
 4. **Zero Pay-to-Win & 스냅샷 영수증 불변:**
-   - 유료 기능(패스트트랙·Creator Pro·마켓 수수료)은 **검증 합격 기준을 절대 완화하지 않으며**, 오직 처리 속도·전환 도구·유통 편의에만 과금한다.
-   - 모든 배지·영수증은 `commit_sha` 또는 `bundle_sha256` · `verified_at` · `engine_version`을 명시 고정한다.
+   - 유료 기능은 검증 합격 기준을 완화하지 않으며, 모든 배지·영수증은 `commit_sha`/`bundle_sha256` · `verified_at` · `engine_version`을 고정.
 5. **시크릿·개인정보 위생:**
-   - `.env`·API 키·개인 이메일 커밋 금지. 본 저장소 Git `user.email`은 항상 `362097895+kpcpark@users.noreply.github.com`을 유지한다.
+   - `.env`, `*.pem`, `*.key`, `*.p12`, 라이브 API 토큰, 개인 이메일 커밋 금지. Git `user.email`은 항상 `362097895+kpcpark@users.noreply.github.com` 유지. `.agents/local/`은 로컬 전용(gitignored)이며 `git add -f`·커밋 금지.
 
 ---
 
 ## 3. 로컬 실행 환경 & 자동화 원칙
 
 - **OS / 셸:** Windows / Windows PowerShell 5.1(`&&`/`||` 대신 `;` 및 `$LASTEXITCODE` 확인; POSIX 플래그 가정 금지).
-- **검증된 로컬 런타임:** `Node v26.13.0`, `uv 0.13.7`, `git 2.56.1` (단일 CPU PC, 16GB RAM, GPU 없음).
-- **PowerShell `npm`/`npx` 주의:** 시스템 실행 정책상 `npm.ps1`/`npx.ps1`이 차단되므로 PowerShell에서는 반드시 **`npm.cmd`** 및 **`npx.cmd`**를 호출한다. Python 실행은 **`uv run --no-project python`**(또는 프로젝트 `.venv`)을 사용한다.
-- **최소 수동 작업 원칙:** 코드 작성, 스키마 검증, 단위/통합 테스트, 12종 시드 팩 제작·검증, 정적 웹 빌드, 로컬 프리뷰 점검, 배포 설정 작성은 에이전트가 끝까지 자율 수행한다. 사용자 수동 작업은 불가피한 브라우저 로그인·OAuth 연결·외부 리포/도메인 생성·결제/세무 등록 클릭으로만 최소화한다.
-- **읽기 전용 우선 원칙:** 사용자가 순수 질문·의견·검토("답변만", "수정 없이")를 요청할 때는 임의로 파일을 수정하지 않는다.
-- **100% 비동기 외부 소통 & 한국어 응답:** 외부 문서·이슈·사이트 어디에도 미승인 실시간 통화/미팅 제안을 넣지 않으며, 사용자 대상 모든 보고·진행 요약·안내는 **한국어**로 작성한다.
+- **로컬 런타임:** `Node v26.13.0`, `uv 0.13.7`, `git 2.56.1` (단일 CPU, 16GB RAM, GPU 없음).
+- **PowerShell 실행 규칙:** `npm.ps1`/`npx.ps1` 차단 환경이므로 반드시 **`npm.cmd`**, **`npx.cmd`** 및 **`uv run --no-project python`** 사용.
+- **최소 수동 작업 & 읽기 전용 우선:** 구현·검증·빌드는 자율 완료하고 OAuth·외부 등록/결제 클릭만 사용자 위임. 순수 질문/검토 요청 시 파일 미수정.
+- **비동기 외부 소통 & 한국어 응답:** 외부 문서·이슈에 미승인 실시간 미팅 제안 금지; 사용자 보고·요약·핸드오프는 **한국어**.
+
+---
+
+## 4. 작업 모드 & 세션 운영 규율
+
+### 4.1 Task-to-Mode 매트릭스
+
+| 작업 유형 | 권장 모드 | 활용 스킬 / 에이전트 |
+| :--- | :--- | :--- |
+| 단일 파일 수정, 문서 정리, 단순 질의 | **Standalone** | 직접 처리 |
+| 다중 패키지 기능, 신규 팩, 릴리스 동기화 | **Orchestrator** | `vc-verify-all` / `vc-pack-author` / `vc-release-sync` + `vc-verifier` + `vc-sentinel` |
+| 보안 경계 변경, Worker/결제 아키텍처, 대규모 감사 | **`/boost`** *(권장)* | `vc-sentinel` + `vc-verifier` + 글로벌 `egm-*` 병렬 감사 |
+
+### 4.2 1-Task-Per-Chat & 종료 핸드오프
+
+- **1채팅 = 1완료 작업 단위:** 독립 후속 작업은 새 채팅으로 분리(장기 대화 시 `/compact` 권장).
+- 완료 시 변경·검증 요약을 간결히 보고한 뒤 아래 블록으로 마감:
+
+```markdown
+### [다음 단계 안내]
+- **추천 다음 작업:** <1문장>
+- **권장 모드 / 스킬:** <Standalone | Orchestrator | /boost> · `<스킬/에이전트명>`
+- **새 채팅 시작 프롬프트:** `<복사-붙여넣기 가능한 1~2문장>`
+- **사용자 수동 확인/승인 필요:** <없음 또는 커밋/푸시/외부 클릭 항목>
+```
+
+### 4.3 15분 1:1 서브에이전트 워치독 & 4-Retry Anti-Loop
+
+- **15분 1:1 워치독:** 장기 서브에이전트 호출 시 `schedule`(`DurationSeconds: 900`, `TimerCondition: "<subagent-id>"`)을 1:1로 걸어 교착을 감지한다. 만료 시 `manage_subagents` 점검 후 1회 안내 또는 중단·보고한다.
+- **4-Retry Anti-Loop 브레이크:** 동일 오류(테스트·빌드·도구·가드)가 연속 **4회** 시도 후 미해결이면 즉시 중단하고 ① 원인 가설, ② 시도한 수정, ③ 최소 재현 로그, ④ 선택지를 정리해 에스컬레이션한다.
+
+---
+
+## 5. 변경 유형별 검증 & 이중 감사 매트릭스
+
+글로벌 `egm-*`를 중복 정의하지 않고 워크스페이스 `vc-verifier`(읽기+실행) · `vc-sentinel`(읽기 전용 보안/위생)과 조합한다.
+
+| 변경 영역 | 필수 로컬 검증 / 스킬 | 독립 실행 | 이중 감사 조합 |
+| :--- | :--- | :--- | :--- |
+| `packages/cli/`, `schemas/`, `action.yml` | `vc-verify-all` (Python unittest + schema + `build-catalog`) | `vc-verifier` | `vc-sentinel` + `egm-codebase-details` |
+| `packs/<slug>/` | `vc-pack-author` + `check pack` + adversarial test | `vc-verifier` | `vc-sentinel` + `egm-codebase-details` |
+| `registry/*.json` | schema 검증 + `build-catalog` + clean-room 점검 | `vc-verifier` | `vc-sentinel` |
+| `packages/web/` | `npm.cmd run build` + `tests/test_web_security.mjs` | `vc-verifier` | `vc-sentinel` + `egm-zoom-out` |
+| `packages/worker/` | `node --test tests/test_worker.mjs` | `vc-verifier` | `vc-sentinel` + `egm-design` |
+| `packages/mcp/`, `server.json` | `node --test tests/test_mcp_server.mjs` | `vc-verifier` | `vc-sentinel` + `egm-codebase-details` |
+| 릴리스 / 버전 / `.github/workflows/` | `vc-release-sync` (8파일/9필드 + dry-run) | `vc-verifier` | `vc-sentinel` + `egm-codebase-details` |
+| 문서 / `.agents/` 커스터마이징 | `node --test tests/test_agent_guard.mjs` + clean-room | `vc-verifier` | `egm-codebase-details` (+ `egm-zoom-out`) |
+
+---
+
+## 6. On-Demand 문서 & 커스터마이징 라우팅
+
+| 필요 시점 | 정본 경로 |
+| :--- | :--- |
+| `v0.2.3` 현황·마일스톤·우선순위·최근 변경 | [`ROADMAP.md`](ROADMAP.md) |
+| 초기 아키텍처 & Dual-Wing 설계 정본 | [`docs/PHASE0_BLUEPRINT.md`](docs/PHASE0_BLUEPRINT.md) |
+| `bundle_sha256` 정규화 & Tier 0 규격 | [`docs/CANONICALIZATION.md`](docs/CANONICALIZATION.md) |
+| 배포 체크리스트 & 29개 `/registry` 배지 | [`docs/PHASE1A_DISTRIBUTION.md`](docs/PHASE1A_DISTRIBUTION.md) |
+| 비수탁 MoR 웹훅 & Worker/R2/KV 게이트 | [`docs/PHASE1B_MONETIZATION.md`](docs/PHASE1B_MONETIZATION.md) |
+| 비동기 런치 초안 & 실측 수치 스냅샷 | [`docs/LAUNCH_KIT.md`](docs/LAUNCH_KIT.md) |
+| 워크스페이스 스킬 (CI / 릴리스 / 팩 제작) | [`.agents/skills/vc-verify-all/SKILL.md`](.agents/skills/vc-verify-all/SKILL.md), [`.agents/skills/vc-release-sync/SKILL.md`](.agents/skills/vc-release-sync/SKILL.md), [`.agents/skills/vc-pack-author/SKILL.md`](.agents/skills/vc-pack-author/SKILL.md) |
+| PreToolUse 가드 & 전용 서브에이전트 | [`.agents/hooks.json`](.agents/hooks.json), [`.agents/scripts/vericrate_guard.mjs`](.agents/scripts/vericrate_guard.mjs), [`.agents/agents/vc-sentinel.md`](.agents/agents/vc-sentinel.md), [`.agents/agents/vc-verifier.md`](.agents/agents/vc-verifier.md) |

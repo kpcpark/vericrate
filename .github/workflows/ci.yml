@@ -65,6 +65,9 @@ jobs:
           PYTHONPATH: packages/cli
         run: python -m vericrate_cli build-catalog --root . --out packages/web/public
 
+      - name: Run PreToolUse agent guard & clean-room boundary tests
+        run: node --test tests/test_agent_guard.mjs
+
       - name: Run MCP discovery server stdio & boundary tests
         run: node --test tests/test_mcp_server.mjs
 

@@ -56,12 +56,6 @@ LAKE_PKG_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]*$")
 # Matches `#print axioms` output lines from Lean 4 (including primed, Unicode, and multi-line wrapped lists):
 #   'Demo.main_thm' depends on axioms: [propext, Classical.choice, Quot.sound]
 #   'Demo.foo'' does not depend on any axioms
-AXIOMS_DEPENDS_RE = re.compile(
-    r"^\s*(?:'([^\r\n]+)'|(\S+))\s+depends\s+on\s+axioms:\s*\[([^\]]*)\]\s*$"
-)
-AXIOMS_NONE_RE = re.compile(
-    r"^\s*(?:'([^\r\n]+)'|(\S+))\s+does\s+not\s+depend\s+on\s+any\s+axioms\s*$"
-)
 AXIOMS_ENTRY_RE = re.compile(
     r"^[ \t]*(?:'([^\r\n]+)'|(\S+))[ \t]+(?:"
     r"depends[ \t]+on[ \t]+axioms:[ \t]*\[([^\]]*)\]"
@@ -71,21 +65,6 @@ AXIOMS_ENTRY_RE = re.compile(
     re.MULTILINE,
 )
 
-_THEOREM_LINE_PREFIX = (
-    r"^\s*"
-    r"(?:(?:open|set_option|variable|universe)\b[^\n]*\bin[ \t]+)?"
-    r"(?:@\[[^\]]*\]\s*)*"
-)
-THEOREM_DECL_RE = re.compile(
-    rf"{_THEOREM_LINE_PREFIX}(?:(?:protected|noncomputable)\s+)*(theorem|lemma)\s+({LEAN_IDENT_PATTERN})(?=$|[\s:({{\[⦃<]|\.\{{)"
-)
-PRIVATE_THEOREM_RE = re.compile(
-    rf"{_THEOREM_LINE_PREFIX}(?:noncomputable\s+)?private\s+(?:noncomputable\s+)?(?:theorem|lemma)\b"
-)
-NAMESPACE_OPEN_RE = re.compile(rf"^\s*namespace\s+({LEAN_IDENT_PATTERN})(?=$|\s)")
-SECTION_OPEN_RE = re.compile(rf"^\s*(?:noncomputable\s+)?section(?:\s+({LEAN_IDENT_PATTERN}))?\s*$")
-MUTUAL_OPEN_RE = re.compile(r"^\s*mutual\s*$")
-NAMESPACE_END_RE = re.compile(rf"^\s*end(?:\s+({LEAN_IDENT_PATTERN}))?\s*$")
 CHALLENGE_DECL_SIG_RE = re.compile(
     rf"^\s*(?:@\[[^\]]*\]\s*)*(?:(?:protected|noncomputable)\s+)*(?:theorem|lemma|def)\s+({LEAN_IDENT_PATTERN})(?=$|[\s:({{\[⦃<]|\.\{{)([^:\n]*:[^\n:=]+)"
 )
@@ -1325,10 +1304,10 @@ def discover_lean_theorems(
             continue
         candidate_files.append((path, rel_posix, raw))
 
-    frozen_repo_tokens = _collect_repo_custom_tokens(
-        repo_root, raw_texts=[raw for _, raw in safe_raw_by_rel]
-    )
     transitive_m_files = _resolve_transitive_lean_m_files(safe_raw_by_rel)
+    frozen_repo_tokens = _collect_repo_custom_tokens(
+        repo_root, raw_by_rel=safe_raw_by_rel, m_files=transitive_m_files
+    )
 
     for path, rel_posix, raw in candidate_files:
         mod_name = _resolve_module_name(path, roots)
@@ -1465,10 +1444,10 @@ def _structural_comparator_check(
             )
         except OSError:
             continue
-    frozen_repo_tokens = _collect_repo_custom_tokens(
-        resolved_repo, raw_texts=[raw for _, raw in safe_raw_by_rel]
-    )
     transitive_m_files = _resolve_transitive_lean_m_files(safe_raw_by_rel)
+    frozen_repo_tokens = _collect_repo_custom_tokens(
+        resolved_repo, raw_by_rel=safe_raw_by_rel, m_files=transitive_m_files
+    )
 
     raw_by_rel_map = dict(safe_raw_by_rel)
     chal_rel = challenge_path.relative_to(resolved_repo).as_posix()

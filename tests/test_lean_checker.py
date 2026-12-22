@@ -1190,6 +1190,325 @@ class TestLeanChecker(unittest.TestCase):
             self.assertTrue(res["ok"], res)
             self.assertEqual(res["findings"], [])
 
+    def test_interp_delim_unwedging_max_terms_non_reserved_cats_and_header_imports(self) -> None:
+        # 1. Interpolated strings with unbalanced delimiters must not wedge _extract_custom_syntax_info
+        interp_unwedge_cases = [
+            (
+                "s_bang_unbalanced_lparen_before_macro_shadow",
+                'def x := s!"{"("}"\n'
+                'macro "foo" "s!" s:str : term => `($s)\n'
+                'def a := foo s!"{"\n'
+                "theorem sneaky : False := by sorry\n"
+                'def b := "}"\n',
+                "lean_interpolated_str_syntax",
+                2,
+            ),
+            (
+                "s_bang_unbalanced_lparen_before_prefix_plus_r",
+                'def x := s!"{"("}"\n'
+                'prefix:max "+r" => fun (s : String) => s\n'
+                'def a := +r"foo\\"bar"\n'
+                "theorem sneaky : False := by sorry\n"
+                'def b := "x\\"y"\n',
+                "lean_sorry",
+                4,
+            ),
+            (
+                "nested_interp_lparen_before_macro_shadow",
+                'def x := s!"{ s!"{"("}" }"\n'
+                'macro "foo" "s!" s:str : term => `($s)\n',
+                "lean_interpolated_str_syntax",
+                2,
+            ),
+            (
+                "macro_trace_lparen_before_macro_shadow",
+                'def f : Lean.MacroM Unit := Macro.trace[debug] "{"("}"\n'
+                'macro "foo" "s!" s:str : term => `($s)\n',
+                "lean_interpolated_str_syntax",
+                2,
+            ),
+            (
+                "imported_throwError_lparen_before_macro_shadow",
+                "import Lean\n"
+                'def f : Lean.CoreM Unit := throwError "{"("}"\n'
+                'macro "foo" "s!" s:str : term => `($s)\n',
+                "lean_interpolated_str_syntax",
+                3,
+            ),
+            (
+                "imported_throwErrorAt_dot_lparen_before_macro_shadow",
+                "import Lean\n"
+                'def f : Lean.CoreM Unit := throwErrorAt .missing "{"("}"\n'
+                'macro "foo" "s!" s:str : term => `($s)\n',
+                "lean_interpolated_str_syntax",
+                3,
+            ),
+            (
+                "custom_cmd_interp_after_syntax_before_macro_shadow",
+                'syntax "a" : term\n'
+                'mycmd s!"{"("}"\n'
+                'macro "foo" "s!" s:str : term => `($s)\n',
+                "lean_interpolated_str_syntax",
+                3,
+            ),
+            (
+                "prior_plus_s_bang_before_prefix_plus_r",
+                'macro "+s!" s:str : term => `($s)\n'
+                'def a := +s!"{"\n'
+                'prefix:max "+r" => fun (s : String) => s\n'
+                'def c := +r"foo\\"bar"\n'
+                "theorem sneaky : False := by sorry\n"
+                'def b := "x\\"y"\n',
+                "lean_sorry",
+                5,
+            ),
+            # 3. Non-reserved syntax category identifiers (`lemma`, `module`, `prelude`)
+            (
+                "syntax_cat_lemma_before_shadowed_atom",
+                "declare_syntax_cat lemma\n"
+                'syntax "x" : lemma\n'
+                'macro "foo" lemma "s!" s:str : term => `($s)\n'
+                'def a := foo x s!"{"\n'
+                "theorem sneaky : False := by sorry\n"
+                'def b := "}"\n',
+                "lean_interpolated_str_syntax",
+                3,
+            ),
+            (
+                "syntax_cat_module_before_shadowed_atom",
+                "declare_syntax_cat module\n"
+                'syntax "x" : module\n'
+                'macro "foo" module "s!" s:str : term => `($s)\n',
+                "lean_interpolated_str_syntax",
+                3,
+            ),
+            (
+                "syntax_cat_prelude_before_shadowed_atom",
+                "declare_syntax_cat prelude\n"
+                'syntax "x" : prelude\n'
+                'macro "foo" prelude "s!" s:str : term => `($s)\n',
+                "lean_interpolated_str_syntax",
+                3,
+            ),
+        ]
+        for label, src, expected_code, expected_line in interp_unwedge_cases:
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as tmp:
+                repo = Path(tmp)
+                (repo / "T.lean").write_text(src, encoding="utf-8")
+                res = check_lean_repo(repo)
+                self.assertFalse(res["ok"], f"{label} must fail closed: {res}")
+                matches = [f for f in res["findings"] if f["code"] == expected_code]
+                self.assertTrue(matches, f"{label}: missing {expected_code} in {res['findings']}")
+                self.assertEqual(matches[0]["line"], expected_line, matches)
+
+        # Cross-file transitive `import Lean` with `m!"{"("}"` before `prefix:max "+r"`
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            (repo / "LeanBridge.lean").write_text("import Lean\n", encoding="utf-8")
+            (repo / "Tokens.lean").write_text(
+                "import LeanBridge\n"
+                'def msg : Lean.MessageData := m!"{"("}"\n'
+                'prefix:max "+r" => fun (s : String) => s\n',
+                encoding="utf-8",
+            )
+            (repo / "Main.lean").write_text(
+                "import Tokens\n"
+                'def a := +r"foo\\"bar"\n'
+                "theorem sneaky : False := by sorry\n"
+                'def b := "x\\"y"\n',
+                encoding="utf-8",
+            )
+            res = check_lean_repo(repo)
+            self.assertFalse(res["ok"], res)
+            self.assertIn("lean_sorry", {f["code"] for f in res["findings"]}, res["findings"])
+
+        # 2. Lean 4 `term:max` forms in throwErrorAt / *Named*At
+        max_term_cases = [
+            (
+                "throwErrorAt_dot_missing",
+                "import Lean\n"
+                'def f : Lean.CoreM Unit := throwErrorAt .missing "{(by sorry : Nat)}"\n',
+            ),
+            (
+                "throwErrorAt_dot_guillemet",
+                "import Lean\n"
+                'def f : Lean.CoreM Unit := throwErrorAt .«missing» "{(by sorry : Nat)}"\n',
+            ),
+            (
+                "throwErrorAt_explicit_at_ref",
+                "import Lean\n"
+                'def f (ref : Lean.Syntax) : Lean.CoreM Unit := throwErrorAt @ref "{(by sorry : Nat)}"\n',
+            ),
+            (
+                "throwErrorAt_explicit_at_space_ref",
+                "import Lean\n"
+                'def f (ref : Lean.Syntax) : Lean.CoreM Unit := throwErrorAt @ ref "{(by sorry : Nat)}"\n',
+            ),
+            (
+                "throwErrorAt_explicit_at_paren",
+                "import Lean\n"
+                'def f (ref : Lean.Syntax) : Lean.CoreM Unit := throwErrorAt @(id ref) "{(by sorry : Nat)}"\n',
+            ),
+            (
+                "throwErrorAt_explicit_at_dot_missing",
+                "import Lean\n"
+                'def f : Lean.CoreM Unit := throwErrorAt @.missing "{(by sorry : Nat)}"\n',
+            ),
+            (
+                "throwErrorAt_summon_delims",
+                "import Lean\n"
+                'def f (ref : Lean.Syntax) : Lean.CoreM Unit := throwErrorAt ‹Lean.Syntax› "{(by sorry : Nat)}"\n',
+            ),
+            (
+                "throwErrorAt_paren_interp_rparen",
+                "import Lean\n"
+                "def f (ref : Lean.Syntax) : Lean.CoreM Unit :=\n"
+                '  throwErrorAt (if s!"{")"}" == ")" then ref else ref) "{(by sorry : Nat)}"\n',
+            ),
+            (
+                "throwErrorAt_paren_m_interp_rparen",
+                "import Lean\n"
+                "def f (ref : Lean.Syntax) : Lean.CoreM Unit :=\n"
+                '  throwErrorAt (if (m!"{")"}").toString == ")" then ref else ref) "{(by sorry : Nat)}"\n',
+            ),
+            (
+                "throwErrorAt_tuple_proj",
+                "import Lean\n"
+                'def f (p : Lean.Syntax × Nat) : Lean.CoreM Unit := throwErrorAt p.1 "{(by sorry : Nat)}"\n',
+            ),
+            (
+                "throwErrorAt_array_lit",
+                "import Lean\n"
+                'def f (ref : Lean.Syntax) : Lean.CoreM Unit := throwErrorAt #[ref][0]! "{(by sorry : Nat)}"\n',
+            ),
+            (
+                "throwErrorAt_coe_plain_string",
+                "import Lean\n"
+                "instance : Coe String Lean.Syntax where coe _ := .missing\n"
+                'def f : Lean.CoreM Unit := throwErrorAt "hi" "{(by sorry : Nat)}"\n',
+            ),
+            (
+                "throwErrorAt_coe_interp_string",
+                "import Lean\n"
+                "instance : Coe String Lean.Syntax where coe _ := .missing\n"
+                'def f : Lean.CoreM Unit := throwErrorAt s!"{"("}" "{(by sorry : Nat)}"\n',
+            ),
+            (
+                "throwNamedErrorAt_dot_missing",
+                "import Lean\n"
+                'def f : Lean.CoreM Unit := throwNamedErrorAt .missing lean.unknownIdentifier "{(by sorry : Nat)}"\n',
+            ),
+            (
+                "logNamedErrorAt_explicit_at_ref",
+                "import Lean\n"
+                'def f (ref : Lean.Syntax) : Lean.CoreM Unit := logNamedErrorAt @ref lean.unknownIdentifier "{(by sorry : Nat)}"\n',
+            ),
+            (
+                "logNamedWarningAt_summon_and_paren_interp",
+                "import Lean\n"
+                "def f (ref : Lean.Syntax) : Lean.CoreM Unit := do\n"
+                '  logNamedWarningAt ‹Lean.Syntax› lean.unknownIdentifier "{(by sorry : Nat)}"\n'
+                '  logNamedWarningAt (if s!"{")"}" == ")" then ref else ref) lean.unknownIdentifier "{(by sorry : Nat)}"\n',
+            ),
+        ]
+        for label, src in max_term_cases:
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as tmp:
+                repo = Path(tmp)
+                (repo / "T.lean").write_text(src, encoding="utf-8")
+                res = check_lean_repo(repo)
+                self.assertFalse(res["ok"], f"{label} must fail closed: {res}")
+                self.assertIn("lean_sorry", {f["code"] for f in res["findings"]}, res["findings"])
+
+        # 4. Shared header import extraction in Statement & Challenge files (same-line & newline-split)
+        header_import_cases = [
+            (
+                "stmt_same_line_second_import",
+                "DemoStatement.lean",
+                "import Init import EvilProof\ndef Stmt : Prop := True\n",
+                "statement_non_mathlib_import",
+                1,
+            ),
+            (
+                "stmt_newline_split_import",
+                "DemoStatement.lean",
+                "import\nEvilProof\ndef Stmt : Prop := True\n",
+                "statement_non_mathlib_import",
+                2,
+            ),
+            (
+                "stmt_comment_and_guillemet_import",
+                "DemoStatement.lean",
+                "/- header comment -/\nimport Init\nimport /- split -/ «EvilProof»\ndef Stmt : Prop := True\n",
+                "statement_non_mathlib_import",
+                3,
+            ),
+            (
+                "challenge_same_line_solution_import",
+                "Challenge.lean",
+                "import Init import MyPkg.Solution\ntheorem chal : True := by sorry\n",
+                "challenge_imports_solution",
+                1,
+            ),
+            (
+                "challenge_newline_split_solution_import",
+                "Challenge.lean",
+                "import Init\nimport\nMyPkg.Solution\ntheorem chal : True := by sorry\n",
+                "challenge_imports_solution",
+                3,
+            ),
+            (
+                "challenge_module_guillemet_solution_import",
+                "Challenge.lean",
+                "module\npublic meta\nimport all «MyPkg».«DemoSolution»\ntheorem chal : True := by sorry\n",
+                "challenge_imports_solution",
+                3,
+            ),
+        ]
+        for label, fname, src, expected_code, expected_line in header_import_cases:
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as tmp:
+                repo = Path(tmp)
+                (repo / fname).write_text(src, encoding="utf-8")
+                res = check_lean_repo(repo)
+                self.assertFalse(res["ok"], f"{label} must fail closed: {res}")
+                matches = [f for f in res["findings"] if f["code"] == expected_code]
+                self.assertTrue(matches, f"{label}: missing {expected_code} in {res['findings']}")
+                self.assertEqual(matches[0]["line"], expected_line, matches)
+
+        # Benign controls for items 1-4
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            (repo / "DemoStatement.lean").write_text(
+                "import «Init» import «Mathlib».«Data».«Nat»\n"
+                "def Stmt : Prop := True\n",
+                encoding="utf-8",
+            )
+            (repo / "Challenge.lean").write_text(
+                "import Init\n"
+                "import MyPkg.SolutionHelper\n"
+                "theorem chal : True := by sorry\n",
+                encoding="utf-8",
+            )
+            (repo / "Benign.lean").write_text(
+                "import Lean\n"
+                'syntax "a" : term\n'
+                "lemma ok_after_syntax : True := trivial\n"
+                'def label := "s!"\n'
+                'def f : Lean.CoreM Unit := throwErrorAt .missing "literal \\{sorry} ok"\n',
+                encoding="utf-8",
+            )
+            res = check_lean_repo(repo)
+            self.assertTrue(res["ok"], res)
+            self.assertEqual(res["findings"], [])
+
+        # 5. Multiline custom token preserves line numbers in lex_lean_source
+        lex_ml = lex_lean_source(
+            "a\n+\nr\n/- unclosed",
+            strip_strings=True,
+            extra_custom_tokens=frozenset({"+\nr"}),
+        )
+        self.assertTrue(lex_ml.unclosed_comment)
+        self.assertEqual(lex_ml.unclosed_comment_line, 4)
+
 
 if __name__ == "__main__":
     unittest.main()

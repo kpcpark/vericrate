@@ -62,9 +62,6 @@ TRUST_BOUNDARY_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
 ]
 
 TACTIC_PROOF_PATTERN = re.compile(r":=\s*by\b")
-STATEMENT_IMPORT_RE = re.compile(
-    r"^(?:(?:public|private|meta)\s+)*import(?:\s+all)?\s+(\S+)"
-)
 _TOKEN_BOUNDARY_PREV_CHARS: frozenset[str] = frozenset({".", "`"})
 _ALWAYS_INTERP_PREFIXES: tuple[str, ...] = ("println!", "s!", "f!")
 _LEAN_IMPORT_INTERP_PREFIXES: tuple[str, ...] = ("throwError", "m!")
@@ -149,6 +146,12 @@ _LEAN_COMMAND_STARTERS: frozenset[str] = frozenset(
         "prelude",
     }
 ) | _SYNTAX_DECL_KEYWORDS
+# Non-reserved identifiers that Lean 4 allows as `declare_syntax_cat` names in body code
+# (`lemma` is a Mathlib macro; `module`/`prelude` are file-header-only directives) must NOT
+# prematurely terminate `in_header_decl` inside `_extract_custom_syntax_info`.
+_SYNTAX_HEADER_END_STARTERS: frozenset[str] = _LEAN_COMMAND_STARTERS - frozenset(
+    {"lemma", "module", "prelude"}
+)
 _HEADER_MODIFIER_KEYWORDS: frozenset[str] = frozenset({"public", "private", "meta"})
 _LEAN_M_INTERP_EXACT_MODULES: frozenset[str] = frozenset(
     {
@@ -510,25 +513,78 @@ def _skip_lean_dotted_ident(source: str, pos: int) -> int:
     peeked = _peek_header_token(source, pos)
     if peeked is None:
         return -1
-    end = peeked[1]
-    if end < len(source) and source[end] == ".":
-        end += 1
-    return end
+    return peeked[1]
 
 
-def _skip_lean_max_term(source: str, pos: int) -> int:
+def _skip_lean_max_term(
+    source: str,
+    pos: int,
+    *,
+    allow_m: bool = True,
+    ordered_custom_tokens: tuple[str, ...] = (),
+    _depth: int = 0,
+) -> int:
     """Skip a single Lean 4 `term:max` argument (for `throwErrorAt` / `*Named*At`), returning end offset or -1."""
     n = len(source)
-    if pos >= n:
+    i = pos
+    while i < n and source[i] == "@":
+        i = _skip_lean_ws_and_comments(source, i + 1)
+    if i >= n:
         return -1
-    ch = source[pos]
+    ch = source[i]
+
+    def _skip_raw_str(start: int) -> int:
+        rj = start + 1
+        while rj < n and source[rj] == "#":
+            rj += 1
+        if rj >= n or source[rj] != '"':
+            return -1
+        hashes = rj - (start + 1)
+        rk = rj + 1
+        while rk < n:
+            ce = rk + 1 + hashes
+            if source[rk] == '"' and (
+                hashes == 0 or (ce <= n and source[rk + 1 : ce] == "#" * hashes)
+            ):
+                return ce
+            rk += 1
+        return -1
+
+    def _skip_plain_str(start: int) -> int:
+        # start points to opening '"'
+        j = start + 1
+        while j < n:
+            if source[j] == "\\" and j + 1 < n:
+                j += 2
+                continue
+            if source[j] == '"':
+                return j + 1
+            j += 1
+        return -1
 
     def _skip_balanced(start: int, open_ch: str, close_ch: str) -> int:
         depth = 1
         j = start + 1
+        interp_mode = False
+        interp_stack: list[int] = []
+        expect_interp_str = False
+        pending_interp_quote_indices: set[int] = set()
         while j < n and depth > 0:
             c = source[j]
             nc = source[j + 1] if j + 1 < n else ""
+            if interp_mode:
+                if c == "\\" and j + 1 < n:
+                    j += 2
+                elif c == '"':
+                    interp_mode = False
+                    j += 1
+                elif c == "{":
+                    interp_stack.append(0)
+                    interp_mode = False
+                    j += 1
+                else:
+                    j += 1
+                continue
             if c == "-" and nc == "-":
                 nl = source.find("\n", j + 2)
                 j = n if nl == -1 else nl + 1
@@ -547,58 +603,124 @@ def _skip_lean_max_term(source: str, pos: int) -> int:
                         j += 1
                 continue
             if c == "«":
+                expect_interp_str = False
                 eg = source.find("»", j + 1)
                 if eg == -1:
                     return -1
                 j = eg + 1
                 continue
             if c == "r" and _is_token_start(source, j):
+                raw_end = _skip_raw_str(j)
+                if raw_end != -1:
+                    expect_interp_str = False
+                    j = raw_end
+                    continue
                 rj = j + 1
                 while rj < n and source[rj] == "#":
                     rj += 1
                 if rj < n and source[rj] == '"':
-                    hashes = rj - (j + 1)
-                    rk = rj + 1
-                    closed = False
-                    while rk < n:
-                        ce = rk + 1 + hashes
-                        if source[rk] == '"' and (
-                            hashes == 0 or (ce <= n and source[rk + 1 : ce] == "#" * hashes)
-                        ):
-                            j = ce
-                            closed = True
-                            break
-                        rk += 1
-                    if not closed:
-                        return -1
+                    return -1
+            if ordered_custom_tokens:
+                clen = _match_custom_token(source, j, ordered_custom_tokens)
+                if clen > 0:
+                    expect_interp_str = False
+                    j += clen
                     continue
-            if c == '"':
-                j += 1
-                while j < n:
-                    if source[j] == "\\" and j + 1 < n:
-                        j += 2
-                        continue
-                    if source[j] == '"':
-                        j += 1
-                        break
-                    j += 1
+            if _depth < 16:
+                c_interp = _match_complex_interp_prefix(
+                    source,
+                    j,
+                    allow_m=allow_m,
+                    ordered_custom_tokens=ordered_custom_tokens,
+                    _depth=_depth + 1,
+                )
+                if c_interp is not None:
+                    kw_len, q_idx = c_interp
+                    expect_interp_str = False
+                    pending_interp_quote_indices.add(q_idx)
+                    j += kw_len
+                    continue
+            ip_len = _match_builtin_interp_prefix(source, j, allow_m=allow_m)
+            if ip_len > 0:
+                expect_interp_str = True
+                j += ip_len
                 continue
+            if interp_stack:
+                if c == "{":
+                    expect_interp_str = False
+                    interp_stack[-1] += 1
+                    j += 1
+                    continue
+                if c == "}":
+                    expect_interp_str = False
+                    if interp_stack[-1] == 0:
+                        interp_stack.pop()
+                        interp_mode = True
+                    else:
+                        interp_stack[-1] -= 1
+                    j += 1
+                    continue
             if c == "'" and (j == 0 or not _is_lean_id_rest(source[j - 1])):
                 cm = LEAN_CHAR_LITERAL_RE.match(source, j)
                 if cm is not None:
+                    expect_interp_str = False
                     j = cm.end()
                     continue
+            if c == '"':
+                is_pending = j in pending_interp_quote_indices
+                if is_pending:
+                    pending_interp_quote_indices.discard(j)
+                if expect_interp_str or is_pending:
+                    interp_mode = True
+                    expect_interp_str = False
+                    j += 1
+                    continue
+                expect_interp_str = False
+                ps_end = _skip_plain_str(j)
+                if ps_end == -1:
+                    return -1
+                j = ps_end
+                continue
             if c == open_ch:
+                expect_interp_str = False
                 depth += 1
             elif c == close_ch:
+                expect_interp_str = False
                 depth -= 1
+            elif not c.isspace():
+                expect_interp_str = False
             j += 1
-        return j if depth == 0 else -1
+        return j if (depth == 0 and not interp_mode and not interp_stack) else -1
 
-    delim_pairs = {"(": ")", "[": "]", "{": "}", "⟨": "⟩"}
-    i = pos
+    def _skip_interp_str(quote_pos: int) -> int:
+        # quote_pos points to opening '"' of an interpolated string literal
+        j = quote_pos + 1
+        while j < n:
+            c = source[j]
+            if c == "\\" and j + 1 < n:
+                j += 2
+                continue
+            if c == '"':
+                return j + 1
+            if c == "{":
+                j = _skip_balanced(j, "{", "}")
+                if j == -1:
+                    return -1
+                continue
+            j += 1
+        return -1
+
+    delim_pairs = {"(": ")", "[": "]", "{": "}", "⟨": "⟩", "‹": "›"}
     if ch in delim_pairs:
         i = _skip_balanced(i, ch, delim_pairs[ch])
+        if i == -1:
+            return -1
+    elif ch == "#" and i + 1 < n and source[i + 1] == "[":
+        i = _skip_balanced(i + 1, "[", "]")
+        if i == -1:
+            return -1
+    elif ch == "." and i + 1 < n and (source[i + 1] == "«" or _is_lean_id_first(source[i + 1])):
+        i = _skip_lean_dotted_ident(source, i + 1)
         if i == -1:
             return -1
     elif ch == "$" and i + 1 < n:
@@ -612,6 +734,40 @@ def _skip_lean_max_term(source: str, pos: int) -> int:
         i = _skip_lean_dotted_ident(source, i + 1)
         if i == -1:
             return -1
+    elif ch == "r" and _is_token_start(source, i):
+        raw_end = _skip_raw_str(i)
+        if raw_end != -1:
+            i = raw_end
+        else:
+            i = _skip_lean_dotted_ident(source, i)
+            if i == -1:
+                return -1
+    elif ch == '"':
+        i = _skip_plain_str(i)
+        if i == -1:
+            return -1
+    elif ch == "'" and (i == 0 or not _is_lean_id_rest(source[i - 1])):
+        cm = LEAN_CHAR_LITERAL_RE.match(source, i)
+        if cm is None:
+            return -1
+        i = cm.end()
+    elif (
+        ch in ("s", "f", "m")
+        and _is_token_start(source, i)
+        and i + 1 < n
+        and source[i + 1] == "!"
+        and (ch != "m" or allow_m)
+        and _is_interp_prefix_follower(source, i + 2)
+    ):
+        q_pos = _skip_lean_ws_and_comments(source, i + 2)
+        if q_pos < n and source[q_pos] == '"':
+            i = _skip_interp_str(q_pos)
+            if i == -1:
+                return -1
+        else:
+            i = _skip_lean_dotted_ident(source, i)
+            if i == -1:
+                return -1
     elif ch == "«" or _is_lean_id_first(ch):
         i = _skip_lean_dotted_ident(source, i)
         if i == -1:
@@ -628,6 +784,12 @@ def _skip_lean_max_term(source: str, pos: int) -> int:
                 i += 2
                 while i < n and source[i].isdigit():
                     i += 1
+                continue
+            if source[i + 1] == "{":
+                nxt_end = _skip_balanced(i + 1, "{", "}")
+                if nxt_end == -1:
+                    return -1
+                i = nxt_end
                 continue
             if source[i + 1] == "«" or _is_lean_id_first(source[i + 1]):
                 nxt_end = _skip_lean_dotted_ident(source, i + 1)
@@ -699,7 +861,12 @@ def _match_bracket_trace_quote(source: str, idx: int, prefix: str) -> int:
 
 
 def _match_complex_interp_prefix(
-    source: str, idx: int, *, allow_m: bool
+    source: str,
+    idx: int,
+    *,
+    allow_m: bool,
+    ordered_custom_tokens: tuple[str, ...] = (),
+    _depth: int = 0,
 ) -> tuple[int, int] | None:
     """Match a bracketed or multi-argument built-in `interpolatedStr` prefix at `idx`
     (`Macro.trace[...]`, and when `allow_m=True`: `trace[...]`, `throwErrorAt <term>`,
@@ -733,7 +900,13 @@ def _match_complex_interp_prefix(
         end = _kw_matches(kw)
         if end != -1:
             p = _skip_lean_ws_and_comments(source, end)
-            p = _skip_lean_max_term(source, p)
+            p = _skip_lean_max_term(
+                source,
+                p,
+                allow_m=allow_m,
+                ordered_custom_tokens=ordered_custom_tokens,
+                _depth=_depth,
+            )
             if p != -1:
                 q = _skip_lean_ws_and_comments(source, p)
                 if q < n and source[q] == '"':
@@ -744,7 +917,13 @@ def _match_complex_interp_prefix(
         end = _kw_matches(kw)
         if end != -1:
             p = _skip_lean_ws_and_comments(source, end)
-            p = _skip_lean_max_term(source, p)
+            p = _skip_lean_max_term(
+                source,
+                p,
+                allow_m=allow_m,
+                ordered_custom_tokens=ordered_custom_tokens,
+                _depth=_depth,
+            )
             if p != -1:
                 p = _skip_lean_ws_and_comments(source, p)
                 p = _skip_lean_dotted_ident(source, p)
@@ -846,15 +1025,20 @@ def _decode_simple_lean_str(raw: str) -> str:
     return "".join(out)
 
 
-def _extract_custom_syntax_info(source: str) -> tuple[frozenset[str], list[tuple[int, str]]]:
+def _extract_custom_syntax_info(
+    source: str,
+    *,
+    extra_allow_m: bool = False,
+) -> tuple[frozenset[str], list[tuple[int, str]]]:
     """Scan Lean 4 `syntax`/`macro`/`notation`/`prefix`/`infix*`/`postfix`/`elab` headers
-    (outside comments, strings, raw strings, and guillemets) for:
+    (outside comments, strings, raw strings, interpolated strings, and guillemets) for:
       1. multi-char custom token atoms colliding with raw-string (`r#*`) or interpolated-string
          prefixes (so `lex_lean_source` can consume them atomically like Lean's `TokenTable`), and
       2. custom syntax rules that reuse built-in interpolated-string atoms (`s!`, `f!`, `m!`,
          `println!`, `throwError`, `Macro.trace[`), returned as `(line_no, atom)` for fail-closed reporting.
     """
     custom_tokens: set[str] = set()
+    ordered_custom_tokens: tuple[str, ...] = ()
     shadowed_atoms: list[tuple[int, str]] = []
     n = len(source)
     i = 0
@@ -863,6 +1047,19 @@ def _extract_custom_syntax_info(source: str) -> tuple[frozenset[str], list[tuple
     in_header_decl = False
     paren_depth = 0
     outer_paren_depth = 0
+    interp_mode = False
+    interp_stack: list[int] = []  # brace depth per nested interpolation hole
+    expect_interp_str = False
+    pending_interp_quote_indices: set[int] = set()
+    has_lean_m_import = bool(extra_allow_m) or any(
+        _imports_lean_message_syntax(imp) for imp in _extract_header_imports(source)
+    )
+
+    def _add_custom_token(atom: str) -> None:
+        nonlocal ordered_custom_tokens
+        if atom not in custom_tokens:
+            custom_tokens.add(atom)
+            ordered_custom_tokens = tuple(sorted(custom_tokens, key=lambda t: (-len(t), t)))
 
     def _skip_plain_string(pos: int) -> tuple[int, str, int]:
         # pos points to opening '"'
@@ -905,6 +1102,30 @@ def _extract_custom_syntax_info(source: str) -> tuple[frozenset[str], list[tuple
                 i += 1
             continue
 
+        if interp_mode:
+            if ch == "\\" and i + 1 < n:
+                if nxt == "\n":
+                    line += 1
+                    i += 2
+                elif nxt == "\r" and i + 2 < n and source[i + 2] == "\n":
+                    line += 1
+                    i += 3
+                else:
+                    i += 2
+            elif ch == '"':
+                interp_mode = False
+                i += 1
+            elif ch == "{":
+                interp_stack.append(0)
+                interp_mode = False
+                i += 1
+            elif ch == "\n":
+                line += 1
+                i += 1
+            else:
+                i += 1
+            continue
+
         if ch == "-" and nxt == "-":
             while i < n and source[i] != "\n":
                 i += 1
@@ -914,6 +1135,7 @@ def _extract_custom_syntax_info(source: str) -> tuple[frozenset[str], list[tuple
             i += 2
             continue
         if ch == "«":
+            expect_interp_str = False
             end_g = source.find("»", i + 1)
             if end_g == -1:
                 break
@@ -921,12 +1143,14 @@ def _extract_custom_syntax_info(source: str) -> tuple[frozenset[str], list[tuple
             i = end_g + 1
             continue
 
-        if in_header_decl:
+        if in_header_decl and not interp_stack:
             if ch in ("(", "[", "{"):
+                expect_interp_str = False
                 paren_depth += 1
                 i += 1
                 continue
             if ch in (")", "]", "}"):
+                expect_interp_str = False
                 if paren_depth == 0:
                     in_header_decl = False
                     i += 1
@@ -935,19 +1159,23 @@ def _extract_custom_syntax_info(source: str) -> tuple[frozenset[str], list[tuple
                 i += 1
                 continue
             if paren_depth == 0 and ch == "=" and nxt == ">":
+                expect_interp_str = False
                 in_header_decl = False
                 i += 2
                 continue
             if paren_depth == 0 and ch == ":" and nxt == "=":
+                expect_interp_str = False
                 in_header_decl = False
                 i += 2
                 continue
             if paren_depth == 0 and (ch == "#" or (ch == "@" and nxt == "[")):
+                expect_interp_str = False
                 in_header_decl = False
                 continue
             if ch == "'" and (i == 0 or not _is_lean_id_rest(source[i - 1])):
                 cm = LEAN_CHAR_LITERAL_RE.match(source, i)
                 if cm is not None:
+                    expect_interp_str = False
                     i = cm.end()
                     continue
             if ch == "r" and _is_token_start(source, i):
@@ -955,6 +1183,7 @@ def _extract_custom_syntax_info(source: str) -> tuple[frozenset[str], list[tuple
                 while j < n and source[j] == "#":
                     j += 1
                 if j < n and source[j] == '"':
+                    expect_interp_str = False
                     atom_line = line
                     hashes = j - (i + 1)
                     k = j + 1
@@ -974,21 +1203,52 @@ def _extract_custom_syntax_info(source: str) -> tuple[frozenset[str], list[tuple
                     if _is_shadowed_interp_atom(atom):
                         shadowed_atoms.append((atom_line, atom))
                     elif _is_colliding_custom_token(atom):
-                        custom_tokens.add(atom)
+                        _add_custom_token(atom)
                     i = k
                     continue
+            complex_interp = _match_complex_interp_prefix(
+                source,
+                i,
+                allow_m=has_lean_m_import,
+                ordered_custom_tokens=ordered_custom_tokens,
+            )
+            if complex_interp is not None:
+                kw_len, quote_idx = complex_interp
+                expect_interp_str = False
+                pending_interp_quote_indices.add(quote_idx)
+                line += source.count("\n", i, i + kw_len)
+                i += kw_len
+                continue
+            interp_prefix_len = _match_builtin_interp_prefix(
+                source, i, allow_m=has_lean_m_import
+            )
+            if interp_prefix_len > 0:
+                expect_interp_str = True
+                line += source.count("\n", i, i + interp_prefix_len)
+                i += interp_prefix_len
+                continue
             if ch == '"':
+                is_pending_interp = i in pending_interp_quote_indices
+                if is_pending_interp:
+                    pending_interp_quote_indices.discard(i)
+                if expect_interp_str or is_pending_interp:
+                    interp_mode = True
+                    expect_interp_str = False
+                    i += 1
+                    continue
+                expect_interp_str = False
                 atom_line = line
                 next_i, raw_body, nl = _skip_plain_string(i)
                 atom = _decode_simple_lean_str(raw_body).strip()
                 if _is_shadowed_interp_atom(atom):
                     shadowed_atoms.append((atom_line, atom))
                 elif _is_colliding_custom_token(atom):
-                    custom_tokens.add(atom)
+                    _add_custom_token(atom)
                 line += nl
                 i = next_i
                 continue
             if paren_depth == 0 and _is_lean_id_first(ch) and _is_token_start(source, i):
+                expect_interp_str = False
                 j = i + 1
                 while j < n and _is_lean_id_rest(source[j]):
                     j += 1
@@ -996,7 +1256,7 @@ def _extract_custom_syntax_info(source: str) -> tuple[frozenset[str], list[tuple
                 is_attached_binder = (
                     j < n and source[j] == ":" and word not in _SYNTAX_DECL_KEYWORDS
                 )
-                if word in _LEAN_COMMAND_STARTERS and not is_attached_binder:
+                if word in _SYNTAX_HEADER_END_STARTERS and not is_attached_binder:
                     in_header_decl = False
                     if word in _SYNTAX_DECL_KEYWORDS:
                         continue
@@ -1006,15 +1266,19 @@ def _extract_custom_syntax_info(source: str) -> tuple[frozenset[str], list[tuple
                 continue
             if ch == "\n":
                 line += 1
+            elif not ch.isspace():
+                expect_interp_str = False
             i += 1
             continue
 
-        # Not currently inside a syntax-defining header: skip raw strings, plain strings, char literals
+        # Not currently inside a syntax-defining header (or inside an interpolation hole):
+        # skip raw strings, colliding custom tokens, interpolated strings, plain strings, char literals
         if ch == "r" and _is_token_start(source, i):
             j = i + 1
             while j < n and source[j] == "#":
                 j += 1
             if j < n and source[j] == '"':
+                expect_interp_str = False
                 hashes = j - (i + 1)
                 k = j + 1
                 while k < n:
@@ -1030,7 +1294,61 @@ def _extract_custom_syntax_info(source: str) -> tuple[frozenset[str], list[tuple
                 i = k
                 continue
 
+        if ordered_custom_tokens:
+            custom_len = _match_custom_token(source, i, ordered_custom_tokens)
+            if custom_len > 0:
+                expect_interp_str = False
+                line += source.count("\n", i, i + custom_len)
+                i += custom_len
+                continue
+
+        complex_interp = _match_complex_interp_prefix(
+            source,
+            i,
+            allow_m=has_lean_m_import,
+            ordered_custom_tokens=ordered_custom_tokens,
+        )
+        if complex_interp is not None:
+            kw_len, quote_idx = complex_interp
+            expect_interp_str = False
+            pending_interp_quote_indices.add(quote_idx)
+            line += source.count("\n", i, i + kw_len)
+            i += kw_len
+            continue
+
+        interp_prefix_len = _match_builtin_interp_prefix(source, i, allow_m=has_lean_m_import)
+        if interp_prefix_len > 0:
+            expect_interp_str = True
+            line += source.count("\n", i, i + interp_prefix_len)
+            i += interp_prefix_len
+            continue
+
+        if interp_stack:
+            if ch == "{":
+                expect_interp_str = False
+                interp_stack[-1] += 1
+                i += 1
+                continue
+            if ch == "}":
+                expect_interp_str = False
+                if interp_stack[-1] == 0:
+                    interp_stack.pop()
+                    interp_mode = True
+                else:
+                    interp_stack[-1] -= 1
+                i += 1
+                continue
+
         if ch == '"':
+            is_pending_interp = i in pending_interp_quote_indices
+            if is_pending_interp:
+                pending_interp_quote_indices.discard(i)
+            if expect_interp_str or is_pending_interp:
+                interp_mode = True
+                expect_interp_str = False
+                i += 1
+                continue
+            expect_interp_str = False
             next_i, _, nl = _skip_plain_string(i)
             line += nl
             i = next_i
@@ -1039,25 +1357,29 @@ def _extract_custom_syntax_info(source: str) -> tuple[frozenset[str], list[tuple
         if ch == "'" and (i == 0 or not _is_lean_id_rest(source[i - 1])):
             cm = LEAN_CHAR_LITERAL_RE.match(source, i)
             if cm is not None:
+                expect_interp_str = False
                 i = cm.end()
                 continue
 
         if ch in ("(", "[", "{"):
+            expect_interp_str = False
             outer_paren_depth += 1
             i += 1
             continue
         if ch in (")", "]", "}"):
+            expect_interp_str = False
             if outer_paren_depth > 0:
                 outer_paren_depth -= 1
             i += 1
             continue
 
         if _is_lean_id_first(ch) and _is_token_start(source, i):
+            expect_interp_str = False
             j = i + 1
             while j < n and _is_lean_id_rest(source[j]):
                 j += 1
             word = source[i:j]
-            if outer_paren_depth == 0 and word in _SYNTAX_DECL_KEYWORDS:
+            if outer_paren_depth == 0 and not interp_stack and word in _SYNTAX_DECL_KEYWORDS:
                 k = j
                 while k < n and source[k] in (" ", "\t"):
                     k += 1
@@ -1072,6 +1394,8 @@ def _extract_custom_syntax_info(source: str) -> tuple[frozenset[str], list[tuple
 
         if ch == "\n":
             line += 1
+        elif not ch.isspace():
+            expect_interp_str = False
         i += 1
 
     return frozenset(custom_tokens), shadowed_atoms
@@ -1082,6 +1406,8 @@ def _collect_repo_custom_tokens(
     *,
     lean_files: list[Path] | None = None,
     raw_texts: list[str] | None = None,
+    raw_by_rel: list[tuple[str, str]] | None = None,
+    m_files: frozenset[str] | None = None,
 ) -> frozenset[str]:
     """Pre-collect custom multi-char syntax tokens across safe in-root `.lean` files.
 
@@ -1089,6 +1415,17 @@ def _collect_repo_custom_tokens(
     used in `Main.lean` or `Challenge.lean`/`Solution.lean`) are lexed atomically.
     """
     repo_custom_tokens: set[str] = set()
+    if raw_by_rel is not None:
+        resolved_m = (
+            m_files if m_files is not None else _resolve_transitive_lean_m_files(raw_by_rel)
+        )
+        for rel_posix, raw in raw_by_rel:
+            file_tokens, _ = _extract_custom_syntax_info(
+                raw, extra_allow_m=(rel_posix in resolved_m)
+            )
+            repo_custom_tokens.update(file_tokens)
+        return frozenset(repo_custom_tokens)
+
     if raw_texts is not None:
         for raw in raw_texts:
             file_tokens, _ = _extract_custom_syntax_info(raw)
@@ -1099,6 +1436,7 @@ def _collect_repo_custom_tokens(
     files = lean_files
     if files is None:
         files, _, _ = _walk_repo_lean_entries(resolved_root)
+    loaded: list[tuple[str, str]] = []
     for path in files:
         if not _is_within_root(path, resolved_root):
             continue
@@ -1108,14 +1446,19 @@ def _collect_repo_custom_tokens(
             raw = path.read_text(encoding="utf-8-sig", errors="replace")
         except OSError:
             continue
-        file_tokens, _ = _extract_custom_syntax_info(raw)
+        loaded.append((path.relative_to(resolved_root).as_posix(), raw))
+    resolved_m = m_files if m_files is not None else _resolve_transitive_lean_m_files(loaded)
+    for rel_posix, raw in loaded:
+        file_tokens, _ = _extract_custom_syntax_info(
+            raw, extra_allow_m=(rel_posix in resolved_m)
+        )
         repo_custom_tokens.update(file_tokens)
     return frozenset(repo_custom_tokens)
 
 
-def _extract_header_imports(source: str) -> list[str]:
-    """Extract normalized module names from a Lean 4 file's header `import` directives."""
-    imports: list[str] = []
+def _extract_header_imports_with_lines(source: str) -> list[tuple[int, str]]:
+    """Extract `(line_no, normalized_module)` pairs from a Lean 4 file's header `import` directives."""
+    imports: list[tuple[int, str]] = []
     i = 0
     n = len(source)
     state = "start"
@@ -1157,16 +1500,23 @@ def _extract_header_imports(source: str) -> list[str]:
                 state = "after_import_all"
                 i = tok_end
                 continue
-            imports.append(_normalize_import_module(tok_text))
+            line_no = source.count("\n", 0, i) + 1
+            imports.append((line_no, _normalize_import_module(tok_text)))
             state = "start"
             i = tok_end
             continue
         if state == "after_import_all":
-            imports.append(_normalize_import_module(tok_text))
+            line_no = source.count("\n", 0, i) + 1
+            imports.append((line_no, _normalize_import_module(tok_text)))
             state = "start"
             i = tok_end
             continue
     return imports
+
+
+def _extract_header_imports(source: str) -> list[str]:
+    """Extract normalized module names from a Lean 4 file's header `import` directives."""
+    return [mod for _, mod in _extract_header_imports_with_lines(source)]
 
 
 def _resolve_transitive_lean_m_files(
@@ -1295,7 +1645,9 @@ def lex_lean_source(
       - preserving line numbers across `\\` + newline continuations,
       - reporting any unclosed comment, string, or guillemet at EOF for fail-closed handling.
     """
-    local_custom_tokens, shadowed_atoms = _extract_custom_syntax_info(source)
+    local_custom_tokens, shadowed_atoms = _extract_custom_syntax_info(
+        source, extra_allow_m=extra_allow_m
+    )
     all_custom_tokens = (
         (local_custom_tokens | extra_custom_tokens)
         if use_local_custom_tokens
@@ -1503,11 +1855,18 @@ def lex_lean_source(
             custom_len = _match_custom_token(source, i, ordered_custom_tokens)
             if custom_len > 0:
                 expect_interp_str = False
-                out.append(source[i : i + custom_len])
+                seg = source[i : i + custom_len]
+                out.append(seg)
+                line += seg.count("\n")
                 i += custom_len
                 continue
 
-        complex_interp = _match_complex_interp_prefix(source, i, allow_m=has_lean_m_import)
+        complex_interp = _match_complex_interp_prefix(
+            source,
+            i,
+            allow_m=has_lean_m_import,
+            ordered_custom_tokens=ordered_custom_tokens,
+        )
         if complex_interp is not None:
             kw_len, quote_idx = complex_interp
             expect_interp_str = False
@@ -1623,25 +1982,22 @@ def _check_statement_file(rel_posix: str, cleaned: str) -> list[dict[str, Any]]:
                 "message": "Proof-free Statement file must not contain tactic proof (`:= by`)",
             }
         )
-    # Check imports are Mathlib/Std/Init/Batteries/Aesop/Qq only (incl. Lean 4 `module` import forms)
-    for line_no, line in enumerate(cleaned.splitlines(), start=1):
-        stripped = line.strip()
-        imp_match = STATEMENT_IMPORT_RE.match(stripped)
-        if imp_match:
-            mod = imp_match.group(1)
-            if not any(
-                mod == prefix or mod.startswith(prefix + ".")
-                for prefix in ALLOWED_STATEMENT_IMPORT_PREFIXES
-            ):
-                findings.append(
-                    {
-                        "severity": "error",
-                        "code": "statement_non_mathlib_import",
-                        "file": rel_posix,
-                        "line": line_no,
-                        "message": f"Statement file imports non-standard module {mod!r}; keep Statement.lean Mathlib-only",
-                    }
-                )
+    # Check imports are Mathlib/Std/Init/Batteries/Aesop/Qq only (incl. Lean 4 `module`,
+    # same-line `import Init import Evil`, and multiline `import\nEvil` header forms)
+    for line_no, mod in _extract_header_imports_with_lines(cleaned):
+        if not any(
+            mod == prefix or mod.startswith(prefix + ".")
+            for prefix in ALLOWED_STATEMENT_IMPORT_PREFIXES
+        ):
+            findings.append(
+                {
+                    "severity": "error",
+                    "code": "statement_non_mathlib_import",
+                    "file": rel_posix,
+                    "line": line_no,
+                    "message": f"Statement file imports non-standard module {mod!r}; keep Statement.lean Mathlib-only",
+                }
+            )
     return findings
 
 
@@ -1869,11 +2225,10 @@ def check_lean_repo(repo_dir: Path) -> dict[str, Any]:
         rel_posix = path.relative_to(repo_dir).as_posix()
         raw = path.read_text(encoding="utf-8-sig", errors="replace")
         raw_by_path.append((path, rel_posix, raw))
+    raw_by_rel = [(rel_posix, raw) for _, rel_posix, raw in raw_by_path]
+    transitive_m_files = _resolve_transitive_lean_m_files(raw_by_rel)
     frozen_repo_tokens = _collect_repo_custom_tokens(
-        repo_dir, raw_texts=[raw for _, _, raw in raw_by_path]
-    )
-    transitive_m_files = _resolve_transitive_lean_m_files(
-        [(rel_posix, raw) for _, rel_posix, raw in raw_by_path]
+        repo_dir, raw_by_rel=raw_by_rel, m_files=transitive_m_files
     )
 
     for path, rel_posix, raw in raw_by_path:
@@ -1961,31 +2316,35 @@ def check_lean_repo(repo_dir: Path) -> dict[str, Any]:
         seen_file_findings: set[tuple[str, int]] = set()
         if is_statement:
             statement_files.append(path)
+            seen_statement_findings: set[tuple[str, int, str]] = set()
             for variant in cleaned_variants:
                 for st_finding in _check_statement_file(rel_posix, variant):
-                    key = (st_finding["code"], int(st_finding["line"]))
-                    if key not in seen_file_findings:
-                        seen_file_findings.add(key)
+                    key = (
+                        st_finding["code"],
+                        int(st_finding["line"]),
+                        str(st_finding["message"]),
+                    )
+                    if key not in seen_statement_findings:
+                        seen_statement_findings.add(key)
                         findings.append(st_finding)
         if is_challenge:
             challenge_files.append(path)
             # Challenge.lean must not import Solution
-            if any(
-                re.search(
-                    r"(?:^|\n)\s*(?:(?:public|private|meta)\s+)*import(?:\s+all)?\s+\S*Solution\b",
-                    variant,
-                )
-                for variant in cleaned_variants
-            ):
-                findings.append(
-                    {
-                        "severity": "error",
-                        "code": "challenge_imports_solution",
-                        "file": rel_posix,
-                        "line": 1,
-                        "message": "Challenge.lean must not import Solution.lean",
-                    }
-                )
+            seen_chal_import_lines: set[int] = set()
+            for variant in cleaned_variants:
+                for line_no, mod in _extract_header_imports_with_lines(variant):
+                    if any(part.endswith("Solution") for part in mod.split(".")):
+                        if line_no not in seen_chal_import_lines:
+                            seen_chal_import_lines.add(line_no)
+                            findings.append(
+                                {
+                                    "severity": "error",
+                                    "code": "challenge_imports_solution",
+                                    "file": rel_posix,
+                                    "line": line_no,
+                                    "message": "Challenge.lean must not import Solution.lean",
+                                }
+                            )
         if is_solution:
             solution_files.append(path)
 

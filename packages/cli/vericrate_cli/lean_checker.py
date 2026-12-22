@@ -57,11 +57,50 @@ TRUST_BOUNDARY_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("partial_def", re.compile(rf"{_LEAN_DECL_PREFIX}(?:unsafe\s+)?partial\s+def\b")),
     ("io_call", re.compile(r"\bIO\.")),
     ("run_cmd", re.compile(rf"{_LEAN_DECL_PREFIX}(?:run_cmd|run_elab|run_meta)\b")),
+    (
+        "interpolated_str_syntax",
+        re.compile(r"\b(?:interpolatedStr|interpolatedStrNoAntiquot|interpolatedStrFn)\b"),
+    ),
 ]
 
 TACTIC_PROOF_PATTERN = re.compile(r":=\s*by\b")
 STATEMENT_IMPORT_RE = re.compile(
     r"^(?:(?:public|meta)\s+)*import(?:\s+all)?\s+(\S+)"
+)
+_HEADER_IMPORT_SCAN_RE = re.compile(
+    r"\b(?:(?:public|meta)\s+)*import(?:\s+all)?\s+(\S+)"
+)
+_IDENT_BOUNDARY_PREV_CHARS: frozenset[str] = frozenset({"_", "'", "!", "?", ".", "»", "`"})
+_ALWAYS_INTERP_PREFIXES: tuple[str, ...] = ("println!", "s!", "f!")
+_LEAN_M_INTERP_MODULES: frozenset[str] = frozenset(
+    {
+        "Lean",
+        "Lean.Message",
+        "Lean.Exception",
+        "Lean.Log",
+        "Lean.CoreM",
+        "Lean.Meta",
+        "Lean.Elab",
+        "Lean.Parser",
+        "Lean.Linter",
+        "Lean.Server",
+        "Lean.Widget",
+        "Lean.PrettyPrinter",
+        "Lean.Util.Trace",
+        "Lean.Compiler",
+    }
+)
+_HEADER_PARTIAL_IMPORT_PREFIXES: frozenset[str] = frozenset(
+    {
+        "public",
+        "meta",
+        "import",
+        "public import",
+        "meta import",
+        "import all",
+        "public import all",
+        "meta import all",
+    }
 )
 HEX64_PATTERN = re.compile(r"\b[0-9a-fA-F]{64}\b")
 LEAN_CHAR_LITERAL_RE = re.compile(
@@ -193,19 +232,39 @@ def _walk_repo_lean_entries(
     return lean_files, internal_symlink_dirs, escaping_symlinks
 
 
-def _has_ident_prefix_before_bang(source: str, bang_idx: int) -> bool:
-    """Return True iff `source[bang_idx]` ('!') is immediately preceded by a Lean identifier token
-    (e.g. `s!`, `m!`, `f!`, `my1!`, `s₁!`), rather than whitespace, an operator, or a numeric literal."""
-    if bang_idx <= 0:
-        return False
-    prev = source[bang_idx - 1]
-    if not (prev.isalnum() or prev in ("_", "'")):
-        return False
-    start = bang_idx - 1
-    while start > 0 and (source[start - 1].isalnum() or source[start - 1] in ("_", "'", "!", "?")):
-        start -= 1
-    first = source[start]
-    return first == "_" or (first.isalpha() and not first.isdigit())
+def _is_token_start(source: str, idx: int) -> bool:
+    """Return True iff `source[idx]` is not continuing a preceding identifier, dotted projection,
+    guillemet identifier, or backtick Name literal."""
+    if idx <= 0:
+        return True
+    prev = source[idx - 1]
+    return not prev.isalnum() and prev not in _IDENT_BOUNDARY_PREV_CHARS
+
+
+def _match_builtin_interp_prefix(source: str, idx: int, *, allow_m: bool) -> int:
+    """Return length of a built-in Lean 4 `interpolatedStr` prefix (`s!`, `f!`, `println!`,
+    or `m!` when a Lean message-syntax module is imported) at `idx`, or 0 otherwise."""
+    if not _is_token_start(source, idx):
+        return 0
+    prefixes = (*_ALWAYS_INTERP_PREFIXES, "m!") if allow_m else _ALWAYS_INTERP_PREFIXES
+    n = len(source)
+    for prefix in prefixes:
+        end = idx + len(prefix)
+        if end <= n and source[idx:end] == prefix:
+            if end < n:
+                after = source[end]
+                if after == '"' or after.isspace():
+                    return len(prefix)
+                if after == "-" and end + 1 < n and source[end + 1] == "-":
+                    return len(prefix)
+                if after == "/" and end + 1 < n and source[end + 1] == "-":
+                    return len(prefix)
+            return 0
+    return 0
+
+
+def _normalize_import_module(raw_mod: str) -> str:
+    return ".".join(part.strip("«»") for part in raw_mod.split("."))
 
 
 @dataclass(frozen=True)
@@ -230,7 +289,8 @@ def lex_lean_source(source: str, *, strip_strings: bool = True) -> LeanLexResult
     (and optionally string/raw-string/char literals) while:
       - treating `«...»` guillemet-escaped identifiers atomically,
       - supporting `r#*"..."#*` raw string literals (without backslash escaping),
-      - keeping live `{...}` expressions inside interpolated strings (`s!"..."`, `m!"..."`, etc.),
+      - keeping live `{...}` expressions strictly inside Lean 4's built-in interpolated string
+        prefixes (`s!`, `f!`, `println!`, and `m!` only when Lean message syntax is imported),
       - preserving line numbers across `\\` + newline continuations,
       - reporting any unclosed comment, string, or guillemet at EOF for fail-closed handling.
     """
@@ -244,6 +304,10 @@ def lex_lean_source(source: str, *, strip_strings: bool = True) -> LeanLexResult
     raw_hash_count: int | None = None
     string_start_line = 1
     interp_stack: list[tuple[int, int]] = []  # (brace_depth, interp_start_line)
+    expect_interp_str = False
+    in_header = True
+    header_line_buf: list[str] = []
+    has_lean_m_import = False
     unclosed_guillemet = False
     guillemet_start_line = 1
 
@@ -258,6 +322,8 @@ def lex_lean_source(source: str, *, strip_strings: bool = True) -> LeanLexResult
                 i += 2
             elif ch == "-" and nxt == "/":
                 block_depth -= 1
+                if block_depth == 0 and in_header:
+                    header_line_buf.append(" ")
                 out.append("  ")
                 i += 2
             elif ch == "\n":
@@ -326,31 +392,34 @@ def lex_lean_source(source: str, *, strip_strings: bool = True) -> LeanLexResult
 
         # Normal Lean code — handle guillemet identifiers and raw strings atomically first
         if ch == "«":
+            expect_interp_str = False
             guillemet_start_line = line
             end_idx = source.find("»", i + 1)
             if end_idx == -1:
                 unclosed_guillemet = True
+                in_header = False
                 out.append(source[i:])
                 line += source.count("\n", i)
                 i = n
                 break
             seg = source[i : end_idx + 1]
+            if in_header:
+                if "\n" in seg:
+                    in_header = False
+                else:
+                    header_line_buf.append(seg)
             out.append(seg)
             line += seg.count("\n")
             i = end_idx + 1
             continue
 
-        if ch == "r" and (
-            i == 0
-            or (
-                not source[i - 1].isalnum()
-                and source[i - 1] not in ("_", "'", "!", "?")
-            )
-        ):
+        if ch == "r" and _is_token_start(source, i):
             j = i + 1
             while j < n and source[j] == "#":
                 j += 1
             if j < n and source[j] == '"':
+                expect_interp_str = False
+                in_header = False
                 raw_hash_count = j - (i + 1)
                 string_start_line = line
                 if strip_strings:
@@ -360,21 +429,24 @@ def lex_lean_source(source: str, *, strip_strings: bool = True) -> LeanLexResult
                 i = j + 1
                 continue
 
-        if ch == "!" and nxt == '"' and _has_ident_prefix_before_bang(source, i):
-            string_mode = "interp"
-            string_start_line = line
-            out.append('!"')
-            i += 2
+        interp_prefix_len = _match_builtin_interp_prefix(source, i, allow_m=has_lean_m_import)
+        if interp_prefix_len > 0:
+            expect_interp_str = True
+            in_header = False
+            out.append(source[i : i + interp_prefix_len])
+            i += interp_prefix_len
             continue
 
         if interp_stack:
             if ch == "{":
+                expect_interp_str = False
                 depth, sline = interp_stack[-1]
                 interp_stack[-1] = (depth + 1, sline)
                 out.append("{")
                 i += 1
                 continue
             if ch == "}":
+                expect_interp_str = False
                 depth, sline = interp_stack[-1]
                 if depth == 0:
                     interp_stack.pop()
@@ -406,6 +478,8 @@ def lex_lean_source(source: str, *, strip_strings: bool = True) -> LeanLexResult
         ):
             char_match = LEAN_CHAR_LITERAL_RE.match(source, i)
             if char_match is not None:
+                expect_interp_str = False
+                in_header = False
                 if strip_strings:
                     out.append(" " * (char_match.end() - i))
                 else:
@@ -413,7 +487,9 @@ def lex_lean_source(source: str, *, strip_strings: bool = True) -> LeanLexResult
                 i = char_match.end()
                 continue
         if ch == '"':
-            string_mode = "plain"
+            string_mode = "interp" if expect_interp_str else "plain"
+            expect_interp_str = False
+            in_header = False
             string_start_line = line
             out.append('"')
             i += 1
@@ -421,6 +497,25 @@ def lex_lean_source(source: str, *, strip_strings: bool = True) -> LeanLexResult
 
         if ch == "\n":
             line += 1
+            if in_header:
+                header_line = " ".join("".join(header_line_buf).lstrip("\ufeff").split())
+                if not header_line or header_line in ("module", "prelude"):
+                    header_line_buf.clear()
+                elif header_line in _HEADER_PARTIAL_IMPORT_PREFIXES:
+                    header_line_buf.append(" ")
+                elif STATEMENT_IMPORT_RE.match(header_line):
+                    for imp_m in _HEADER_IMPORT_SCAN_RE.finditer(header_line):
+                        if _normalize_import_module(imp_m.group(1)) in _LEAN_M_INTERP_MODULES:
+                            has_lean_m_import = True
+                    header_line_buf.clear()
+                else:
+                    header_line_buf.clear()
+                    in_header = False
+        else:
+            if not ch.isspace():
+                expect_interp_str = False
+            if in_header:
+                header_line_buf.append(ch)
         out.append(ch)
         i += 1
 

@@ -479,17 +479,21 @@ def _extract_lakefile_srcdir(block: str) -> tuple[bool, str | None]:
     """Inspect a comment-stripped `lakefile.lean` block for `srcDir := ...`.
 
     Returns `(has_srcdir_assignment, parsed_value)`. When `has_srcdir_assignment` is True
-    and `parsed_value` is None, the assignment was dynamic/unparseable and must fail closed.
+    and `parsed_value` is None, the assignment was dynamic, duplicated, or unparseable
+    and must fail closed.
     """
     stripped = strip_lean_comments_and_strings(block)
-    match = LAKEFILE_SRCDIR_ASSIGN_RE.search(stripped)
-    if not match:
+    matches = list(LAKEFILE_SRCDIR_ASSIGN_RE.finditer(stripped))
+    if not matches:
         return False, None
-    return True, _parse_lakefile_srcdir_rhs(block, match.end())
+    if len(matches) > 1:
+        return True, None
+    return True, _parse_lakefile_srcdir_rhs(block, matches[0].end())
 
 
 def _safe_resolve_subdir(base_dir: Path, raw_subdir: str, repo_root: Path) -> Path | None:
-    """Resolve a Lake `srcDir` value safely within `repo_root`, rejecting absolute, control-char, or escaping paths."""
+    """Resolve a Lake `srcDir` value safely within `repo_root`, rejecting absolute, control-char,
+    ignored-directory (`build`, `.lake`, `.git`, `node_modules`), or escaping paths."""
     if not isinstance(raw_subdir, str):
         return None
     if any(unicodedata.category(ch)[0] == "C" or _is_variation_selector(ch) for ch in raw_subdir):
@@ -501,7 +505,11 @@ def _safe_resolve_subdir(base_dir: Path, raw_subdir: str, repo_root: Path) -> Pa
             if not _is_within_root(base_dir, resolved_repo):
                 return None
             candidate = base_dir.resolve(strict=False)
-            return candidate if candidate.is_relative_to(resolved_repo) else None
+            if not candidate.is_relative_to(resolved_repo):
+                return None
+            if any(part in IGNORED_LEAN_DIRS for part in candidate.relative_to(resolved_repo).parts):
+                return None
+            return candidate
 
         norm = cleaned.replace("\\", "/")
         if norm.startswith("/") or WINDOWS_DRIVE_RE.match(norm) or Path(norm).is_absolute():
@@ -512,6 +520,8 @@ def _safe_resolve_subdir(base_dir: Path, raw_subdir: str, repo_root: Path) -> Pa
             return None
         candidate = raw_candidate.resolve(strict=False)
         if not candidate.is_relative_to(resolved_repo):
+            return None
+        if any(part in IGNORED_LEAN_DIRS for part in candidate.relative_to(resolved_repo).parts):
             return None
         return candidate
     except (OSError, RuntimeError, ValueError):
@@ -585,15 +595,24 @@ def discover_lake_src_dirs(
             blocks.append((match.group(1), cleaned[start:end]))
 
         pkg_root = repo_root
+        pkg_count = 0
         for kind, block in blocks:
             if kind == "package":
+                pkg_count += 1
+                if pkg_count > 1:
+                    _add_error(
+                        "invalid_lake_srcdir",
+                        "lakefile.lean",
+                        "Duplicate Lake package declaration in lakefile.lean rejected (fail-closed)",
+                    )
+                    continue
                 has_src, raw_src = _extract_lakefile_srcdir(block)
                 if has_src:
                     if raw_src is None:
                         _add_error(
                             "invalid_lake_srcdir",
                             "lakefile.lean",
-                            "Dynamic or unparseable Lake package srcDir expression rejected (fail-closed)",
+                            "Dynamic, duplicate, or unparseable Lake package srcDir expression rejected (fail-closed)",
                         )
                     else:
                         resolved = _safe_resolve_subdir(repo_root, raw_src, repo_root)
@@ -603,7 +622,7 @@ def discover_lake_src_dirs(
                             _add_error(
                                 "invalid_lake_srcdir",
                                 "lakefile.lean",
-                                f"Unsafe or escaping Lake package srcDir {raw_src!r} rejected (fail-closed)",
+                                f"Unsafe, ignored-directory, or escaping Lake package srcDir {raw_src!r} rejected (fail-closed)",
                             )
 
         target_roots: list[Path] = []
@@ -618,7 +637,7 @@ def discover_lake_src_dirs(
                         _add_error(
                             "invalid_lake_srcdir",
                             "lakefile.lean",
-                            f"Dynamic or unparseable Lake {kind} srcDir expression rejected (fail-closed)",
+                            f"Dynamic, duplicate, or unparseable Lake {kind} srcDir expression rejected (fail-closed)",
                         )
                     else:
                         resolved = _safe_resolve_subdir(pkg_root, raw_src, repo_root)
@@ -628,7 +647,7 @@ def discover_lake_src_dirs(
                             _add_error(
                                 "invalid_lake_srcdir",
                                 "lakefile.lean",
-                                f"Unsafe or escaping Lake {kind} srcDir {raw_src!r} rejected (fail-closed)",
+                                f"Unsafe, ignored-directory, or escaping Lake {kind} srcDir {raw_src!r} rejected (fail-closed)",
                             )
                 else:
                     any_target_inherits_pkg = True
@@ -1671,84 +1690,101 @@ def check_lean_kernel(
     challenge_rels = list(static_metrics.get("challenge_files") or [])
     solution_rels = list(static_metrics.get("solution_files") or [])
     if use_comparator and challenge_rels and solution_rels:
-        chal_path = repo_dir / challenge_rels[0]
-        sol_path = repo_dir / solution_rels[0]
-
-        if not _is_within_root(chal_path, repo_dir) or not _is_within_root(sol_path, repo_dir):
+        if len(challenge_rels) > 1 or len(solution_rels) > 1:
             checks["comparator_check"] = "fail"
+            comparator_mode = "ambiguous"
             findings.append(
                 {
                     "severity": "error",
-                    "code": "symlink_escape",
-                    "file": challenge_rels[0] if not _is_within_root(chal_path, repo_dir) else solution_rels[0],
+                    "code": "ambiguous_comparator_files",
+                    "file": challenge_rels[0] if len(challenge_rels) > 1 else solution_rels[0],
                     "line": 1,
-                    "message": "Challenge or Solution file resolves outside repository root (fail-closed)",
+                    "message": (
+                        f"Multiple Challenge/Solution files detected "
+                        f"(challenges={challenge_rels}, solutions={solution_rels}); "
+                        "refusing to compare only the first pair (fail-closed)"
+                    ),
                 }
             )
         else:
-            chal_mod = _module_name_for_lean_file(chal_path, repo_dir, src_roots=src_roots)
-            sol_mod = _module_name_for_lean_file(sol_path, repo_dir, src_roots=src_roots)
+            chal_path = repo_dir / challenge_rels[0]
+            sol_path = repo_dir / solution_rels[0]
 
-            if chal_mod is None or sol_mod is None:
+            if not _is_within_root(chal_path, repo_dir) or not _is_within_root(sol_path, repo_dir):
                 checks["comparator_check"] = "fail"
-                bad_rel = challenge_rels[0] if chal_mod is None else solution_rels[0]
                 findings.append(
                     {
                         "severity": "error",
-                        "code": "invalid_module_name",
-                        "file": bad_rel,
+                        "code": "symlink_escape",
+                        "file": challenge_rels[0] if not _is_within_root(chal_path, repo_dir) else solution_rels[0],
                         "line": 1,
-                        "message": (
-                            f"Invalid Lean module identifier derived for {bad_rel!r}; "
-                            "refusing to invoke comparator (fail-closed)"
-                        ),
+                        "message": "Challenge or Solution file resolves outside repository root (fail-closed)",
                     }
                 )
             else:
-                comp_res = exec_cmd(["lake", "exe", "comparator", chal_mod, sol_mod], repo_dir, timeout_sec)
-                if _is_missing_lake_executable(comp_res):
-                    comp_fallback = exec_cmd(["comparator", chal_mod, sol_mod], repo_dir, timeout_sec)
-                    if not _is_missing_lake_executable(comp_fallback):
-                        comp_res = comp_fallback
-                        commands.append(_record_command("comparator", comp_res))
-                        comparator_mode = "path-comparator"
-                    else:
-                        comparator_mode = "structural-fallback"
-                        sig_findings = _structural_comparator_check(chal_path, sol_path, repo_dir)
-                        findings.extend(sig_findings)
-                        if sig_findings:
-                            checks["comparator_check"] = "fail"
+                chal_mod = _module_name_for_lean_file(chal_path, repo_dir, src_roots=src_roots)
+                sol_mod = _module_name_for_lean_file(sol_path, repo_dir, src_roots=src_roots)
+
+                if chal_mod is None or sol_mod is None:
+                    checks["comparator_check"] = "fail"
+                    bad_rel = challenge_rels[0] if chal_mod is None else solution_rels[0]
+                    findings.append(
+                        {
+                            "severity": "error",
+                            "code": "invalid_module_name",
+                            "file": bad_rel,
+                            "line": 1,
+                            "message": (
+                                f"Invalid Lean module identifier derived for {bad_rel!r}; "
+                                "refusing to invoke comparator (fail-closed)"
+                            ),
+                        }
+                    )
+                else:
+                    comp_res = exec_cmd(["lake", "exe", "comparator", chal_mod, sol_mod], repo_dir, timeout_sec)
+                    if _is_missing_lake_executable(comp_res):
+                        comp_fallback = exec_cmd(["comparator", chal_mod, sol_mod], repo_dir, timeout_sec)
+                        if not _is_missing_lake_executable(comp_fallback):
+                            comp_res = comp_fallback
+                            commands.append(_record_command("comparator", comp_res))
+                            comparator_mode = "path-comparator"
                         else:
+                            comparator_mode = "structural-fallback"
+                            sig_findings = _structural_comparator_check(chal_path, sol_path, repo_dir)
+                            findings.extend(sig_findings)
+                            if sig_findings:
+                                checks["comparator_check"] = "fail"
+                            else:
+                                checks["comparator_check"] = "pass"
+                                findings.append(
+                                    {
+                                        "severity": "warning",
+                                        "code": "comparator_unavailable",
+                                        "file": challenge_rels[0],
+                                        "line": 1,
+                                        "message": (
+                                            "External Lean comparator binary not installed; verified theorem signatures structurally"
+                                        ),
+                                    }
+                                )
+                    else:
+                        commands.append(_record_command("comparator", comp_res))
+                        comparator_mode = "lake-exe-comparator"
+
+                    if comparator_mode in ("lake-exe-comparator", "path-comparator"):
+                        if comp_res.returncode == 0 and not comp_res.timed_out:
                             checks["comparator_check"] = "pass"
+                        else:
+                            checks["comparator_check"] = "fail"
                             findings.append(
                                 {
-                                    "severity": "warning",
-                                    "code": "comparator_unavailable",
-                                    "file": challenge_rels[0],
+                                    "severity": "error",
+                                    "code": "comparator_failed",
+                                    "file": solution_rels[0],
                                     "line": 1,
-                                    "message": (
-                                        "External Lean comparator binary not installed; verified theorem signatures structurally"
-                                    ),
+                                    "message": f"Comparator rejected Challenge/Solution equivalence (exit code {comp_res.returncode})",
                                 }
                             )
-                else:
-                    commands.append(_record_command("comparator", comp_res))
-                    comparator_mode = "lake-exe-comparator"
-
-                if comparator_mode in ("lake-exe-comparator", "path-comparator"):
-                    if comp_res.returncode == 0 and not comp_res.timed_out:
-                        checks["comparator_check"] = "pass"
-                    else:
-                        checks["comparator_check"] = "fail"
-                        findings.append(
-                            {
-                                "severity": "error",
-                                "code": "comparator_failed",
-                                "file": solution_rels[0],
-                                "line": 1,
-                                "message": f"Comparator rejected Challenge/Solution equivalence (exit code {comp_res.returncode})",
-                            }
-                        )
 
     has_error = any(f["severity"] == "error" for f in findings)
     kernel_verified = (

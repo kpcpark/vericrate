@@ -208,6 +208,8 @@ class TestLeanChecker(unittest.TestCase):
             (repo / "Benign.lean").write_text(
                 'def r1 := r##"contains "# and sorry and axiom bad : False"##\n'
                 'def s1 (n : Nat) := s!"literal \\{sorry} text sorry {n + 1}"\n'
+                'def f1 (n : Nat) := f! "literal \\{sorry} text {n + 1}"\n'
+                'def p1 : Nat := panic!"{"\n'
                 "theorem ok_thm : True := trivial\n",
                 encoding="utf-8",
             )
@@ -388,9 +390,177 @@ class TestLeanChecker(unittest.TestCase):
                 "lean_sorry",
             ),
             (
-                "unicode_sub_ident_interp_still_detected",
-                'def a := s₁!"{(by sorry : Nat)}"\n',
+                "panic_bang_non_interpolated_sorry",
+                'def p : Nat := panic!"{"\n'
+                "theorem sneaky : False := by sorry\n"
+                'def t := "}"\n',
                 "lean_sorry",
+            ),
+            (
+                "custom_ident_bang_g_non_interpolated_sorry",
+                'macro "g!" s:str : term => `($s)\n'
+                'def a := g!"{"\n'
+                "theorem sneaky : False := by sorry\n"
+                'def t := "}"\n',
+                "lean_sorry",
+            ),
+            (
+                "custom_unicode_sub_bang_non_interpolated_sorry",
+                'macro "s₁!" s:str : term => `($s)\n'
+                'def a := s₁!"{"\n'
+                "theorem sneaky : False := by sorry\n"
+                'def t := "}"\n',
+                "lean_sorry",
+            ),
+            (
+                "dotted_s_bang_non_interpolated_sorry",
+                'macro "box.s!" s:str : term => `($s)\n'
+                'def a := box.s!"{"\n'
+                "theorem sneaky : False := by sorry\n"
+                'def t := "}"\n',
+                "lean_sorry",
+            ),
+            (
+                "guillemet_s_bang_non_interpolated_sorry",
+                'def a := «x»s!"{"\n'
+                "theorem sneaky : False := by sorry\n"
+                'def t := "}"\n',
+                "lean_sorry",
+            ),
+            (
+                "backtick_s_bang_non_interpolated_sorry",
+                'def a := `s!"{"\n'
+                "theorem sneaky : False := by sorry\n"
+                'def t := "}"\n',
+                "lean_sorry",
+            ),
+            (
+                "s_bang_ident_cont_non_interpolated_sorry",
+                'def s!a (s : String) := s\n'
+                'def t := s!a "{"\n'
+                "theorem sneaky : False := by sorry\n"
+                'def b := "}"\n',
+                "lean_sorry",
+            ),
+            (
+                "m_bang_without_import_lean_non_interpolated_sorry",
+                'macro "m!" s:str : term => `($s)\n'
+                'def a := m!"{"\n'
+                "theorem sneaky : False := by sorry\n"
+                'def t := "}"\n',
+                "lean_sorry",
+            ),
+            (
+                "m_bang_fake_comment_import_lean_non_interpolated_sorry",
+                "/- import Lean -/\n"
+                'macro "m!" s:str : term => `($s)\n'
+                'def a := m!"{"\n'
+                "theorem sneaky : False := by sorry\n"
+                'def t := "}"\n',
+                "lean_sorry",
+            ),
+            (
+                "m_bang_fake_string_import_lean_non_interpolated_sorry",
+                'def d := "\\nimport Lean\\n"\n'
+                'macro "m!" s:str : term => `($s)\n'
+                'def a := m!"{"\n'
+                "theorem sneaky : False := by sorry\n"
+                'def t := "}"\n',
+                "lean_sorry",
+            ),
+            (
+                "m_bang_import_lean_data_format_non_interpolated_sorry",
+                "import Lean.Data.Format\n"
+                'macro "m!" s:str : term => `($s)\n'
+                'def a := m!"{"\n'
+                "theorem sneaky : False := by sorry\n"
+                'def t := "}"\n',
+                "lean_sorry",
+            ),
+            (
+                "dotted_r_plain_string_sorry",
+                'macro "box.r" s:str : term => `($s)\n'
+                'def a := box.r"foo\\"bar"\n'
+                "theorem sneaky : False := by sorry\n"
+                'def b := ""\n',
+                "lean_sorry",
+            ),
+            (
+                "guillemet_r_plain_string_sorry",
+                'def a := «x»r"foo\\"bar"\n'
+                "theorem sneaky : False := by sorry\n"
+                'def b := ""\n',
+                "lean_sorry",
+            ),
+            (
+                "backtick_r_plain_string_sorry",
+                'def a := `r"foo\\"bar"\n'
+                "theorem sneaky : False := by sorry\n"
+                'def b := ""\n',
+                "lean_sorry",
+            ),
+            (
+                "builtin_f_bang_interp_sorry",
+                'def a : Std.Format := f!"{(by sorry : Nat)}"\n',
+                "lean_sorry",
+            ),
+            (
+                "builtin_s_bang_with_space_and_comment_interp_sorry",
+                'def a : String := s! /- comment -/ "{(by sorry : Nat)}"\n',
+                "lean_sorry",
+            ),
+            (
+                "builtin_s_bang_with_line_comment_interp_sorry",
+                'def a : String := s! -- comment\n  "{(by sorry : Nat)}"\n',
+                "lean_sorry",
+            ),
+            (
+                "builtin_println_bang_interp_sorry",
+                'def a : IO Unit := println! "{(by sorry : Nat)}"\n',
+                "lean_sorry",
+            ),
+            (
+                "builtin_println_bang_paren_plain_sorry",
+                'def a : IO Unit := println! ("{")\n'
+                "theorem sneaky : False := by sorry\n"
+                'def b := "}"\n',
+                "lean_sorry",
+            ),
+            (
+                "builtin_m_bang_with_import_lean_interp_sorry",
+                "import Lean\n"
+                'def a : Lean.MessageData := m!"{(by sorry : Nat)}"\n',
+                "lean_sorry",
+            ),
+            (
+                "builtin_m_bang_with_import_lean_message_interp_sorry",
+                "import Lean.Message\n"
+                'def a : Lean.MessageData := m! "{(by sorry : Nat)}"\n',
+                "lean_sorry",
+            ),
+            (
+                "builtin_m_bang_with_guillemet_import_lean_interp_sorry",
+                "import «Lean»\n"
+                'def a : Lean.MessageData := m!"{(by sorry : Nat)}"\n',
+                "lean_sorry",
+            ),
+            (
+                "builtin_m_bang_with_comment_split_import_lean_interp_sorry",
+                "import /- c -/ Lean\n"
+                'def a : Lean.MessageData := m!"{(by sorry : Nat)}"\n',
+                "lean_sorry",
+            ),
+            (
+                "custom_interpolated_str_syntax_blocked",
+                'syntax:max "my!" interpolatedStr(term) : term\n'
+                "macro_rules | `(my! $s) => `(s! $s)\n"
+                'def a := my!"ok"\n',
+                "lean_interpolated_str_syntax",
+            ),
+            (
+                "custom_interpolated_str_fn_blocked",
+                "def p := Lean.Parser.interpolatedStrFn\n",
+                "lean_interpolated_str_syntax",
             ),
         ]
         for label, src, expected in cases:

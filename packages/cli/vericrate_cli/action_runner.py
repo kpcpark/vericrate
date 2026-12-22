@@ -355,9 +355,13 @@ def render_step_summary(
             signer_wf = _extract_signer_workflow(att.get("github_workflow_ref"))
             artifact_name = _sanitize_artifact_name(receipt_path)
             repo_arg = _sanitize_gh_repo(att.get("github_repository"))
+            # Pin SLSA v1 provenance predicate type; omit --deny-self-hosted-runners in the
+            # generic Action summary so self-hosted runner users are not broken (GitHub-hosted
+            # workflows may append --deny-self-hosted-runners).
             verify_cmd = f"gh attestation verify {artifact_name} --repo {repo_arg}"
             if signer_wf:
                 verify_cmd += f" --signer-workflow {signer_wf}"
+            verify_cmd += " --predicate-type https://slsa.dev/provenance/v1"
             lines.extend(
                 [
                     "Verify the attested receipt after `actions/attest-build-provenance@v2`:",

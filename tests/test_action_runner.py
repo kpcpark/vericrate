@@ -299,9 +299,11 @@ class TestActionRunner(unittest.TestCase):
             self.assertIn("99887766 (attempt 1)", summary)
             self.assertIn(
                 "gh attestation verify tier2-receipt.json --repo kpcpark/vericrate "
-                "--signer-workflow kpcpark/vericrate/.github/workflows/tier2-oidc-showcase.yml",
+                "--signer-workflow kpcpark/vericrate/.github/workflows/tier2-oidc-showcase.yml "
+                "--predicate-type https://slsa.dev/provenance/v1",
                 summary,
             )
+            self.assertNotIn("--deny-self-hosted-runners", summary)
 
     def test_lean_kernel_step_summary_renders_disallowed_axioms_and_omits_verify_cmd_on_failure(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -442,7 +444,8 @@ class TestActionRunner(unittest.TestCase):
             bash_block = summary.split("```bash\n", 1)[1].split("\n```", 1)[0]
             self.assertEqual(
                 bash_block,
-                "gh attestation verify tier2-lean-kernel-receipt.json --repo <owner/repo>",
+                "gh attestation verify tier2-lean-kernel-receipt.json --repo <owner/repo> "
+                "--predicate-type https://slsa.dev/provenance/v1",
             )
             self.assertNotIn("--malicious-flag", bash_block)
             self.assertNotIn("-flag.json", bash_block)

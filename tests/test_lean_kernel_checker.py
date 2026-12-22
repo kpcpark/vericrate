@@ -1320,6 +1320,158 @@ class TestLeanKernelChecker(unittest.TestCase):
             self.assertFalse(lake_called)
             self.assertIn("symlink_escape", {f["code"] for f in res["findings"]})
 
+    def test_ignored_lean_dirs_srcdir_fails_closed_before_lake_build(self) -> None:
+        toml_cases = [
+            ("toml_pkg_build", 'name = "x"\nsrcDir = "build"\n'),
+            ("toml_pkg_dot_build", 'name = "x"\nsrcDir = "./build"\n'),
+            ("toml_pkg_nested_build", 'name = "x"\nsrcDir = "src/build"\n'),
+            ("toml_pkg_dot_lake", 'name = "x"\nsrcDir = ".lake/packages/evil"\n'),
+            ("toml_lib_dot_git", 'name = "x"\n[[lean_lib]]\nname = "A"\nsrcDir = ".git/hooks"\n'),
+            ("toml_exe_node_modules", 'name = "x"\n[[lean_exe]]\nname = "app"\nsrcDir = "node_modules"\n'),
+        ]
+        for label, toml_src in toml_cases:
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as tmp:
+                repo = Path(tmp) / "repo"
+                repo.mkdir()
+                (repo / "lakefile.toml").write_text(toml_src, encoding="utf-8")
+                (repo / "Main.lean").write_text("theorem t : True := trivial\n", encoding="utf-8")
+                lake_called = False
+
+                def mock_runner(cmd: list[str], cwd: Path, timeout_sec: int) -> CommandResult:
+                    nonlocal lake_called
+                    lake_called = True
+                    return CommandResult(cmd, 0, "ok", "")
+
+                res = check_lean_kernel(repo, runner=mock_runner, oidc_env={})
+                self.assertFalse(res["ok"], f"{label} must fail closed: {res}")
+                self.assertFalse(lake_called, f"{label}: lake build must not run")
+                self.assertIn("invalid_lake_srcdir", {f["code"] for f in res["findings"]}, res["findings"])
+
+        lean_cases = [
+            ("lean_pkg_build", 'package x where\n  srcDir := "build"\n'),
+            ("lean_pkg_joined_build", 'package x where\n  srcDir := "src" / "build"\n'),
+            ("lean_lib_dot_lake", 'package x where\nlean_lib A where\n  srcDir := ".lake"\n'),
+        ]
+        for label, lean_src in lean_cases:
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as tmp:
+                repo = Path(tmp) / "repo"
+                repo.mkdir()
+                (repo / "lakefile.lean").write_text(lean_src, encoding="utf-8")
+                (repo / "Main.lean").write_text("theorem t : True := trivial\n", encoding="utf-8")
+                lake_called = False
+
+                def mock_runner_lean(cmd: list[str], cwd: Path, timeout_sec: int) -> CommandResult:
+                    nonlocal lake_called
+                    lake_called = True
+                    return CommandResult(cmd, 0, "ok", "")
+
+                res = check_lean_kernel(repo, runner=mock_runner_lean, oidc_env={})
+                self.assertFalse(res["ok"], f"{label} must fail closed: {res}")
+                self.assertFalse(lake_called, f"{label}: lake build must not run")
+                self.assertIn("invalid_lake_srcdir", {f["code"] for f in res["findings"]}, res["findings"])
+
+        # Benign directory name containing substring ("my_build") AND repo inside an ancestor named "build" must pass
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "build" / "my-repo"
+            (repo / "src" / "my_build").mkdir(parents=True)
+            (repo / "lakefile.toml").write_text('name = "ok"\nsrcDir = "src/my_build"\n', encoding="utf-8")
+            errs: list[dict] = []
+            roots = discover_lake_src_dirs(repo, errors=errs)
+            self.assertEqual(errs, [])
+            self.assertEqual(roots, [(repo / "src" / "my_build").resolve()])
+
+    def test_multi_srcdir_shadowing_and_duplicate_package_in_lakefile_lean_fail_closed(self) -> None:
+        cases = [
+            (
+                "duplicate_pkg_srcdir",
+                'package evil where\n  srcDir := "safe"\n  srcDir := "../outside"\n',
+            ),
+            (
+                "duplicate_lib_srcdir_nested_let",
+                'package ok where\nlean_lib Evil where\n  moreLeanArgs := let c := { srcDir := "safe" }; #[]\n  srcDir := "../outside"\n',
+            ),
+            (
+                "duplicate_package_blocks",
+                'package first where\n  srcDir := "safe"\npackage second where\n  srcDir := "other"\n',
+            ),
+        ]
+        for label, lean_src in cases:
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as tmp:
+                repo = Path(tmp) / "repo"
+                (repo / "safe").mkdir(parents=True)
+                (repo / "other").mkdir(parents=True)
+                (repo / "lakefile.lean").write_text(lean_src, encoding="utf-8")
+                (repo / "safe" / "Main.lean").write_text("theorem t : True := trivial\n", encoding="utf-8")
+                lake_called = False
+
+                def mock_runner(cmd: list[str], cwd: Path, timeout_sec: int) -> CommandResult:
+                    nonlocal lake_called
+                    lake_called = True
+                    return CommandResult(cmd, 0, "ok", "")
+
+                res = check_lean_kernel(repo, runner=mock_runner, oidc_env={})
+                self.assertFalse(res["ok"], f"{label} must fail closed: {res}")
+                self.assertFalse(lake_called, f"{label}: lake build must not run")
+                self.assertIn("invalid_lake_srcdir", {f["code"] for f in res["findings"]}, res["findings"])
+
+    def test_multiple_challenge_or_solution_files_fail_closed_in_comparator_mode(self) -> None:
+        for label, extra_files in (
+            (
+                "multiple_challenges",
+                {
+                    "AChallenge.lean": "import DemoStatement\ntheorem a_chal : True := by sorry\n",
+                    "BChallenge.lean": "import DemoStatement\ntheorem b_chal : DemoStmt := by sorry\n",
+                    "Solution.lean": "import DemoStatement\ntheorem a_chal : True := trivial\n",
+                },
+            ),
+            (
+                "multiple_solutions",
+                {
+                    "Challenge.lean": "import DemoStatement\ntheorem chal_thm : DemoStmt := by sorry\n",
+                    "ASolution.lean": "import DemoStatement\ntheorem chal_thm : DemoStmt := by intro n; exact Nat.add_zero n\n",
+                    "BSolution.lean": "import DemoStatement\ntheorem extra_thm : True := trivial\n",
+                },
+            ),
+        ):
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as tmp:
+                repo = _create_lean_project(Path(tmp))
+                for fname, content in extra_files.items():
+                    (repo / fname).write_text(content, encoding="utf-8")
+
+                comparator_called = False
+
+                def mock_runner(cmd: list[str], cwd: Path, timeout_sec: int) -> CommandResult:
+                    nonlocal comparator_called
+                    if cmd[:2] == ["lake", "build"]:
+                        return CommandResult(cmd, 0, "ok", "")
+                    if cmd[:3] == ["lake", "exe", "lean4checker"] or cmd == ["lean4checker"]:
+                        return CommandResult(cmd, 127, "", "unknown executable", not_found=True)
+                    if cmd[:3] == ["lake", "env", "lean"]:
+                        return CommandResult(
+                            cmd,
+                            0,
+                            "'Demo.main_thm' depends on axioms: [propext]\n"
+                            "'a_chal' does not depend on any axioms\n"
+                            "'chal_thm' depends on axioms: [propext]\n"
+                            "'extra_thm' does not depend on any axioms\n",
+                            "",
+                        )
+                    if "comparator" in cmd:
+                        comparator_called = True
+                    return CommandResult(cmd, 0, "ok", "")
+
+                res = check_lean_kernel(repo, runner=mock_runner, oidc_env={})
+                self.assertFalse(res["ok"], f"{label} must fail closed: {res}")
+                self.assertEqual(res["checks"]["comparator_check"], "fail")
+                self.assertEqual(res["metrics"]["comparator_mode"], "ambiguous")
+                self.assertFalse(comparator_called, f"{label}: comparator must not be invoked on ambiguous files")
+                self.assertIn("ambiguous_comparator_files", {f["code"] for f in res["findings"]}, res["findings"])
+
+                # Explicitly skipping comparator still works when requested
+                res_skip = check_lean_kernel(repo, runner=mock_runner, use_comparator=False, oidc_env={})
+                self.assertTrue(res_skip["ok"], res_skip)
+                self.assertEqual(res_skip["checks"]["comparator_check"], "not_applicable")
+
 
 if __name__ == "__main__":
     unittest.main()

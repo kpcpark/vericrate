@@ -1754,6 +1754,321 @@ class TestLeanChecker(unittest.TestCase):
             self.assertTrue(res["ok"], res)
             self.assertEqual(res["findings"], [])
 
+    def test_non_reserved_symbol_syntax_headers_builtin_max_terms_and_fail_closed_interp_macros(
+        self,
+    ) -> None:
+        # 1. Lean 4 `nonReservedSymbol` (`&` >> strLit, incl. ws/comments/raw strings) after syntax keywords
+        non_reserved_cases = [
+            (
+                "macro_nonreserved_nospace_plus_r",
+                'macro &"++" "+r" s:str : term => `($s)\n'
+                'def a := ++ +r"foo\\"bar"\n'
+                "theorem sneaky : False := by sorry\n"
+                'def b := "x\\"y"\n',
+                "lean_sorry",
+                3,
+            ),
+            (
+                "macro_nonreserved_space_plus_r",
+                'macro & "++" "+r" s:str : term => `($s)\n'
+                'def a := ++ +r"foo\\"bar"\n'
+                "theorem sneaky : False := by sorry\n"
+                'def b := "x\\"y"\n',
+                "lean_sorry",
+                3,
+            ),
+            (
+                "macro_nonreserved_comment_plus_r",
+                'macro & /- c -/ "++" "+r" s:str : term => `($s)\n'
+                'def a := ++ +r"foo\\"bar"\n'
+                "theorem sneaky : False := by sorry\n"
+                'def b := "x\\"y"\n',
+                "lean_sorry",
+                3,
+            ),
+            (
+                "macro_nonreserved_raw_str_plus_r",
+                'macro &r"++" "+r" s:str : term => `($s)\n'
+                'def a := ++ +r"foo\\"bar"\n'
+                "theorem sneaky : False := by sorry\n"
+                'def b := "x\\"y"\n',
+                "lean_sorry",
+                3,
+            ),
+            (
+                "macro_nonreserved_nospace_s_bang",
+                'macro &"++" "s!" s:str : term => `($s)\n'
+                'def a := ++ s!"{"\n'
+                "theorem sneaky : False := by sorry\n"
+                'def b := "} "\n',
+                "lean_interpolated_str_syntax",
+                1,
+            ),
+            (
+                "macro_nonreserved_space_s_bang",
+                'macro & "++" "s!" s:str : term => `($s)\n'
+                'def a := ++ s!"{"\n'
+                "theorem sneaky : False := by sorry\n"
+                'def b := "} "\n',
+                "lean_interpolated_str_syntax",
+                1,
+            ),
+            (
+                "macro_nonreserved_direct_s_bang",
+                'macro &"s!" s:str : term => `($s)\n',
+                "lean_interpolated_str_syntax",
+                1,
+            ),
+        ]
+        for label, src, expected_code, expected_line in non_reserved_cases:
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as tmp:
+                repo = Path(tmp)
+                (repo / "T.lean").write_text(src, encoding="utf-8")
+                res = check_lean_repo(repo)
+                self.assertFalse(res["ok"], f"{label} must fail closed: {res}")
+                matches = [f for f in res["findings"] if f["code"] == expected_code]
+                self.assertTrue(matches, f"{label}: missing {expected_code} in {res['findings']}")
+                self.assertEqual(matches[0]["line"], expected_line, matches)
+
+        # 2. Built-in Init `term:max` forms: ↑ / ⇑ / ↥ prefixes, [...]'<term:max>, postfix ⁻¹
+        builtin_max_term_cases = [
+            (
+                "throwErrorAt_coe_up",
+                "import Lean\n"
+                "instance : Coe Nat Lean.Syntax where coe _ := .missing\n"
+                'def f (n : Nat) : Lean.CoreM Unit := throwErrorAt \u2191n "{(by sorry : Nat)}"\n',
+            ),
+            (
+                "throwErrorAt_coe_up_space",
+                "import Lean\n"
+                "instance : Coe Nat Lean.Syntax where coe _ := .missing\n"
+                'def f (n : Nat) : Lean.CoreM Unit := throwErrorAt \u2191 n "{(by sorry : Nat)}"\n',
+            ),
+            (
+                "throwErrorAt_coe_fun",
+                "import Lean\n"
+                'def f (x : Nat) : Lean.CoreM Unit := throwErrorAt \u21d1x "{(by sorry : Nat)}"\n',
+            ),
+            (
+                "throwErrorAt_coe_sort",
+                "import Lean\n"
+                'def f (x : Nat) : Lean.CoreM Unit := throwErrorAt \u21a5x "{(by sorry : Nat)}"\n',
+            ),
+            (
+                "throwErrorAt_getElem_explicit_proof",
+                "import Lean\n"
+                "def f (refs : Array Lean.Syntax) (h : 0 < refs.size) : Lean.CoreM Unit :=\n"
+                '  throwErrorAt refs[0]\'h "{(by sorry : Nat)}"\n',
+            ),
+            (
+                "throwErrorAt_getElem_nested_proof",
+                "import Lean\n"
+                "def f (refs : Array (Array Lean.Syntax)) (h1 h2 : True) : Lean.CoreM Unit :=\n"
+                '  throwErrorAt refs[0]\'(h1)[0]\'h2 "{(by sorry : Nat)}"\n',
+            ),
+            (
+                "throwErrorAt_postfix_inv",
+                "import Lean\n"
+                "instance : Inv Lean.Syntax where inv s := s\n"
+                'def f (ref : Lean.Syntax) : Lean.CoreM Unit := throwErrorAt ref\u207b\u00b9 "{(by sorry : Nat)}"\n',
+            ),
+            (
+                "throwErrorAt_postfix_inv_space",
+                "import Lean\n"
+                "instance : Inv Lean.Syntax where inv s := s\n"
+                'def f (ref : Lean.Syntax) : Lean.CoreM Unit := throwErrorAt ref \u207b\u00b9 "{(by sorry : Nat)}"\n',
+            ),
+            (
+                "throwNamedErrorAt_coe_and_inv",
+                "import Lean\n"
+                "instance : Inv Nat where inv n := n\n"
+                "instance : Coe Nat Lean.Syntax where coe _ := .missing\n"
+                'def f (n : Nat) : Lean.CoreM Unit := throwNamedErrorAt \u2191n\u207b\u00b9 lean.unknownIdentifier "{(by sorry : Nat)}"\n',
+            ),
+            (
+                "logNamedWarningAt_getElem_proof",
+                "import Lean\n"
+                "def f (refs : Array Lean.Syntax) (h : 0 < refs.size) : Lean.CoreM Unit :=\n"
+                '  logNamedWarningAt refs[0]\'h lean.unknownIdentifier "{(by sorry : Nat)}"\n',
+            ),
+        ]
+        for label, src in builtin_max_term_cases:
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as tmp:
+                repo = Path(tmp)
+                (repo / "T.lean").write_text(src, encoding="utf-8")
+                res = check_lean_repo(repo)
+                self.assertFalse(res["ok"], f"{label} must fail closed: {res}")
+                self.assertIn("lean_sorry", {f["code"] for f in res["findings"]}, res["findings"])
+
+        # 3. Fail-closed handling for custom prefix:max / postfix:max / syntax:max / depth overflow
+        deep_getelem = "refs" + "[0]'" * 18 + "h"
+        unparseable_cases = [
+            (
+                "custom_prefix_symbol",
+                "import Lean\n"
+                'prefix:max "§" => fun (s : Lean.Syntax) => s\n'
+                'def f (ref : Lean.Syntax) : Lean.CoreM Unit := throwErrorAt §ref "{(by sorry : Nat)}"\n',
+            ),
+            (
+                "custom_postfix_symbol_attached",
+                "import Lean\n"
+                'postfix:max "§" => fun (s : Lean.Syntax) => s\n'
+                'def f (ref : Lean.Syntax) : Lean.CoreM Unit := throwErrorAt ref§ "{(by sorry : Nat)}"\n',
+            ),
+            (
+                "custom_postfix_symbol_spaced",
+                "import Lean\n"
+                'postfix:max "§" => fun (s : Lean.Syntax) => s\n'
+                'def f (ref : Lean.Syntax) : Lean.CoreM Unit := throwErrorAt ref § "{(by sorry : Nat)}"\n',
+            ),
+            (
+                "custom_delim_brackets",
+                "import Lean\n"
+                'syntax:max "⟪" term "⟫" : term\n'
+                "macro_rules | `(⟪$x⟫) => `($x)\n"
+                'def f (ref : Lean.Syntax) : Lean.CoreM Unit := throwErrorAt ⟪ref⟫ "{(by sorry : Nat)}"\n',
+            ),
+            (
+                "custom_word_prefix_max",
+                "import Lean\n"
+                'syntax:max "myref" term:max : term\n'
+                "macro_rules | `(myref $x) => `($x)\n"
+                'def f (ref : Lean.Syntax) : Lean.CoreM Unit := throwErrorAt myref ref "{(by sorry : Nat)}"\n',
+            ),
+            (
+                "custom_word_postfix_max",
+                "import Lean\n"
+                'postfix:max "asRef" => fun (s : Lean.Syntax) => s\n'
+                'def f (ref : Lean.Syntax) : Lean.CoreM Unit := throwErrorAt ref asRef "{(by sorry : Nat)}"\n',
+            ),
+            (
+                "custom_word_prefix_with_paren_and_interp",
+                "import Lean\n"
+                'syntax:max "myref" term:max : term\n'
+                "macro_rules | `(myref $_) => `(.missing)\n"
+                "def f (ref : Lean.Syntax) : Lean.CoreM Unit := do\n"
+                '  throwErrorAt myref (id ref) "{(by sorry : Nat)}"\n'
+                '  throwErrorAt myref s!"hi" "{(by sorry : Nat)}"\n',
+            ),
+            (
+                "custom_noprec_bracket_word_multiline_do",
+                "import Lean\n"
+                'syntax "myref" term "endref" : term\n'
+                "macro_rules | `(myref $x endref) => `($x)\n"
+                "def f (ref : Lean.Syntax) : Lean.CoreM Unit := do\n"
+                "  throwErrorAt myref\n"
+                "  ref\n"
+                "  endref\n"
+                '  "{(by sorry : Nat)}"\n',
+            ),
+            (
+                "custom_cmd_starter_end_and_rparen_and_unbalanced_lparen",
+                "import Lean\n"
+                'syntax:max "§" "end" : term\n'
+                "macro_rules | `(§ end) => `(.missing)\n"
+                'notation:max "§)" => Lean.Syntax.missing\n'
+                'notation:max "(" "magic" => Lean.Syntax.missing\n'
+                "def f1 : Lean.CoreM Unit := throwErrorAt §\nend\n"
+                '"{(by sorry : Nat)}"\n'
+                'def f2 : Lean.CoreM Unit := throwErrorAt §) "{(by sorry : Nat)}"\n'
+                'def f3 : Lean.CoreM Unit := throwErrorAt (magic "{(by sorry : Nat)}"\n',
+            ),
+            (
+                "custom_postfix_pipe_max",
+                "import Lean\n"
+                'postfix:max "<|" => fun (s : Lean.Syntax) => s\n'
+                'def f (ref : Lean.Syntax) : Lean.CoreM Unit := throwErrorAt ref <| "{(by sorry : Nat)}"\n',
+            ),
+            (
+                "named_at_custom_prefix_and_word",
+                "import Lean\n"
+                'prefix:max "§" => fun (s : Lean.Syntax) => s\n'
+                'syntax:max "myref" term:max : term\n'
+                "macro_rules | `(myref $x) => `($x)\n"
+                "def f (ref : Lean.Syntax) : Lean.CoreM Unit := do\n"
+                '  throwNamedErrorAt §ref lean.unknownIdentifier "{(by sorry : Nat)}"\n'
+                '  logNamedErrorAt myref ref lean.unknownIdentifier "{(by sorry : Nat)}"\n',
+            ),
+            (
+                "getElem_proof_depth_overflow_fails_closed",
+                "import Lean\n"
+                f'def f : Lean.CoreM Unit := throwErrorAt {deep_getelem} "{{(by sorry : Nat)}}"\n',
+            ),
+        ]
+        for label, src in unparseable_cases:
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as tmp:
+                repo = Path(tmp)
+                (repo / "T.lean").write_text(src, encoding="utf-8")
+                res = check_lean_repo(repo)
+                self.assertFalse(res["ok"], f"{label} must fail closed: {res}")
+                self.assertIn(
+                    "lean_unparseable_interp_macro",
+                    {f["code"] for f in res["findings"]},
+                    res["findings"],
+                )
+
+        # 4. Cross-file custom syntax atom propagation (scoped to transitive imports only)
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            (repo / "Helper.lean").write_text(
+                'syntax:max "myref1" term:max : term\n'
+                'syntax:max "myref2" term:max : term\n'
+                "macro_rules | `(myref1 $x) => `($x) | `(myref2 $x) => `($x)\n",
+                encoding="utf-8",
+            )
+            (repo / "Main.lean").write_text(
+                "import Lean\n"
+                "import Helper\n"
+                "def f (ref : Lean.Syntax) : Lean.CoreM Unit := do\n"
+                "  throwErrorAt myref1\n"
+                "  myref2\n"
+                "  ref\n"
+                '  "{(by sorry : Nat)}"\n',
+                encoding="utf-8",
+            )
+            (repo / "Unrelated.lean").write_text(
+                "import Lean\n"
+                "def g (ref : Lean.Syntax) (myref1 : Lean.MessageData) : Lean.CoreM String := do\n"
+                "  throwErrorAt ref myref1\n"
+                '  pure "ok"\n',
+                encoding="utf-8",
+            )
+            res = check_lean_repo(repo)
+            self.assertFalse(res["ok"], res)
+            file_codes = {(f["file"], f["code"]) for f in res["findings"]}
+            self.assertIn(("Main.lean", "lean_unparseable_interp_macro"), file_codes)
+            self.assertNotIn(("Unrelated.lean", "lean_unparseable_interp_macro"), file_codes)
+
+        # 5. Benign zero-false-positive controls
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            (repo / "BenignNew.lean").write_text(
+                "import Lean\n"
+                "instance : Coe Nat Lean.Syntax where coe _ := .missing\n"
+                "instance : Inv Lean.Syntax where inv s := s\n"
+                'def mkM : Lean.CoreM Lean.MessageData := pure "ok"\n'
+                "def f (ref : Lean.Syntax) (n : Nat) (refs : Array Lean.Syntax) (h : 0 < refs.size)\n"
+                "    (msg : Lean.MessageData) (c : Bool) : Lean.CoreM String := do\n"
+                '  if false then throwErrorAt \u2191n "ok"\n'
+                '  if false then throwErrorAt refs[0]\'h "ok"\n'
+                '  if false then throwErrorAt ref\u207b\u00b9 "ok"\n'
+                '  if false then throwErrorAt ref \u207b\u00b9 "ok"\n'
+                "  if false then throwErrorAt ref msg\n"
+                '  if false then throwErrorAt ref m!"hello {(1 : Nat)}"\n'
+                '  if false then throwErrorAt ref (msg ++ "ok")\n'
+                '  if false then throwErrorAt ref if c then "a" else "b"\n'
+                "  if false then throwErrorAt ref \u2190 mkM\n"
+                "  if false then throwNamedErrorAt ref lean.unknownIdentifier msg\n"
+                '  if false then logNamedWarningAt ref lean.unknownIdentifier (msg ++ "ok")\n'
+                '  pure "ok"\n'
+                'def boolAndCheck (b : Bool) : Bool := b && true\n'
+                'def notSyntaxHeader := syntax && "s!"\n',
+                encoding="utf-8",
+            )
+            res = check_lean_repo(repo)
+            self.assertTrue(res["ok"], res)
+            self.assertEqual(res["findings"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

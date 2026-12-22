@@ -371,7 +371,7 @@ function splitCommandSegments(commandLine) {
 
 function parseGitSubcommand(tokens) {
   if (tokens.length === 0) return null;
-  const first = path.basename(toPosix(tokens[0])).toLowerCase();
+  const first = path.posix.basename(toPosix(tokens[0])).toLowerCase();
   if (first !== "git" && first !== "git.exe") return null;
 
   let gitDirOverride = null;
@@ -737,16 +737,17 @@ function checkGitAddRules(gitCmd) {
 }
 
 function normalizeProtectedTarget(rawTok, repoRoot) {
-  let clean = toPosix(rawTok).trim().replace(/^["']|["']$/g, "");
-  if (!clean) return "";
+  const unquoted = toPosix(rawTok).trim().replace(/^["']|["']$/g, "");
+  if (!unquoted) return "";
+  if (/^\/+(?:\*\*?)?$/.test(unquoted)) return "/";
   // Strip trailing glob wildcards like packages/* or docs/**
-  clean = clean.replace(/\/+\*\*?$/, "").replace(/\/+$/, "");
+  let clean = unquoted.replace(/\/+\*\*?$/, "").replace(/\/+$/, "");
   clean = clean.replace(/^\.\//, "");
 
   // If absolute path inside repoRoot, convert to repo-relative
-  if (path.isAbsolute(rawTok)) {
+  if (path.isAbsolute(rawTok) || path.isAbsolute(clean)) {
     const rel = toRepoRelativePosix(clean, repoRoot).replace(/\/+$/, "");
-    clean = rel;
+    clean = rel === "" ? "." : rel;
   }
   return clean.toLowerCase();
 }
@@ -764,7 +765,7 @@ function checkDestructiveDeleteSegment(segment, tokens, repoRoot) {
     }
   }
 
-  const cmd = path.basename(toPosix(tokens[0])).toLowerCase();
+  const cmd = path.posix.basename(toPosix(tokens[0])).toLowerCase();
   let isRecursiveDelete = false;
   let candidateArgs = [];
 
@@ -803,7 +804,14 @@ function checkDestructiveDeleteSegment(segment, tokens, repoRoot) {
           }
           continue;
         }
-        if (tok.startsWith("-") || tok.startsWith("/")) continue;
+        if (tok.startsWith("-")) continue;
+        // Skip Windows cmd.exe short switches (/s, /q, /f, /a:h) without skipping POSIX absolute paths (/tmp/...)
+        if (
+          (cmd === "del" || cmd === "erase" || cmd === "rmdir" || cmd === "rd") &&
+          /^\/[a-z](?:[:=].*)?$/i.test(tok)
+        ) {
+          continue;
+        }
         // Handle comma-separated PowerShell paths: Remove-Item -Recurse packages,docs
         for (const piece of tok.split(",")) {
           if (piece.trim()) candidateArgs.push(piece.trim());
@@ -825,7 +833,13 @@ function checkDestructiveDeleteSegment(segment, tokens, repoRoot) {
 
   for (const arg of candidateArgs) {
     const norm = normalizeProtectedTarget(arg, repoRoot);
-    if (PROTECTED_DIRS.has(norm) || norm === "." || norm === "*" || norm === "") {
+    if (
+      PROTECTED_DIRS.has(norm) ||
+      norm === "." ||
+      norm === "*" ||
+      norm === "/" ||
+      norm === ""
+    ) {
       if (norm === "" && arg !== "." && arg !== "./" && arg !== ".\\") continue;
       return `[destructive-delete] Refusing destructive recursive deletion targeting protected path '${arg}'.`;
     }

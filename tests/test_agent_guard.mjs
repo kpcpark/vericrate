@@ -406,6 +406,7 @@ test("Rule (b): blocks writing/copying/staging gated bundles into packages/web/p
 test("Rule (c): blocks destructive recursive deletion of protected roots, allows dist/tmp cleanup", () => {
   const tmp = makeTempDir();
   try {
+    const absPackages = path.join(tmp, "packages");
     const blockedCmds = [
       "rm -rf packages/",
       "Remove-Item -Recurse -Force packs",
@@ -414,8 +415,17 @@ test("Rule (c): blocks destructive recursive deletion of protected roots, allows
       "rd /s /q schemas",
       "git rm -rf tests",
       "rm -rf docs/*",
-      `Remove-Item -Recurse -Force "${path.join(tmp, "packages")}"`,
+      `Remove-Item -Recurse -Force "${absPackages}"`,
+      `Remove-Item -Recurse -Force "${tmp}"`,
+      "Remove-Item -Recurse -Force /",
+      "rm -rf /",
     ];
+    // Also exercise leading-slash POSIX-style absolute paths on Windows when on the same drive
+    const slashAbsPackages = "/" + absPackages.replace(/^[A-Za-z]:[\\/]/, "").replace(/\\/g, "/");
+    if (path.resolve(slashAbsPackages).toLowerCase() === path.resolve(absPackages).toLowerCase()) {
+      blockedCmds.push(`Remove-Item -Recurse -Force "${slashAbsPackages}"`);
+      blockedCmds.push(`rd /s /q "${slashAbsPackages}"`);
+    }
     for (const cmd of blockedCmds) {
       const res = evaluateToolUse({
         workspacePaths: [tmp],
@@ -428,6 +438,7 @@ test("Rule (c): blocks destructive recursive deletion of protected roots, allows
       "Remove-Item -Recurse -Force packages\\web\\dist",
       "Remove-Item -Recurse -Force tmp\\scratch-build",
       "rm -rf packages/web/dist",
+      `Remove-Item -Recurse -Force "${path.join(tmp, "packages", "web", "dist")}"`,
       "Remove-Item -Force packages\\README.tmp",
     ];
     for (const cmd of allowedCmds) {

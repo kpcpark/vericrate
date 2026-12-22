@@ -360,6 +360,127 @@ class TestLeanChecker(unittest.TestCase):
                 {"Escaped.lean", "lean-toolchain", "formalization.yaml", "REVIEW_GUIDE.md", "lakefile.toml"},
             )
 
+    def test_bare_and_numeric_bang_operator_strings_cannot_bypass_lexer(self) -> None:
+        cases = [
+            (
+                "prefix_bang_operator_sorry",
+                'prefix:max "!" => fun (s : String) => s\n'
+                'def s := !"{"\n'
+                "theorem sneaky : False := by sorry\n"
+                'def t := "}"\n',
+                "lean_sorry",
+            ),
+            (
+                "infix_bang_space_sorry",
+                'infixl:65 "!" => fun (_ : Nat) (s : String) => s\n'
+                "def x := 1\n"
+                'def s := x !"{"\n'
+                "theorem sneaky : False := by sorry\n"
+                'def t := "}"\n',
+                "lean_sorry",
+            ),
+            (
+                "numeric_bang_sorry",
+                'infixl:65 "!" => fun (_ : Nat) (s : String) => s\n'
+                'def s := 1!"{"\n'
+                "theorem sneaky : False := by sorry\n"
+                'def t := "}"\n',
+                "lean_sorry",
+            ),
+            (
+                "unicode_sub_ident_interp_still_detected",
+                'def a := s₁!"{(by sorry : Nat)}"\n',
+                "lean_sorry",
+            ),
+        ]
+        for label, src, expected in cases:
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as tmp:
+                repo = Path(tmp)
+                (repo / "Bang.lean").write_text(src, encoding="utf-8")
+                res = check_lean_repo(repo)
+                self.assertFalse(res["ok"], f"{label} must fail closed: {res}")
+                self.assertIn(expected, {f["code"] for f in res["findings"]}, res["findings"])
+
+    def test_additional_lean4_trust_boundary_and_statement_import_bypasses_blocked(self) -> None:
+        cases = [
+            ("sorryAx_direct", "T.lean", "theorem fake : False := sorryAx False false\n", "lean_sorry"),
+            ("attribute_extern", "T.lean", 'def f (x : Nat) : Nat := x\nattribute [extern "foo"] f\n', "lean_extern_attr"),
+            ("attribute_impl", "T.lean", "def f (x : Nat) : Nat := x\ndef g (x : Nat) : Nat := x\nattribute [implemented_by g] f\n", "lean_implemented_by"),
+            ("attribute_multiline_impl", "T.lean", "def f (x : Nat) : Nat := x\ndef g (x : Nat) : Nat := x\nattribute [\n  implemented_by g\n] f\n", "lean_implemented_by"),
+            ("attribute_csimp", "T.lean", "def f (x : Nat) : Nat := x\ntheorem eq_f : f = f := rfl\nattribute [local csimp] eq_f\n", "lean_csimp_attr"),
+            ("partial_newline_def", "T.lean", "partial\ndef loop (n : Nat) : Nat := loop n\n", "lean_partial_def"),
+            ("partial_mutual_nl", "T.lean", "mutual\n  partial\n  def f (n : Nat) : Nat := g n\n  partial\n  def g (n : Nat) : Nat := f n\nend\n", "lean_partial_def"),
+            ("run_elab", "T.lean", "import Lean\nrun_elab return ()\n", "lean_run_cmd"),
+            ("run_meta", "T.lean", "import Lean\nrun_meta return ()\n", "lean_run_cmd"),
+            ("stmt_tab_import", "DemoStatement.lean", "import\tMyEvilProof\ndef Stmt : Prop := True\n", "statement_non_mathlib_import"),
+            ("stmt_mathlib_prefix_spoof", "DemoStatement.lean", "import MathlibEvil\ndef Stmt : Prop := True\n", "statement_non_mathlib_import"),
+            ("stmt_public_import", "DemoStatement.lean", "module\npublic import MyEvilProof\ndef Stmt : Prop := True\n", "statement_non_mathlib_import"),
+            ("stmt_import_all", "DemoStatement.lean", "module\nimport all MyEvilProof\ndef Stmt : Prop := True\n", "statement_non_mathlib_import"),
+            ("stmt_meta_import", "DemoStatement.lean", "module\nmeta import MyEvilProof\ndef Stmt : Prop := True\n", "statement_non_mathlib_import"),
+        ]
+        for label, fname, src, expected in cases:
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as tmp:
+                repo = Path(tmp)
+                (repo / fname).write_text(src, encoding="utf-8")
+                res = check_lean_repo(repo)
+                self.assertFalse(res["ok"], f"{label} must fail closed: {res}")
+                self.assertIn(expected, {f["code"] for f in res["findings"]}, res["findings"])
+
+    def test_symlinked_directory_escape_and_dangling_parent_fail_closed_mocked(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            outside_dir = base / "outside_dir"
+            outside_dir.mkdir()
+            (outside_dir / "Evil.lean").write_text("axiom backdoor : False\n", encoding="utf-8")
+
+            repo = base / "repo"
+            (repo / "src" / "Sub").mkdir(parents=True)
+            (repo / "src" / "Good.lean").write_text("theorem ok : True := trivial\n", encoding="utf-8")
+
+            orig_resolve = Path.resolve
+            orig_is_symlink = Path.is_symlink
+
+            def fake_resolve(self: Path, strict: bool = False) -> Path:
+                if self.name == "Sub" and self.parent.name == "src":
+                    return outside_dir.resolve()
+                return orig_resolve(self, strict=strict)
+
+            def fake_is_symlink(self: Path) -> bool:
+                if self.name in ("Sub", "dangling_parent"):
+                    return True
+                return orig_is_symlink(self)
+
+            with mock.patch.object(Path, "resolve", fake_resolve), mock.patch.object(
+                Path, "is_symlink", fake_is_symlink
+            ):
+                self.assertFalse(_is_within_root(repo / "dangling_parent" / "child", repo))
+                res = check_lean_repo(repo)
+
+            self.assertFalse(res["ok"])
+            symlink_files = {f["file"] for f in res["findings"] if f["code"] == "symlink_escape"}
+            self.assertIn("src/Sub", symlink_files)
+
+    @unittest.skipUnless(SYMLINKS_SUPPORTED, "OS does not permit unprivileged symlinks")
+    def test_real_symlinked_directory_escaping_repo_fails_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            outside_dir = base / "outside_dir"
+            outside_dir.mkdir()
+            (outside_dir / "Evil.lean").write_text("axiom backdoor : False\n", encoding="utf-8")
+
+            repo = base / "repo"
+            (repo / "src").mkdir(parents=True)
+            (repo / "src" / "Good.lean").write_text("theorem ok : True := trivial\n", encoding="utf-8")
+            os.symlink(outside_dir, repo / "src" / "Sub", target_is_directory=True)
+            os.symlink(repo / "missing_dir", repo / "dangling_parent", target_is_directory=True)
+
+            self.assertFalse(_is_within_root(repo / "dangling_parent" / "child", repo))
+            res = check_lean_repo(repo)
+            self.assertFalse(res["ok"])
+            symlink_files = {f["file"] for f in res["findings"] if f["code"] == "symlink_escape"}
+            self.assertIn("src/Sub", symlink_files)
+            self.assertIn("dangling_parent", symlink_files)
+
 
 if __name__ == "__main__":
     unittest.main()

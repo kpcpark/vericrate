@@ -1166,6 +1166,160 @@ class TestLeanKernelChecker(unittest.TestCase):
             self.assertNotIn(b"\r\n", raw_bytes, "CLI --receipt-out must write LF-only UTF-8 bytes")
             self.assertTrue(raw_bytes.endswith(b"\n"))
 
+    def test_lakefile_lean_escaped_and_dynamic_srcdir_and_toml_flat_table_fail_closed_before_lake_build(
+        self,
+    ) -> None:
+        hostile_lean_manifests = [
+            ("hex_escape_traversal", 'package evil where\n  srcDir := "a/\\x2e\\x2e/\\x2e\\x2e/outside"\n'),
+            ("unicode_escape_traversal", 'package evil where\n  srcDir := "a/\\u002e\\u002e/\\u002e\\u002e/outside"\n'),
+            ("nul_escape", 'package evil where\n  srcDir := "src/\\u0000evil"\n'),
+            ("interp_srcdir", 'package evil where\n  srcDir := s!"../outside"\n'),
+            ("dynamic_var_srcdir", 'def d := "../outside"\npackage evil where\n  srcDir := d\n'),
+            ("trailing_var_join", 'package evil where\n  srcDir := "../outside" / extra\n'),
+            ("concat_expr", 'package evil where\n  srcDir := "src" ++ "/../../outside"\n'),
+            ("second_segment_abs", 'package evil where\n  srcDir := "src" / "/etc"\n'),
+        ]
+        for label, manifest in hostile_lean_manifests:
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as tmp:
+                repo = Path(tmp) / "repo"
+                repo.mkdir()
+                (repo / "lakefile.lean").write_text(manifest, encoding="utf-8")
+                (repo / "Main.lean").write_text("theorem t : True := trivial\n", encoding="utf-8")
+                lake_called = False
+
+                def mock_runner(cmd: list[str], cwd: Path, timeout_sec: int) -> CommandResult:
+                    nonlocal lake_called
+                    lake_called = True
+                    return CommandResult(cmd, 0, "ok", "")
+
+                res = check_lean_kernel(repo, runner=mock_runner, oidc_env={})
+                self.assertFalse(res["ok"], f"{label} must fail closed: {res}")
+                self.assertFalse(lake_called, f"{label}: lake build must not run")
+                self.assertIn("invalid_lake_srcdir", {f["code"] for f in res["findings"]}, res["findings"])
+
+        # Valid lakefile.lean with quoted `srcDir :=` inside another option string and parenthesized `/` join
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "valid-lake"
+            (repo / "src" / "sub").mkdir(parents=True)
+            (repo / "lakefile.lean").write_text(
+                'package ok where\n  moreLeanArgs := #["srcDir := ../ignored"]\n  srcDir := ("src") / ("sub")\n',
+                encoding="utf-8",
+            )
+            errs: list[dict] = []
+            roots = discover_lake_src_dirs(repo, errors=errs)
+            self.assertEqual(errs, [])
+            self.assertEqual(roots, [(repo / "src" / "sub").resolve()])
+
+        # Hostile lakefile.toml flat table & scalar lean_lib section
+        for label, toml_src, expected in (
+            ("flat_lean_lib", 'name = "x"\n[lean_lib]\nname = "A"\nsrcDir = "../outside"\n', "invalid_lake_srcdir"),
+            ("scalar_lean_lib", 'name = "x"\nlean_lib = "../outside"\n', "lakefile_toml_parse_error"),
+        ):
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as tmp:
+                repo = Path(tmp) / "toml-bad"
+                repo.mkdir()
+                (repo / "lakefile.toml").write_text(toml_src, encoding="utf-8")
+                (repo / "Main.lean").write_text("theorem t : True := trivial\n", encoding="utf-8")
+                lake_called = False
+
+                def mock_runner_toml(cmd: list[str], cwd: Path, timeout_sec: int) -> CommandResult:
+                    nonlocal lake_called
+                    lake_called = True
+                    return CommandResult(cmd, 0, "ok", "")
+
+                res = check_lean_kernel(repo, runner=mock_runner_toml, oidc_env={})
+                self.assertFalse(res["ok"])
+                self.assertFalse(lake_called)
+                self.assertIn(expected, {f["code"] for f in res["findings"]})
+
+    def test_open_in_theorem_discovery_and_multiline_print_axioms_parsing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "open-thm"
+            repo.mkdir()
+            (repo / "OpenThm.lean").write_text(
+                "namespace N\nopen Classical in theorem foo_open : True := trivial\nend N\n",
+                encoding="utf-8",
+            )
+            _, thms = discover_lean_theorems(repo)
+            self.assertIn(("OpenThm", "N.foo_open"), thms)
+
+        multiline = (
+            "'N.big' depends on axioms: [propext,\n"
+            " Classical.choice,\n"
+            " Quot.sound,\n"
+            " customAxiom]\n"
+            "'N.pure' does not depend on any axioms\n"
+        )
+        parsed = parse_print_axioms_output(multiline)
+        self.assertEqual(
+            parsed,
+            {
+                "N.big": ["propext", "Classical.choice", "Quot.sound", "customAxiom"],
+                "N.pure": [],
+            },
+        )
+
+    def test_symlinked_subdir_inside_srcdir_fails_closed_before_lake_build_mocked(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "repo"
+            (repo / "src" / "Sub").mkdir(parents=True)
+            (repo / "other").mkdir(parents=True)
+            (repo / "lakefile.toml").write_text('name = "x"\nsrcDir = "src"\n', encoding="utf-8")
+            (repo / "src" / "Good.lean").write_text("theorem ok : True := trivial\n", encoding="utf-8")
+            (repo / "other" / "Hidden.lean").write_text("theorem h : True := trivial\n", encoding="utf-8")
+
+            orig_resolve = Path.resolve
+            orig_is_symlink = Path.is_symlink
+
+            def fake_resolve(self: Path, strict: bool = False) -> Path:
+                if self.name == "Sub" and self.parent.name == "src":
+                    return (repo / "other").resolve()
+                return orig_resolve(self, strict=strict)
+
+            def fake_is_symlink(self: Path) -> bool:
+                if self.name == "Sub" and self.parent.name == "src":
+                    return True
+                return orig_is_symlink(self)
+
+            lake_called = False
+
+            def mock_runner(cmd: list[str], cwd: Path, timeout_sec: int) -> CommandResult:
+                nonlocal lake_called
+                lake_called = True
+                return CommandResult(cmd, 0, "ok", "")
+
+            with mock.patch.object(Path, "resolve", fake_resolve), mock.patch.object(
+                Path, "is_symlink", fake_is_symlink
+            ):
+                res = check_lean_kernel(repo, runner=mock_runner, oidc_env={})
+
+            self.assertFalse(res["ok"])
+            self.assertFalse(lake_called)
+            self.assertIn("symlink_escape", {f["code"] for f in res["findings"]})
+
+    @unittest.skipUnless(SYMLINKS_SUPPORTED, "OS does not permit unprivileged symlinks")
+    def test_real_symlinked_subdir_inside_srcdir_fails_closed_before_lake_build(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "repo"
+            (repo / "src").mkdir(parents=True)
+            (repo / "other").mkdir(parents=True)
+            (repo / "lakefile.toml").write_text('name = "x"\nsrcDir = "src"\n', encoding="utf-8")
+            (repo / "src" / "Good.lean").write_text("theorem ok : True := trivial\n", encoding="utf-8")
+            (repo / "other" / "Hidden.lean").write_text("theorem h : True := trivial\n", encoding="utf-8")
+            os.symlink(repo / "other", repo / "src" / "Sub", target_is_directory=True)
+
+            lake_called = False
+
+            def mock_runner(cmd: list[str], cwd: Path, timeout_sec: int) -> CommandResult:
+                nonlocal lake_called
+                lake_called = True
+                return CommandResult(cmd, 0, "ok", "")
+
+            res = check_lean_kernel(repo, runner=mock_runner, oidc_env={})
+            self.assertFalse(res["ok"])
+            self.assertFalse(lake_called)
+            self.assertIn("symlink_escape", {f["code"] for f in res["findings"]})
+
 
 if __name__ == "__main__":
     unittest.main()

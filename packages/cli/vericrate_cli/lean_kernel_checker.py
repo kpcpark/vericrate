@@ -30,6 +30,7 @@ from . import ENGINE_VERSION
 from .lean_checker import (
     IGNORED_LEAN_DIRS,
     _is_within_root,
+    _walk_repo_lean_entries,
     check_lean_repo,
     lex_lean_source,
     strip_lean_comments_and_strings,
@@ -47,7 +48,7 @@ LEAN_IDENT_PATTERN = rf"{LEAN_IDENT_SEGMENT}(?:\.{LEAN_IDENT_SEGMENT})*"
 LEAN_IDENT_FULL_RE = re.compile(rf"^{LEAN_IDENT_PATTERN}$")
 LAKE_PKG_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]*$")
 
-# Matches `#print axioms` output lines from Lean 4 (including primed & Unicode names):
+# Matches `#print axioms` output lines from Lean 4 (including primed, Unicode, and multi-line wrapped lists):
 #   'Demo.main_thm' depends on axioms: [propext, Classical.choice, Quot.sound]
 #   'Demo.foo'' does not depend on any axioms
 AXIOMS_DEPENDS_RE = re.compile(
@@ -56,12 +57,25 @@ AXIOMS_DEPENDS_RE = re.compile(
 AXIOMS_NONE_RE = re.compile(
     r"^\s*(?:'([^\r\n]+)'|(\S+))\s+does\s+not\s+depend\s+on\s+any\s+axioms\s*$"
 )
+AXIOMS_ENTRY_RE = re.compile(
+    r"^[ \t]*(?:'([^\r\n]+)'|(\S+))[ \t]+(?:"
+    r"depends[ \t]+on[ \t]+axioms:[ \t]*\[([^\]]*)\]"
+    r"|"
+    r"(does[ \t]+not[ \t]+depend[ \t]+on[ \t]+any[ \t]+axioms)"
+    r")[ \t]*$",
+    re.MULTILINE,
+)
 
+_THEOREM_LINE_PREFIX = (
+    r"^\s*"
+    r"(?:(?:open|set_option|variable|universe)\b[^\n]*\bin[ \t]+)?"
+    r"(?:@\[[^\]]*\]\s*)*"
+)
 THEOREM_DECL_RE = re.compile(
-    rf"^\s*(?:@\[[^\]]*\]\s*)*(?:(?:protected|noncomputable)\s+)*(theorem|lemma)\s+({LEAN_IDENT_PATTERN})(?=$|[\s:({{\[⦃<]|\.\{{)"
+    rf"{_THEOREM_LINE_PREFIX}(?:(?:protected|noncomputable)\s+)*(theorem|lemma)\s+({LEAN_IDENT_PATTERN})(?=$|[\s:({{\[⦃<]|\.\{{)"
 )
 PRIVATE_THEOREM_RE = re.compile(
-    r"^\s*(?:@\[[^\]]*\]\s*)*(?:noncomputable\s+)?private\s+(?:noncomputable\s+)?(?:theorem|lemma)\b"
+    rf"{_THEOREM_LINE_PREFIX}(?:noncomputable\s+)?private\s+(?:noncomputable\s+)?(?:theorem|lemma)\b"
 )
 NAMESPACE_OPEN_RE = re.compile(rf"^\s*namespace\s+({LEAN_IDENT_PATTERN})(?=$|\s)")
 SECTION_OPEN_RE = re.compile(rf"^\s*(?:noncomputable\s+)?section(?:\s+({LEAN_IDENT_PATTERN}))?\s*$")
@@ -77,13 +91,7 @@ LAKEFILE_TOPLEVEL_DECL_RE = re.compile(
     r"def|abbrev|structure|inductive|class|instance|theorem|lemma|meta|macro|syntax|elab|"
     r"open|import|namespace|section|end|variable|set_option)\b"
 )
-LAKEFILE_SRCDIR_EXPR_RE = re.compile(
-    r'\bsrcDir\s*:=\s*'
-    r'(?:\(\s*)*'
-    r'(?:(?:System\.)?FilePath\.mk\s+(?:\(\s*)*|⟨\s*)?'
-    r'((?:r#*)?"([^"\r\n]+)"#*(?:\s*/\s*(?:r#*)?"([^"\r\n]+)"#*)*)'
-    r'(?![ \t]*/)'
-)
+LAKEFILE_SRCDIR_ASSIGN_RE = re.compile(r"\bsrcDir\s*:=")
 WINDOWS_DRIVE_RE = re.compile(r"^[A-Za-z]:")
 
 
@@ -223,59 +231,261 @@ def detect_git_commit_sha(
     if HEX40_RE.fullmatch(gh_sha):
         return gh_sha
 
-    resolved_repo = repo_dir.resolve()
-    git_dir: Path | None = None
-    for candidate_root in (resolved_repo, *resolved_repo.parents):
-        git_entry = candidate_root / ".git"
-        if git_entry.is_dir():
-            git_dir = git_entry
-            break
-        if git_entry.is_file():
-            content = git_entry.read_text(encoding="utf-8", errors="replace").strip()
-            if content.startswith("gitdir:"):
-                raw_dir = content.split(":", 1)[1].strip()
-                candidate = Path(raw_dir)
-                git_dir = (
-                    candidate if candidate.is_absolute() else (candidate_root / candidate).resolve()
-                )
+    try:
+        resolved_repo = repo_dir.resolve()
+        git_dir: Path | None = None
+        for candidate_root in (resolved_repo, *resolved_repo.parents):
+            git_entry = candidate_root / ".git"
+            if git_entry.is_dir():
+                git_dir = git_entry
                 break
+            if git_entry.is_file():
+                content = git_entry.read_text(encoding="utf-8", errors="replace").strip()
+                if content.startswith("gitdir:"):
+                    raw_dir = content.split(":", 1)[1].strip()
+                    candidate = Path(raw_dir)
+                    git_dir = (
+                        candidate if candidate.is_absolute() else (candidate_root / candidate).resolve()
+                    )
+                    break
 
-    if git_dir is None or not git_dir.is_dir():
-        return None
+        if git_dir is None or not git_dir.is_dir():
+            return None
 
-    head_file = git_dir / "HEAD"
-    if not head_file.is_file():
+        head_file = git_dir / "HEAD"
+        if not head_file.is_file():
+            return None
+        head_text = head_file.read_text(encoding="utf-8", errors="replace").strip()
+        if HEX40_RE.fullmatch(head_text.lower()):
+            return head_text.lower()
+        if head_text.startswith("ref:"):
+            ref_rel = head_text.split(":", 1)[1].strip()
+            ref_path = git_dir / Path(*ref_rel.split("/"))
+            if ref_path.is_file():
+                sha = ref_path.read_text(encoding="utf-8", errors="replace").strip().lower()
+                if HEX40_RE.fullmatch(sha):
+                    return sha
+            packed = git_dir / "packed-refs"
+            if packed.is_file():
+                for line in packed.read_text(encoding="utf-8", errors="replace").splitlines():
+                    if not line or line.startswith(("#", "^")):
+                        continue
+                    parts = line.strip().split(" ", 1)
+                    if len(parts) == 2 and parts[1].strip() == ref_rel and HEX40_RE.fullmatch(parts[0].lower()):
+                        return parts[0].lower()
+    except OSError:
         return None
-    head_text = head_file.read_text(encoding="utf-8", errors="replace").strip()
-    if HEX40_RE.fullmatch(head_text.lower()):
-        return head_text.lower()
-    if head_text.startswith("ref:"):
-        ref_rel = head_text.split(":", 1)[1].strip()
-        ref_path = git_dir / Path(*ref_rel.split("/"))
-        if ref_path.is_file():
-            sha = ref_path.read_text(encoding="utf-8", errors="replace").strip().lower()
-            if HEX40_RE.fullmatch(sha):
-                return sha
-        packed = git_dir / "packed-refs"
-        if packed.is_file():
-            for line in packed.read_text(encoding="utf-8", errors="replace").splitlines():
-                if not line or line.startswith(("#", "^")):
-                    continue
-                parts = line.strip().split(" ", 1)
-                if len(parts) == 2 and parts[1].strip() == ref_rel and HEX40_RE.fullmatch(parts[0].lower()):
-                    return parts[0].lower()
     return None
 
 
-def _extract_lakefile_srcdir(block: str) -> str | None:
-    """Extract a static string or `/` path-joined `srcDir` expression from a `lakefile.lean` block."""
-    match = LAKEFILE_SRCDIR_EXPR_RE.search(block)
-    if not match:
+def _decode_lean_string_literal(raw_inner: str, *, is_raw: bool) -> str | None:
+    """Decode a Lean 4 string literal's escape sequences (returning None on malformed escapes)."""
+    if is_raw:
+        return raw_inner
+    out: list[str] = []
+    i = 0
+    n = len(raw_inner)
+    while i < n:
+        ch = raw_inner[i]
+        if ch != "\\":
+            out.append(ch)
+            i += 1
+            continue
+        if i + 1 >= n:
+            return None
+        esc = raw_inner[i + 1]
+        if esc in ("\\", '"', "'"):
+            out.append(esc)
+            i += 2
+        elif esc == "n":
+            out.append("\n")
+            i += 2
+        elif esc == "r":
+            out.append("\r")
+            i += 2
+        elif esc == "t":
+            out.append("\t")
+            i += 2
+        elif esc == "x" and i + 3 < n:
+            hex2 = raw_inner[i + 2 : i + 4]
+            if all(c in "0123456789abcdefABCDEF" for c in hex2):
+                out.append(chr(int(hex2, 16)))
+                i += 4
+            else:
+                return None
+        elif esc == "u" and i + 5 < n:
+            hex4 = raw_inner[i + 2 : i + 6]
+            if all(c in "0123456789abcdefABCDEF" for c in hex4):
+                out.append(chr(int(hex4, 16)))
+                i += 6
+            else:
+                return None
+        else:
+            return None
+    return "".join(out)
+
+
+def _parse_lakefile_srcdir_rhs(block: str, start_idx: int) -> str | None:
+    """Parse a static Lean 4 `srcDir` RHS expression (string/raw-string/`/`-joined literals).
+
+    Returns None on any dynamic expression, interpolated string, or invalid escape so callers fail closed.
+    """
+    n = len(block)
+    i = start_idx
+
+    def _skip_ws(pos: int, *, allow_nl: bool = False) -> int:
+        chars = " \t\r\n" if allow_nl else " \t"
+        while pos < n and block[pos] in chars:
+            pos += 1
+        return pos
+
+    i = _skip_ws(i, allow_nl=True)
+    paren_depth = 0
+    angle_depth = 0
+
+    def _consume_wrappers(pos: int) -> int:
+        nonlocal paren_depth, angle_depth
+        while pos < n:
+            pos = _skip_ws(pos)
+            if pos < n and block[pos] == "(":
+                paren_depth += 1
+                pos += 1
+                continue
+            if pos < n and block[pos] == "⟨":
+                angle_depth += 1
+                pos += 1
+                continue
+            mk_match = re.match(r"(?:System\.)?FilePath\.mk(?=\s|\(|⟨|\"|r#*\"|$)", block[pos:])
+            if mk_match:
+                pos += mk_match.end()
+                continue
+            break
+        return pos
+
+    segments: list[str] = []
+    while True:
+        i = _consume_wrappers(i)
+        if i >= n:
+            return None
+
+        # Parse either a Lean raw string `r#*"..."#*` or plain string `"..."`
+        decoded: str | None = None
+        if block[i] == "r":
+            j = i + 1
+            while j < n and block[j] == "#":
+                j += 1
+            if j >= n or block[j] != '"':
+                return None
+            hashes = j - (i + 1)
+            k = j + 1
+            found_close = False
+            while k < n:
+                if block[k] in ("\r", "\n"):
+                    return None
+                close_end = k + 1 + hashes
+                if block[k] == '"' and (
+                    hashes == 0 or (close_end <= n and block[k + 1 : close_end] == "#" * hashes)
+                ):
+                    decoded = _decode_lean_string_literal(block[j + 1 : k], is_raw=True)
+                    i = close_end
+                    found_close = True
+                    break
+                k += 1
+            if not found_close or decoded is None:
+                return None
+        elif block[i] == '"':
+            k = i + 1
+            found_close = False
+            while k < n:
+                ch = block[k]
+                if ch in ("\r", "\n"):
+                    return None
+                if ch == "\\":
+                    if k + 1 >= n or block[k + 1] in ("\r", "\n"):
+                        return None
+                    k += 2
+                    continue
+                if ch == '"':
+                    decoded = _decode_lean_string_literal(block[i + 1 : k], is_raw=False)
+                    i = k + 1
+                    found_close = True
+                    break
+                k += 1
+            if not found_close or decoded is None:
+                return None
+        else:
+            return None
+
+        segments.append(decoded)
+
+        # Consume optional type ascription and closing delimiters `)` / `⟩`
+        while i < n:
+            i = _skip_ws(i)
+            if i < n and block[i] == ":" and paren_depth > 0:
+                type_match = re.match(r":\s*(?:System\.)?FilePath\b", block[i:])
+                if not type_match:
+                    return None
+                i += type_match.end()
+                continue
+            if i < n and block[i] == ")" and paren_depth > 0:
+                paren_depth -= 1
+                i += 1
+                continue
+            if i < n and block[i] == "⟩" and angle_depth > 0:
+                angle_depth -= 1
+                i += 1
+                continue
+            break
+
+        i = _skip_ws(i)
+        if i < n and block[i] == "/":
+            i += 1
+            i = _skip_ws(i, allow_nl=True)
+            continue
+        break
+
+    if paren_depth != 0 or angle_depth != 0:
         return None
-    segments = [seg.strip() for seg in re.findall(r'"([^"\r\n]+)"', match.group(1)) if seg.strip()]
+
+    # Ensure no trailing unparsed expression tokens remain on the same line (e.g. `++ ...`, `/ var`)
+    i = _skip_ws(i)
+    if i < n and block[i] not in ("\n", "\r", ",", "}", ";"):
+        return None
+
     if not segments:
         return None
-    return "/".join(segments)
+    if len(segments) == 1:
+        seg = segments[0]
+        if any(unicodedata.category(ch)[0] == "C" or _is_variation_selector(ch) for ch in seg):
+            return seg
+        return "." if not seg.strip() else seg.strip()
+
+    cleaned_segs: list[str] = []
+    for idx, seg in enumerate(segments):
+        if any(unicodedata.category(ch)[0] == "C" or _is_variation_selector(ch) for ch in seg):
+            return seg
+        stripped = seg.strip()
+        if not stripped:
+            return None
+        if idx > 0 and (
+            stripped.startswith(("/", "\\")) or WINDOWS_DRIVE_RE.match(stripped)
+        ):
+            return None
+        cleaned_segs.append(stripped)
+    return "/".join(cleaned_segs)
+
+
+def _extract_lakefile_srcdir(block: str) -> tuple[bool, str | None]:
+    """Inspect a comment-stripped `lakefile.lean` block for `srcDir := ...`.
+
+    Returns `(has_srcdir_assignment, parsed_value)`. When `has_srcdir_assignment` is True
+    and `parsed_value` is None, the assignment was dynamic/unparseable and must fail closed.
+    """
+    stripped = strip_lean_comments_and_strings(block)
+    match = LAKEFILE_SRCDIR_ASSIGN_RE.search(stripped)
+    if not match:
+        return False, None
+    return True, _parse_lakefile_srcdir_rhs(block, match.end())
 
 
 def _safe_resolve_subdir(base_dir: Path, raw_subdir: str, repo_root: Path) -> Path | None:
@@ -377,17 +587,24 @@ def discover_lake_src_dirs(
         pkg_root = repo_root
         for kind, block in blocks:
             if kind == "package":
-                raw_src = _extract_lakefile_srcdir(block)
-                if raw_src is not None:
-                    resolved = _safe_resolve_subdir(repo_root, raw_src, repo_root)
-                    if resolved is not None:
-                        pkg_root = resolved
-                    else:
+                has_src, raw_src = _extract_lakefile_srcdir(block)
+                if has_src:
+                    if raw_src is None:
                         _add_error(
                             "invalid_lake_srcdir",
                             "lakefile.lean",
-                            f"Unsafe or escaping Lake package srcDir {raw_src!r} rejected (fail-closed)",
+                            "Dynamic or unparseable Lake package srcDir expression rejected (fail-closed)",
                         )
+                    else:
+                        resolved = _safe_resolve_subdir(repo_root, raw_src, repo_root)
+                        if resolved is not None:
+                            pkg_root = resolved
+                        else:
+                            _add_error(
+                                "invalid_lake_srcdir",
+                                "lakefile.lean",
+                                f"Unsafe or escaping Lake package srcDir {raw_src!r} rejected (fail-closed)",
+                            )
 
         target_roots: list[Path] = []
         has_targets = False
@@ -395,17 +612,24 @@ def discover_lake_src_dirs(
         for kind, block in blocks:
             if kind in ("lean_lib", "lean_exe"):
                 has_targets = True
-                raw_src = _extract_lakefile_srcdir(block)
-                if raw_src is not None:
-                    resolved = _safe_resolve_subdir(pkg_root, raw_src, repo_root)
-                    if resolved is not None:
-                        target_roots.append(resolved)
-                    else:
+                has_src, raw_src = _extract_lakefile_srcdir(block)
+                if has_src:
+                    if raw_src is None:
                         _add_error(
                             "invalid_lake_srcdir",
                             "lakefile.lean",
-                            f"Unsafe or escaping Lake {kind} srcDir {raw_src!r} rejected (fail-closed)",
+                            f"Dynamic or unparseable Lake {kind} srcDir expression rejected (fail-closed)",
                         )
+                    else:
+                        resolved = _safe_resolve_subdir(pkg_root, raw_src, repo_root)
+                        if resolved is not None:
+                            target_roots.append(resolved)
+                        else:
+                            _add_error(
+                                "invalid_lake_srcdir",
+                                "lakefile.lean",
+                                f"Unsafe or escaping Lake {kind} srcDir {raw_src!r} rejected (fail-closed)",
+                            )
                 else:
                     any_target_inherits_pkg = True
 
@@ -465,11 +689,31 @@ def discover_lake_src_dirs(
         any_target_inherits_pkg = False
         for section_key in ("lean_lib", "lean_exe"):
             section = data.get(section_key)
+            if section is None:
+                continue
             entries: list[dict[str, Any]] = []
             if isinstance(section, list):
-                entries = [e for e in section if isinstance(e, dict)]
+                for item in section:
+                    if isinstance(item, dict):
+                        entries.append(item)
+                    else:
+                        _add_error(
+                            "lakefile_toml_parse_error",
+                            "lakefile.toml",
+                            f"Invalid non-table entry in Lake {section_key} array rejected (fail-closed)",
+                        )
             elif isinstance(section, dict):
-                entries = [v for v in section.values() if isinstance(v, dict)]
+                if "srcDir" in section:
+                    entries.append(section)
+                for v in section.values():
+                    if isinstance(v, dict):
+                        entries.append(v)
+            else:
+                _add_error(
+                    "lakefile_toml_parse_error",
+                    "lakefile.toml",
+                    f"Invalid Lake {section_key} section type {type(section).__name__} rejected (fail-closed)",
+                )
 
             for entry in entries:
                 has_targets = True
@@ -553,17 +797,49 @@ def _module_name_for_lean_file(
 
 
 def _check_srcdir_symlinks(repo_dir: Path, src_roots: list[Path]) -> list[dict[str, Any]]:
-    """Pre-check that no `.lean` file lexically inside a Lake `srcDir` escapes via symlinks."""
+    """Pre-check that no `.lean` file or directory lexically inside a Lake `srcDir` escapes via symlinks."""
     repo_root = repo_dir.resolve()
     findings: list[dict[str, Any]] = []
-    for path in sorted(
-        repo_root.rglob("*.lean"),
-        key=lambda p: p.relative_to(repo_root).as_posix(),
-    ):
+    flagged: set[str] = set()
+
+    lean_files, internal_symlink_dirs, escaping_symlinks = _walk_repo_lean_entries(repo_root)
+
+    for esc_path, reason in escaping_symlinks:
+        rel_posix = esc_path.relative_to(repo_root).as_posix()
+        if rel_posix not in flagged:
+            flagged.add(rel_posix)
+            findings.append(
+                {
+                    "severity": "error",
+                    "code": "symlink_escape",
+                    "file": rel_posix,
+                    "line": 1,
+                    "message": f"Symlink {rel_posix!r} {reason}",
+                }
+            )
+
+    for sym_dir in internal_symlink_dirs:
+        rel_posix = sym_dir.relative_to(repo_root).as_posix()
+        for root in src_roots:
+            if sym_dir.is_relative_to(root):
+                if rel_posix not in flagged:
+                    flagged.add(rel_posix)
+                    findings.append(
+                        {
+                            "severity": "error",
+                            "code": "symlink_escape",
+                            "file": rel_posix,
+                            "line": 1,
+                            "message": (
+                                f"Symlinked directory {rel_posix!r} inside Lake srcDir is rejected (fail-closed)"
+                            ),
+                        }
+                    )
+                break
+
+    for path in lean_files:
         rel = path.relative_to(repo_root)
         rel_posix = rel.as_posix()
-        if any(part in IGNORED_LEAN_DIRS for part in rel.parts):
-            continue
         if rel.parts == ("lakefile.lean",):
             continue
 
@@ -574,28 +850,32 @@ def _check_srcdir_symlinks(repo_dir: Path, src_roots: list[Path]) -> list[dict[s
                 break
 
         if not _is_within_root(path, repo_root):
-            findings.append(
-                {
-                    "severity": "error",
-                    "code": "symlink_escape",
-                    "file": rel_posix,
-                    "line": 1,
-                    "message": f"Symlink {rel_posix!r} resolves outside repository root (fail-closed)",
-                }
-            )
+            if rel_posix not in flagged:
+                flagged.add(rel_posix)
+                findings.append(
+                    {
+                        "severity": "error",
+                        "code": "symlink_escape",
+                        "file": rel_posix,
+                        "line": 1,
+                        "message": f"Symlink {rel_posix!r} resolves outside repository root (fail-closed)",
+                    }
+                )
             continue
         if lexical_root is not None and not _is_within_root(path, lexical_root):
-            findings.append(
-                {
-                    "severity": "error",
-                    "code": "symlink_escape",
-                    "file": rel_posix,
-                    "line": 1,
-                    "message": (
-                        f"Symlinked Lean file {rel_posix!r} inside Lake srcDir resolves outside its source root (fail-closed)"
-                    ),
-                }
-            )
+            if rel_posix not in flagged:
+                flagged.add(rel_posix)
+                findings.append(
+                    {
+                        "severity": "error",
+                        "code": "symlink_escape",
+                        "file": rel_posix,
+                        "line": 1,
+                        "message": (
+                            f"Symlinked Lean file {rel_posix!r} inside Lake srcDir resolves outside its source root (fail-closed)"
+                        ),
+                    }
+                )
     return findings
 
 
@@ -612,15 +892,46 @@ def discover_lean_theorems(
     seen_modules: set[str] = set()
     theorems: list[tuple[str, str]] = []
     seen_theorems: set[tuple[str, str]] = set()
+    flagged_symlinks: set[str] = set()
 
-    for path in sorted(
-        repo_root.rglob("*.lean"),
-        key=lambda p: p.relative_to(repo_root).as_posix(),
-    ):
+    lean_files, internal_symlink_dirs, escaping_symlinks = _walk_repo_lean_entries(repo_root)
+
+    if errors is not None:
+        for esc_path, reason in escaping_symlinks:
+            rel_posix = esc_path.relative_to(repo_root).as_posix()
+            if rel_posix not in flagged_symlinks:
+                flagged_symlinks.add(rel_posix)
+                errors.append(
+                    {
+                        "severity": "error",
+                        "code": "symlink_escape",
+                        "file": rel_posix,
+                        "line": 1,
+                        "message": f"Symlink {rel_posix!r} {reason}",
+                    }
+                )
+        for sym_dir in internal_symlink_dirs:
+            rel_posix = sym_dir.relative_to(repo_root).as_posix()
+            for root in roots:
+                if sym_dir.is_relative_to(root):
+                    if rel_posix not in flagged_symlinks:
+                        flagged_symlinks.add(rel_posix)
+                        errors.append(
+                            {
+                                "severity": "error",
+                                "code": "symlink_escape",
+                                "file": rel_posix,
+                                "line": 1,
+                                "message": (
+                                    f"Symlinked directory {rel_posix!r} inside Lake srcDir is rejected (fail-closed)"
+                                ),
+                            }
+                        )
+                    break
+
+    for path in lean_files:
         rel = path.relative_to(repo_root)
         rel_posix = rel.as_posix()
-        if any(part in IGNORED_LEAN_DIRS for part in rel.parts):
-            continue
         if rel.parts == ("lakefile.lean",):
             continue
 
@@ -631,7 +942,8 @@ def discover_lean_theorems(
                 break
 
         if not _is_within_root(path, repo_root):
-            if errors is not None:
+            if errors is not None and rel_posix not in flagged_symlinks:
+                flagged_symlinks.add(rel_posix)
                 errors.append(
                     {
                         "severity": "error",
@@ -644,7 +956,8 @@ def discover_lean_theorems(
             continue
 
         if lexical_root is not None and not _is_within_root(path, lexical_root):
-            if errors is not None:
+            if errors is not None and rel_posix not in flagged_symlinks:
+                flagged_symlinks.add(rel_posix)
                 errors.append(
                     {
                         "severity": "error",
@@ -746,7 +1059,7 @@ def parse_print_axioms_output(
     *,
     conflicts: list[str] | None = None,
 ) -> dict[str, list[str]]:
-    """Parse Lean 4 `#print axioms` output into `{theorem_name: [axiom, ...]}`.
+    """Parse Lean 4 `#print axioms` output into `{theorem_name: [axiom, ...]}` (including multi-line wrapped lists).
 
     Never overwrites or erases previously observed axioms on duplicate theorem output
     (unions axioms in encounter order and optionally records conflicting duplicates).
@@ -755,37 +1068,25 @@ def parse_print_axioms_output(
     first_seen: dict[str, frozenset[str]] = {}
     seen_conflicts: set[str] = set()
     clean_out = ANSI_ESCAPE_RE.sub("", stdout)
-    for line in clean_out.splitlines():
-        m_dep = AXIOMS_DEPENDS_RE.match(line)
-        if m_dep:
-            thm = (m_dep.group(1) or m_dep.group(2)).strip()
-            raw_list = m_dep.group(3).strip()
+    for match in AXIOMS_ENTRY_RE.finditer(clean_out):
+        thm = (match.group(1) or match.group(2)).strip()
+        if match.group(4) is not None:
+            axioms: list[str] = []
+        else:
+            raw_list = (match.group(3) or "").strip()
             axioms = [a.strip() for a in raw_list.split(",") if a.strip()] if raw_list else []
-            current_set = frozenset(axioms)
-            if thm in first_seen:
-                if first_seen[thm] != current_set and thm not in seen_conflicts:
-                    seen_conflicts.add(thm)
-                    if conflicts is not None:
-                        conflicts.append(thm)
-            else:
-                first_seen[thm] = current_set
-            existing = parsed.setdefault(thm, [])
-            for ax in axioms:
-                if ax not in existing:
-                    existing.append(ax)
-            continue
-        m_none = AXIOMS_NONE_RE.match(line)
-        if m_none:
-            thm = (m_none.group(1) or m_none.group(2)).strip()
-            current_set = frozenset()
-            if thm in first_seen:
-                if first_seen[thm] != current_set and thm not in seen_conflicts:
-                    seen_conflicts.add(thm)
-                    if conflicts is not None:
-                        conflicts.append(thm)
-            else:
-                first_seen[thm] = current_set
-            parsed.setdefault(thm, [])
+        current_set = frozenset(axioms)
+        if thm in first_seen:
+            if first_seen[thm] != current_set and thm not in seen_conflicts:
+                seen_conflicts.add(thm)
+                if conflicts is not None:
+                    conflicts.append(thm)
+        else:
+            first_seen[thm] = current_set
+        existing = parsed.setdefault(thm, [])
+        for ax in axioms:
+            if ax not in existing:
+                existing.append(ax)
     return parsed
 
 

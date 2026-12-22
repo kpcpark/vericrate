@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -46,19 +47,22 @@ _LEAN_DECL_PREFIX = (
 )
 
 TRUST_BOUNDARY_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
-    ("sorry", re.compile(r"\bsorry\b")),
+    ("sorry", re.compile(r"\b(?:sorry|sorryAx)\b")),
     ("custom_axiom", re.compile(rf"{_LEAN_DECL_PREFIX}axiom\s+")),
     ("native_decide", re.compile(r"\bnative_decide\b")),
-    ("unsafe", re.compile(rf"{_LEAN_DECL_PREFIX}(?:partial[ \t]+)?unsafe\s+")),
-    ("implemented_by", re.compile(r"@\[[^\]]*\bimplemented_by\b")),
-    ("extern_attr", re.compile(r"@\[[^\]]*\bextern\b")),
-    ("csimp_attr", re.compile(r"@\[[^\]]*\bcsimp\b")),
-    ("partial_def", re.compile(rf"{_LEAN_DECL_PREFIX}(?:unsafe[ \t]+)?partial[ \t]+def\b")),
+    ("unsafe", re.compile(rf"{_LEAN_DECL_PREFIX}(?:partial\s+)?unsafe\s+")),
+    ("implemented_by", re.compile(r"(?:@|\battribute\s+)\[[^\]]*\bimplemented_by\b")),
+    ("extern_attr", re.compile(r"(?:@|\battribute\s+)\[[^\]]*\bextern\b")),
+    ("csimp_attr", re.compile(r"(?:@|\battribute\s+)\[[^\]]*\bcsimp\b")),
+    ("partial_def", re.compile(rf"{_LEAN_DECL_PREFIX}(?:unsafe\s+)?partial\s+def\b")),
     ("io_call", re.compile(r"\bIO\.")),
-    ("run_cmd", re.compile(rf"{_LEAN_DECL_PREFIX}run_cmd\b")),
+    ("run_cmd", re.compile(rf"{_LEAN_DECL_PREFIX}(?:run_cmd|run_elab|run_meta)\b")),
 ]
 
 TACTIC_PROOF_PATTERN = re.compile(r":=\s*by\b")
+STATEMENT_IMPORT_RE = re.compile(
+    r"^(?:(?:public|meta)\s+)*import(?:\s+all)?\s+(\S+)"
+)
 HEX64_PATTERN = re.compile(r"\b[0-9a-fA-F]{64}\b")
 LEAN_CHAR_LITERAL_RE = re.compile(
     r"'(?:[^'\\\r\n]|\\(?:x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|[^\r\n]))'"
@@ -78,12 +82,130 @@ def _is_within_root(path: Path, root: Path) -> bool:
         resolved_strict = path.resolve(strict=True)
     except FileNotFoundError:
         try:
-            return not path.is_symlink()
-        except OSError:
+            cur = path
+            while True:
+                if cur.is_symlink():
+                    try:
+                        cur_target = cur.resolve(strict=True)
+                    except (OSError, RuntimeError):
+                        return False
+                    if not cur_target.is_relative_to(resolved_root):
+                        return False
+                if cur == root or cur == resolved_root or cur.parent == cur:
+                    break
+                cur = cur.parent
+            return True
+        except (OSError, RuntimeError):
             return False
     except (OSError, RuntimeError):
         return False
     return resolved_strict.is_relative_to(resolved_root)
+
+
+def _walk_repo_lean_entries(
+    repo_dir: Path,
+) -> tuple[list[Path], list[Path], list[tuple[Path, str]]]:
+    """Walk `repo_dir` without following directory symlinks (skipping `IGNORED_LEAN_DIRS`).
+
+    Returns `(lean_files, internal_symlink_dirs, escaping_symlinks)` sorted deterministically:
+      - `lean_files`: regular or in-root symlinked `.lean` file paths inside `repo_dir`
+      - `internal_symlink_dirs`: symlinked directories resolving safely inside `repo_dir`
+      - `escaping_symlinks`: `(path, reason)` for escaping, dangling, cyclic, or unreadable symlinks/entries
+    """
+    resolved_root = repo_dir.resolve()
+    lean_files: list[Path] = []
+    internal_symlink_dirs: list[Path] = []
+    escaping_symlinks: list[tuple[Path, str]] = []
+
+    stack: list[Path] = [resolved_root]
+    while stack:
+        cur_dir = stack.pop()
+        try:
+            with os.scandir(cur_dir) as it:
+                entries = sorted(it, key=lambda e: e.name)
+        except OSError:
+            escaping_symlinks.append((cur_dir, "Unable to scan directory safely inside repository root"))
+            continue
+
+        subdirs: list[Path] = []
+        for entry in entries:
+            if entry.name in IGNORED_LEAN_DIRS:
+                continue
+            entry_path = Path(entry.path)
+            try:
+                is_link = entry.is_symlink() or entry_path.is_symlink()
+            except OSError:
+                escaping_symlinks.append((entry_path, "Unable to inspect path safely inside repository root"))
+                continue
+
+            if is_link:
+                if not _is_within_root(entry_path, resolved_root):
+                    escaping_symlinks.append(
+                        (
+                            entry_path,
+                            "resolves outside repository root, is dangling, or forms a loop (fail-closed)",
+                        )
+                    )
+                    continue
+                try:
+                    is_dir_target = entry_path.is_dir()
+                except OSError:
+                    escaping_symlinks.append(
+                        (entry_path, "Unable to inspect symlink target safely inside repository root")
+                    )
+                    continue
+                if is_dir_target:
+                    try:
+                        resolved_target = entry_path.resolve(strict=True)
+                        if cur_dir.resolve(strict=False).is_relative_to(resolved_target):
+                            escaping_symlinks.append(
+                                (entry_path, "forms a directory symlink cycle inside repository root (fail-closed)")
+                            )
+                            continue
+                    except (OSError, RuntimeError):
+                        escaping_symlinks.append(
+                            (entry_path, "forms a symlink loop or unreadable directory target (fail-closed)")
+                        )
+                        continue
+                    internal_symlink_dirs.append(entry_path)
+                elif entry.name.endswith(".lean"):
+                    lean_files.append(entry_path)
+                continue
+
+            try:
+                is_dir = entry.is_dir(follow_symlinks=False)
+            except OSError:
+                escaping_symlinks.append((entry_path, "Unable to inspect path safely inside repository root"))
+                continue
+
+            if is_dir:
+                subdirs.append(entry_path)
+            elif entry.name.endswith(".lean"):
+                lean_files.append(entry_path)
+
+        # Push in reverse order so DFS visits alphabetically
+        for sd in reversed(subdirs):
+            stack.append(sd)
+
+    lean_files.sort(key=lambda p: p.relative_to(resolved_root).as_posix())
+    internal_symlink_dirs.sort(key=lambda p: p.relative_to(resolved_root).as_posix())
+    escaping_symlinks.sort(key=lambda item: item[0].relative_to(resolved_root).as_posix())
+    return lean_files, internal_symlink_dirs, escaping_symlinks
+
+
+def _has_ident_prefix_before_bang(source: str, bang_idx: int) -> bool:
+    """Return True iff `source[bang_idx]` ('!') is immediately preceded by a Lean identifier token
+    (e.g. `s!`, `m!`, `f!`, `my1!`, `s₁!`), rather than whitespace, an operator, or a numeric literal."""
+    if bang_idx <= 0:
+        return False
+    prev = source[bang_idx - 1]
+    if not (prev.isalnum() or prev in ("_", "'")):
+        return False
+    start = bang_idx - 1
+    while start > 0 and (source[start - 1].isalnum() or source[start - 1] in ("_", "'", "!", "?")):
+        start -= 1
+    first = source[start]
+    return first == "_" or (first.isalpha() and not first.isdigit())
 
 
 @dataclass(frozen=True)
@@ -238,7 +360,7 @@ def lex_lean_source(source: str, *, strip_strings: bool = True) -> LeanLexResult
                 i = j + 1
                 continue
 
-        if ch == "!" and nxt == '"':
+        if ch == "!" and nxt == '"' and _has_ident_prefix_before_bang(source, i):
             string_mode = "interp"
             string_start_line = line
             out.append('!"')
@@ -348,12 +470,16 @@ def _check_statement_file(rel_posix: str, cleaned: str) -> list[dict[str, Any]]:
                 "message": "Proof-free Statement file must not contain tactic proof (`:= by`)",
             }
         )
-    # Check imports are Mathlib/Std/Init/Batteries only
+    # Check imports are Mathlib/Std/Init/Batteries/Aesop/Qq only (incl. Lean 4 `module` import forms)
     for line_no, line in enumerate(cleaned.splitlines(), start=1):
         stripped = line.strip()
-        if stripped.startswith("import "):
-            mod = stripped[len("import ") :].strip().split()[0]
-            if not mod.startswith(ALLOWED_STATEMENT_IMPORT_PREFIXES):
+        imp_match = STATEMENT_IMPORT_RE.match(stripped)
+        if imp_match:
+            mod = imp_match.group(1)
+            if not any(
+                mod == prefix or mod.startswith(prefix + ".")
+                for prefix in ALLOWED_STATEMENT_IMPORT_PREFIXES
+            ):
                 findings.append(
                     {
                         "severity": "error",
@@ -555,11 +681,22 @@ def check_lean_repo(repo_dir: Path) -> dict[str, Any]:
 
     findings: list[dict[str, Any]] = []
     flagged_symlinks: set[str] = set()
+    walked_lean, _, escaping_symlinks = _walk_repo_lean_entries(repo_dir)
+    for esc_path, reason in escaping_symlinks:
+        rel_esc = esc_path.relative_to(repo_dir).as_posix()
+        if rel_esc not in flagged_symlinks:
+            flagged_symlinks.add(rel_esc)
+            findings.append(
+                {
+                    "severity": "error",
+                    "code": "symlink_escape",
+                    "file": rel_esc,
+                    "line": 1,
+                    "message": f"Symlink {rel_esc!r} {reason}",
+                }
+            )
     lean_files: list[Path] = []
-    for path in sorted(repo_dir.rglob("*.lean")):
-        rel = path.relative_to(repo_dir)
-        if any(part in IGNORED_LEAN_DIRS for part in rel.parts):
-            continue
+    for path in walked_lean:
         if not _check_safe_repo_file(path, repo_dir, findings, flagged_paths=flagged_symlinks):
             continue
         lean_files.append(path)

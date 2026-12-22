@@ -62,6 +62,7 @@ def _escape_md_cell(val: Any) -> str:
     text = _strip_md_controls(val)
     return (
         text.replace("&", "&amp;")
+        .replace("\\", "\\\\")
         .replace("<", "&lt;")
         .replace(">", "&gt;")
         .replace("[", "\\[")
@@ -73,7 +74,11 @@ def _escape_md_cell(val: Any) -> str:
 
 def _escape_md_code(val: Any) -> str:
     """Wrap `val` in a GFM table-safe inline code span using a fence longer than any backtick run inside `val`."""
-    text = _strip_md_controls(val).replace("|", "\\|")
+    text = re.sub(
+        r"(\\*)\|",
+        lambda m: m.group(1) + ("\\\\|" if len(m.group(1)) % 2 == 1 else "\\|"),
+        _strip_md_controls(val),
+    )
     if not text:
         return ""
     max_bt = max((len(m.group(0)) for m in re.finditer(r"`+", text)), default=0)
@@ -83,6 +88,26 @@ def _escape_md_code(val: Any) -> str:
     ):
         return f"{fence} {text} {fence}"
     return f"{fence}{text}{fence}"
+
+
+def _escape_json_controls(pretty_json: str) -> str:
+    """Escape non-whitespace Unicode control, Bidi, and Variation Selector chars as JSON \\uXXXX escapes."""
+    out: list[str] = []
+    for ch in pretty_json:
+        cp = ord(ch)
+        if ch in ("\n", "\r", "\t"):
+            out.append(ch)
+        elif unicodedata.category(ch)[0] == "C" or (0xFE00 <= cp <= 0xFE0F) or (0xE0100 <= cp <= 0xE01EF):
+            if cp <= 0xFFFF:
+                out.append(f"\\u{cp:04x}")
+            else:
+                cp_off = cp - 0x10000
+                hi = 0xD800 + (cp_off >> 10)
+                lo = 0xDC00 + (cp_off & 0x3FF)
+                out.append(f"\\u{hi:04x}\\u{lo:04x}")
+        else:
+            out.append(ch)
+    return "".join(out)
 
 
 def _oidc_status_label(ok: bool, oidc_available: bool, oidc_attested: bool) -> str:
@@ -382,7 +407,7 @@ def render_step_summary(
     if result.get("error"):
         lines.extend([f"> **Error:** {_escape_md_cell(result['error'])}", ""])
 
-    pretty_json = json.dumps(result, indent=2, ensure_ascii=False)
+    pretty_json = _escape_json_controls(json.dumps(result, indent=2, ensure_ascii=False))
     max_json_bt = max((len(m.group(0)) for m in re.finditer(r"`+", pretty_json)), default=0)
     json_fence = "`" * max(3, max_json_bt + 1)
     lines.extend(
@@ -408,6 +433,8 @@ def write_github_outputs(output_path: Path, outputs: dict[str, str]) -> None:
         for key, value in outputs.items():
             if "\n" in value or "\r" in value or len(value) > 200:
                 delimiter = f"VERICRATE_EOF_{secrets.token_hex(8)}"
+                while delimiter in value:
+                    delimiter = f"VERICRATE_EOF_{secrets.token_hex(8)}"
                 fh.write(f"{key}<<{delimiter}\n{value}\n{delimiter}\n")
             else:
                 fh.write(f"{key}={value}\n")

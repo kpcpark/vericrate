@@ -522,6 +522,14 @@ class TestActionRunner(unittest.TestCase):
         # JSON section must use a fence strictly longer than the triple backticks inside pretty_json
         self.assertIn("````json\n", json_section)
         self.assertIn("\n````\n", json_section)
+        # Raw Bidi controls must not appear anywhere in the summary (including inside the JSON block)
+        self.assertNotIn("\u202e", summary)
+        self.assertIn("\\u202e", json_section)
+        # Backslash-escaped link & pipe payloads must not break out of GFM cells or code spans
+        self.assertEqual(_escape_md_cell(r"\[click\](https://evil.invalid)"), r"\\\[click\\\](https://evil.invalid)")
+        self.assertEqual(_escape_md_cell(r"a\|b"), r"a\\\|b")
+        self.assertEqual(_escape_md_code(r"a\|b"), r"`a\\\|b`")
+        self.assertEqual(_escape_md_code(r"a\\|b"), r"`a\\\|b`")
 
     def test_step_summary_gates_gh_attestation_verify_on_oidc_and_receipt_path(self) -> None:
         base_ok = {

@@ -31,5 +31,7 @@ PYTHONPATH=packages/cli python3 -m vericrate_cli check lean-kernel examples/lean
 # 3. Verify a CI-attested receipt via GitHub OIDC / Sigstore
 gh attestation verify tier2-lean-kernel-receipt.json \
   --repo kpcpark/vericrate \
-  --signer-workflow kpcpark/vericrate/.github/workflows/tier2-oidc-showcase.yml
+  --signer-workflow kpcpark/vericrate/.github/workflows/tier2-oidc-showcase.yml \
+  --predicate-type https://slsa.dev/provenance/v1 \
+  --deny-self-hosted-runners
 ```

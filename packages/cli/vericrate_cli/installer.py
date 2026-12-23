@@ -78,16 +78,25 @@ def _is_link_or_junction(path: Path) -> bool:
 
 def _unlink_or_rmdir_link(path: Path) -> None:
     """Remove a symlink or Windows NTFS junction itself without touching its target."""
+    if path.is_symlink():
+        try:
+            path.unlink()
+            return
+        except OSError:
+            if os.name == "nt":
+                path.rmdir()
+                return
+            raise
+    if hasattr(path, "is_junction") and path.is_junction():
+        path.rmdir()
+        return
     if os.name == "nt":
         try:
             path.rmdir()
             return
         except OSError:
             pass
-    try:
-        path.unlink()
-    except OSError:
-        path.rmdir()
+    path.unlink()
 
 
 def _safe_remove_path(path: Path) -> None:

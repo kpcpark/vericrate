@@ -969,7 +969,11 @@ class TestInitInstallerAndCatalog(unittest.TestCase):
                     self.assertIn("Symlink rejected", str(ctx_real.exception))
                     self.assertTrue(sentinel.is_file())
                 finally:
-                    if link_path.exists() or link_path.is_symlink():
+                    if link_path.is_symlink():
+                        link_path.unlink()
+                    elif hasattr(link_path, "is_junction") and link_path.is_junction():
+                        link_path.rmdir()
+                    elif link_path.exists():
                         link_path.rmdir()
 
     def test_build_catalog_extra_packs_dir_gate_url_schema_fallback_and_stale_prune(self) -> None:
@@ -1211,11 +1215,12 @@ class TestInitInstallerAndCatalog(unittest.TestCase):
                     self.assertTrue(outside_keep.is_file())
             finally:
                 for lp in (linked_out, linked_mcp_dir):
-                    if lp.is_symlink() or lp.exists():
-                        try:
-                            lp.rmdir()
-                        except OSError:
-                            lp.unlink(missing_ok=True)
+                    if lp.is_symlink():
+                        lp.unlink()
+                    elif hasattr(lp, "is_junction") and lp.is_junction():
+                        lp.rmdir()
+                    elif lp.exists():
+                        lp.rmdir()
 
     def test_build_catalog_safe_removal_never_follows_symlinks_or_junctions(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

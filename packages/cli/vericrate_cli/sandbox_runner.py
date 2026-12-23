@@ -1037,11 +1037,33 @@ def _build_safe_dataclasses_facade() -> types.ModuleType:
     import dataclasses as _real_dataclasses
     import inspect as _real_inspect
 
-    # Provide a minimal 2-attribute inspect facade (signature + unwrap only, never currentframe/stack)
-    # so @dataclass(slots=True) and __doc__ work across Python 3.11-3.15 with zero post-arm importlib calls.
+    # Provide a minimal 3-attribute inspect facade (signature + unwrap + eval_str=False get_annotations,
+    # never currentframe/stack/eval) so @dataclass(slots=True), annotations, and __doc__ work across
+    # Python 3.11-3.15 with zero post-arm importlib calls.
     safe_inspect = types.ModuleType("inspect")
     safe_inspect.signature = _real_inspect.signature  # type: ignore[attr-defined]
     safe_inspect.unwrap = _real_inspect.unwrap  # type: ignore[attr-defined]
+    real_get_annotations = getattr(_real_inspect, "get_annotations", None)
+    if real_get_annotations is not None:
+        def _safe_get_annotations(*args: Any, **kwargs: Any) -> Any:
+            if kwargs.get("eval_str"):
+                raise PermissionError(
+                    "[VeriCrate Sandbox] Blocked inspect.get_annotations(eval_str=True)"
+                )
+            safe_kw = {
+                k: v for k, v in kwargs.items() if k not in ("globals", "locals", "eval_str")
+            }
+            safe_kw["eval_str"] = False
+            return real_get_annotations(*args, **safe_kw)
+
+        safe_get_annotations_iso = types.FunctionType(
+            _safe_get_annotations.__code__,
+            {"__builtins__": _make_minimal_priv_builtins()},
+            "get_annotations",
+            _safe_get_annotations.__defaults__,
+            _safe_get_annotations.__closure__,
+        )
+        safe_inspect.get_annotations = safe_get_annotations_iso  # type: ignore[attr-defined]
     orig_import = _real_builtins.__import__
 
     def _dc_import(

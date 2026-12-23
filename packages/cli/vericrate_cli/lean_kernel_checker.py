@@ -1389,7 +1389,11 @@ def _is_missing_lake_executable(res: CommandResult, *, exe_name: str = "") -> bo
         return False
     if res.not_found:
         return True
-    combined = (res.stderr + "\n" + res.stdout).lower()
+    stderr_clean = ANSI_ESCAPE_RE.sub("", res.stderr).lower()
+    stdout_clean = ANSI_ESCAPE_RE.sub("", res.stdout).lower()
+    combined = stderr_clean + "\n" + stdout_clean
+    exe_esc = re.escape(exe_name.lower()) if exe_name else ""
+
     if any(
         needle in combined
         for needle in (
@@ -1398,18 +1402,51 @@ def _is_missing_lake_executable(res: CommandResult, *, exe_name: str = "") -> bo
             "could not find executable",
             "command not found",
             "is not recognized",
-            "failed to execute",
         )
     ):
         return True
+
+    # Lean 4 POSIX runtime (`src/runtime/process.cpp`): execvp failure prints only to stderr with empty stdout.
+    # Never fall through to generic `no such file or directory` matching if a DIFFERENT binary failed.
+    if re.search(r"(?m)^(?:error:\s*)?could not execute external process\b", combined):
+        if stdout_clean.strip():
+            return False
+        if exe_esc:
+            return bool(
+                re.search(
+                    rf"(?m)^(?:error:\s*)?could not execute external process\s+['\"](?:[^'\"]*[/\\])?{exe_esc}(?:\.exe)?['\"](?::[^\r\n]*)?\s*$",
+                    stderr_clean,
+                )
+            )
+        return bool(
+            re.search(r"(?m)^(?:error:\s*)?could not execute external process\b", stderr_clean)
+        )
+
+    # Scoped `failed to execute` check: fail closed if a different helper binary failed inside an installed tool.
+    if "failed to execute" in combined:
+        if stdout_clean.strip():
+            return False
+        if exe_esc:
+            return bool(
+                re.search(
+                    rf"failed to execute\s+['\"`]?(?:[^'\"`\s]*[/\\])?{exe_esc}(?:\.exe)?['\"`]?(?=[\s:,]|$)",
+                    stderr_clean,
+                )
+            )
+        return "failed to execute" in stderr_clean
+
     if any(needle in combined for needle in ("no such file or directory", "cannot find the file")):
         # Never misclassify a real missing `.olean`/`.lean` verification failure as missing binary
         if ".olean" in combined or ".ilean" in combined or ".lean" in combined:
             return False
-        if res.returncode == 127 or "exec" in combined:
+        if res.returncode == 127:
             return True
-        if exe_name and exe_name.lower() in combined:
-            return True
+        if exe_esc and not stdout_clean.strip():
+            if re.search(
+                rf"['\"`]?(?:[^'\"`\s]*[/\\])?{exe_esc}(?:\.exe)?['\"`]?\s*:\s*(?:no such file or directory|cannot find the file)",
+                stderr_clean,
+            ):
+                return True
     return False
 
 
@@ -2402,9 +2439,9 @@ def check_lean_kernel(
                     )
                 else:
                     comp_res = exec_cmd(["lake", "exe", "comparator", chal_mod, sol_mod], repo_dir, timeout_sec)
-                    if _is_missing_lake_executable(comp_res):
+                    if _is_missing_lake_executable(comp_res, exe_name="comparator"):
                         comp_fallback = exec_cmd(["comparator", chal_mod, sol_mod], repo_dir, timeout_sec)
-                        if not _is_missing_lake_executable(comp_fallback):
+                        if not _is_missing_lake_executable(comp_fallback, exe_name="comparator"):
                             comp_res = comp_fallback
                             commands.append(_record_command("comparator", comp_res))
                             comparator_mode = "path-comparator"

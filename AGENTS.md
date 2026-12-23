@@ -37,9 +37,9 @@
 ## 3. 로컬 실행 환경 & 자동화 원칙
 
 - **OS / 셸:** Windows / Windows PowerShell 5.1(`&&`/`||` 대신 `;` 및 `$LASTEXITCODE` 확인; POSIX 플래그 가정 금지).
-- **로컬 런타임:** `Node v26.13.0`, `uv 0.13.7`, `git 2.56.1` (단일 CPU, 16GB RAM, GPU 없음).
+- **로컬 런타임:** `Node v26.13.0`, `uv 0.13.7`, `git 2.56.1` (단일 CPU, 16GB RAM, GPU 없음). 원격 CI는 Ubuntu Linux + Python 3.12 기준이므로 CLI/샌드박스 변경 시 `uv run --python 3.12 --no-project python` 교차 검증을 병행한다.
 - **PowerShell 실행 규칙:** `npm.ps1`/`npx.ps1` 차단 환경이므로 반드시 **`npm.cmd`**, **`npx.cmd`** 및 **`uv run --no-project python`** 사용.
-- **최소 수동 작업 & 읽기 전용 우선:** 구현·검증·빌드는 자율 완료하고 OAuth·외부 등록/결제 클릭만 사용자 위임. 순수 질문/검토 요청 시 파일 미수정.
+- **사용자 수동 확인 금지 & 승인 분리:** 구현·검증·빌드·원격 상태/로그 조회(GitHub Actions 실행 결과·실패 로그, GitHub Release, PyPI/npm/Official MCP Registry 실반영 여부)는 에이전트가 도구(`browser` 서브에이전트, CLI/API 등)로 100% 직접 완료하며, **사용자에게 수동 확인·URL 열람·로그 복사를 절대 요청하지 않는다.** 사용자에게 요청할 수 있는 항목은 오직 **비가역·외부 쓰기 승인(`git commit`/`git push`/`git tag`/원격 배포 트리거)** 및 **도구로 대체 불가한 외부 액션(OAuth 로그인·계정 등록·결제·CAPTCHA)**으로 엄격히 분리한다. 순수 질문/검토 요청 시 파일 미수정.
 - **비동기 외부 소통 & 한국어 응답:** 외부 문서·이슈에 미승인 실시간 미팅 제안 금지; 사용자 보고·요약·핸드오프는 **한국어**.
 
 ---
@@ -69,13 +69,34 @@
 - **슬래시 명령:** <없음 (일반 입력) | /boost | /plan | /compact | /goal>
 - **활용 스킬 / 에이전트:** <없음 또는 `스킬/에이전트명`>
 - **시작 프롬프트:** `<슬래시 명령 포함 시 그대로 복사-붙여넣기 가능한 1~3문장>`
-- **사용자 수동 확인/승인 필요:** <없음 또는 커밋/푸시/외부 클릭 항목>
+- **사용자 승인 / 외부 액션 필요:** <없음 | 커밋·푸시·조건부 태그 승인 | OAuth·결제 등 외부 클릭> *(수동 확인·로그 복사 요청 금지)*
 ```
 
 ### 4.3 15분 1:1 서브에이전트 워치독 & 4-Retry Anti-Loop
 
 - **15분 1:1 워치독:** 장기 서브에이전트 호출 시 `schedule`(`DurationSeconds: 900`, `TimerCondition: "<subagent-id>"`)을 1:1로 걸어 교착을 감지한다. 만료 시 `manage_subagents` 점검 후 1회 안내 또는 중단·보고한다.
 - **4-Retry Anti-Loop 브레이크:** 동일 오류(테스트·빌드·도구·가드)가 연속 **4회** 시도 후 미해결이면 즉시 중단하고 ① 원인 가설, ② 시도한 수정, ③ 최소 재현 로그, ④ 선택지를 정리해 에스컬레이션한다.
+
+### 4.4 원격 CI · 릴리스 자율 검증 및 2단계 태그 게이트
+
+1. **단일 조건부 승인 2단계 태그 게이트 (`main` Linux CI 통과 후 태그):**
+   - `vX.Y.Z` 릴리스 시 `main`과 `vX.Y.Z` 태그를 동시 푸시하지 않는다.
+   - 로컬 검증 완료 후 사용자에게 **단일 조건부 승인 1회**만 요청한다: *"`git commit` 및 `git push origin main` 후 원격 Ubuntu Linux CI(`VeriCrate CI` 및 변경 해당 시 `VeriCrate Tier 2 Lean 4 & OIDC Showcase`) 전 잡이 `success`로 확인된 경우에만 `vX.Y.Z` 태그를 생성·푸시"*.
+   - **Stage A:** 승인 수령 후 먼저 `git commit` + `git push origin main`만 실행한다(태그 미생성).
+   - **Stage B:** 원격 `main` Linux CI 전 잡 통과를 에이전트가 직접 확인한 직후 추가 재승인 없이 `git tag vX.Y.Z` + `git push origin vX.Y.Z`를 실행한다. 하나라도 실패하면 태그 생성·푸시를 즉시 중단(Fail-Closed)하고 `browser` 서브에이전트로 실패 로그를 직접 확보·진단·수정한다.
+2. **`schedule` 기반 푸시 후 원격 완료 확인:**
+   - `git push origin main` 또는 `git push origin vX.Y.Z` 실행 직후 셸 `sleep` 폴링 대신 **`schedule` 도구(1회성 타이머: `main` CI 90~180초, 릴리스 4채널 180~300초)**를 예약하고 턴을 종료한다.
+   - 타이머 기상 시 에이전트가 직접 원격 GitHub Actions 결과(`browser` 서브에이전트 등) 및 릴리스 채널 실반영(GitHub Release · PyPI · npm · Official MCP Registry)을 조회한다. `queued`/`in_progress`이면 짧은 추가 `schedule`로 재확인(최대 4회)하며, 실패 시 즉시 `browser` 서브에이전트로 실패 로그 원문을 확보해 원인을 진단한다.
+3. **릴리스 5단계 E2E 배포 현황표 (필수 보고 형식):**
+   - 모든 릴리스 준비·진행·완료 보고에는 아래 5단계 표를 필수 포함하고, 에이전트가 직접 확인한 실측 근거(테스트 수 · 커밋 SHA · Actions Run/Job 결과 · 공개 레지스트리 조회 버전)만 기록한다(미확인 추측 금지):
+
+| 단계 | 검증 · 배포 게이트 | 상태 | 확인 근거 (실측 / 링크) |
+| :---: | :--- | :---: | :--- |
+| **1단계** | 로컬 검증 (`vc-verify-all` · Python 3.12 교차 · 6파일/7필드 · 드라이런 · 이중 감사) | `PASS / FAIL / PENDING` | 테스트 수 · 패리티 · 감사 결과 |
+| **2단계** | `main` 푸시 & 원격 Ubuntu Linux CI (`VeriCrate CI` + 해당 시 `Tier 2 Showcase`) | `PASS / FAIL / PENDING` | 커밋 SHA · Actions 잡 결과 |
+| **3단계** | `vX.Y.Z` 태그 푸시 & `VeriCrate Release` (`build-and-release` · GitHub Release) | `PASS / FAIL / PENDING / BLOCKED` | 태그 · Release URL · 4아카이브+SHA256SUMS |
+| **4단계** | 패키지 레지스트리 배포 (**PyPI** `vericrate` + **npm** `vericrate`, `@vericrate/mcp`) | `LIVE / SKIPPED / FAIL / PENDING` | PyPI/npm 실조회 버전 (OIDC/토큰 모드) |
+| **5단계** | **Official MCP Registry** (`io.github.kpcpark/vericrate`) + 실환경 최종 확인 | `LIVE / SKIPPED / FAIL / PENDING` | MCP Registry 실조회 버전 · E2E 결론 |
 
 ---
 

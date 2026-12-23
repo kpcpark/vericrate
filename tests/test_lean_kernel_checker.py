@@ -2014,6 +2014,186 @@ class TestLeanKernelChecker(unittest.TestCase):
             self.assertIn("Bound Digest:", txt)
             self.assertIn("lean4checker:  mode=lake-env-lean4checker | required=True", txt)
 
+    def test_posix_lake_env_missing_executable_exit_255_falls_through_to_builtin_leanchecker(self) -> None:
+        from vericrate_cli.lean_kernel_checker import _is_missing_lake_executable
+
+        # Lean 4 POSIX runtime (`src/runtime/process.cpp`) prints `could not execute external process '<cmd>'`
+        # and exits with `_exit(-1)` (255) when `lake env <cmd>` cannot execvp `<cmd>`.
+        missing_l4c = CommandResult(
+            ["lake", "env", "lean4checker", "Tier2Showcase.Proof"],
+            255,
+            "",
+            "could not execute external process 'lean4checker'\n",
+        )
+        self.assertTrue(_is_missing_lake_executable(missing_l4c, exe_name="lean4checker"))
+        self.assertFalse(_is_missing_lake_executable(missing_l4c, exe_name="leanchecker"))
+
+        missing_abs_l4c = CommandResult(
+            ["lake", "env", "lean4checker"],
+            255,
+            "",
+            "error: could not execute external process '/usr/local/bin/lean4checker': No such file or directory\n",
+        )
+        self.assertTrue(_is_missing_lake_executable(missing_abs_l4c, exe_name="lean4checker"))
+
+        ansi_missing_l4c = CommandResult(
+            ["lake", "env", "lean4checker"],
+            255,
+            "",
+            "\x1b[31merror:\x1b[0m could not execute external process 'lean4checker'\n",
+        )
+        self.assertTrue(_is_missing_lake_executable(ansi_missing_l4c, exe_name="lean4checker"))
+
+        # Must fail closed if a DIFFERENT external process fails (even with `: No such file or directory`),
+        # if `failed to execute` names a different helper, if stdout is non-empty, if a tool reports a missing
+        # non-.lean file, or if stderr is empty.
+        other_proc_fail = CommandResult(
+            ["lake", "env", "lean4checker", "Tier2Showcase.Proof"],
+            255,
+            "",
+            "could not execute external process 'other_helper'\n",
+        )
+        self.assertFalse(_is_missing_lake_executable(other_proc_fail, exe_name="lean4checker"))
+        other_proc_enoent = CommandResult(
+            ["lake", "env", "lean4checker", "Tier2Showcase.Proof"],
+            255,
+            "",
+            "error: could not execute external process '/usr/local/bin/other_helper': No such file or directory\n",
+        )
+        self.assertFalse(_is_missing_lake_executable(other_proc_enoent, exe_name="lean4checker"))
+        failed_other_helper = CommandResult(
+            ["lake", "env", "lean4checker", "Tier2Showcase.Proof"],
+            1,
+            "",
+            "error: failed to execute 'other_helper': No such file or directory\n",
+        )
+        self.assertFalse(_is_missing_lake_executable(failed_other_helper, exe_name="lean4checker"))
+        nonempty_stdout_255 = CommandResult(
+            ["lake", "env", "lean4checker", "Tier2Showcase.Proof"],
+            255,
+            "partial output\n",
+            "could not execute external process 'lean4checker'\n",
+        )
+        self.assertFalse(_is_missing_lake_executable(nonempty_stdout_255, exe_name="lean4checker"))
+        empty_255 = CommandResult(["lake", "env", "lean4checker", "Tier2Showcase.Proof"], 255, "", "")
+        self.assertFalse(_is_missing_lake_executable(empty_255, exe_name="lean4checker"))
+
+        # Comparator exe_name scoping: missing comparator matches, but missing manifest or other_helper fails closed
+        missing_comp = CommandResult(
+            ["lake", "exe", "comparator", "Challenge", "Solution"],
+            255,
+            "",
+            "could not execute external process 'comparator'\n",
+        )
+        self.assertTrue(_is_missing_lake_executable(missing_comp, exe_name="comparator"))
+        comp_other_helper = CommandResult(
+            ["lake", "exe", "comparator", "Challenge", "Solution"],
+            255,
+            "",
+            "error: could not execute external process '/usr/local/bin/other_helper': No such file or directory\n",
+        )
+        self.assertFalse(_is_missing_lake_executable(comp_other_helper, exe_name="comparator"))
+        comp_missing_manifest = CommandResult(
+            ["comparator", "Challenge", "Solution"],
+            1,
+            "",
+            "comparator: manifest.json: No such file or directory\n",
+        )
+        self.assertFalse(_is_missing_lake_executable(comp_missing_manifest, exe_name="comparator"))
+
+        # End-to-end on examples/lean-tier2-showcase: Priority 1 unknown exe -> Priority 2 POSIX exit 255 ->
+        # Priority 3 built-in Lean 4.28+ `lake env leanchecker Tier2Showcase.Proof` succeeds!
+        showcase = ROOT / "examples" / "lean-tier2-showcase"
+        seen_cmds: list[list[str]] = []
+
+        def runner_posix_fallback(cmd: list[str], cwd: Path, timeout_sec: int) -> CommandResult:
+            seen_cmds.append(list(cmd))
+            if cmd[:2] == ["lake", "build"]:
+                return CommandResult(cmd, 0, "Build completed successfully.", "")
+            if cmd[:3] == ["lake", "exe", "lean4checker"]:
+                return CommandResult(cmd, 1, "", "error: unknown executable `lean4checker`\n")
+            if cmd[:3] == ["lake", "env", "lean4checker"]:
+                return CommandResult(cmd, 255, "", "could not execute external process 'lean4checker'\n")
+            if cmd == ["lake", "env", "leanchecker", "Tier2Showcase.Proof"]:
+                return CommandResult(cmd, 0, "", "")
+            if cmd[:3] == ["lake", "env", "lean"]:
+                return CommandResult(
+                    cmd,
+                    0,
+                    "'Tier2Showcase.sumUpTo_succ' does not depend on any axioms\n"
+                    "'Tier2Showcase.sumUpTo_formula' depends on axioms: [propext]\n"
+                    "'Tier2Showcase.reverse_involutive' depends on axioms: [propext]\n"
+                    "'Tier2Showcase.classical_witness' depends on axioms: [propext, Classical.choice, Quot.sound]\n",
+                    "",
+                )
+            return CommandResult(cmd, 127, "", f"unexpected: {cmd}", not_found=True)
+
+        res = check_lean_kernel(showcase, runner=runner_posix_fallback, oidc_env={"GITHUB_SHA": "f" * 40})
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["tier_reached"], 2)
+        self.assertEqual(res["metrics"]["lean4checker_mode"], "lake-env-leanchecker")
+        self.assertIn(["lake", "env", "leanchecker", "Tier2Showcase.Proof"], seen_cmds)
+
+        # When BOTH lean4checker and leanchecker return POSIX exit 255 (e.g. Lean < 4.28) and bare is absent:
+        # falls through cleanly to `unavailable` (passes when require=False, fails closed when require=True).
+        def runner_both_missing_255(cmd: list[str], cwd: Path, timeout_sec: int) -> CommandResult:
+            if cmd[:2] == ["lake", "build"]:
+                return CommandResult(cmd, 0, "ok", "")
+            if cmd[:3] == ["lake", "exe", "lean4checker"]:
+                return CommandResult(cmd, 1, "", "error: unknown executable `lean4checker`\n")
+            if cmd[:3] == ["lake", "env", "lean4checker"]:
+                return CommandResult(cmd, 255, "", "could not execute external process 'lean4checker'\n")
+            if cmd[:3] == ["lake", "env", "leanchecker"]:
+                return CommandResult(cmd, 255, "", "could not execute external process 'leanchecker'\n")
+            if cmd == ["lean4checker"]:
+                return CommandResult(cmd, 127, "", "Command not found: lean4checker", not_found=True)
+            if cmd[:3] == ["lake", "env", "lean"]:
+                return CommandResult(
+                    cmd,
+                    0,
+                    "'Tier2Showcase.sumUpTo_succ' does not depend on any axioms\n"
+                    "'Tier2Showcase.sumUpTo_formula' depends on axioms: [propext]\n"
+                    "'Tier2Showcase.reverse_involutive' depends on axioms: [propext]\n"
+                    "'Tier2Showcase.classical_witness' depends on axioms: [propext, Classical.choice, Quot.sound]\n",
+                    "",
+                )
+            return CommandResult(cmd, 127, "", f"unexpected: {cmd}", not_found=True)
+
+        res_unavail = check_lean_kernel(showcase, runner=runner_both_missing_255, oidc_env={"GITHUB_SHA": "f" * 40})
+        self.assertTrue(res_unavail["ok"], res_unavail)
+        self.assertEqual(res_unavail["tier_reached"], 2)
+        self.assertEqual(res_unavail["metrics"]["lean4checker_mode"], "unavailable")
+
+        res_req_fail = check_lean_kernel(
+            showcase, runner=runner_both_missing_255, require_lean4checker=True, oidc_env={"GITHUB_SHA": "f" * 40}
+        )
+        self.assertFalse(res_req_fail["ok"])
+        self.assertIn("lean4checker_required_unavailable", {f["code"] for f in res_req_fail["findings"]})
+
+        # Unexplained exit 255 with empty stderr MUST still fail closed as lean4checker_failed
+        def runner_empty_255(cmd: list[str], cwd: Path, timeout_sec: int) -> CommandResult:
+            if cmd[:2] == ["lake", "build"]:
+                return CommandResult(cmd, 0, "ok", "")
+            if cmd[:3] == ["lake", "exe", "lean4checker"]:
+                return CommandResult(cmd, 1, "", "error: unknown executable `lean4checker`\n")
+            if cmd[:3] == ["lake", "env", "lean4checker"]:
+                return CommandResult(cmd, 255, "", "")
+            if cmd[:3] == ["lake", "env", "lean"]:
+                return CommandResult(
+                    cmd,
+                    0,
+                    "'Tier2Showcase.sumUpTo_succ' does not depend on any axioms\n"
+                    "'Tier2Showcase.sumUpTo_formula' depends on axioms: [propext]\n"
+                    "'Tier2Showcase.reverse_involutive' depends on axioms: [propext]\n"
+                    "'Tier2Showcase.classical_witness' depends on axioms: [propext, Classical.choice, Quot.sound]\n",
+                    "",
+                )
+            return CommandResult(cmd, 127, "", f"unexpected: {cmd}", not_found=True)
+
+        res_fail = check_lean_kernel(showcase, runner=runner_empty_255, oidc_env={"GITHUB_SHA": "f" * 40})
+        self.assertFalse(res_fail["ok"])
+        self.assertIn("lean4checker_failed", {f["code"] for f in res_fail["findings"]})
+
 
 if __name__ == "__main__":
     unittest.main()

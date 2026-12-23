@@ -2,9 +2,11 @@
 name: vc-release-sync
 description: >-
   Synchronize the 6-file / 7-field release version manifests, runtime/doc version
-  references, MCP fallback catalog parity, dry-run PyPI and npm packaging, and
-  4-channel OIDC pre-flight checks matching .github/workflows/release.yml. Use
-  whenever bumping the VeriCrate version or preparing a v* Git release tag.
+  references, MCP fallback catalog parity, dry-run PyPI and npm packaging,
+  4-channel OIDC pre-flight checks, single-conditional-approval 2-stage Linux CI
+  tag gate, schedule-based post-push remote verification, and 5-stage E2E release
+  status table matching .github/workflows/release.yml. Use whenever bumping the
+  VeriCrate version or preparing a v* Git release tag.
 ---
 
 # VeriCrate Release Sync & 4-Channel Pre-Flight (`vc-release-sync`)
@@ -51,10 +53,18 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 ---
 
-## Step 4 — Full Verification Suite & Dry-Run Packaging
+## Step 4 — Full Verification Suite (Incl. Python 3.12 Parity) & Dry-Run Packaging
 
 1. Run the complete [`vc-verify-all`](../vc-verify-all/SKILL.md) suite (including `tests/test_release_workflow.py`, which audits all `id-token: write` workflows) or invoke `vc-verifier`.
-2. Dry-run npm & Python packaging locally without uploading (matching the pinned toolchain in `release.yml`):
+2. Also run the Python unit/integration test suite under **Python 3.12** (matching Ubuntu Linux GitHub Actions CI) when local default Python differs:
+
+```powershell
+$env:PYTHONPATH = "$PWD\packages\cli"
+uv run --python 3.12 --no-project python -m unittest discover -s tests -v
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+```
+
+3. Dry-run npm & Python packaging locally without uploading (matching the pinned toolchain in `release.yml`):
 
 ```powershell
 # npm tarballs dry-run (vericrate & @vericrate/mcp)
@@ -91,8 +101,50 @@ Confirm readiness across all 4 automated jobs in `.github/workflows/release.yml`
 
 ---
 
-## Step 6 — Final Audit & User Approval Gate
+## Step 6 — Final Audit, No-Manual-Check Discipline & Single Conditional Approval (2-Stage Tag Gate)
 
 1. Run dual audit (`vc-sentinel` + `egm-codebase-details`) on release diff and `ROADMAP.md`.
-2. Confirm `git config --get user.email` equals `362097895+kpcpark@users.noreply.github.com`.
-3. Show `git status` and wait for explicit user approval before running `git commit`, `git tag vX.Y.Z`, or `git push`.
+2. Confirm `git config --get user.email` equals `362097895+kpcpark@users.noreply.github.com` and inspect `git status --porcelain`.
+3. **Strict No-Manual-Check / Approval Separation:**
+   - **Never ask the user to manually check** GitHub Actions runs, copy/paste failure logs, inspect GitHub Releases, or verify PyPI/npm/MCP Registry pages. The agent performs 100% of verification directly via tools (`browser` subagent, CLI/API queries, etc.).
+   - Ask the user **only** for irreversible external write approval (`git commit`, `git push`, conditional `git tag`) and actions impossible to automate (OAuth login, external account/payment clicks, CAPTCHA).
+4. **Single Conditional Approval — 2-Stage Tag Gate (Never Push `main` and `vX.Y.Z` Simultaneously):**
+   - Present the current **5-Stage E2E Release Status Table** (Step 8) with Stage 1 verified and Stages 2–5 `PENDING`, and request **one single conditional approval**:
+     - *"Approve `git commit` + `git push origin main`, and **only after** all remote Ubuntu Linux CI jobs (`VeriCrate CI` + `VeriCrate Tier 2 Lean 4 & OIDC Showcase` when triggered) are directly verified `success`, automatically execute `git tag vX.Y.Z` + `git push origin vX.Y.Z` without a second approval?"*
+   - **Stage A (Main Push Only):** Once approved, run `git commit` and `git push origin main` ONLY — do **not** create or push `vX.Y.Z` yet.
+   - **Stage B (Conditional Tag Gate):** After confirming remote Ubuntu Linux CI on `main` is 100% green via Step 7, immediately run `git tag vX.Y.Z` (or annotated tag) and `git push origin vX.Y.Z` under the same conditional approval.
+   - **Fail-Closed Abort:** If **any** Ubuntu Linux CI job on `main` fails, **do not create or push `vX.Y.Z`**; immediately inspect the exact remote failure logs via the `browser` subagent, diagnose/fix locally, re-verify, and report with updated status.
+
+---
+
+## Step 7 — Post-Push `schedule`-Based Remote Completion Verification
+
+Never report a push as "done" before remote workflows finish, and never use shell `sleep` polling loops:
+
+1. Immediately after `git push origin main`, call `schedule` with a one-shot timer (`DurationSeconds: 90`–`180`, e.g., `120` for CI + Tier 2 Showcase) and end your turn to wait reactively.
+2. When woken by the timer, inspect remote GitHub Actions status directly (via `browser` subagent or read-only GitHub Actions query) for every triggered workflow on the pushed commit SHA (`VeriCrate CI`, and `VeriCrate Tier 2 Lean 4 & OIDC Showcase` when its path filter matched).
+   - If still `queued` or `in_progress`, schedule one short follow-up timer (`DurationSeconds: 60`–`120`, capped at 4 checks max so it never loops indefinitely).
+   - If any job failed, immediately use the `browser` subagent to read the verbatim failing step logs, root-cause and fix without asking the user for logs or manual checks.
+3. Once Stage A passes and Stage B pushes `vX.Y.Z`, immediately call `schedule` (`DurationSeconds: 180`–`300`) to wait for `.github/workflows/release.yml` (`build-and-release`, `publish-pypi`, `publish-npm`, `publish-mcp-registry`).
+4. When woken, check `VeriCrate Release` job status first:
+   - If any job is still `queued` or `in_progress` (for example during `publish-mcp-registry`'s npm propagation polling), schedule one short follow-up timer (`DurationSeconds: 60`–`120`, capped at 4 checks max).
+   - If any job failed, immediately inspect verbatim failing step logs via the `browser` subagent, diagnose root cause, and report/fix without asking the user for logs or manual checks.
+   - Once completed, directly verify live public availability across every enabled channel:
+     - **GitHub Release:** tag `vX.Y.Z`, 4 built archives + `SHA256SUMS.txt` attached.
+     - **PyPI:** `https://pypi.org/pypi/vericrate/json` reports `X.Y.Z` (or verify explicit `SKIPPED` summary if neither OIDC nor token is configured).
+     - **npm:** `https://registry.npmjs.org/vericrate/X.Y.Z` and `https://registry.npmjs.org/@vericrate%2Fmcp/X.Y.Z` report `X.Y.Z` (or explicit `SKIPPED`).
+     - **Official MCP Registry:** `https://registry.modelcontextprotocol.io/v0/servers?search=io.github.kpcpark/vericrate` reflects `X.Y.Z` (or explicit `SKIPPED` if npm was skipped).
+
+---
+
+## Step 8 — Mandatory 5-Stage E2E Release Status Table
+
+Include this exact **5-Stage E2E Release Status Table** in every release readiness, in-progress, abort, and completion report. Populate every cell only with directly verified evidence (exact test counts, commit SHA, Actions run/job URLs, and queried live registry versions — never assumptions):
+
+| Stage | Verification / Distribution Gate | Status | Verified Evidence (Observed / Link) |
+| :---: | :--- | :---: | :--- |
+| **Stage 1** | Local verification (`vc-verify-all`, Python 3.12 parity, 6-file/7-field sync, dry-run packaging, dual audit) | `PASS / FAIL / PENDING` | Test counts, parity result, audit verdicts |
+| **Stage 2** | `main` push & remote Ubuntu Linux CI (`VeriCrate CI` + `Tier 2 Showcase` when triggered) | `PASS / FAIL / PENDING` | Commit SHA, GitHub Actions run/job links & outcomes |
+| **Stage 3** | `vX.Y.Z` tag push & `VeriCrate Release` (`build-and-release` + GitHub Release assets & `SHA256SUMS.txt`) | `PASS / FAIL / PENDING / BLOCKED` | Tag ref, Release URL, 4 archives + checksum verification |
+| **Stage 4** | Package registries (**PyPI** `vericrate` + **npm** `vericrate` & `@vericrate/mcp`) | `LIVE / SKIPPED / FAIL / PENDING` | Live queried versions & publish mode (OIDC / token / skip) |
+| **Stage 5** | **Official MCP Registry** (`io.github.kpcpark/vericrate`) + live E2E sign-off | `LIVE / SKIPPED / FAIL / PENDING` | Live queried MCP Registry version & final E2E verdict |

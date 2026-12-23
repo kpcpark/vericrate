@@ -1005,6 +1005,14 @@ SECRET_PATH_TOKENS: tuple[str, ...] = (
 )
 
 
+_HIDDEN_UNICODE_RE: re.Pattern[str] = re.compile(
+    "["
+    + "".join(re.escape(chr(cp)) for cp in sorted(HIDDEN_UNICODE_SINGLES))
+    + "".join(f"{re.escape(chr(lo))}-{re.escape(chr(hi))}" for lo, hi in HIDDEN_UNICODE_RANGES)
+    + "]"
+)
+
+
 def _is_hidden_unicode(ch: str, index: int) -> bool:
     cp = ord(ch)
     if cp == 0xFEFF and index == 0:
@@ -1012,6 +1020,15 @@ def _is_hidden_unicode(ch: str, index: int) -> bool:
     if cp in HIDDEN_UNICODE_SINGLES:
         return True
     return any(lo <= cp <= hi for lo, hi in HIDDEN_UNICODE_RANGES)
+
+
+def _find_first_hidden_unicode(text: str) -> tuple[int, str] | None:
+    """Return `(index, char)` for the first disallowed hidden/bidi Unicode character (allowing UTF-8 BOM at index 0)."""
+    start = 1 if text.startswith("\ufeff") else 0
+    match = _HIDDEN_UNICODE_RE.search(text, start)
+    if match is None:
+        return None
+    return match.start(), match.group(0)
 
 
 def _is_negative_test_fixture(rel_posix: str) -> bool:
@@ -1049,19 +1066,19 @@ def scan_text_file(
     is_neg_fixture = _is_negative_test_fixture(rel_posix)
 
     # 1. Hidden Unicode / bidi scan (always enforced on every file)
-    for idx, ch in enumerate(text):
-        if _is_hidden_unicode(ch, idx):
-            line_no = text.count("\n", 0, idx) + 1
-            findings.append(
-                {
-                    "severity": "error",
-                    "code": "hidden_unicode",
-                    "file": rel_posix,
-                    "line": line_no,
-                    "message": f"Hidden or bidi Unicode control character U+{ord(ch):04X} detected",
-                }
-            )
-            break  # Report first occurrence per file cleanly
+    hidden_hit = _find_first_hidden_unicode(text)
+    if hidden_hit is not None:
+        idx, ch = hidden_hit
+        line_no = text.count("\n", 0, idx) + 1
+        findings.append(
+            {
+                "severity": "error",
+                "code": "hidden_unicode",
+                "file": rel_posix,
+                "line": line_no,
+                "message": f"Hidden or bidi Unicode control character U+{ord(ch):04X} detected",
+            }
+        )
 
     if not is_neg_fixture:
         scan_body = text[1:] if text.startswith("\ufeff") else text
@@ -1181,19 +1198,19 @@ def scan_python_ast(
     findings: list[dict[str, Any]] = []
 
     # Always scan Python source for hidden Unicode too (Trojan Source defense)
-    for idx, ch in enumerate(source):
-        if _is_hidden_unicode(ch, idx):
-            line_no = source.count("\n", 0, idx) + 1
-            findings.append(
-                {
-                    "severity": "error",
-                    "code": "hidden_unicode",
-                    "file": rel_posix,
-                    "line": line_no,
-                    "message": f"Hidden Unicode control character U+{ord(ch):04X} in Python source",
-                }
-            )
-            break
+    hidden_hit = _find_first_hidden_unicode(source)
+    if hidden_hit is not None:
+        idx, ch = hidden_hit
+        line_no = source.count("\n", 0, idx) + 1
+        findings.append(
+            {
+                "severity": "error",
+                "code": "hidden_unicode",
+                "file": rel_posix,
+                "line": line_no,
+                "message": f"Hidden Unicode control character U+{ord(ch):04X} in Python source",
+            }
+        )
 
     parse_source = source[1:] if source.startswith("\ufeff") else source
     try:

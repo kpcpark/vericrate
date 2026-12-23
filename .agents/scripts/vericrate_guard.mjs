@@ -24,6 +24,12 @@
  *   (g) Optional local clean-room blocklist (.agents/local/blocklist.json): if present, block
  *       case-insensitive matches in written contents and shell commands (exempting edits to
  *       .agents/local/blocklist.json itself and never checking normal file Path prefixes).
+ *   (h) Stateless anti-bloat edit-tool guardrail for `packages/` source files:
+ *       - Block new source file creation > 700 lines.
+ *       - Block full-file `Overwrite` (and non-shrinking >=60% bulk rewrites) on existing >300-line
+ *         source files (require targeted `edit_file` changes).
+ *       - Block net growth past 1,500 lines (allowlist existing >1,500-line legacy files for
+ *         shrinking refactors and small <=+50-line bugfixes up to pinned hard ceilings only).
  */
 
 import { execFileSync } from "node:child_process";
@@ -35,6 +41,37 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 export const EXPECTED_GIT_EMAIL = "362097895+kpcpark@users.noreply.github.com";
+
+export const ANTI_BLOAT_LIMITS = Object.freeze({
+  newFileMaxLines: 700,
+  overwriteGuardMinLines: 300,
+  overwriteBulkRatio: 0.6,
+  bulkShrinkEscapeRatio: 0.85,
+  maxFileLines: 1500,
+  legacyBugfixMaxNetLines: 50,
+});
+
+// Existing >1,500-line legacy source files pinned to baseline + 80-line hard bugfix ceilings.
+export const LEGACY_LARGE_SOURCE_CEILINGS = Object.freeze({
+  "packages/cli/vericrate_cli/installer.py": 1962,
+  "packages/cli/vericrate_cli/pack_checker.py": 2353,
+  "packages/cli/vericrate_cli/lean_kernel_checker.py": 2576,
+  "packages/cli/vericrate_cli/sandbox_runner.py": 3426,
+  "packages/cli/vericrate_cli/lean_checker.py": 3617,
+});
+
+const PACKAGE_SOURCE_EXTENSIONS = new Set([
+  ".py",
+  ".pyi",
+  ".mjs",
+  ".js",
+  ".cjs",
+  ".ts",
+  ".tsx",
+  ".jsx",
+  ".mts",
+  ".cts",
+]);
 
 const FILE_EDIT_TOOLS = new Set([
   "write_file",
@@ -1082,7 +1119,197 @@ function checkGatedBundleCommand(segment, tokens = []) {
   return null;
 }
 
-function evaluateFileEdit(args, repoRoot, blocklist) {
+function isPackageSourceFile(normRelLower) {
+  const clean = String(normRelLower || "").replace(/^\.\//, "");
+  if (!clean.startsWith("packages/")) return false;
+  const ext = path.posix.extname(clean).toLowerCase();
+  return PACKAGE_SOURCE_EXTENSIONS.has(ext);
+}
+
+function countLines(text) {
+  if (typeof text !== "string" || text.length === 0) return 0;
+  const norm = text.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+  const trimmed = norm.endsWith("\n") ? norm.slice(0, -1) : norm;
+  if (trimmed.length === 0) return 1;
+  return trimmed.split("\n").length;
+}
+
+function countLF(text) {
+  if (typeof text !== "string" || text.length === 0) return 0;
+  const norm = text.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+  let n = 0;
+  for (let i = 0; i < norm.length; i += 1) {
+    if (norm.charCodeAt(i) === 10) n += 1;
+  }
+  return n;
+}
+
+function countNonOverlappingOccurrences(haystack, needle) {
+  if (!needle) return 0;
+  let count = 0;
+  let idx = 0;
+  while ((idx = haystack.indexOf(needle, idx)) !== -1) {
+    count += 1;
+    idx += needle.length;
+  }
+  return count;
+}
+
+function checkPackageAntiBloat(toolName, args, rawTarget, relPosix, normRelLower, repoRoot) {
+  if (!isPackageSourceFile(normRelLower)) return null;
+
+  const absTarget = path.isAbsolute(rawTarget)
+    ? path.resolve(rawTarget)
+    : path.resolve(repoRoot, rawTarget);
+
+  let exists = false;
+  let existingContent = "";
+  let existingLines = 0;
+  try {
+    const st = fs.lstatSync(absTarget);
+    if (st.isSymbolicLink()) {
+      return `[anti-bloat] Refusing edit through symlinked source file '${relPosix}' (fail-closed).`;
+    }
+    if (st.isFile()) {
+      exists = true;
+      existingContent = fs.readFileSync(absTarget, "utf8");
+      existingLines = countLines(existingContent);
+    }
+  } catch (err) {
+    if (err?.code !== "ENOENT") {
+      return `[anti-bloat] Unable to inspect '${relPosix}' (${err?.code || "error"}); failing closed.`;
+    }
+  }
+
+  let projectedLines = existingLines;
+  let netDelta = 0;
+
+  if (toolName === "write_file" || toolName === "write_to_file") {
+    const isAppend = toolName === "write_file" && args?.Append === true;
+    const content =
+      typeof args?.Content === "string"
+        ? args.Content
+        : typeof args?.CodeContent === "string"
+          ? args.CodeContent
+          : "";
+    const writtenLines = countLines(content);
+
+    if (!exists) {
+      if (writtenLines > ANTI_BLOAT_LIMITS.newFileMaxLines) {
+        return `[anti-bloat] Refusing to create new source file '${relPosix}' with ${writtenLines} lines (limit: ${ANTI_BLOAT_LIMITS.newFileMaxLines}). Split into cohesive modules.`;
+      }
+      return null;
+    }
+
+    if (!isAppend) {
+      if (existingLines > ANTI_BLOAT_LIMITS.overwriteGuardMinLines) {
+        return `[anti-bloat] Refusing full-file Overwrite on existing ${existingLines}-line source file '${relPosix}' (>${ANTI_BLOAT_LIMITS.overwriteGuardMinLines} lines). Use edit_file for targeted changes.`;
+      }
+      projectedLines = writtenLines;
+      netDelta = projectedLines - existingLines;
+    } else {
+      projectedLines = existingLines + writtenLines;
+      netDelta = writtenLines;
+    }
+  } else {
+    if (!exists) return null;
+
+    const existingNorm = existingContent.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+    const editOps = [];
+    if (toolName === "edit_file") {
+      if (Array.isArray(args?.Edits)) {
+        for (const e of args.Edits) {
+          editOps.push({
+            target: typeof e?.Target === "string" ? e.Target : "",
+            replacement: typeof e?.Replacement === "string" ? e.Replacement : "",
+            replaceAll: true,
+          });
+        }
+      } else {
+        editOps.push({
+          target: typeof args?.Target === "string" ? args.Target : "",
+          replacement: typeof args?.Replacement === "string" ? args.Replacement : "",
+          replaceAll: true,
+        });
+      }
+    } else if (toolName === "replace_file_content") {
+      editOps.push({
+        target: typeof args?.TargetContent === "string" ? args.TargetContent : "",
+        replacement: typeof args?.ReplacementContent === "string" ? args.ReplacementContent : "",
+        startLine: args?.StartLine,
+        endLine: args?.EndLine,
+        replaceAll: Boolean(args?.AllowMultiple || args?.ReplaceAll),
+      });
+    } else if (toolName === "multi_replace_file_content" && Array.isArray(args?.ReplacementChunks)) {
+      for (const c of args.ReplacementChunks) {
+        editOps.push({
+          target: typeof c?.TargetContent === "string" ? c.TargetContent : "",
+          replacement: typeof c?.ReplacementContent === "string" ? c.ReplacementContent : "",
+          startLine: c?.StartLine,
+          endLine: c?.EndLine,
+          replaceAll: Boolean(c?.AllowMultiple || c?.ReplaceAll),
+        });
+      }
+    }
+
+    let replacedLines = 0;
+    for (const op of editOps) {
+      const repNorm = op.replacement.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+      if (op.target.length > 0) {
+        const tgtNorm = op.target.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+        const found = countNonOverlappingOccurrences(existingNorm, tgtNorm);
+        const occ = found > 0 ? (op.replaceAll ? found : 1) : 1;
+        const tLines = countLines(tgtNorm);
+        const rLines = countLines(repNorm);
+        const perDelta = found > 0 ? countLF(repNorm) - countLF(tgtNorm) : rLines - tLines;
+        replacedLines += tLines * occ;
+        netDelta += perDelta * occ;
+      } else if (
+        Number.isInteger(op.startLine) &&
+        Number.isInteger(op.endLine) &&
+        op.endLine >= op.startLine
+      ) {
+        const tLines = op.endLine - op.startLine + 1;
+        const rLines = countLines(repNorm);
+        replacedLines += tLines;
+        netDelta += rLines - tLines;
+      } else {
+        netDelta += countLines(repNorm);
+      }
+    }
+
+    replacedLines = Math.min(replacedLines, existingLines);
+    projectedLines = Math.max(0, existingLines + netDelta);
+
+    if (
+      existingLines > ANTI_BLOAT_LIMITS.overwriteGuardMinLines &&
+      replacedLines / existingLines >= ANTI_BLOAT_LIMITS.overwriteBulkRatio &&
+      projectedLines > existingLines * ANTI_BLOAT_LIMITS.bulkShrinkEscapeRatio
+    ) {
+      return `[anti-bloat] Refusing >=60% bulk rewrite (${replacedLines}/${existingLines} lines) on '${relPosix}'. Use smaller targeted edit_file changes or shrink/split into modules.`;
+    }
+  }
+
+  const legacyCeiling = LEGACY_LARGE_SOURCE_CEILINGS[normRelLower];
+  if (legacyCeiling !== undefined) {
+    if (netDelta > 0) {
+      if (netDelta > ANTI_BLOAT_LIMITS.legacyBugfixMaxNetLines) {
+        return `[anti-bloat] Legacy >${ANTI_BLOAT_LIMITS.maxFileLines}-line file '${relPosix}' only allows shrinking refactors or small bugfixes (<=+${ANTI_BLOAT_LIMITS.legacyBugfixMaxNetLines} lines/edit; attempted +${netDelta}). Extract new logic into a separate module.`;
+      }
+      if (projectedLines > legacyCeiling) {
+        return `[anti-bloat] Legacy >${ANTI_BLOAT_LIMITS.maxFileLines}-line file '${relPosix}' would exceed hard ceiling of ${legacyCeiling} lines (${existingLines} -> ${projectedLines}). Refactor/shrink or extract into a new module.`;
+      }
+    }
+    return null;
+  }
+
+  if (projectedLines > ANTI_BLOAT_LIMITS.maxFileLines && netDelta > 0) {
+    return `[anti-bloat] Refusing edit growing '${relPosix}' past ${ANTI_BLOAT_LIMITS.maxFileLines} lines (${existingLines} -> ${projectedLines}, +${netDelta}). Split into cohesive modules.`;
+  }
+  return null;
+}
+
+function evaluateFileEdit(toolName, args, repoRoot, blocklist) {
   const rawTarget = extractFileEditTarget(args);
   const relPosix = toRepoRelativePosix(rawTarget, repoRoot);
   const normRelLower = relPosix.replace(/^\.\//, "").toLowerCase();
@@ -1137,6 +1364,17 @@ function evaluateFileEdit(args, repoRoot, blocklist) {
       if (blErr) return deny(blErr);
     }
   }
+
+  // Rule (h): Stateless anti-bloat guardrail for packages/ source files
+  const bloatErr = checkPackageAntiBloat(
+    toolName,
+    args,
+    rawTarget,
+    relPosix,
+    normRelLower,
+    repoRoot
+  );
+  if (bloatErr) return deny(bloatErr);
 
   return allow();
 }
@@ -1211,7 +1449,7 @@ export function evaluateToolUse(payload) {
   const blocklist = loadLocalBlocklist(repoRoot);
 
   if (FILE_EDIT_TOOLS.has(toolName)) {
-    return evaluateFileEdit(args, repoRoot, blocklist);
+    return evaluateFileEdit(toolName, args, repoRoot, blocklist);
   }
   if (toolName === "run_command") {
     return evaluateRunCommand(args, repoRoot, blocklist);

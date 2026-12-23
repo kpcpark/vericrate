@@ -7,7 +7,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
+  ANTI_BLOAT_LIMITS,
   EXPECTED_GIT_EMAIL,
+  LEGACY_LARGE_SOURCE_CEILINGS,
   evaluateToolUse,
   readReleaseVersions,
 } from "../.agents/scripts/vericrate_guard.mjs";
@@ -840,6 +842,363 @@ test("Rule (g): optional local blocklist skips cleanly when absent and enforces 
       },
     });
     assert.equal(cleanContentWithPath.decision, "allow");
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 8. Rule (h): Stateless Anti-Bloat Guards for packages/ Source Files
+// ---------------------------------------------------------------------------
+function makeNumberedLines(count, prefix = "line") {
+  return Array.from({ length: count }, (_, i) => `${prefix}_${i + 1} = ${i + 1}`).join("\n") + "\n";
+}
+
+test("Rule (h): blocks new packages/ source file >700 lines while allowing <=700 lines, JSON data, and tests/", () => {
+  const tmp = makeTempDir();
+  try {
+    // 701 lines new Python module in packages/ -> deny
+    const overNew = evaluateToolUse({
+      workspacePaths: [tmp],
+      toolCall: {
+        name: "write_file",
+        args: {
+          Path: path.join(tmp, "packages/cli/vericrate_cli/new_huge.py"),
+          Content: makeNumberedLines(701),
+        },
+      },
+    });
+    assert.equal(overNew.decision, "deny");
+    assert.match(overNew.reason, /anti-bloat/);
+
+    // 701 lines via write_file Append: true on non-existent file -> still deny
+    const overAppendNew = evaluateToolUse({
+      workspacePaths: [tmp],
+      toolCall: {
+        name: "write_file",
+        args: {
+          Path: path.join(tmp, "packages/cli/vericrate_cli/new_append.py"),
+          Content: makeNumberedLines(701),
+          Append: true,
+        },
+      },
+    });
+    assert.equal(overAppendNew.decision, "deny");
+    assert.match(overAppendNew.reason, /anti-bloat/);
+
+    // Exact 700 lines new module -> allow
+    const exactNew = evaluateToolUse({
+      workspacePaths: [tmp],
+      toolCall: {
+        name: "write_file",
+        args: {
+          Path: path.join(tmp, "packages/cli/vericrate_cli/new_ok.py"),
+          Content: makeNumberedLines(700),
+        },
+      },
+    });
+    assert.equal(exactNew.decision, "allow");
+
+    // Large JSON data snapshot in packages/ (e.g. catalog.fallback.json) -> allow (exempt non-source)
+    const jsonSnapshot = evaluateToolUse({
+      workspacePaths: [tmp],
+      toolCall: {
+        name: "write_file",
+        args: {
+          Path: path.join(tmp, "packages/mcp/catalog.fallback.json"),
+          Content: makeNumberedLines(2000),
+          Overwrite: true,
+        },
+      },
+    });
+    assert.equal(jsonSnapshot.decision, "allow");
+
+    // Large test file outside packages/ -> allow
+    const largeTest = evaluateToolUse({
+      workspacePaths: [tmp],
+      toolCall: {
+        name: "write_file",
+        args: {
+          Path: path.join(tmp, "tests/test_big.py"),
+          Content: makeNumberedLines(900),
+        },
+      },
+    });
+    assert.equal(largeTest.decision, "allow");
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("Rule (h): blocks full-file Overwrite & non-shrinking >=60% bulk rewrites on >300-line packages/ source files", () => {
+  const tmp = makeTempDir();
+  try {
+    const modPath = path.join(tmp, "packages/cli/vericrate_cli/existing_mod.py");
+    fs.mkdirSync(path.dirname(modPath), { recursive: true });
+    const existingText = makeNumberedLines(400);
+    fs.writeFileSync(modPath, existingText, "utf8");
+
+    // Full-file write_file Overwrite on existing 400-line source -> deny (require edit_file)
+    const fullOverwrite = evaluateToolUse({
+      workspacePaths: [tmp],
+      toolCall: {
+        name: "write_file",
+        args: {
+          Path: modPath,
+          Content: makeNumberedLines(405),
+          Overwrite: true,
+        },
+      },
+    });
+    assert.equal(fullOverwrite.decision, "deny");
+    assert.match(fullOverwrite.reason, /anti-bloat/);
+    assert.match(fullOverwrite.reason, /edit_file/);
+
+    // Targeted small edit_file on existing 400-line source -> allow
+    const smallEdit = evaluateToolUse({
+      workspacePaths: [tmp],
+      toolCall: {
+        name: "edit_file",
+        args: {
+          Path: modPath,
+          Target: "line_10 = 10\n",
+          Replacement: "line_10 = 100\nline_10b = 101\n",
+        },
+      },
+    });
+    assert.equal(smallEdit.decision, "allow");
+
+    // Non-shrinking >=60% bulk edit_file (replacing 260/400 lines with 260 lines) -> deny
+    const block260 = existingText.split("\n").slice(0, 260).join("\n") + "\n";
+    const bulkRewrite = evaluateToolUse({
+      workspacePaths: [tmp],
+      toolCall: {
+        name: "edit_file",
+        args: {
+          Path: modPath,
+          Target: block260,
+          Replacement: makeNumberedLines(260, "rewritten"),
+        },
+      },
+    });
+    assert.equal(bulkRewrite.decision, "deny");
+    assert.match(bulkRewrite.reason, /anti-bloat/);
+
+    // Shrinking refactor via edit_file (>=15% net shrink: 400 -> 260 lines) -> allow
+    const shrinkingRefactor = evaluateToolUse({
+      workspacePaths: [tmp],
+      toolCall: {
+        name: "edit_file",
+        args: {
+          Path: modPath,
+          Target: block260,
+          Replacement: makeNumberedLines(120, "extracted"),
+        },
+      },
+    });
+    assert.equal(shrinkingRefactor.decision, "allow");
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("Rule (h): enforces 1,500-line cap & legacy >1,500-line allowlist bugfix/shrink ceilings statelessly", () => {
+  const tmp = makeTempDir();
+  try {
+    // 1. Non-legacy file at 1,490 lines: growing to 1,505 -> deny; shrinking to 1,450 -> allow
+    const regularPath = path.join(tmp, "packages/cli/vericrate_cli/regular_mod.py");
+    fs.mkdirSync(path.dirname(regularPath), { recursive: true });
+    const regText = makeNumberedLines(1490);
+    fs.writeFileSync(regularPath, regText, "utf8");
+
+    const growPast1500 = evaluateToolUse({
+      workspacePaths: [tmp],
+      toolCall: {
+        name: "edit_file",
+        args: {
+          Path: regularPath,
+          Target: "line_5 = 5\n",
+          Replacement: makeNumberedLines(16, "added"),
+        },
+      },
+    });
+    assert.equal(growPast1500.decision, "deny");
+    assert.match(growPast1500.reason, /1500|1,500/);
+
+    // Append bypass past 1,500 lines -> deny
+    const appendPast1500 = evaluateToolUse({
+      workspacePaths: [tmp],
+      toolCall: {
+        name: "write_file",
+        args: {
+          Path: regularPath,
+          Content: makeNumberedLines(20, "appended"),
+          Append: true,
+        },
+      },
+    });
+    assert.equal(appendPast1500.decision, "deny");
+    assert.match(appendPast1500.reason, /anti-bloat/);
+
+    const shrinkRegular = evaluateToolUse({
+      workspacePaths: [tmp],
+      toolCall: {
+        name: "edit_file",
+        args: {
+          Path: regularPath,
+          Target: regText.split("\n").slice(0, 40).join("\n") + "\n",
+          Replacement: "line_1 = 1\n",
+        },
+      },
+    });
+    assert.equal(shrinkRegular.decision, "allow");
+
+    // 2. Allowlisted legacy >1,500-line file (installer.py, hard ceiling 1962)
+    const legacyRel = "packages/cli/vericrate_cli/installer.py";
+    assert.equal(LEGACY_LARGE_SOURCE_CEILINGS[legacyRel], 1962);
+    const legacyPath = path.join(tmp, legacyRel);
+    const legacyText = makeNumberedLines(1882);
+    fs.writeFileSync(legacyPath, legacyText, "utf8");
+
+    // Small targeted bugfix (+20 lines, 1882 -> 1902 <= 1962) -> allow
+    const smallBugfix = evaluateToolUse({
+      workspacePaths: [tmp],
+      toolCall: {
+        name: "edit_file",
+        args: {
+          Path: legacyPath,
+          Target: "line_20 = 20\n",
+          Replacement: makeNumberedLines(21, "fix"),
+        },
+      },
+    });
+    assert.equal(smallBugfix.decision, "allow");
+
+    // Shrinking refactor (-100 lines) -> allow
+    const shrinkLegacy = evaluateToolUse({
+      workspacePaths: [tmp],
+      toolCall: {
+        name: "edit_file",
+        args: {
+          Path: legacyPath,
+          Target: legacyText.split("\n").slice(0, 100).join("\n") + "\n",
+          Replacement: "",
+        },
+      },
+    });
+    assert.equal(shrinkLegacy.decision, "allow");
+
+    // Unbounded single-edit bloat (+60 lines > 50 bugfix limit) -> deny
+    const bigFeature = evaluateToolUse({
+      workspacePaths: [tmp],
+      toolCall: {
+        name: "edit_file",
+        args: {
+          Path: legacyPath,
+          Target: "line_20 = 20\n",
+          Replacement: makeNumberedLines(ANTI_BLOAT_LIMITS.legacyBugfixMaxNetLines + 12, "bloat"),
+        },
+      },
+    });
+    assert.equal(bigFeature.decision, "deny");
+    assert.match(bigFeature.reason, /anti-bloat/);
+
+    // Reaching past hard ceiling (already at 1950 lines, adding +20 -> 1970 > 1962) -> deny
+    fs.writeFileSync(legacyPath, makeNumberedLines(1950), "utf8");
+    const overCeiling = evaluateToolUse({
+      workspacePaths: [tmp],
+      toolCall: {
+        name: "edit_file",
+        args: {
+          Path: legacyPath,
+          Target: "line_20 = 20\n",
+          Replacement: makeNumberedLines(21, "ceiling_breach"),
+        },
+      },
+    });
+    assert.equal(overCeiling.decision, "deny");
+    assert.match(overCeiling.reason, /hard ceiling/);
+
+    // 3. replace_file_content with StartLine/EndLine (no TargetContent) respects 1,500-line cap
+    const rfcGrow = evaluateToolUse({
+      workspacePaths: [tmp],
+      toolCall: {
+        name: "replace_file_content",
+        args: {
+          TargetFile: regularPath,
+          StartLine: 1,
+          EndLine: 2,
+          ReplacementContent: makeNumberedLines(20, "rfc_grow"),
+        },
+      },
+    });
+    assert.equal(rfcGrow.decision, "deny");
+    assert.match(rfcGrow.reason, /anti-bloat/);
+
+    // 4. Verify vericrate_guard.mjs stays 100% stateless (zero disk write/temp-state APIs) & Rule (a) inlineEnvRe intact
+    const guardSrc = fs.readFileSync(guardScriptPath, "utf8");
+    assert.doesNotMatch(guardSrc, /\b(?:writeFileSync|appendFileSync|mkdtempSync|mkdirSync|rmSync)\s*\(/);
+    assert.match(guardSrc, /const\s+inlineEnvRe\s*=/);
+
+    // 5. Symlinked source file inside packages/ fails closed (never bypasses Rule (h))
+    const linkPath = path.join(tmp, "packages/cli/vericrate_cli/symlinked_mod.py");
+    let symlinkCreated = false;
+    try {
+      fs.symlinkSync(legacyPath, linkPath);
+      symlinkCreated = true;
+    } catch {
+      symlinkCreated = false;
+    }
+    if (symlinkCreated) {
+      const symEdit = evaluateToolUse({
+        workspacePaths: [tmp],
+        toolCall: {
+          name: "edit_file",
+          args: { Path: linkPath, Target: "line_1 = 1\n", Replacement: "line_1 = 2\n" },
+        },
+      });
+      assert.equal(symEdit.decision, "deny");
+      assert.match(symEdit.reason, /symlinked source file/);
+    }
+
+    // 6. Real repository packages/ source files >1,500 lines must match LEGACY_LARGE_SOURCE_CEILINGS
+    const srcExts = new Set([".py", ".pyi", ".mjs", ".js", ".cjs", ".ts", ".tsx", ".jsx", ".mts", ".cts"]);
+    const walkSrc = (dir) => {
+      const out = [];
+      for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (ent.name === "__pycache__" || ent.name === "node_modules") continue;
+        const full = path.join(dir, ent.name);
+        if (ent.isDirectory()) out.push(...walkSrc(full));
+        else if (ent.isFile() && srcExts.has(path.extname(ent.name).toLowerCase())) out.push(full);
+      }
+      return out;
+    };
+    const countPosixLines = (txt) => {
+      if (!txt) return 0;
+      const n = txt.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+      const t = n.endsWith("\n") ? n.slice(0, -1) : n;
+      return t.length === 0 ? 1 : t.split("\n").length;
+    };
+    const realLarge = {};
+    for (const f of walkSrc(path.join(repoRoot, "packages"))) {
+      const rel = path.relative(repoRoot, f).replace(/\\/g, "/").toLowerCase();
+      const lines = countPosixLines(fs.readFileSync(f, "utf8"));
+      if (lines > ANTI_BLOAT_LIMITS.maxFileLines) {
+        realLarge[rel] = lines;
+        assert.ok(
+          LEGACY_LARGE_SOURCE_CEILINGS[rel] !== undefined,
+          `Real packages/ source >1,500 lines missing from LEGACY_LARGE_SOURCE_CEILINGS: ${rel} (${lines})`
+        );
+        assert.ok(
+          lines <= LEGACY_LARGE_SOURCE_CEILINGS[rel],
+          `Real file ${rel} (${lines}) exceeds LEGACY_LARGE_SOURCE_CEILINGS (${LEGACY_LARGE_SOURCE_CEILINGS[rel]})`
+        );
+      }
+    }
+    for (const rel of Object.keys(LEGACY_LARGE_SOURCE_CEILINGS)) {
+      assert.ok(fs.existsSync(path.join(repoRoot, rel)), `Allowlisted legacy file missing: ${rel}`);
+    }
+    assert.equal(Object.keys(realLarge).length, Object.keys(LEGACY_LARGE_SOURCE_CEILINGS).length);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

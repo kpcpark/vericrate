@@ -2,17 +2,30 @@
 name: vc-verify-all
 description: >-
   Run the full 1:1 Windows PowerShell 5.1 local verification parity suite matching
-  .github/workflows/ci.yml (Python unittest incl. 5-mode Action runner tests, 29
-  /registry schema checks, 12 /library check pack runs, build-catalog to temp dir
-  with packages/mcp/catalog.fallback.json semantic parity, and Node guard/MCP
-  tests). Use before commits, PRs, releases, or after any multi-package change.
+  .github/workflows/ci.yml (offline governance audit via scripts/vc_audit.py,
+  serial local default Python 3.15 & CI Python 3.12 unittest incl. 5-mode Action
+  runner tests, 29 /registry schema checks, 12 /library check pack runs,
+  build-catalog to temp dir with packages/mcp/catalog.fallback.json semantic
+  parity, and Node guard/MCP tests). Use before commits, PRs, releases, or after
+  any multi-package change.
 ---
 
 # VeriCrate Local CI Parity Runbook (`vc-verify-all`)
 
 Execute these exact Windows PowerShell 5.1 commands from the repository root to mirror [`.github/workflows/ci.yml`](../../../.github/workflows/ci.yml) locally.
 
-> **PowerShell 5.1 Rules:** Use `;` with `$LASTEXITCODE` checks (never `&&`/`||`), **`npm.cmd` / `npx.cmd`** (never `npm.ps1`/`npx.ps1`), and **`uv run --no-project python`**.
+> **PowerShell 5.1 & Single-CPU Serial Rules:** Use `;` with `$LASTEXITCODE` checks (never `&&`/`||`), **`npm.cmd` / `npx.cmd`** (never `npm.ps1`/`npx.ps1`), and **`uv run --no-project python`**. Always execute local default Python (currently 3.15) and CI-parity Python 3.12 (`uv run --python 3.12 --no-project python`) suites **serially** — never in parallel — to avoid single-CPU contention.
+
+---
+
+## Step 0 — Fast Offline Governance Audit (`scripts/vc_audit.py`, 0-Network, <2s)
+
+Run the stdlib governance auditor first to check `AGENTS.md`/`ROADMAP.md` byte budgets, 6-file/7-field version & MCP identity parity, `schemas/` byte parity, static `catalog.fallback.json` parity, `docs/LAUNCH_KIT.md` X 280-char `t.co` limits, cross-doc test-count consistency, git `user.email`/`.agents/local/` hygiene, local clean-room blocklist (never echoing raw terms), and `tmp/` size:
+
+```powershell
+uv run --no-project python scripts/vc_audit.py
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+```
 
 ---
 
@@ -69,22 +82,23 @@ uv run --no-project python -m vericrate_cli check semantic packs/zero-error-fina
 
 ---
 
-## Step 4 — Clean-Room & Git Hygiene Check
+## Step 4 — Serial Python 3.12 CI Cross-Check & Clean-Room Hygiene
+
+Run Python 3.12 unit/integration tests **serially** after Step 1 completes (matching Ubuntu Linux GitHub Actions CI):
 
 ```powershell
-# Confirm noreply Git author email & confirm .agents/local/ is ignored
-$email = (git config --get user.email).Trim()
-if ($email -ne "362097895+kpcpark@users.noreply.github.com") {
-  throw "Unexpected git user.email: $email"
-}
+$env:PYTHONPATH = "$PWD\packages\cli"
+uv run --python 3.12 --no-project python -m unittest discover -s tests -v
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+# Confirm clean working tree (git user.email & .agents/local/ & blocklist already audited in Step 0)
 git status --porcelain
 ```
 
-If `.agents/local/blocklist.json` exists locally, run a runtime-read Node check over `git diff` and new non-ignored files without echoing raw terms onto the command line to verify zero matches.
-
 ## Done Criteria
 
-- Every Python and Node test suite exits `0` with zero failures.
+- `scripts/vc_audit.py` exits `0` with zero `FAIL` checks.
+- Local default Python (3.15) and Python 3.12 suites (run serially) plus both Node test suites exit `0` with zero failures.
 - All `/registry` records validate cleanly and all `/library` packs reach Tier 1.
 - `build-catalog` generates `catalog.json`, `llms.txt`, `sitemap.xml`, and `.well-known/vericrate.json` and matches `packages/mcp/catalog.fallback.json` semantically (ignoring `generated_at`).
 - `git status --porcelain` shows zero `.agents/local/`, `.env`, or gated bundle leaks.

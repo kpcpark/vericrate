@@ -1,0 +1,1633 @@
+"""Offline stdlib governance auditor for VeriCrate public open-core.
+
+Zero network access, fast (<2s), never executes test suites or pack self-tests
+(avoids CPU contention by using unittest discovery `countTestCases()` and static
+line-anchored `test(` counting on `tests/test_*.mjs`).
+
+Checks run in one command:
+  1. `AGENTS.md` (warn 18 KB / fail 22 KB) & `ROADMAP.md` (warn 20 KB / fail 30 KB) byte budgets
+  2. 6-file / 7-field release version & MCP identity parity
+  3. `schemas/` byte parity & strict UTF-8 (no BOM) JSON validation
+  4. `packages/mcp/catalog.fallback.json` static semantic parity (in-process, zero subprocesses)
+  5. `docs/LAUNCH_KIT.md` X 280-char `t.co` weighted limit
+  6. Static test discovery & cross-doc test-count consistency (`--strict-docs` for hard drift fail)
+  7. Git `user.email`, `.agents/local/` ignore/untracked hygiene & sensitive tracked-file check
+  8. Runtime `.agents/local/blocklist.json` scan (never echoes raw terms)
+  9. `tmp/` size warning (+ opt-in `--prune-tmp`, symlink/junction safe)
+ 10. Optional `--verify-archives <dir>` 4-archive release hygiene check (1:1 with `release.yml`,
+     eliminating inline `.env` literals in shell commands)
+"""
+
+from __future__ import annotations
+
+import argparse
+import fnmatch
+import json
+import os
+import re
+import stat
+import subprocess
+import sys
+import tarfile
+import time
+import tomllib
+import unittest
+import zipfile
+from pathlib import Path, PurePosixPath
+from typing import Any
+
+EXPECTED_GIT_EMAIL = "362097895+kpcpark@users.noreply.github.com"
+
+AGENTS_WARN_BYTES = 18 * 1024
+AGENTS_FAIL_BYTES = 22 * 1024
+ROADMAP_WARN_BYTES = 20 * 1024
+ROADMAP_FAIL_BYTES = 30 * 1024
+DEFAULT_TMP_WARN_MB = 10.0
+MAX_ARCHIVE_MEMBER_BYTES = 10 * 1024 * 1024  # 10 MiB decompression cap per checked member
+MAX_ARCHIVE_TOTAL_BYTES = 50 * 1024 * 1024   # 50 MiB cumulative uncompressed wheel cap
+
+DEFAULT_BASE_URL = "https://vericrate.pages.dev"
+DEFAULT_GATE_URL = "https://vericrate-gate.kpcpark.workers.dev"
+
+ALLOWED_ENV_TEMPLATES = frozenset({".env.example", ".env.sample", ".env.template"})
+REQUIRED_CLI_SCHEMAS = ("verified-item.schema.json", "tier0-prompt-injection-rules.json")
+
+URL_RE = re.compile(r"https?://\S+")
+TRAILING_URL_PUNCT_RE = re.compile(r"[.,:;!?)\]}'\"`]+$")
+NODE_TEST_CALL_RE = re.compile(r"^\s*test\s*\(", re.MULTILINE)
+NODE_TEST_MODIFIER_RE = re.compile(r"^\s*test\.(skip|only|todo)\s*\(", re.MULTILINE)
+
+# Cross-doc test-count claim patterns (explicitly scoped so `81 self-tests` does not collide)
+DOC_TOTAL_PATTERNS = (
+    re.compile(r"(?:\*\*|`)?(\d+)(?:\*\*|`)?\s+automated\s+open-core\s+tests\b"),
+    re.compile(r"automated\s+test\s+runs\s*\(`?(\d+)`?\s+tests\)"),
+    re.compile(r"Tier\s+0\s*\((\d+)\s+tests,"),
+)
+DOC_PYTHON_PATTERNS = (
+    re.compile(r"(?:\*\*|`)?(\d+)(?:\*\*|`)?\s+Python(?:\s+tests|\s+including|\s*\+)"),
+)
+DOC_NODE_PATTERNS = (
+    re.compile(r"(?:\*\*|`)?(\d+)(?:\*\*|`)?\s+Node\b"),
+)
+DOC_GUARD_PATTERNS = (
+    re.compile(r"(?:\*\*|`)?(\d+)(?:\*\*|`)?\s+workspace\s+guard(?:\s+tests)?\b"),
+)
+DOC_MCP_PATTERNS = (
+    re.compile(r"(?:\*\*|`)?(\d+)(?:\*\*|`)?\s+MCP\s+server\s+tests\b"),
+)
+
+
+def _configure_stdio() -> None:
+    if hasattr(sys.stdout, "reconfigure"):
+        try:
+            sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+    if hasattr(sys.stderr, "reconfigure"):
+        try:
+            sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+
+
+def _ensure_cli_on_path() -> None:
+    cli_path = str((Path(__file__).resolve().parent.parent / "packages" / "cli").resolve())
+    if cli_path not in sys.path:
+        sys.path.insert(0, cli_path)
+
+
+def _is_link_or_junction(path: Path) -> bool:
+    try:
+        if path.is_symlink():
+            return True
+    except OSError:
+        pass
+    if hasattr(path, "is_junction"):
+        try:
+            if path.is_junction():
+                return True
+        except OSError:
+            pass
+    reparse_flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+    if reparse_flag:
+        try:
+            st = os.lstat(path)
+            if getattr(st, "st_file_attributes", 0) & reparse_flag:
+                return True
+        except OSError:
+            return False
+    return False
+
+
+def _make_check(name: str, status: str, summary: str, details: dict[str, Any] | None = None) -> dict[str, Any]:
+    out: dict[str, Any] = {"name": name, "status": status, "summary": summary}
+    if details is not None:
+        out["details"] = details
+    return out
+
+
+# ---------------------------------------------------------------------------
+# 1. AGENTS.md & ROADMAP.md byte budgets
+# ---------------------------------------------------------------------------
+def check_doc_byte_budgets(repo_root: Path) -> dict[str, Any]:
+    specs = [
+        ("AGENTS.md", AGENTS_WARN_BYTES, AGENTS_FAIL_BYTES),
+        ("ROADMAP.md", ROADMAP_WARN_BYTES, ROADMAP_FAIL_BYTES),
+    ]
+    status = "PASS"
+    files_info: dict[str, Any] = {}
+    notes: list[str] = []
+
+    for rel, warn_b, fail_b in specs:
+        p = repo_root / rel
+        if not p.is_file() or _is_link_or_junction(p):
+            status = "FAIL"
+            files_info[rel] = {"exists": False, "status": "FAIL"}
+            notes.append(f"{rel}: missing or symlink")
+            continue
+        size = p.stat().st_size
+        kb = round(size / 1024.0, 2)
+        if size > fail_b:
+            f_status = "FAIL"
+            status = "FAIL"
+        elif size > warn_b:
+            f_status = "WARN"
+            if status != "FAIL":
+                status = "WARN"
+        else:
+            f_status = "PASS"
+        files_info[rel] = {
+            "bytes": size,
+            "kb": kb,
+            "warn_bytes": warn_b,
+            "fail_bytes": fail_b,
+            "status": f_status,
+        }
+        notes.append(f"{rel}={size}B ({kb:.2f}KB) [{f_status}]")
+
+    return _make_check("doc_byte_budgets", status, "; ".join(notes), {"files": files_info})
+
+
+# ---------------------------------------------------------------------------
+# 2. 6-file / 7-field version & MCP identity parity
+# ---------------------------------------------------------------------------
+def read_manifest_versions(repo_root: Path) -> tuple[dict[str, str], dict[str, Any], list[str]]:
+    versions: dict[str, str] = {}
+    identity: dict[str, Any] = {}
+    errors: list[str] = []
+
+    def _read_utf8(rel: str) -> str | None:
+        p = repo_root / rel
+        if not p.is_file() or _is_link_or_junction(p):
+            errors.append(f"{rel}: missing or symlink")
+            return None
+        try:
+            return p.read_text(encoding="utf-8-sig")
+        except Exception as exc:
+            errors.append(f"{rel}: read error ({exc})")
+            return None
+
+    def _accept_version(key: str, val: Any) -> None:
+        if isinstance(val, str) and val and val.strip() == val:
+            versions[key] = val
+        else:
+            errors.append(f"{key}: invalid or whitespace-padded version {val!r}")
+
+    py_text = _read_utf8("packages/cli/pyproject.toml")
+    if py_text is not None:
+        try:
+            _accept_version("packages/cli/pyproject.toml", tomllib.loads(py_text)["project"]["version"])
+        except Exception as exc:
+            errors.append(f"packages/cli/pyproject.toml: parse error ({exc})")
+
+    init_text = _read_utf8("packages/cli/vericrate_cli/__init__.py")
+    if init_text is not None:
+        m = re.search(r'__version__\s*=\s*"([^"]+)"', init_text)
+        if m:
+            _accept_version("packages/cli/vericrate_cli/__init__.py", m.group(1))
+        else:
+            errors.append("packages/cli/vericrate_cli/__init__.py: missing __version__")
+
+    cli_pkg_text = _read_utf8("packages/cli/package.json")
+    if cli_pkg_text is not None:
+        try:
+            _accept_version("packages/cli/package.json", json.loads(cli_pkg_text).get("version"))
+        except Exception as exc:
+            errors.append(f"packages/cli/package.json: parse error ({exc})")
+
+    mcp_pkg: dict[str, Any] | None = None
+    mcp_pkg_text = _read_utf8("packages/mcp/package.json")
+    if mcp_pkg_text is not None:
+        try:
+            mcp_pkg = json.loads(mcp_pkg_text)
+            _accept_version("packages/mcp/package.json", mcp_pkg.get("version"))
+        except Exception as exc:
+            errors.append(f"packages/mcp/package.json: parse error ({exc})")
+
+    srv_mjs_text = _read_utf8("packages/mcp/server.mjs")
+    if srv_mjs_text is not None:
+        m_srv = re.search(
+            r'export\s+const\s+SERVER_INFO\s*=\s*\{[^}]*\bversion\s*:\s*"([^"]+)"',
+            srv_mjs_text,
+            flags=re.DOTALL,
+        )
+        if m_srv:
+            _accept_version("packages/mcp/server.mjs", m_srv.group(1))
+        else:
+            errors.append("packages/mcp/server.mjs: missing SERVER_INFO.version")
+
+    srv_json: dict[str, Any] | None = None
+    srv_json_text = _read_utf8("server.json")
+    if srv_json_text is not None:
+        try:
+            srv_json = json.loads(srv_json_text)
+            _accept_version("server.json (version)", srv_json.get("version"))
+            pkgs = srv_json.get("packages")
+            v_pkg0 = pkgs[0].get("version") if isinstance(pkgs, list) and pkgs and isinstance(pkgs[0], dict) else None
+            _accept_version("server.json (packages[0].version)", v_pkg0)
+        except Exception as exc:
+            errors.append(f"server.json: parse error ({exc})")
+
+    if isinstance(mcp_pkg, dict) and isinstance(srv_json, dict):
+        srv_name = srv_json.get("name")
+        mcp_name = mcp_pkg.get("mcpName")
+        pkg_name = mcp_pkg.get("name")
+        pkgs = srv_json.get("packages")
+        srv_ident = pkgs[0].get("identifier") if isinstance(pkgs, list) and pkgs and isinstance(pkgs[0], dict) else None
+        identity = {
+            "server_name": srv_name,
+            "mcp_name": mcp_name,
+            "package_name": pkg_name,
+            "server_identifier": srv_ident,
+        }
+        if not (isinstance(srv_name, str) and srv_name.strip()):
+            errors.append("server.json: missing non-empty name")
+        elif mcp_name != srv_name:
+            errors.append(f"mcpName mismatch: packages/mcp/package.json ({mcp_name!r}) != server.json ({srv_name!r})")
+        if not (isinstance(pkg_name, str) and pkg_name.strip()):
+            errors.append("packages/mcp/package.json: missing non-empty name")
+        elif srv_ident != pkg_name:
+            errors.append(
+                f"identifier mismatch: server.json packages[0].identifier ({srv_ident!r}) != packages/mcp/package.json name ({pkg_name!r})"
+            )
+
+    return versions, identity, errors
+
+
+def check_release_manifest_parity(repo_root: Path, *, expected_version: str | None = None) -> dict[str, Any]:
+    versions, identity, errors = read_manifest_versions(repo_root)
+    if len(versions) != 7 and not errors:
+        errors.append(f"Expected 7 version fields across 6 files, got {len(versions)}")
+    unique = sorted(set(versions.values()))
+    if len(unique) > 1:
+        errors.append(f"Version mismatch across 6 files / 7 fields: {versions}")
+    unified = unique[0] if len(unique) == 1 else None
+    if expected_version is not None:
+        exp = expected_version.removeprefix("v").strip()
+        if unified != exp:
+            errors.append(f"Unified manifest version ({unified!r}) != expected ({exp!r})")
+
+    if errors:
+        return _make_check(
+            "release_manifest_parity",
+            "FAIL",
+            "; ".join(errors),
+            {"versions": versions, "identity": identity, "errors": errors},
+        )
+    return _make_check(
+        "release_manifest_parity",
+        "PASS",
+        f"6 files / 7 fields + MCP identity aligned at v{unified}",
+        {"version": unified, "versions": versions, "identity": identity},
+    )
+
+
+# ---------------------------------------------------------------------------
+# 3. schemas/ byte parity (mirrors release.yml exactly)
+# ---------------------------------------------------------------------------
+def check_schemas_byte_parity(repo_root: Path) -> dict[str, Any]:
+    root_dir = repo_root / "schemas"
+    cli_dir = repo_root / "packages" / "cli" / "vericrate_cli" / "schemas"
+    errors: list[str] = []
+
+    if not root_dir.is_dir() or _is_link_or_junction(root_dir):
+        errors.append("Root schemas/ directory missing or symlink")
+    if not cli_dir.is_dir() or _is_link_or_junction(cli_dir):
+        errors.append("CLI packages/cli/vericrate_cli/schemas/ directory missing or symlink")
+    if errors:
+        return _make_check("schemas_byte_parity", "FAIL", "; ".join(errors), {"errors": errors})
+
+    root_files = sorted(p.name for p in root_dir.glob("*.json"))
+    cli_files = sorted(p.name for p in cli_dir.glob("*.json"))
+
+    if not root_files or "verified-item.schema.json" not in root_files:
+        errors.append("Missing root schemas/verified-item.schema.json")
+    for req in REQUIRED_CLI_SCHEMAS:
+        if req not in cli_files:
+            errors.append(f"Missing required CLI schema: {req}")
+
+    cli_bytes: dict[str, bytes] = {}
+    for name in cli_files:
+        p = cli_dir / name
+        if not p.is_file() or _is_link_or_junction(p):
+            errors.append(f"Invalid CLI schema (symlink/non-file): {name}")
+            continue
+        raw = p.read_bytes()
+        if not raw:
+            errors.append(f"Empty CLI schema: {name}")
+            continue
+        if raw.startswith(b"\xef\xbb\xbf"):
+            errors.append(f"UTF-8 BOM disallowed in CLI schema: {name}")
+            continue
+        try:
+            json.loads(raw.decode("utf-8"))
+        except Exception as exc:
+            errors.append(f"Invalid UTF-8/JSON in CLI schema {name}: {exc}")
+            continue
+        cli_bytes[name] = raw
+
+    for name in root_files:
+        rp = root_dir / name
+        if not rp.is_file() or _is_link_or_junction(rp):
+            errors.append(f"Invalid root schema (symlink/non-file): {name}")
+            continue
+        raw = rp.read_bytes()
+        if not raw:
+            errors.append(f"Empty root schema: {name}")
+            continue
+        if raw.startswith(b"\xef\xbb\xbf"):
+            errors.append(f"UTF-8 BOM disallowed in root schema: {name}")
+            continue
+        try:
+            json.loads(raw.decode("utf-8"))
+        except Exception as exc:
+            errors.append(f"Invalid UTF-8/JSON in root schema {name}: {exc}")
+            continue
+        if name not in cli_bytes:
+            errors.append(f"Root schemas/{name} missing from packages/cli/vericrate_cli/schemas/")
+        elif raw != cli_bytes[name]:
+            errors.append(f"Byte mismatch: schemas/{name} != packages/cli/vericrate_cli/schemas/{name}")
+
+    if errors:
+        return _make_check(
+            "schemas_byte_parity",
+            "FAIL",
+            "; ".join(errors),
+            {"root_schemas": root_files, "cli_schemas": cli_files, "errors": errors},
+        )
+    return _make_check(
+        "schemas_byte_parity",
+        "PASS",
+        f"schemas/ ({len(root_files)}) byte-equal to CLI schemas/ ({len(cli_files)}), strict UTF-8 no BOM",
+        {"root_schemas": root_files, "cli_schemas": cli_files},
+    )
+
+
+# ---------------------------------------------------------------------------
+# 4. packages/mcp/catalog.fallback.json static semantic parity (0 subprocesses)
+# ---------------------------------------------------------------------------
+def _install_snippets_for_item(item: dict[str, Any]) -> dict[str, str]:
+    slug = item["id"]
+    if item["kind"] == "registry":
+        repo = item.get("repository") or {}
+        repo_url = str(repo.get("url") or f"https://github.com/kpcpark/{slug}").rstrip("/")
+        commit_sha = repo.get("commit_sha")
+        if commit_sha:
+            lean4_cmd = (
+                f"git clone {repo_url}.git && cd {slug} && "
+                f"git checkout {commit_sha} && uvx vericrate check lean ."
+            )
+        else:
+            lean4_cmd = f"git clone {repo_url}.git && cd {slug} && uvx vericrate check lean ."
+        return {"lean4": lean4_cmd, "mcp": f"uvx vericrate add {slug} --target mcp"}
+    token_flag = " --license-token <YOUR_TOKEN>" if item.get("payload", {}).get("gated") else ""
+    return {
+        "claude": f"uvx vericrate add {slug} --target claude{token_flag}",
+        "cursor": f"uvx vericrate add {slug} --target cursor{token_flag}",
+        "codex": f"uvx vericrate add {slug} --target codex{token_flag}",
+        "antigravity": f"uvx vericrate add {slug} --target antigravity{token_flag}",
+        "mcp": f"uvx vericrate add {slug} --target mcp",
+    }
+
+
+def check_mcp_fallback_parity(repo_root: Path) -> dict[str, Any]:
+    _ensure_cli_on_path()
+    from vericrate_cli.hashing import compute_bundle_sha256
+
+    fb_path = repo_root / "packages" / "mcp" / "catalog.fallback.json"
+    if not fb_path.is_file() or _is_link_or_junction(fb_path):
+        return _make_check("mcp_fallback_parity", "FAIL", "packages/mcp/catalog.fallback.json missing or symlink")
+
+    raw_fb = fb_path.read_bytes()
+    if not raw_fb:
+        return _make_check("mcp_fallback_parity", "FAIL", "packages/mcp/catalog.fallback.json is empty")
+    if raw_fb.startswith(b"\xef\xbb\xbf"):
+        return _make_check("mcp_fallback_parity", "FAIL", "UTF-8 BOM disallowed in packages/mcp/catalog.fallback.json")
+
+    try:
+        fallback = json.loads(raw_fb.decode("utf-8"))
+    except Exception as exc:
+        return _make_check("mcp_fallback_parity", "FAIL", f"Invalid UTF-8/JSON in catalog.fallback.json: {exc}")
+
+    if not isinstance(fallback, dict):
+        return _make_check("mcp_fallback_parity", "FAIL", "catalog.fallback.json root must be a JSON object")
+    gen_at = fallback.get("generated_at")
+    if not (isinstance(gen_at, str) and gen_at.strip()):
+        return _make_check("mcp_fallback_parity", "FAIL", "catalog.fallback.json missing non-empty generated_at")
+
+    # Read target repo's CLI version (not cached module global) so isolated temp roots work cleanly.
+    init_path = repo_root / "packages" / "cli" / "vericrate_cli" / "__init__.py"
+    if not init_path.is_file():
+        return _make_check("mcp_fallback_parity", "FAIL", "Missing packages/cli/vericrate_cli/__init__.py")
+    m_ver = re.search(r'__version__\s*=\s*"([^"]+)"', init_path.read_text(encoding="utf-8-sig"))
+    if not m_ver:
+        return _make_check("mcp_fallback_parity", "FAIL", "Missing __version__ in __init__.py")
+    engine_version = f"vericrate-cli/{m_ver.group(1)}"
+
+    errors: list[str] = []
+    items: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+
+    registry_dir = repo_root / "registry"
+    if registry_dir.is_dir():
+        for rf in sorted(registry_dir.glob("*.json")):
+            if _is_link_or_junction(rf):
+                errors.append(f"registry/{rf.name}: symlink/junction rejected")
+                continue
+            try:
+                rec = json.loads(rf.read_text(encoding="utf-8-sig"))
+                if not isinstance(rec, dict) or not isinstance(rec.get("verification"), dict):
+                    raise ValueError("missing verification object")
+                item_id = rec.get("id")
+                if not isinstance(item_id, str) or item_id in seen_ids:
+                    raise ValueError(f"invalid or duplicate id {item_id!r}")
+                seen_ids.add(item_id)
+                rec["verification"]["receipt_path"] = f"/receipts/{item_id}.json"
+                rec["verification"]["badge_path"] = f"/badge/{item_id}.svg"
+                enriched = dict(rec)
+                enriched["install_snippets"] = _install_snippets_for_item(rec)
+                items.append(enriched)
+            except Exception as exc:
+                errors.append(f"registry/{rf.name}: {exc}")
+                continue
+
+    packs_dir = repo_root / "packs"
+    if packs_dir.is_dir():
+        for pd in sorted(p for p in packs_dir.iterdir() if p.is_dir() and not p.name.startswith(".")):
+            if _is_link_or_junction(pd):
+                errors.append(f"packs/{pd.name}: symlink/junction rejected")
+                continue
+            manifest_path = pd / "vericrate.json"
+            if not manifest_path.is_file() or _is_link_or_junction(manifest_path):
+                errors.append(f"packs/{pd.name}: missing vericrate.json")
+                continue
+            try:
+                manifest = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
+                if not isinstance(manifest, dict) or not isinstance(manifest.get("verification"), dict) or not isinstance(manifest.get("payload"), dict):
+                    raise ValueError("missing verification or payload object")
+                item_id = manifest.get("id")
+                if not isinstance(item_id, str) or item_id in seen_ids:
+                    raise ValueError(f"invalid or duplicate id {item_id!r}")
+                seen_ids.add(item_id)
+                computed_sha, included_files = compute_bundle_sha256(pd)
+                if computed_sha != manifest.get("bundle_sha256"):
+                    errors.append(
+                        f"packs/{pd.name}: bundle_sha256 drift (manifest={manifest.get('bundle_sha256')}, computed={computed_sha})"
+                    )
+                    continue
+                manifest["verification"]["receipt_path"] = f"/receipts/{item_id}.json"
+                manifest["verification"]["badge_path"] = f"/badge/{item_id}.svg"
+                enriched = dict(manifest)
+                enriched["install_snippets"] = _install_snippets_for_item(manifest)
+                if not manifest["payload"].get("gated"):
+                    enriched["public_files"] = included_files
+                    entry_rel = str(manifest["payload"]["entrypoint"]).lstrip("/")
+                    if (pd / entry_rel).is_file():
+                        enriched["public_preview"] = {
+                            "skill_path": f"/packs/{item_id}/{entry_rel}",
+                            "has_verifier": (pd / "verify.py").is_file(),
+                            "example_files": [rel for rel in included_files if rel.startswith("examples/")],
+                        }
+                items.append(enriched)
+            except Exception as exc:
+                errors.append(f"packs/{pd.name}: {exc}")
+                continue
+
+    if errors:
+        return _make_check("mcp_fallback_parity", "FAIL", "; ".join(errors[:5]), {"errors": errors})
+
+    track_order = {"enterprise-sop": 0, "technical-verification": 1, "formal-spec": 2}
+    items.sort(key=lambda i: (track_order.get(i.get("track", ""), 9), i["id"]))
+
+    counts = {
+        "total": len(items),
+        "registry": sum(1 for i in items if i["kind"] == "registry"),
+        "library": sum(1 for i in items if i["kind"] == "pack"),
+        "formal_spec": sum(1 for i in items if i["track"] == "formal-spec"),
+        "enterprise_sop": sum(1 for i in items if i["track"] == "enterprise-sop"),
+        "technical_verification": sum(1 for i in items if i["track"] == "technical-verification"),
+    }
+
+    expected = {
+        "schema_version": "1.0",
+        "engine_version": engine_version,
+        "base_url": DEFAULT_BASE_URL,
+        "gate_url": DEFAULT_GATE_URL,
+        "counts": counts,
+        "items": items,
+    }
+    fb_cmp = dict(fallback)
+    fb_cmp.pop("generated_at", None)
+
+    if expected != fb_cmp:
+        diffs: list[str] = []
+        for k in ("schema_version", "engine_version", "base_url", "gate_url", "counts"):
+            if expected.get(k) != fb_cmp.get(k):
+                diffs.append(f"{k}: expected={expected.get(k)!r} vs fallback={fb_cmp.get(k)!r}")
+        exp_map = {it["id"]: it for it in expected["items"]}
+        fb_map = {it["id"]: it for it in fb_cmp.get("items", []) if isinstance(it, dict) and "id" in it}
+        missing_in_fb = sorted(set(exp_map) - set(fb_map))
+        extra_in_fb = sorted(set(fb_map) - set(exp_map))
+        changed_ids = sorted(i for i in (set(exp_map) & set(fb_map)) if exp_map[i] != fb_map[i])
+        if missing_in_fb:
+            diffs.append(f"missing_in_fallback={missing_in_fb}")
+        if extra_in_fb:
+            diffs.append(f"extra_in_fallback={extra_in_fb}")
+        if changed_ids:
+            diffs.append(f"changed_items={changed_ids}")
+        return _make_check(
+            "mcp_fallback_parity",
+            "FAIL",
+            "packages/mcp/catalog.fallback.json out of sync: " + "; ".join(diffs[:5]),
+            {"diffs": diffs},
+        )
+
+    return _make_check(
+        "mcp_fallback_parity",
+        "PASS",
+        f"Static semantic parity verified ({counts['total']} items: {counts['registry']} /registry + {counts['library']} /library, {engine_version}; note: does not replace check pack Tier 0/1 execution)",
+        {"counts": counts, "engine_version": engine_version},
+    )
+
+
+# ---------------------------------------------------------------------------
+# 5. docs/LAUNCH_KIT.md X 280-char t.co weighted length check
+# ---------------------------------------------------------------------------
+def x_weighted_length(text: str) -> int:
+    """Compute X (Twitter) v3 weighted character length with 23-char t.co URL replacement."""
+    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+    if normalized.endswith("\n"):
+        normalized = normalized[:-1]
+
+    def _replace_url(match: re.Match[str]) -> str:
+        raw = match.group(0)
+        punct_m = TRAILING_URL_PUNCT_RE.search(raw)
+        if punct_m:
+            return ("x" * 23) + punct_m.group(0)
+        return "x" * 23
+
+    replaced = URL_RE.sub(_replace_url, normalized)
+    weight = 0
+    for ch in replaced:
+        cp = ord(ch)
+        if (
+            cp <= 0x10FF
+            or 0x2000 <= cp <= 0x200D
+            or 0x2010 <= cp <= 0x201F
+            or 0x2032 <= cp <= 0x2037
+        ):
+            weight += 1
+        else:
+            weight += 2
+    return weight
+
+
+def check_launch_kit_x_length(repo_root: Path) -> dict[str, Any]:
+    lk_path = repo_root / "docs" / "LAUNCH_KIT.md"
+    if not lk_path.is_file() or _is_link_or_junction(lk_path):
+        return _make_check("launch_kit_x_length", "FAIL", "docs/LAUNCH_KIT.md missing or symlink")
+
+    text = lk_path.read_text(encoding="utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
+    sec_m = re.search(r"^##\s+4\.\s+X\b[^\n]*\n(.*?)(?=^##\s+|\Z)", text, flags=re.MULTILINE | re.DOTALL)
+    if not sec_m:
+        return _make_check("launch_kit_x_length", "FAIL", "Could not locate Section 4 (X) in docs/LAUNCH_KIT.md")
+
+    section = sec_m.group(1)
+    fence_re = re.compile(r"```[A-Za-z0-9_-]*\n(.*?)```", flags=re.DOTALL)
+    blocks = fence_re.findall(section)
+    if not blocks:
+        return _make_check("launch_kit_x_length", "FAIL", "No fenced X post blocks found under Section 4")
+
+    posts: list[dict[str, Any]] = []
+    over_limit: list[str] = []
+    for idx, raw_block in enumerate(blocks, start=1):
+        wlen = x_weighted_length(raw_block)
+        ok = wlen <= 280
+        posts.append({"index": idx, "weighted_chars": wlen, "ok": ok})
+        if not ok:
+            over_limit.append(f"post#{idx}={wlen}/280")
+
+    if over_limit:
+        return _make_check(
+            "launch_kit_x_length",
+            "FAIL",
+            f"X post(s) exceed 280-char t.co limit: {', '.join(over_limit)}",
+            {"posts": posts},
+        )
+    max_len = max(p["weighted_chars"] for p in posts)
+    return _make_check(
+        "launch_kit_x_length",
+        "PASS",
+        f"All {len(posts)} X posts <= 280 t.co weighted chars (max {max_len}/280)",
+        {"posts": posts, "max_weighted_chars": max_len},
+    )
+
+
+# ---------------------------------------------------------------------------
+# 6. Static test discovery & cross-doc test-count consistency (NEVER runs tests)
+# ---------------------------------------------------------------------------
+def _strip_js_comments_preserve_lines(source: str) -> str:
+    """Strip JS // and /* */ comments while preserving string/template literals and line structure."""
+    out: list[str] = []
+    i = 0
+    n = len(source)
+    quote: str | None = None
+    while i < n:
+        ch = source[i]
+        nxt = source[i + 1] if i + 1 < n else ""
+        if quote is not None:
+            out.append(ch)
+            if ch == "\\" and i + 1 < n:
+                out.append(nxt)
+                i += 2
+                continue
+            if ch == quote:
+                quote = None
+            i += 1
+            continue
+        if ch in ("'", '"', "`"):
+            quote = ch
+            out.append(ch)
+            i += 1
+            continue
+        if ch == "/" and nxt == "/":
+            i += 2
+            while i < n and source[i] != "\n":
+                i += 1
+            continue
+        if ch == "/" and nxt == "*":
+            i += 2
+            while i + 1 < n and not (source[i] == "*" and source[i + 1] == "/"):
+                if source[i] == "\n":
+                    out.append("\n")
+                i += 1
+            i += 2
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _walk_failed_tests(suite: unittest.TestSuite) -> list[str]:
+    failed: list[str] = []
+    for item in suite:
+        if isinstance(item, unittest.TestSuite):
+            failed.extend(_walk_failed_tests(item))
+        else:
+            cls_name = type(item).__name__
+            if cls_name in ("_FailedTest", "ModuleImportFailure", "LoadTestsFailure"):
+                failed.append(f"{cls_name}:{item.id()}")
+    return failed
+
+
+def discover_static_test_counts(repo_root: Path) -> tuple[dict[str, Any], list[str], list[str]]:
+    """Discover Python unittest count via countTestCases() + static test( count on tests/test_*.mjs."""
+    tests_dir = repo_root / "tests"
+    errors: list[str] = []
+    warnings: list[str] = []
+
+    if not tests_dir.is_dir():
+        return {}, ["tests/ directory missing"], []
+
+    _ensure_cli_on_path()
+    cli_path = str((repo_root / "packages" / "cli").resolve())
+    inserted_cli = False
+    if (repo_root / "packages" / "cli" / "vericrate_cli" / "hashing.py").is_file() and cli_path not in sys.path:
+        sys.path.insert(0, cli_path)
+        inserted_cli = True
+    try:
+        loader = unittest.TestLoader()
+        suite = loader.discover(
+            start_dir=str(tests_dir.resolve()),
+            pattern="test_*.py",
+            top_level_dir=str(tests_dir.resolve()),
+        )
+        if loader.errors:
+            errors.extend(f"unittest discovery error: {e}" for e in loader.errors)
+        failed_nodes = _walk_failed_tests(suite)
+        if failed_nodes:
+            errors.extend(f"unittest import/load failure: {f}" for f in failed_nodes)
+        py_count = suite.countTestCases()
+    except Exception as exc:
+        errors.append(f"unittest discovery exception: {exc}")
+        py_count = 0
+    finally:
+        if inserted_cli and cli_path in sys.path:
+            sys.path.remove(cli_path)
+
+    node_by_file: dict[str, int] = {}
+    for mjs in sorted(tests_dir.glob("test_*.mjs")):
+        if _is_link_or_junction(mjs):
+            errors.append(f"tests/{mjs.name}: symlink/junction rejected")
+            continue
+        raw = mjs.read_text(encoding="utf-8-sig")
+        stripped = _strip_js_comments_preserve_lines(raw)
+        count = len(NODE_TEST_CALL_RE.findall(stripped))
+        node_by_file[mjs.name] = count
+        mods = NODE_TEST_MODIFIER_RE.findall(stripped)
+        if mods:
+            warnings.append(f"tests/{mjs.name}: found test.{','.join(sorted(set(mods)))}( modifier(s)")
+
+    node_total = sum(node_by_file.values())
+    counts = {
+        "python": py_count,
+        "node": node_total,
+        "node_by_file": node_by_file,
+        "guard": node_by_file.get("test_agent_guard.mjs", 0),
+        "mcp": node_by_file.get("test_mcp_server.mjs", 0),
+        "total": py_count + node_total,
+    }
+    return counts, errors, warnings
+
+
+def _extract_doc_test_claims(repo_root: Path) -> dict[str, list[dict[str, Any]]]:
+    claims: dict[str, list[dict[str, Any]]] = {
+        "total": [],
+        "python": [],
+        "node": [],
+        "guard": [],
+        "mcp": [],
+    }
+    pattern_map = (
+        ("total", DOC_TOTAL_PATTERNS),
+        ("python", DOC_PYTHON_PATTERNS),
+        ("node", DOC_NODE_PATTERNS),
+        ("guard", DOC_GUARD_PATTERNS),
+        ("mcp", DOC_MCP_PATTERNS),
+    )
+    for rel in ("ROADMAP.md", "docs/LAUNCH_KIT.md", "README.md"):
+        p = repo_root / rel
+        if not p.is_file() or _is_link_or_junction(p):
+            continue
+        for line_no, line in enumerate(p.read_text(encoding="utf-8-sig").splitlines(), start=1):
+            for kind, patterns in pattern_map:
+                for pat in patterns:
+                    for m in pat.finditer(line):
+                        claims[kind].append({"file": rel, "line": line_no, "value": int(m.group(1))})
+    return claims
+
+
+def check_test_counts_consistency(repo_root: Path, *, strict_docs: bool = False) -> tuple[dict[str, Any], dict[str, Any]]:
+    counts, disc_errors, disc_warnings = discover_static_test_counts(repo_root)
+    if disc_errors:
+        return (
+            _make_check("test_counts_consistency", "FAIL", "; ".join(disc_errors), {"counts": counts, "errors": disc_errors}),
+            counts,
+        )
+
+    claims = _extract_doc_test_claims(repo_root)
+    errors: list[str] = []
+    warnings: list[str] = list(disc_warnings)
+
+    # Require total & python claims to be discovered in docs so silent regex rot cannot pass
+    if not claims["total"] or not claims["python"]:
+        errors.append("Expected test-count claims in ROADMAP.md / docs/LAUNCH_KIT.md but found none")
+
+    # 1. Internal cross-doc consistency: every mention of the same metric across docs must agree
+    doc_values: dict[str, int | None] = {}
+    for kind in ("total", "python", "node", "guard", "mcp"):
+        vals = sorted({c["value"] for c in claims[kind]})
+        if len(vals) > 1:
+            locs = [f"{c['file']}:{c['line']}={c['value']}" for c in claims[kind]]
+            errors.append(f"Cross-doc {kind} count mismatch: {', '.join(locs)}")
+            doc_values[kind] = None
+        elif len(vals) == 1:
+            doc_values[kind] = vals[0]
+        else:
+            doc_values[kind] = None
+
+    # 2. Arithmetic consistency across claimed doc values
+    if doc_values["guard"] is not None and doc_values["mcp"] is not None and doc_values["node"] is not None:
+        if doc_values["guard"] + doc_values["mcp"] != doc_values["node"]:
+            errors.append(
+                f"Doc arithmetic mismatch: guard({doc_values['guard']}) + mcp({doc_values['mcp']}) != node({doc_values['node']})"
+            )
+    derived_node = (
+        doc_values["node"]
+        if doc_values["node"] is not None
+        else (
+            doc_values["guard"] + doc_values["mcp"]
+            if doc_values["guard"] is not None and doc_values["mcp"] is not None
+            else None
+        )
+    )
+    if doc_values["total"] is not None and doc_values["python"] is not None and derived_node is not None:
+        if doc_values["python"] + derived_node != doc_values["total"]:
+            errors.append(
+                f"Doc arithmetic mismatch: python({doc_values['python']}) + node({derived_node}) != total({doc_values['total']})"
+            )
+
+    # 3. Compare doc claims against live statically discovered counts
+    for kind in ("total", "python", "node", "guard", "mcp"):
+        claimed = doc_values[kind]
+        if claimed is None:
+            continue
+        actual = counts[kind]
+        if claimed > actual:
+            errors.append(f"Doc overclaims {kind} tests: docs={claimed} > discovered={actual}")
+        elif claimed < actual:
+            msg = f"Doc snapshot trails HEAD for {kind} tests: docs={claimed} < discovered={actual}"
+            if strict_docs:
+                errors.append(msg)
+            else:
+                warnings.append(msg)
+
+    details = {
+        "discovered": counts,
+        "doc_values": doc_values,
+        "claims_matched": {k: len(v) for k, v in claims.items()},
+        "strict_docs": strict_docs,
+        "errors": errors,
+        "warnings": warnings,
+    }
+    if errors:
+        return _make_check("test_counts_consistency", "FAIL", "; ".join(errors), details), counts
+    if warnings:
+        return (
+            _make_check(
+                "test_counts_consistency",
+                "WARN",
+                f"Discovered {counts['total']} ({counts['python']} Py + {counts['node']} Node); "
+                + "; ".join(warnings[:3]),
+                details,
+            ),
+            counts,
+        )
+    return (
+        _make_check(
+            "test_counts_consistency",
+            "PASS",
+            f"Discovered {counts['total']} ({counts['python']} Py + {counts['node']} Node: {counts['guard']} guard + {counts['mcp']} MCP); docs aligned",
+            details,
+        ),
+        counts,
+    )
+
+
+# ---------------------------------------------------------------------------
+# 7. Git user.email & .agents/local/ hygiene
+# ---------------------------------------------------------------------------
+def _run_git(repo_root: Path, args: list[str]) -> subprocess.CompletedProcess[bytes]:
+    return subprocess.run(
+        ["git", "-c", "core.quotePath=false", *args],
+        cwd=str(repo_root),
+        capture_output=True,
+        timeout=5,
+        check=False,
+    )
+
+
+def _is_sensitive_tracked_path(rel_posix: str) -> bool:
+    norm = rel_posix.replace("\\", "/").strip().lstrip("./")
+    if not norm:
+        return False
+    low = norm.lower()
+    base = PurePosixPath(low).name
+    if base not in ALLOWED_ENV_TEMPLATES and (base == ".env" or base.startswith(".env.")):
+        return True
+    if base.endswith((".pem", ".key", ".p12")):
+        return True
+    if (
+        low.startswith(("packs/", "dist/public/packs/", "packages/web/public/packs/", "tmp/"))
+        and (base.endswith("-bundle.json") or (not low.startswith("tmp/") and base == "latest.json"))
+    ):
+        return True
+    return False
+
+
+def check_git_hygiene(repo_root: Path) -> tuple[dict[str, Any], list[str] | None]:
+    errors: list[str] = []
+
+    if not (repo_root / ".git").exists():
+        return _make_check("git_hygiene", "FAIL", "Not a git repository (.git missing)"), None
+
+    email_proc = _run_git(repo_root, ["config", "--get", "user.email"])
+    email = email_proc.stdout.decode("utf-8", errors="replace").strip() if email_proc.returncode == 0 else ""
+    if email != EXPECTED_GIT_EMAIL:
+        errors.append(f"git user.email is {email!r} (expected {EXPECTED_GIT_EMAIL!r})")
+
+    for env_key in ("GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL"):
+        env_val = os.environ.get(env_key, "").strip()
+        if env_val and env_val != EXPECTED_GIT_EMAIL:
+            errors.append(f"env {env_key} is {env_val!r} (expected {EXPECTED_GIT_EMAIL!r})")
+
+    # Test a path INSIDE .agents/local/ so trailing-slash .gitignore works even when dir is absent on CI
+    ignore_proc = _run_git(repo_root, ["check-ignore", "-q", ".agents/local/blocklist.json"])
+    if ignore_proc.returncode != 0:
+        errors.append(".agents/local/ is NOT ignored by .gitignore")
+
+    # Single tracked + staged listing reused for .agents/local/, sensitive-file & blocklist checks
+    all_tracked_proc = _run_git(repo_root, ["ls-files", "-z"])
+    tracked_list = (
+        [p for p in all_tracked_proc.stdout.decode("utf-8", errors="replace").split("\x00") if p]
+        if all_tracked_proc.returncode == 0
+        else []
+    )
+    all_staged_proc = _run_git(repo_root, ["diff", "--cached", "--name-only", "-z"])
+    staged_list = (
+        [p for p in all_staged_proc.stdout.decode("utf-8", errors="replace").split("\x00") if p]
+        if all_staged_proc.returncode == 0
+        else []
+    )
+
+    local_tracked_list = [p for p in tracked_list if p.lower() == ".agents/local" or p.lower().startswith(".agents/local/")]
+    if local_tracked_list:
+        errors.append(f"Tracked files under .agents/local/: {local_tracked_list}")
+
+    local_staged_list = [p for p in staged_list if p.lower() == ".agents/local" or p.lower().startswith(".agents/local/")]
+    if local_staged_list:
+        errors.append(f"Staged files under .agents/local/: {local_staged_list}")
+
+    sensitive_hits = sorted({p for p in (*tracked_list, *staged_list) if _is_sensitive_tracked_path(p)})
+    if sensitive_hits:
+        errors.append(f"Tracked/staged sensitive or gated files: {sensitive_hits}")
+
+    details = {
+        "user_email": email,
+        "local_ignored": ignore_proc.returncode == 0,
+        "tracked_local": local_tracked_list,
+        "staged_local": local_staged_list,
+        "sensitive_hits": sensitive_hits,
+    }
+    if errors:
+        return _make_check("git_hygiene", "FAIL", "; ".join(errors), details), tracked_list
+    return (
+        _make_check(
+            "git_hygiene",
+            "PASS",
+            "user.email verified, .agents/local/ ignored & clean, 0 sensitive tracked files",
+            details,
+        ),
+        tracked_list,
+    )
+
+
+# ---------------------------------------------------------------------------
+# 8. Runtime local blocklist scan (NEVER echoes raw terms)
+# ---------------------------------------------------------------------------
+def check_local_blocklist(repo_root: Path, *, tracked_files: list[str] | None = None) -> dict[str, Any]:
+    bl_path = repo_root / ".agents" / "local" / "blocklist.json"
+    if not bl_path.exists() and not _is_link_or_junction(bl_path):
+        return _make_check("local_blocklist_scan", "PASS", ".agents/local/blocklist.json absent (skipped)", {"present": False})
+    if _is_link_or_junction(bl_path) or not bl_path.is_file():
+        return _make_check("local_blocklist_scan", "FAIL", ".agents/local/blocklist.json is not a regular file", {"present": True})
+
+    try:
+        parsed = json.loads(bl_path.read_text(encoding="utf-8-sig"))
+    except Exception:
+        return _make_check(
+            "local_blocklist_scan",
+            "FAIL",
+            "Failed to parse .agents/local/blocklist.json (fail-closed)",
+            {"present": True},
+        )
+    if not isinstance(parsed, dict) or not isinstance(parsed.get("caseInsensitiveTerms"), list):
+        return _make_check(
+            "local_blocklist_scan",
+            "FAIL",
+            "Invalid .agents/local/blocklist.json schema (expected caseInsensitiveTerms array; fail-closed)",
+            {"present": True},
+        )
+
+    terms = [
+        t.strip().lower()
+        for t in parsed["caseInsensitiveTerms"]
+        if isinstance(t, str) and t.strip()
+    ]
+    if not terms:
+        return _make_check("local_blocklist_scan", "PASS", "Local blocklist loaded (0 active terms)", {"present": True, "term_count": 0})
+
+    # Enumerate tracked + non-ignored untracked files via git when available
+    rel_paths: list[str] = []
+    if (repo_root / ".git").exists():
+        if tracked_files is not None:
+            rel_paths.extend(tracked_files)
+            untracked = _run_git(repo_root, ["ls-files", "-o", "--exclude-standard", "-z"])
+            if untracked.returncode == 0:
+                rel_paths.extend(p for p in untracked.stdout.decode("utf-8", errors="replace").split("\x00") if p)
+        else:
+            proc = _run_git(repo_root, ["ls-files", "-co", "--exclude-standard", "-z"])
+            if proc.returncode == 0:
+                rel_paths = [p for p in proc.stdout.decode("utf-8", errors="replace").split("\x00") if p]
+    if not rel_paths:
+        skip_dirs = {".git", "tmp", "node_modules", "__pycache__", ".venv", "venv"}
+        for dirpath, dirnames, filenames in os.walk(repo_root):
+            dirnames[:] = [
+                d
+                for d in dirnames
+                if d not in skip_dirs and not _is_link_or_junction(Path(dirpath) / d)
+            ]
+            for fn in filenames:
+                rel = Path(dirpath, fn).relative_to(repo_root).as_posix()
+                if not rel.lower().startswith(".agents/local/"):
+                    rel_paths.append(rel)
+
+    hits: list[str] = []
+    scanned = 0
+    for rel in sorted(set(rel_paths)):
+        norm_low = rel.replace("\\", "/").lower()
+        if norm_low == ".agents/local/blocklist.json" or norm_low.startswith(".agents/local/"):
+            continue
+        full = repo_root / rel
+        if not full.is_file() or _is_link_or_junction(full):
+            continue
+        try:
+            raw = full.read_bytes()
+        except OSError:
+            continue
+        if b"\x00" in raw[:4096]:
+            continue
+        text = raw.decode("utf-8", errors="ignore").lower()
+        scanned += 1
+        for idx, term in enumerate(terms, start=1):
+            if term in text:
+                # Find first matching line number without ever echoing the raw term
+                line_no = 1
+                for ln_idx, line in enumerate(text.splitlines(), start=1):
+                    if term in line:
+                        line_no = ln_idx
+                        break
+                hits.append(f"{rel}:{line_no} (entry #{idx})")
+
+    if hits:
+        return _make_check(
+            "local_blocklist_scan",
+            "FAIL",
+            f"Matched {len(hits)} local clean-room blocklist policy violation(s) across {scanned} files",
+            {"present": True, "term_count": len(terms), "files_scanned": scanned, "hits": hits},
+        )
+    return _make_check(
+        "local_blocklist_scan",
+        "PASS",
+        f"0 matches across {scanned} tracked/untracked text files ({len(terms)} policy entries)",
+        {"present": True, "term_count": len(terms), "files_scanned": scanned},
+    )
+
+
+# ---------------------------------------------------------------------------
+# 9. tmp/ size warning (+ opt-in --prune-tmp, symlink/junction safe)
+# ---------------------------------------------------------------------------
+def _unlink_or_rmdir_link(entry: Path) -> None:
+    """Remove a symlink or Windows NTFS junction without traversing its target."""
+    if hasattr(entry, "is_junction"):
+        try:
+            if entry.is_junction():
+                entry.rmdir()
+                return
+        except OSError:
+            pass
+    try:
+        entry.unlink()
+    except OSError:
+        if os.name == "nt":
+            entry.rmdir()
+        else:
+            raise
+
+
+def _safe_remove_tree_entry(entry: Path) -> None:
+    if _is_link_or_junction(entry):
+        _unlink_or_rmdir_link(entry)
+        return
+    try:
+        st = os.lstat(entry)
+    except FileNotFoundError:
+        return
+    if stat.S_ISDIR(st.st_mode):
+        for child in list(entry.iterdir()):
+            _safe_remove_tree_entry(child)
+        try:
+            entry.rmdir()
+        except PermissionError:
+            os.chmod(entry, stat.S_IRWXU)
+            entry.rmdir()
+    else:
+        try:
+            entry.unlink()
+        except PermissionError:
+            os.chmod(entry, stat.S_IRUSR | stat.S_IWUSR)
+            entry.unlink()
+
+
+def _measure_dir_safe(root_dir: Path) -> tuple[int, int]:
+    total_bytes = 0
+    file_count = 0
+    for dirpath, dirnames, filenames in os.walk(root_dir, followlinks=False):
+        dp = Path(dirpath)
+        dirnames[:] = [d for d in dirnames if not _is_link_or_junction(dp / d)]
+        for fn in filenames:
+            fp = dp / fn
+            if _is_link_or_junction(fp):
+                continue
+            try:
+                total_bytes += fp.stat().st_size
+                file_count += 1
+            except OSError:
+                continue
+    return total_bytes, file_count
+
+
+def check_tmp_hygiene(
+    repo_root: Path,
+    *,
+    warn_mb: float = DEFAULT_TMP_WARN_MB,
+    prune_tmp: bool = False,
+) -> dict[str, Any]:
+    tmp_dir = repo_root / "tmp"
+    warn_bytes = int(warn_mb * 1024 * 1024)
+
+    if not tmp_dir.exists() and not _is_link_or_junction(tmp_dir):
+        return _make_check("tmp_size", "PASS", "tmp/ absent (0 B)", {"exists": False, "bytes": 0, "files": 0})
+    if _is_link_or_junction(tmp_dir):
+        return _make_check("tmp_size", "FAIL", "tmp/ is a symlink or junction (refused)", {"exists": True, "symlink": True})
+    if not tmp_dir.is_dir():
+        return _make_check("tmp_size", "WARN", "tmp exists but is not a directory", {"exists": True})
+
+    resolved_root = repo_root.resolve()
+    resolved_tmp = tmp_dir.resolve()
+    try:
+        resolved_tmp.relative_to(resolved_root)
+    except ValueError:
+        return _make_check("tmp_size", "FAIL", "tmp/ resolves outside repository root (refused)")
+
+    before_bytes, before_files = _measure_dir_safe(tmp_dir)
+    pruned_entries = 0
+    if prune_tmp:
+        for child in sorted(tmp_dir.iterdir(), key=lambda p: p.name):
+            _safe_remove_tree_entry(child)
+            pruned_entries += 1
+        after_bytes, after_files = _measure_dir_safe(tmp_dir)
+        return _make_check(
+            "tmp_size",
+            "PASS",
+            f"Pruned {pruned_entries} top-level entry(ies) under tmp/ (freed {before_bytes} B; remaining {after_bytes} B)",
+            {
+                "pruned": True,
+                "pruned_entries": pruned_entries,
+                "freed_bytes": before_bytes - after_bytes,
+                "before_files": before_files,
+                "bytes": after_bytes,
+                "files": after_files,
+            },
+        )
+
+    mb = round(before_bytes / (1024.0 * 1024.0), 2)
+    if before_bytes > warn_bytes:
+        return _make_check(
+            "tmp_size",
+            "WARN",
+            f"tmp/ is {mb:.2f} MB ({before_files} files) > {warn_mb:g} MB threshold; run with --prune-tmp to clean",
+            {"bytes": before_bytes, "mb": mb, "files": before_files, "warn_bytes": warn_bytes},
+        )
+    return _make_check(
+        "tmp_size",
+        "PASS",
+        f"tmp/ is {mb:.2f} MB ({before_files} files, threshold {warn_mb:g} MB)",
+        {"bytes": before_bytes, "mb": mb, "files": before_files, "warn_bytes": warn_bytes},
+    )
+
+
+# ---------------------------------------------------------------------------
+# 10. --verify-archives <dir>: 4-archive release hygiene (1:1 with release.yml)
+# ---------------------------------------------------------------------------
+def _normalize_safe_member(raw_name: str, archive_name: str) -> PurePosixPath:
+    if not raw_name:
+        raise AssertionError(f"Empty member name in {archive_name}")
+    if "\x00" in raw_name:
+        raise AssertionError(f"NUL byte in member {raw_name!r} in {archive_name}")
+    if raw_name.startswith("/"):
+        raise AssertionError(f"Absolute path member {raw_name!r} in {archive_name}")
+    if "\\" in raw_name:
+        raise AssertionError(f"Backslash path member {raw_name!r} in {archive_name}")
+    p = PurePosixPath(raw_name)
+    if p.is_absolute() or not p.parts:
+        raise AssertionError(f"Invalid member path {raw_name!r} in {archive_name}")
+    if ".." in p.parts:
+        raise AssertionError(f"Path traversal member {raw_name!r} in {archive_name}")
+    if any(":" in part for part in p.parts):
+        raise AssertionError(f"Colon/drive-letter path member {raw_name!r} in {archive_name}")
+    return p
+
+
+def _assert_member_hygiene(p: PurePosixPath, archive_name: str) -> None:
+    for part in p.parts:
+        low = part.lower()
+        if low in (".agents", "tmp", ".git"):
+            raise AssertionError(f"Forbidden clean-room/temp member {p.as_posix()!r} in {archive_name}")
+        if (low == ".env" or low.startswith(".env.")) and low != ".env.example":
+            raise AssertionError(f"Forbidden secret .env member {p.as_posix()!r} in {archive_name}")
+        if low.endswith((".pem", ".key", ".p12")):
+            raise AssertionError(f"Forbidden key/cert member {p.as_posix()!r} in {archive_name}")
+        if low.endswith("-bundle.json"):
+            raise AssertionError(f"Forbidden gated bundle member {p.as_posix()!r} in {archive_name}")
+
+
+def _assert_no_file_shadows_dir(all_paths: list[PurePosixPath], file_paths: set[str], archive_name: str) -> None:
+    folded_files = {fp.casefold() for fp in file_paths}
+    for p in all_paths:
+        for parent in p.parents:
+            if parent.parts and parent.as_posix().casefold() in folded_files:
+                raise AssertionError(
+                    f"File member {parent.as_posix()!r} shadows parent directory of {p.as_posix()!r} in {archive_name}"
+                )
+
+
+def _read_bounded_zip(zf: zipfile.ZipFile, zi: zipfile.ZipInfo, archive_name: str) -> bytes:
+    if zi.file_size > MAX_ARCHIVE_MEMBER_BYTES:
+        raise AssertionError(f"Member {zi.filename!r} exceeds {MAX_ARCHIVE_MEMBER_BYTES} byte cap in {archive_name}")
+    with zf.open(zi, "r") as fh:
+        data = fh.read(MAX_ARCHIVE_MEMBER_BYTES + 1)
+    if len(data) > MAX_ARCHIVE_MEMBER_BYTES:
+        raise AssertionError(f"Member {zi.filename!r} exceeds {MAX_ARCHIVE_MEMBER_BYTES} byte cap in {archive_name}")
+    return data
+
+
+def _read_bounded_tar(tf: tarfile.TarFile, member: tarfile.TarInfo, archive_name: str) -> bytes:
+    if member.size > MAX_ARCHIVE_MEMBER_BYTES:
+        raise AssertionError(f"Member {member.name!r} exceeds {MAX_ARCHIVE_MEMBER_BYTES} byte cap in {archive_name}")
+    fh = tf.extractfile(member)
+    if fh is None:
+        raise AssertionError(f"Unable to extract {member.name!r} from {archive_name}")
+    with fh:
+        data = fh.read(MAX_ARCHIVE_MEMBER_BYTES + 1)
+    if len(data) > MAX_ARCHIVE_MEMBER_BYTES:
+        raise AssertionError(f"Member {member.name!r} exceeds {MAX_ARCHIVE_MEMBER_BYTES} byte cap in {archive_name}")
+    return data
+
+
+def _inspect_tarball(
+    archive_path: Path, expected_root: str
+) -> tuple[tarfile.TarFile, dict[str, tarfile.TarInfo], dict[str, tarfile.TarInfo]]:
+    tf = tarfile.open(archive_path, "r:gz")
+    try:
+        seen: set[str] = set()
+        seen_folded: set[str] = set()
+        all_paths: list[PurePosixPath] = []
+        files: dict[str, tarfile.TarInfo] = {}
+        dirs: dict[str, tarfile.TarInfo] = {}
+        for m in tf.getmembers():
+            p = _normalize_safe_member(m.name, archive_path.name)
+            norm = p.as_posix()
+            folded = norm.casefold()
+            if norm in seen:
+                raise AssertionError(f"Duplicate tar member {m.name!r} in {archive_path.name}")
+            if folded in seen_folded:
+                raise AssertionError(f"Case-colliding tar member {m.name!r} in {archive_path.name}")
+            seen.add(norm)
+            seen_folded.add(folded)
+            all_paths.append(p)
+            _assert_member_hygiene(p, archive_path.name)
+            if not (m.isfile() or m.isdir()):
+                raise AssertionError(
+                    f"Non-regular/non-directory tar member {m.name!r} (type={m.type!r}) in {archive_path.name}"
+                )
+            if p.parts[0] != expected_root:
+                raise AssertionError(
+                    f"Unexpected archive root {p.parts[0]!r} for member {m.name!r} in {archive_path.name} (expected {expected_root!r})"
+                )
+            if m.isfile():
+                files[norm] = m
+            else:
+                if m.size != 0:
+                    raise AssertionError(
+                        f"Non-empty directory tar member {m.name!r} (size={m.size}) in {archive_path.name}"
+                    )
+                dirs[norm] = m
+        _assert_no_file_shadows_dir(all_paths, set(files.keys()), archive_path.name)
+        return tf, files, dirs
+    except BaseException:
+        tf.close()
+        raise
+
+
+def _verify_tar_schemas(
+    tf: tarfile.TarFile,
+    archive_name: str,
+    label: str,
+    schema_prefix: tuple[str, ...],
+    files: dict[str, tarfile.TarInfo],
+    dirs: dict[str, tarfile.TarInfo],
+    expected_bytes: dict[str, bytes],
+) -> None:
+    prefix_len = len(schema_prefix)
+    for d_norm in dirs:
+        parts = PurePosixPath(d_norm).parts
+        if parts[:prefix_len] == schema_prefix and len(parts) > prefix_len:
+            raise AssertionError(f"Unexpected directory under {'/'.join(schema_prefix)}/: {d_norm!r} in {archive_name}")
+    schema_entries: dict[str, tarfile.TarInfo] = {}
+    for f_norm, m in files.items():
+        parts = PurePosixPath(f_norm).parts
+        if parts[:prefix_len] != schema_prefix:
+            continue
+        if len(parts) != prefix_len + 1:
+            raise AssertionError(f"Unexpected nested {label} schema entry {m.name!r} in {archive_name}")
+        schema_entries[parts[prefix_len]] = m
+    if set(schema_entries.keys()) != set(expected_bytes.keys()):
+        raise AssertionError(
+            f"{label} schemas mismatch in {archive_name}: found={sorted(schema_entries)}, expected={sorted(expected_bytes)}"
+        )
+    for name, raw in expected_bytes.items():
+        if _read_bounded_tar(tf, schema_entries[name], archive_name) != raw:
+            raise AssertionError(f"Content mismatch for {'/'.join(schema_prefix)}/{name} in {archive_name}")
+
+
+def check_release_archives(repo_root: Path, archives_dir: Path) -> dict[str, Any]:
+    try:
+        versions, _, ver_errors = read_manifest_versions(repo_root)
+        if ver_errors or len(set(versions.values())) != 1:
+            raise AssertionError(f"Manifest version parity failed before archive verification: {ver_errors or versions}")
+        ver = next(iter(versions.values()))
+
+        schema_dir = repo_root / "packages" / "cli" / "vericrate_cli" / "schemas"
+        expected_schemas = sorted(p.name for p in schema_dir.glob("*.json"))
+        for required in REQUIRED_CLI_SCHEMAS:
+            if required not in expected_schemas:
+                raise AssertionError(f"Missing required CLI schema source: {required}")
+        expected_bytes: dict[str, bytes] = {}
+        for name in expected_schemas:
+            sp = schema_dir / name
+            if not sp.is_file() or _is_link_or_junction(sp):
+                raise AssertionError(f"Invalid CLI schema file: {sp}")
+            raw = sp.read_bytes()
+            if not raw or raw.startswith(b"\xef\xbb\xbf"):
+                raise AssertionError(f"Empty or BOM CLI schema file: {sp}")
+            json.loads(raw.decode("utf-8"))
+            expected_bytes[name] = raw
+
+        fb_source = repo_root / "packages" / "mcp" / "catalog.fallback.json"
+        if not fb_source.is_file() or _is_link_or_junction(fb_source):
+            raise AssertionError(f"Invalid fallback catalog source: {fb_source}")
+        expected_fb = fb_source.read_bytes()
+        if not expected_fb or expected_fb.startswith(b"\xef\xbb\xbf"):
+            raise AssertionError(f"Empty or BOM fallback catalog source: {fb_source}")
+        json.loads(expected_fb.decode("utf-8"))
+
+        if not archives_dir.is_dir() or _is_link_or_junction(archives_dir):
+            raise AssertionError(f"Archives directory missing or symlink: {archives_dir}")
+
+        pypi_dir = archives_dir / "pypi"
+        npm_dir = archives_dir / "npm"
+        if not pypi_dir.is_dir() or _is_link_or_junction(pypi_dir):
+            raise AssertionError(f"Missing or symlink PyPI archive dir: {pypi_dir}")
+        if not npm_dir.is_dir() or _is_link_or_junction(npm_dir):
+            raise AssertionError(f"Missing or symlink npm archive dir: {npm_dir}")
+
+        pypi_entries = sorted(pypi_dir.iterdir())
+        if len(pypi_entries) != 2:
+            raise AssertionError(f"Expected exactly 2 PyPI artifacts, found: {[p.name for p in pypi_entries]}")
+        for entry in pypi_entries:
+            if not entry.is_file() or _is_link_or_junction(entry):
+                raise AssertionError(f"Non-regular PyPI artifact: {entry}")
+        wheels = [p for p in pypi_entries if fnmatch.fnmatch(p.name, f"vericrate-{ver}-*.whl")]
+        if len(wheels) != 1:
+            raise AssertionError(f"Expected 1 wheel matching vericrate-{ver}-*.whl, found: {[p.name for p in pypi_entries]}")
+        wheel_path = wheels[0]
+        sdist_path = pypi_dir / f"vericrate-{ver}.tar.gz"
+        if sdist_path not in pypi_entries:
+            raise AssertionError(f"Expected sdist {sdist_path.name}, found: {[p.name for p in pypi_entries]}")
+
+        with zipfile.ZipFile(wheel_path, "r") as zf:
+            seen_wheel: set[str] = set()
+            seen_wheel_folded: set[str] = set()
+            wheel_all_paths: list[PurePosixPath] = []
+            wheel_file_paths: set[str] = set()
+            wheel_schema_entries: dict[str, zipfile.ZipInfo] = {}
+            total_uncompressed = 0
+            for zi in zf.infolist():
+                p = _normalize_safe_member(zi.filename, wheel_path.name)
+                norm = p.as_posix()
+                folded = norm.casefold()
+                if norm in seen_wheel:
+                    raise AssertionError(f"Duplicate wheel member {zi.filename!r} in {wheel_path.name}")
+                if folded in seen_wheel_folded:
+                    raise AssertionError(f"Case-colliding wheel member {zi.filename!r} in {wheel_path.name}")
+                seen_wheel.add(norm)
+                seen_wheel_folded.add(folded)
+                wheel_all_paths.append(p)
+                _assert_member_hygiene(p, wheel_path.name)
+
+                if zi.file_size > MAX_ARCHIVE_MEMBER_BYTES:
+                    raise AssertionError(
+                        f"Member {zi.filename!r} exceeds {MAX_ARCHIVE_MEMBER_BYTES} byte cap in {wheel_path.name}"
+                    )
+                total_uncompressed += max(0, zi.file_size)
+                if total_uncompressed > MAX_ARCHIVE_TOTAL_BYTES:
+                    raise AssertionError(
+                        f"Wheel {wheel_path.name} exceeds cumulative {MAX_ARCHIVE_TOTAL_BYTES} byte cap"
+                    )
+
+                mode = zi.external_attr >> 16
+                fmt = stat.S_IFMT(mode)
+                if zi.is_dir():
+                    if fmt not in (0, stat.S_IFDIR):
+                        raise AssertionError(f"Non-directory file mode {oct(mode)} on {zi.filename!r} in {wheel_path.name}")
+                    if zi.file_size != 0 or _read_bounded_zip(zf, zi, wheel_path.name) != b"":
+                        raise AssertionError(f"Non-empty directory entry {zi.filename!r} in {wheel_path.name}")
+                else:
+                    if fmt not in (0, stat.S_IFREG):
+                        raise AssertionError(f"Non-regular file mode {oct(mode)} for {zi.filename!r} in {wheel_path.name}")
+                    wheel_file_paths.add(norm)
+
+                if p.parts[:2] != ("vericrate_cli", "schemas"):
+                    continue
+                if zi.is_dir() and len(p.parts) == 2:
+                    continue
+                if len(p.parts) != 3 or zi.is_dir():
+                    raise AssertionError(f"Unexpected wheel schema member {zi.filename!r} in {wheel_path.name}")
+                wheel_schema_entries[p.parts[2]] = zi
+
+            # Verify zip CRC integrity only after size/hygiene caps are enforced on infolist
+            bad_member = zf.testzip()
+            if bad_member is not None:
+                raise AssertionError(f"Corrupted zip member {bad_member!r} in {wheel_path.name}")
+
+            _assert_no_file_shadows_dir(wheel_all_paths, wheel_file_paths, wheel_path.name)
+            if set(wheel_schema_entries.keys()) != set(expected_bytes.keys()):
+                raise AssertionError(
+                    f"Wheel schemas mismatch in {wheel_path.name}: found={sorted(wheel_schema_entries)}, expected={sorted(expected_bytes)}"
+                )
+            for name, raw in expected_bytes.items():
+                if _read_bounded_zip(zf, wheel_schema_entries[name], wheel_path.name) != raw:
+                    raise AssertionError(f"Content mismatch for vericrate_cli/schemas/{name} in {wheel_path.name}")
+
+        sdist_root = f"vericrate-{ver}"
+        tf, sdist_files, sdist_dirs = _inspect_tarball(sdist_path, sdist_root)
+        with tf:
+            _verify_tar_schemas(
+                tf, sdist_path.name, "Sdist", (sdist_root, "vericrate_cli", "schemas"), sdist_files, sdist_dirs, expected_bytes
+            )
+
+        npm_entries = sorted(npm_dir.iterdir())
+        if len(npm_entries) != 2:
+            raise AssertionError(f"Expected exactly 2 npm tarballs, found: {[p.name for p in npm_entries]}")
+        for entry in npm_entries:
+            if not entry.is_file() or _is_link_or_junction(entry):
+                raise AssertionError(f"Non-regular npm artifact: {entry}")
+        cli_tgz = npm_dir / f"vericrate-{ver}.tgz"
+        mcp_tgz = npm_dir / f"vericrate-mcp-{ver}.tgz"
+        if cli_tgz not in npm_entries or mcp_tgz not in npm_entries:
+            raise AssertionError(f"Expected {cli_tgz.name} and {mcp_tgz.name}, found: {[p.name for p in npm_entries]}")
+
+        tf, cli_files, cli_dirs = _inspect_tarball(cli_tgz, "package")
+        with tf:
+            _verify_tar_schemas(
+                tf, cli_tgz.name, "CLI tarball", ("package", "vericrate_cli", "schemas"), cli_files, cli_dirs, expected_bytes
+            )
+
+        tf, mcp_files, _ = _inspect_tarball(mcp_tgz, "package")
+        with tf:
+            if "package/server.mjs" not in mcp_files:
+                raise AssertionError(f"Missing package/server.mjs in {mcp_tgz.name}")
+            if "package/catalog.fallback.json" not in mcp_files:
+                raise AssertionError(f"Missing package/catalog.fallback.json in {mcp_tgz.name}")
+            if _read_bounded_tar(tf, mcp_files["package/catalog.fallback.json"], mcp_tgz.name) != expected_fb:
+                raise AssertionError(f"Content mismatch for package/catalog.fallback.json in {mcp_tgz.name}")
+
+        archives = [wheel_path.name, sdist_path.name, cli_tgz.name, mcp_tgz.name]
+        return _make_check(
+            "release_archives",
+            "PASS",
+            f"Verified all 4 archives ({', '.join(archives)}): schemas, fallback catalog & archive hygiene clean",
+            {"version": ver, "archives": archives},
+        )
+    except Exception as exc:
+        return _make_check("release_archives", "FAIL", str(exc))
+
+
+# ---------------------------------------------------------------------------
+# Runner & CLI
+# ---------------------------------------------------------------------------
+def run_audit(
+    repo_root: Path,
+    *,
+    expected_version: str | None = None,
+    strict_docs: bool = False,
+    tmp_warn_mb: float = DEFAULT_TMP_WARN_MB,
+    prune_tmp: bool = False,
+    verify_archives: Path | None = None,
+) -> dict[str, Any]:
+    t0 = time.perf_counter()
+    repo_root = repo_root.resolve()
+
+    checks: list[dict[str, Any]] = [
+        check_doc_byte_budgets(repo_root),
+        check_release_manifest_parity(repo_root, expected_version=expected_version),
+        check_schemas_byte_parity(repo_root),
+        check_mcp_fallback_parity(repo_root),
+        check_launch_kit_x_length(repo_root),
+    ]
+    test_check, test_counts = check_test_counts_consistency(repo_root, strict_docs=strict_docs)
+    checks.append(test_check)
+    git_check, tracked_files = check_git_hygiene(repo_root)
+    checks.append(git_check)
+    checks.append(check_local_blocklist(repo_root, tracked_files=tracked_files))
+    checks.append(check_tmp_hygiene(repo_root, warn_mb=tmp_warn_mb, prune_tmp=prune_tmp))
+    if verify_archives is not None:
+        arch_path = verify_archives if verify_archives.is_absolute() else (repo_root / verify_archives)
+        checks.append(check_release_archives(repo_root, arch_path))
+
+    elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+    summary = {
+        "pass": sum(1 for c in checks if c["status"] == "PASS"),
+        "warn": sum(1 for c in checks if c["status"] == "WARN"),
+        "fail": sum(1 for c in checks if c["status"] == "FAIL"),
+    }
+    return {
+        "ok": summary["fail"] == 0,
+        "elapsed_ms": elapsed_ms,
+        "summary": summary,
+        "test_counts": test_counts,
+        "checks": checks,
+    }
+
+
+def _format_table(report: dict[str, Any]) -> str:
+    lines = [
+        f"VeriCrate Offline Governance Audit ({report['elapsed_ms']} ms) — "
+        f"{'PASS' if report['ok'] else 'FAIL'} "
+        f"[PASS={report['summary']['pass']} WARN={report['summary']['warn']} FAIL={report['summary']['fail']}]",
+        "-" * 96,
+    ]
+    for c in report["checks"]:
+        lines.append(f"[{c['status']:4s}] {c['name']:24s} | {c['summary']}")
+    return "\n".join(lines)
+
+
+def main(argv: list[str] | None = None) -> int:
+    _configure_stdio()
+    parser = argparse.ArgumentParser(
+        description="Offline stdlib governance auditor for VeriCrate public open-core (0-network, <2s)."
+    )
+    parser.add_argument(
+        "--root",
+        type=Path,
+        default=Path(__file__).resolve().parent.parent,
+        help="Repository root directory (default: parent of scripts/).",
+    )
+    parser.add_argument(
+        "--expected-version",
+        default=None,
+        help="Optional expected release version (e.g. 0.3.0) to assert against all 6 files / 7 fields.",
+    )
+    parser.add_argument(
+        "--strict-docs",
+        action="store_true",
+        help="Fail (instead of warn) when doc test-count snapshot trails HEAD discovered counts.",
+    )
+    parser.add_argument(
+        "--tmp-warn-mb",
+        type=float,
+        default=DEFAULT_TMP_WARN_MB,
+        help=f"Warn when tmp/ size exceeds this threshold in MB (default: {DEFAULT_TMP_WARN_MB:g}).",
+    )
+    parser.add_argument(
+        "--prune-tmp",
+        action="store_true",
+        help="Opt-in: safely remove contents inside <root>/tmp/ (never follows symlinks/junctions).",
+    )
+    parser.add_argument(
+        "--verify-archives",
+        type=Path,
+        default=None,
+        help="Verify built PyPI & npm archives under <dir>/{pypi,npm} (1:1 with release.yml).",
+    )
+    parser.add_argument("--json", action="store_true", help="Emit structured JSON report.")
+    args = parser.parse_args(argv)
+
+    report = run_audit(
+        args.root,
+        expected_version=args.expected_version,
+        strict_docs=args.strict_docs,
+        tmp_warn_mb=args.tmp_warn_mb,
+        prune_tmp=args.prune_tmp,
+        verify_archives=args.verify_archives,
+    )
+    if args.json:
+        print(json.dumps(report, indent=2, ensure_ascii=True))
+    else:
+        print(_format_table(report))
+    return 0 if report["ok"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

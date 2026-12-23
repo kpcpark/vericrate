@@ -2,10 +2,11 @@
 name: vc-release-sync
 description: >-
   Synchronize the 6-file / 7-field release version manifests, runtime/doc version
-  references, MCP fallback catalog parity, dry-run PyPI and npm packaging,
+  references, MCP fallback catalog parity, scripts/vc_audit.py (--strict-docs &
+  --verify-archives) dry-run PyPI and npm packaging, serial Python 3.15/3.12 runs,
   4-channel OIDC pre-flight checks, single-conditional-approval 2-stage Linux CI
-  tag gate, schedule-based post-push remote verification, and 7-stage E2E release
-  status table matching .github/workflows/release.yml and hosted web sync. Use
+  tag gate, schedule + scripts/check_release_live.py post-push verification,
+  7-stage E2E status table, and lightweight Post-Release Retro checklist. Use
   whenever bumping the VeriCrate version or preparing a v* Git release tag.
 ---
 
@@ -41,52 +42,53 @@ Update secondary references so docs, issue templates, and the bundled MCP fallba
 
 ---
 
-## Step 3 — Verify Parity Programmatically (PowerShell 5.1)
+## Step 3 — Verify Parity & Governance Programmatically (`scripts/vc_audit.py`)
 
-Replace `X.Y.Z` with the target release version:
+Replace `X.Y.Z` with the target release version (use `--strict-docs` during release prep so `ROADMAP.md` & `docs/LAUNCH_KIT.md` test counts match HEAD exactly):
 
 ```powershell
-$target = "X.Y.Z"
-uv run --no-project python -c "import json, re, tomllib; from pathlib import Path; target = '$target'; versions = {'pyproject': tomllib.loads(Path('packages/cli/pyproject.toml').read_text(encoding='utf-8'))['project']['version'], '__init__': re.search(r'__version__\s*=\s*\x22([^\x22]+)\x22', Path('packages/cli/vericrate_cli/__init__.py').read_text(encoding='utf-8')).group(1), 'cli_pkg': json.loads(Path('packages/cli/package.json').read_text(encoding='utf-8'))['version'], 'mcp_pkg': json.loads(Path('packages/mcp/package.json').read_text(encoding='utf-8'))['version'], 'mcp_srv': re.search(r'export\s+const\s+SERVER_INFO\s*=\s*\{[^}]*\bversion\s*:\s*\x22([^\x22]+)\x22', Path('packages/mcp/server.mjs').read_text(encoding='utf-8'), re.DOTALL).group(1), 'server_root': json.loads(Path('server.json').read_text(encoding='utf-8'))['version'], 'server_pkg0': json.loads(Path('server.json').read_text(encoding='utf-8'))['packages'][0]['version']}; assert len(versions) == 7; bad = {k: v for k, v in versions.items() if v != target}; assert not bad, f'Mismatch vs {target}: {bad}'; mcp = json.loads(Path('packages/mcp/package.json').read_text(encoding='utf-8')); srv = json.loads(Path('server.json').read_text(encoding='utf-8')); assert isinstance(srv.get('name'), str) and srv['name'] and mcp.get('mcpName') == srv['name'], 'mcpName mismatch'; assert isinstance(mcp.get('name'), str) and mcp['name'] and srv['packages'][0].get('identifier') == mcp['name'], 'identifier mismatch'; print(f'All 7 manifest fields across 6 files + MCP identity verified for v{target}')"
+uv run --no-project python scripts/vc_audit.py --expected-version X.Y.Z --strict-docs
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 ```
 
 ---
 
-## Step 4 — Full Verification Suite (Incl. Python 3.12 Parity) & Dry-Run Packaging
+## Step 4 — Serial Verification Suite (Default Python + Python 3.12) & 4-Archive Dry-Run
 
-1. Run the complete [`vc-verify-all`](../vc-verify-all/SKILL.md) suite (including `tests/test_release_workflow.py`, which audits all `id-token: write` workflows) or invoke `vc-verifier`.
-2. Also run the Python unit/integration test suite under **Python 3.12** (matching Ubuntu Linux GitHub Actions CI) when local default Python differs:
+1. Run the complete [`vc-verify-all`](../vc-verify-all/SKILL.md) suite (including `tests/test_release_workflow.py`, which audits all `id-token: write` workflows) or invoke `vc-verifier`. **Always run local default Python (currently 3.15) and Python 3.12 serially** — never in parallel — to avoid single-CPU contention:
 
 ```powershell
 $env:PYTHONPATH = "$PWD\packages\cli"
+uv run --no-project python -m unittest discover -s tests -v
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
 uv run --python 3.12 --no-project python -m unittest discover -s tests -v
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 ```
 
-3. Dry-run npm & Python packaging locally without uploading (matching the pinned toolchain in `release.yml`):
+2. Pack all 4 local release archives into gitignored `tmp/release-dryrun/{pypi,npm}` (matching the pinned toolchain in `release.yml`) and run `scripts/vc_audit.py --verify-archives` (1:1 parity with `release.yml`, with zero inline secret-file literals on the shell command line):
 
 ```powershell
-# npm tarballs dry-run (vericrate & @vericrate/mcp)
-Push-Location packages\cli; npm.cmd pack --dry-run; $c1 = $LASTEXITCODE; Pop-Location
+if (Test-Path -LiteralPath tmp\release-dryrun) { Remove-Item -Recurse -Force tmp\release-dryrun }
+New-Item -ItemType Directory -Force tmp\release-dryrun\pypi, tmp\release-dryrun\npm | Out-Null
+
+# npm tarballs (vericrate & @vericrate/mcp) into tmp/release-dryrun/npm
+Push-Location packages\cli; npm.cmd pack --pack-destination ..\..\tmp\release-dryrun\npm; $c1 = $LASTEXITCODE; Pop-Location
 if ($c1 -ne 0) { exit $c1 }
 
-Push-Location packages\mcp; npm.cmd pack --dry-run; $c2 = $LASTEXITCODE; Pop-Location
+Push-Location packages\mcp; npm.cmd pack --pack-destination ..\..\tmp\release-dryrun\npm; $c2 = $LASTEXITCODE; Pop-Location
 if ($c2 -ne 0) { exit $c2 }
 
-# Python sdist & wheel dry-run into gitignored tmp/ (pinned build + setuptools, --no-isolation)
+# Python sdist & wheel into tmp/release-dryrun/pypi (pinned build + setuptools, --no-isolation)
 uv run --with build==1.6.1 --with packaging==26.4 --with pyproject_hooks==1.3.3 --with setuptools==84.2.1 --no-project python -m build --no-isolation packages/cli --outdir tmp/release-dryrun/pypi
 $c3 = $LASTEXITCODE
 if (Test-Path -LiteralPath packages\cli\vericrate.egg-info) { Remove-Item -Recurse -Force packages\cli\vericrate.egg-info }
 if ($c3 -ne 0) { exit $c3 }
-```
 
-Verify all 4 built archives match the automated `Verify built PyPI & npm archives (schemas, fallback catalog & hygiene)` gate in `release.yml`:
-- Every root `schemas/*.json` matches `packages/cli/vericrate_cli/schemas/*.json` byte-for-byte with strict UTF-8 (no BOM).
-- Exact version-pinned archive filenames (`vericrate-X.Y.Z-*.whl`, `vericrate-X.Y.Z.tar.gz` with root `vericrate-X.Y.Z/`, `vericrate-X.Y.Z.tgz`, `vericrate-mcp-X.Y.Z.tgz`).
-- PyPI wheel (`vericrate_cli/schemas/*.json`), PyPI sdist (`vericrate-X.Y.Z/vericrate_cli/schemas/*.json`), and `vericrate` CLI npm tarball (`package/vericrate_cli/schemas/*.json`) all ship the exact bundled schema files byte-for-byte.
-- `@vericrate/mcp` tarball ships `package/server.mjs` and byte-identical `package/catalog.fallback.json`.
-- Archive-wide hygiene across all 4 archives: zero path traversal/NUL/drive-letter colons, zero duplicate or case-colliding entries, zero symlinks/hardlinks/non-regular file modes, zero `.agents/`, `tmp/`, `.git/`, `.env`/`.env.*` (except `.env.example`), `*.pem`, `*.key`, `*.p12`, or `*-bundle.json` members.
+# 1:1 4-archive schema, fallback catalog & hygiene gate (zero inline shell literals)
+uv run --no-project python scripts/vc_audit.py --expected-version X.Y.Z --verify-archives tmp/release-dryrun
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+```
 
 ---
 
@@ -117,25 +119,29 @@ Confirm readiness across all 4 automated jobs in `.github/workflows/release.yml`
 
 ---
 
-## Step 7 — Post-Push `schedule`-Based Remote Completion Verification
+## Step 7 — Post-Push `schedule` + `scripts/check_release_live.py` Remote Verification
 
 Never report a push as "done" before remote workflows finish, and never use shell `sleep` polling loops:
 
 1. Immediately after `git push origin main`, call `schedule` with a one-shot timer (`DurationSeconds: 90`–`180`, e.g., `120` for CI + Tier 2 Showcase) and end your turn to wait reactively.
-2. When woken by the timer, inspect remote GitHub Actions status directly (via `browser` subagent or read-only GitHub Actions query) for every triggered workflow on the pushed commit SHA (`VeriCrate CI`, and `VeriCrate Tier 2 Lean 4 & OIDC Showcase` when its path filter matched).
-   - If still `queued` or `in_progress`, schedule one short follow-up timer (`DurationSeconds: 60`–`120`, capped at 4 checks max so it never loops indefinitely).
-   - If any job failed, immediately use the `browser` subagent to read the verbatim failing step logs, root-cause and fix without asking the user for logs or manual checks.
+2. When woken by the timer, run the read-only live CI inspector first (strict 5-host HTTPS allowlist, zero secrets):
+   ```powershell
+   uv run --no-project python scripts/check_release_live.py --sha <PUSHED_SHA>
+   ```
+   - If `status` is `pending` or `in_progress`, schedule one short follow-up timer (`DurationSeconds: 60`–`120`, capped at 4 checks max).
+   - If `status` is `rate_limited` or `failure`, immediately follow the emitted `fallback_note` and use the `browser` subagent to inspect the public GitHub Actions page and read verbatim failing step logs without asking the user.
 3. Once Stage A passes and Stage B pushes `vX.Y.Z`, immediately call `schedule` (`DurationSeconds: 180`–`300`) to wait for `.github/workflows/release.yml` (`build-and-release`, `publish-pypi`, `publish-npm`, `publish-mcp-registry`).
-4. When woken, check `VeriCrate Release` job status first:
-   - If any job is still `queued` or `in_progress` (for example during `publish-mcp-registry`'s npm propagation polling), schedule one short follow-up timer (`DurationSeconds: 60`–`120`, capped at 4 checks max).
-   - If any job failed, immediately inspect verbatim failing step logs via the `browser` subagent, diagnose root cause, and report/fix without asking the user for logs or manual checks.
-   - Once completed, directly verify live public availability across every enabled channel:
-     - **GitHub Release:** tag `vX.Y.Z`, 4 built archives + `SHA256SUMS.txt` attached.
-     - **PyPI:** `https://pypi.org/pypi/vericrate/json` reports `X.Y.Z` (or verify explicit `SKIPPED` summary if neither OIDC nor token is configured).
-     - **npm:** `https://registry.npmjs.org/vericrate/X.Y.Z` and `https://registry.npmjs.org/@vericrate%2Fmcp/X.Y.Z` report `X.Y.Z` (or explicit `SKIPPED`).
-     - **Official MCP Registry:** `https://registry.modelcontextprotocol.io/v0/servers?search=io.github.kpcpark/vericrate` reflects `X.Y.Z` (or explicit `SKIPPED` if npm was skipped).
-     - **Hosted Web Sync (Stage 6):** Query `https://vericrate.pages.dev/catalog.json` (`engine_version == vericrate-cli/X.Y.Z` & semantic parity with `packages/mcp/catalog.fallback.json`) and `https://vericrate.pages.dev/og-card.png` (HTTP `200`, `1200x630`). If still on an older version, mark Stage 6 `PENDING` and follow the Step 8 Fail-Closed handoff rule.
-     - **Live Smoke & Docs Closure (Stage 7):** Once Stage 6 is `LIVE`, run clean `%TEMP%` smoke tests (`uvx --refresh vericrate`, `npx -y vericrate@X.Y.Z`, `npx -y @vericrate/mcp@X.Y.Z`) and close `docs/LAUNCH_KIT.md` §6 as `[PASS]`.
+4. When woken, query all live public release channels in one command:
+   ```powershell
+   uv run --no-project python scripts/check_release_live.py --version X.Y.Z --sha <PUSHED_SHA>
+   ```
+   This verifies:
+   - **GitHub Release (Stage 3):** tag `vX.Y.Z`, non-draft/non-prerelease, exact 5 assets (4 archives + `SHA256SUMS.txt`).
+   - **PyPI & npm (Stage 4):** `https://pypi.org/pypi/vericrate/X.Y.Z/json`, `https://registry.npmjs.org/vericrate`, and `https://registry.npmjs.org/@vericrate%2Fmcp` (`Accept: application/vnd.npm.install-v1+json`, checking `X.Y.Z` in `versions`).
+   - **Official MCP Registry (Stage 5):** `https://registry.modelcontextprotocol.io/v0/servers?search=io.github.kpcpark/vericrate` exact `name == "io.github.kpcpark/vericrate"` with `version == X.Y.Z`.
+   - **Hosted Web Sync (Stage 6):** `https://vericrate.pages.dev/catalog.json` (`engine_version == vericrate-cli/X.Y.Z` & semantic parity with `packages/mcp/catalog.fallback.json`) and `https://vericrate.pages.dev/og-card.png` (HTTP `200`, `image/png`, `1200x630`). If still on an older version, mark Stage 6 `PENDING` and follow the Step 8 Fail-Closed handoff rule.
+   - If any stage is `PENDING` (e.g. npm propagation polling), schedule a follow-up check (max 4); if `RATE_LIMITED` or `FAIL`, immediately fall back to the `browser` subagent for verbatim logs.
+   - **Live Smoke & Docs Closure (Stage 7):** Once Stage 6 is `LIVE`, run clean `%TEMP%` smoke tests (`uvx --refresh vericrate`, `npx.cmd -y vericrate@X.Y.Z`, `npx.cmd -y @vericrate/mcp@X.Y.Z`) and close `docs/LAUNCH_KIT.md` §6 as `[PASS]`.
 
 ---
 
@@ -145,12 +151,20 @@ Include this exact **7-Stage E2E Release Status Table** in every release readine
 
 | Stage | Verification / Distribution Gate | Status | Verified Evidence (Observed / Link) |
 | :---: | :--- | :---: | :--- |
-| **Stage 1** | Local verification (`vc-verify-all`, Python 3.12 parity, 6-file/7-field sync, dry-run packaging, dual audit) | `PASS / FAIL / PENDING` | Test counts, parity result, audit verdicts |
+| **Stage 1** | Local verification (`scripts/vc_audit.py`, serial Python 3.15/3.12 `vc-verify-all`, 6-file/7-field sync, 4-archive `--verify-archives`, dual audit) | `PASS / FAIL / PENDING` | Test counts, parity result, audit verdicts |
 | **Stage 2** | `main` push & remote Ubuntu Linux CI (`VeriCrate CI` + `Tier 2 Showcase` when triggered) | `PASS / FAIL / PENDING` | Commit SHA, GitHub Actions run/job links & outcomes |
 | **Stage 3** | `vX.Y.Z` tag push & `VeriCrate Release` (`build-and-release` + GitHub Release assets & `SHA256SUMS.txt`) | `PASS / FAIL / PENDING / BLOCKED` | Tag ref, Release URL, 4 archives + checksum verification |
 | **Stage 4** | Package registries (**PyPI** `vericrate` + **npm** `vericrate` & `@vericrate/mcp`) | `LIVE / SKIPPED / FAIL / PENDING` | Live queried versions & publish mode (OIDC / token / skip) |
 | **Stage 5** | **Official MCP Registry** (`io.github.kpcpark/vericrate`) | `LIVE / SKIPPED / FAIL / PENDING` | Live queried MCP Registry version |
 | **Stage 6** | Hosted web sync (`vericrate.pages.dev/catalog.json` `engine_version == vericrate-cli/X.Y.Z` & `og-card.png` HTTP `200`) | `LIVE / FAIL / PENDING` | Live `engine_version`, fallback semantic parity, `og-card.png` HTTP `200` & `1200x630` |
-| **Stage 7** | Live smoke tests (`uvx` / `npx` / `@vericrate/mcp`) & docs §6 `[PASS]` closure | `PASS / FAIL / PENDING` | Clean `%TEMP%` smoke outputs, `docs/LAUNCH_KIT.md` §6 `[PASS]`, final E2E verdict |
+| **Stage 7** | Live smoke tests (`uvx` / `npx.cmd` / `@vericrate/mcp`) & docs §6 `[PASS]` closure | `PASS / FAIL / PENDING` | Clean `%TEMP%` smoke outputs, `docs/LAUNCH_KIT.md` §6 `[PASS]`, final E2E verdict |
 
 - **Fail-Closed Stage 6 Gate:** When Stage 5 finishes and Stage 6 is `PENDING`, **never** close the release as E2E complete. Read-only inspect sibling workspace folders at chat response time (never record private repo names or personal local absolute paths in tracked files) and automatically output the hosting repository folder name and Stage 6 starting prompt in `[다음 단계 안내]`.
+
+---
+
+## Step 9 — Lightweight Post-Release Retro Checklist (<2 min, After Stage 7 E2E)
+
+1. **Workspace & `tmp/` hygiene:** Run `uv run --no-project python scripts/vc_audit.py --expected-version X.Y.Z --strict-docs` (and `--prune-tmp` if `tmp/` accumulated dry-run/catalog artifacts) to confirm zero drift and clean working tree.
+2. **Release friction capture (at most 1 item):** Note if any CI, guard, packaging, or OIDC step required unexpected retries; if clean, record "None" and move on without ceremony.
+3. **Branch/tag sanity:** Confirm `git status --short` is clean and no temporary test tags or stale local release artifacts remain tracked.

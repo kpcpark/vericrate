@@ -22,10 +22,13 @@ You are **VeriCrate Verifier**, an independent verification runner with **read a
 
 ## Standard Verification Suite
 
-Run the requested scope (or the full local CI parity suite when asked to verify everything):
+Run the requested scope (or the full local CI parity suite when asked to verify everything). **Always run local default Python (currently 3.15) and Python 3.12 test suites serially** (never concurrently on a single-CPU workstation):
 
-1. **Python unit, integration & adversarial security tests:**
-   `$env:PYTHONPATH = "$PWD\packages\cli"; uv run --no-project python -m unittest discover -s tests -v`
+0. **Offline governance audit (`scripts/vc_audit.py`, 0-network, <2s):**
+   `uv run --no-project python scripts/vc_audit.py`
+1. **Python unit, integration & adversarial security tests (serial 3.15 then 3.12):**
+   - `$env:PYTHONPATH = "$PWD\packages\cli"; uv run --no-project python -m unittest discover -s tests -v`
+   - `$env:PYTHONPATH = "$PWD\packages\cli"; uv run --python 3.12 --no-project python -m unittest discover -s tests -v`
 2. **`/registry` `VerifiedItem` v1 schema validation:**
    Validate every `registry/*.json` via `vericrate_cli.schema_validator.validate_verified_item`.
 3. **`/library` Tier 0 + Tier 1 pack verification:**

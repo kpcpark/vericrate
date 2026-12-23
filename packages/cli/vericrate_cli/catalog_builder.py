@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import html
 import json
 import os
@@ -12,6 +13,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from . import ENGINE_VERSION
+from .catalog_signing import load_ed25519_private_seed, sign_catalog_bytes
 from .hashing import compute_bundle_sha256
 from .installer import _guard_managed_path, _is_link_or_junction, _safe_remove_path
 from .pack_checker import check_pack
@@ -127,15 +129,17 @@ def _render_llms_txt(
         "",
         "Run zero-install via `uvx vericrate ...` (or `vericrate ...` after `pip install vericrate` / `npm i -g vericrate`):",
         "",
-        "- `uvx vericrate check pack <dir>` — Tier 0 Safety Gate (AST scan, hidden Unicode/bidi, prompt injection, permissions, SHA-256) + Tier 1 deterministic self-tests",
+        "- `uvx vericrate check pack <dir>` — Tier 0 Safety Gate (AST scan, hidden Unicode/bidi, prompt injection, permissions, SHA-256) + Tier 1 isolated sandbox self-tests",
         "- `uvx vericrate check citations <file>` — Live arXiv / CrossRef / DataCite citation & scope auditor",
         "- `uvx vericrate check lean <repo-dir>` — Static Lean 4 / Palomar proof-free Statement.lean & axiom hygiene pre-flight",
-        "- `uvx vericrate check lean-kernel <repo-dir>` — Tier 2 Lean 4 `lake build`, `lean4checker` / `#print axioms`, Comparator & OIDC receipt",
+        "- `uvx vericrate check lean-kernel <repo-dir>` — Tier 2 Lean 4 `lake build`, dependency-env `lean4checker`/`leanchecker` & `#print axioms`, toolchain SHA-256 binding, Comparator & OIDC receipt",
         "- `uvx vericrate check semantic <target> --provider openai|anthropic|gemini` — Tier 3 model-neutral BYOK semantic scope audit (Open Rubric v1)",
-        "- `uvx vericrate list [--kind pack|registry] [--query <text>]` — List or search verified catalog items",
+        "- `uvx vericrate verify [--dest <dir>]` (alias `check drift`) — Fast offline session drift & cryptographic bundle verification against `.vericrate/receipt.json`",
+        "- `uvx vericrate catalog verify <catalog.json> [--pubkey <key>] [--catalog-sha256 <sha>]` — Offline Ed25519 signature & SHA-256 pin verification for `catalog.json`",
+        "- `uvx vericrate list [--kind pack|registry] [--query <text>]` — List or search verified catalog items (supports `--catalog-sha256` / `--catalog-pubkey`)",
         "- `uvx vericrate info <slug>` — Inspect summary, permissions, tier, pinned SHA-256, and install commands",
-        "- `uvx vericrate add <slug> --target claude|cursor|codex|antigravity|mcp` — Mount any verified pack into 5 agent runtimes",
-        "- `uvx vericrate remove <slug> --target claude|cursor|codex|antigravity|mcp` — Remove a mounted pack and its managed blocks",
+        "- `uvx vericrate add <slug> --target claude|cursor|codex|antigravity|mcp` — Mount any verified pack into 5 agent runtimes and record `.vericrate/receipt.json`",
+        "- `uvx vericrate remove <slug> --target claude|cursor|codex|antigravity|mcp` — Remove a mounted pack, its managed blocks, and its receipt entry",
         "",
         "## Wing 2: /library — Audit-Ready AI Agent Packs",
         "",
@@ -206,7 +210,7 @@ def _validate_http_url(url: str, label: str) -> str:
 def _write_text_guarded(path: Path, content: str) -> None:
     if _is_link_or_junction(path):
         raise ValueError(f"Refusing to write catalog output through symlink or junction: {path}")
-    path.write_text(content, encoding="utf-8")
+    path.write_bytes(content.replace("\r\n", "\n").encode("utf-8"))
 
 
 def build_catalog(
@@ -217,8 +221,13 @@ def build_catalog(
     base_url: str = "https://vericrate.pages.dev",
     gate_url: str = DEFAULT_GATE_URL,
     schema_path: Path | None = None,
+    signing_key: str | Path | None = None,
 ) -> dict[str, Any]:
     """Validate all registry/ and packs/ items and generate deterministic static artifacts."""
+    signing_seed: bytes | None = None
+    if signing_key is not None:
+        signing_seed = load_ed25519_private_seed(signing_key)
+
     orig_repo_abs = Path(os.path.abspath(str(repo_root)))
     repo_root = repo_root.resolve()
     if out_dir is not None:
@@ -465,10 +474,22 @@ def build_catalog(
         "counts": counts,
         "items": catalog_items,
     }
-    _write_text_guarded(
-        out_root / "catalog.json",
-        json.dumps(catalog_doc, indent=2, ensure_ascii=False) + "\n",
-    )
+    catalog_text = json.dumps(catalog_doc, indent=2, ensure_ascii=False) + "\n"
+    catalog_path = out_root / "catalog.json"
+    _write_text_guarded(catalog_path, catalog_text)
+    catalog_raw_bytes = catalog_path.read_bytes()
+    catalog_sha256 = hashlib.sha256(catalog_raw_bytes).hexdigest()
+
+    sig_path = out_root / "catalog.json.sig"
+    sig_envelope: dict[str, Any] | None = None
+    if signing_seed is not None:
+        sig_envelope = sign_catalog_bytes(catalog_raw_bytes, signing_seed, signed_at=now_iso)
+        _write_text_guarded(
+            sig_path,
+            json.dumps(sig_envelope, indent=2, ensure_ascii=False) + "\n",
+        )
+    elif sig_path.exists() or _is_link_or_junction(sig_path):
+        _safe_remove_path(sig_path)
 
     _write_text_guarded(
         out_root / "llms.txt",
@@ -480,33 +501,51 @@ def build_catalog(
         _render_sitemap_xml(catalog_items, base_url, now_iso),
     )
 
-    well_known = {
+    well_known_endpoints: dict[str, str] = {
+        "catalog": f"{base_url}/catalog.json",
+        "llms_txt": f"{base_url}/llms.txt",
+        "sitemap": f"{base_url}/sitemap.xml",
+        "badge_template": f"{base_url}/badge/{{slug}}.svg",
+        "receipt_template": f"{base_url}/receipts/{{slug}}.json",
+        "public_pack_template": f"{base_url}/packs/{{slug}}/",
+        "license_gate": gate_url,
+    }
+    if sig_envelope is not None:
+        well_known_endpoints["catalog_signature"] = f"{base_url}/catalog.json.sig"
+
+    well_known: dict[str, Any] = {
         "name": "VeriCrate",
         "version": "1.0",
         "engine_version": ENGINE_VERSION,
         "generated_at": now_iso,
         "base_url": base_url,
-        "endpoints": {
-            "catalog": f"{base_url}/catalog.json",
-            "llms_txt": f"{base_url}/llms.txt",
-            "sitemap": f"{base_url}/sitemap.xml",
-            "badge_template": f"{base_url}/badge/{{slug}}.svg",
-            "receipt_template": f"{base_url}/receipts/{{slug}}.json",
-            "public_pack_template": f"{base_url}/packs/{{slug}}/",
-            "license_gate": gate_url,
-        },
+        "endpoints": well_known_endpoints,
         "supported_targets": ["claude", "cursor", "codex", "antigravity", "mcp", "lean4"],
         "counts": counts,
     }
+    if sig_envelope is not None:
+        well_known["catalog_signing"] = {
+            "algorithm": "ed25519",
+            "key_id": sig_envelope["key_id"],
+            "public_key": sig_envelope["public_key"],
+            "catalog_sha256": catalog_sha256,
+        }
     _write_text_guarded(
         well_known_dir / "vericrate.json",
         json.dumps(well_known, indent=2, ensure_ascii=False) + "\n",
     )
 
-    return {
+    result: dict[str, Any] = {
         "ok": True,
         "generated_at": now_iso,
         "engine_version": ENGINE_VERSION,
         "out_dir": str(out_root),
+        "catalog_sha256": catalog_sha256,
         "counts": counts,
     }
+    if sig_envelope is not None:
+        result["signed"] = True
+        result["catalog_sig_path"] = str(sig_path)
+        result["key_id"] = sig_envelope["key_id"]
+        result["public_key"] = sig_envelope["public_key"]
+    return result

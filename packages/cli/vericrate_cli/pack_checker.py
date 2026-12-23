@@ -9,6 +9,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
@@ -16,7 +17,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from . import ENGINE_VERSION
-from .hashing import IGNORED_DIRS, compute_bundle_sha256
+from .hashing import IGNORED_DIRS, _is_link_or_junction, compute_bundle_sha256
 from .schema_validator import validate_verified_item
 from .yaml_lite import parse_yaml_lite
 
@@ -703,6 +704,11 @@ ALWAYS_BANNED_IMPORTS: frozenset[str] = frozenset(
         "winreg",
         "zipimport",
         "pkgutil",
+        "sqlite3",
+        "_sqlite3",
+        "dbm",
+        "_dbm",
+        "_gdbm",
     }
 )
 
@@ -753,6 +759,7 @@ DANGEROUS_GETATTR_TARGETS: frozenset[str] = frozenset(
         "environb",
         "getenv",
         "putenv",
+        "unsetenv",
         "__import__",
         "eval",
         "exec",
@@ -798,6 +805,18 @@ DANGEROUS_GETATTR_TARGETS: frozenset[str] = frozenset(
         "modules",
         "attrgetter",
         "methodcaller",
+        "_getframe",
+        "chdir",
+        "utime",
+        "tb_frame",
+        "f_back",
+        "f_locals",
+        "f_globals",
+        "f_builtins",
+        "f_code",
+        "gi_frame",
+        "cr_frame",
+        "ag_frame",
     }
 )
 
@@ -805,10 +824,13 @@ BANNED_OS_SYMBOLS: frozenset[str] = frozenset(
     {
         "system",
         "popen",
+        "chdir",
         "environ",
         "environb",
         "getenv",
         "putenv",
+        "unsetenv",
+        "open",
         "fork",
         "kill",
         "killpg",
@@ -838,7 +860,7 @@ BANNED_OS_SYMBOLS: frozenset[str] = frozenset(
 )
 
 READONLY_BLOCKED_OS_SYMBOLS: frozenset[str] = frozenset(
-    {"remove", "unlink", "rmdir", "rename", "replace", "mkdir", "makedirs", "truncate"}
+    {"remove", "unlink", "rmdir", "rename", "replace", "mkdir", "makedirs", "truncate", "utime"}
 )
 
 READONLY_BLOCKED_SHUTIL_SYMBOLS: frozenset[str] = frozenset(
@@ -849,6 +871,7 @@ BANNED_ATTR_PAIRS: frozenset[tuple[str, str]] = frozenset(
     {
         ("os", "system"),
         ("os", "popen"),
+        ("os", "chdir"),
         ("os", "fork"),
         ("os", "kill"),
         ("os", "killpg"),
@@ -876,13 +899,64 @@ BANNED_ATTR_PAIRS: frozenset[tuple[str, str]] = frozenset(
         ("os", "posix_spawnp"),
         ("os", "getenv"),
         ("os", "putenv"),
+        ("os", "unsetenv"),
+        ("os", "open"),
         ("shutil", "rmtree"),
         ("shutil", "chown"),
         ("sys", "modules"),
+        ("sys", "_getframe"),
+        ("sys", "addaudithook"),
+        ("sys", "settrace"),
+        ("sys", "setprofile"),
+        ("sys", "set_asyncgen_hooks"),
+        ("sys", "meta_path"),
+        ("sys", "path_hooks"),
         ("operator", "attrgetter"),
         ("operator", "methodcaller"),
         ("importlib", "import_module"),
         ("pathlib", "Path.home"),
+        ("dataclasses", "_create_fn"),
+        ("dataclasses", "_FuncBuilder"),
+        ("type", "__setattr__"),
+        ("type", "__delattr__"),
+    }
+)
+
+BANNED_SYS_SYMBOLS: frozenset[str] = frozenset(
+    {
+        "modules",
+        "_getframe",
+        "addaudithook",
+        "settrace",
+        "setprofile",
+        "set_asyncgen_hooks",
+        "meta_path",
+        "path_hooks",
+    }
+)
+
+REEXPORTED_SENSITIVE_ATTRS: frozenset[str] = ALWAYS_BANNED_IMPORTS | frozenset(
+    {
+        "os",
+        "_os",
+        "sys",
+        "_sys",
+        "io",
+        "_io",
+        "shutil",
+        "_shutil",
+        "_builtins",
+        "_subprocess",
+        "_socket",
+        "http",
+        "ssl",
+        "pwd",
+        "grp",
+        "resource",
+        "threading",
+        "_thread",
+        "_create_fn",
+        "_FuncBuilder",
     }
 )
 
@@ -899,6 +973,20 @@ BANNED_DUNDER_ATTRS: frozenset[str] = frozenset(
         "__getattribute__",
         "__loader__",
         "__spec__",
+        "__traceback__",
+        "tb_frame",
+        "tb_next",
+        "f_back",
+        "f_locals",
+        "f_globals",
+        "f_builtins",
+        "f_code",
+        "gi_frame",
+        "gi_code",
+        "cr_frame",
+        "cr_code",
+        "ag_frame",
+        "ag_code",
     }
 )
 
@@ -1132,15 +1220,22 @@ def scan_python_ast(
 
     # Pass 1: collect all import aliases & simple symbol rebinding aliases before checking uses
     imported_aliases: dict[str, str] = {}
+    imported_module_roots: set[str] = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
                 mod = alias.name
-                imported_aliases[alias.asname or mod.split(".")[0]] = mod if alias.asname else mod.split(".")[0]
+                top_mod = mod.split(".")[0]
+                imported_module_roots.add(top_mod)
+                imported_module_roots.add(mod)
+                imported_aliases[alias.asname or top_mod] = mod if alias.asname else top_mod
                 if "." in mod and not alias.asname:
                     imported_aliases[mod] = mod
         elif isinstance(node, ast.ImportFrom):
             mod = node.module or ""
+            if mod:
+                imported_module_roots.add(mod.split(".")[0])
+                imported_module_roots.add(mod)
             for alias in node.names:
                 if alias.name == "*":
                     continue
@@ -1300,10 +1395,22 @@ def scan_python_ast(
                         node.lineno,
                         f"Dynamic attribute accessor {full!r} blocked by Tier 0 Safety Gate",
                     )
-                elif mod == "sys" and alias.name == "modules":
-                    _add("ast_banned_call", node.lineno, "Importing sys.modules is blocked by Tier 0 Safety Gate")
+                elif mod == "sys" and alias.name in BANNED_SYS_SYMBOLS:
+                    _add("ast_banned_call", node.lineno, f"Importing sys.{alias.name} is blocked by Tier 0 Safety Gate")
+                elif mod in ("os.path", "posixpath", "ntpath") and alias.name in ("expanduser", "expandvars"):
+                    _add(
+                        "ast_home_dir_access",
+                        node.lineno,
+                        f"Home/env-path import {full!r} is blocked by Tier 0 Safety Gate",
+                    )
+                elif alias.name in REEXPORTED_SENSITIVE_ATTRS and mod != alias.name:
+                    _add(
+                        "ast_banned_import",
+                        node.lineno,
+                        f"Re-exported sensitive module/helper import {full!r} blocked by Tier 0 Safety Gate",
+                    )
 
-        # Direct Name reference checks (catches aliasing/passing `__import__`, `eval`, `exec`, `__builtins__`, `getattr`)
+        # Direct Name reference checks (catches aliasing/passing `__import__`, `eval`, `exec`, `__builtins__`, `getattr`, reflection)
         elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
             resolved = symbol_aliases.get(node.id, node.id)
             if node.id == "__builtins__" or resolved == "__builtins__":
@@ -1318,6 +1425,12 @@ def scan_python_ast(
                     node.lineno,
                     f"Banned dynamic execution symbol {node.id!r} blocked by Tier 0",
                 )
+            elif node.id in DYNAMIC_REFLECTION_CALLS:
+                _add(
+                    "ast_dynamic_reflection",
+                    node.lineno,
+                    f"Dynamic reflection symbol {node.id!r} blocked by Tier 0 Safety Gate",
+                )
             elif node.id == "getattr" and id(node) not in direct_getattr_func_ids:
                 _add(
                     "ast_obfuscated_getattr",
@@ -1325,7 +1438,7 @@ def scan_python_ast(
                     "Aliasing or indirect reference to getattr is blocked by Tier 0 Safety Gate",
                 )
 
-        # Attribute checks (os.environ, dunder escapes, Path.home, expanduser, shutil.rmtree)
+        # Attribute checks (os.environ, dunder escapes, stdlib module re-exports, Path.home, expanduser, shutil.rmtree)
         elif isinstance(node, ast.Attribute):
             if node.attr in BANNED_DUNDER_ATTRS:
                 _add(
@@ -1341,32 +1454,65 @@ def scan_python_ast(
                 )
             base_sym = _resolve_expr_symbol(node.value, symbol_aliases)
             if base_sym:
-                if base_sym == "os" and node.attr in ("environ", "environb"):
+                base_top = base_sym.split(".")[0]
+                base_tail = base_sym.split(".")[-1]
+                norm_tail = base_tail.lstrip("_") or base_tail
+                if base_top in imported_module_roots and node.attr in REEXPORTED_SENSITIVE_ATTRS:
+                    _add(
+                        "ast_banned_call",
+                        node.lineno,
+                        f"Re-exported sensitive module/helper attribute {base_sym}.{node.attr} blocked by Tier 0 Safety Gate",
+                    )
+                if norm_tail == "os" and node.attr in ("environ", "environb"):
                     _add(
                         "ast_secret_env_access",
                         node.lineno,
                         "Accessing os.environ is blocked by Tier 0 (secrets_access=false)",
                     )
-                if (base_sym, node.attr) in BANNED_ATTR_PAIRS:
+                if (base_sym, node.attr) in BANNED_ATTR_PAIRS or (norm_tail, node.attr) in BANNED_ATTR_PAIRS:
                     _add(
                         "ast_banned_call",
                         node.lineno,
                         f"Banned call target {base_sym}.{node.attr} blocked by Tier 0 Safety Gate",
                     )
                 if fs_mode == "read-only":
-                    if (base_sym == "os" and node.attr in READONLY_BLOCKED_OS_SYMBOLS) or (
-                        base_sym == "shutil" and node.attr in READONLY_BLOCKED_SHUTIL_SYMBOLS
+                    if (norm_tail == "os" and node.attr in READONLY_BLOCKED_OS_SYMBOLS) or (
+                        norm_tail == "shutil" and node.attr in READONLY_BLOCKED_SHUTIL_SYMBOLS
                     ):
                         _add(
                             "ast_write_in_readonly_pack",
                             node.lineno,
                             f"Filesystem mutation {base_sym}.{node.attr} conflicts with permissions.filesystem='read-only'",
                         )
-            if node.attr in ("expanduser", "home") and isinstance(node.value, (ast.Name, ast.Attribute, ast.Call)):
+            if node.attr in ("__setattr__", "__delattr__"):
+                is_zero_arg_super = (
+                    isinstance(node.value, ast.Call)
+                    and _resolve_expr_symbol(node.value.func, symbol_aliases) in ("super", "builtins.super")
+                    and len(node.value.args) == 0
+                    and len(node.value.keywords) == 0
+                )
+                already_banned_pair = bool(
+                    base_sym
+                    and (
+                        (base_sym, node.attr) in BANNED_ATTR_PAIRS
+                        or (
+                            (base_sym.split(".")[-1].lstrip("_") or base_sym.split(".")[-1]),
+                            node.attr,
+                        )
+                        in BANNED_ATTR_PAIRS
+                    )
+                )
+                if base_sym not in ("object", "builtins.object") and not is_zero_arg_super and not already_banned_pair:
+                    _add(
+                        "ast_banned_call",
+                        node.lineno,
+                        f"Direct .{node.attr} access on {base_sym or '<expr>'} blocked by Tier 0 Safety Gate",
+                    )
+            if node.attr in ("expanduser", "expandvars", "home") and isinstance(node.value, (ast.Name, ast.Attribute, ast.Call)):
                 _add(
                     "ast_home_dir_access",
                     node.lineno,
-                    f"Home-directory access via .{node.attr}() is blocked by Tier 0",
+                    f"Home/env-path access via .{node.attr}() is blocked by Tier 0",
                 )
 
         # Call checks
@@ -1390,11 +1536,12 @@ def scan_python_ast(
                 elif resolved_fn in DYNAMIC_REFLECTION_CALLS or (
                     resolved_fn.startswith("builtins.") and tail in DYNAMIC_REFLECTION_CALLS
                 ):
-                    _add(
-                        "ast_dynamic_reflection",
-                        node.lineno,
-                        f"Dynamic reflection call {resolved_fn}() blocked by Tier 0 Safety Gate",
-                    )
+                    if not (isinstance(fn, ast.Name) and fn.id in DYNAMIC_REFLECTION_CALLS):
+                        _add(
+                            "ast_dynamic_reflection",
+                            node.lineno,
+                            f"Dynamic reflection call {resolved_fn}() blocked by Tier 0 Safety Gate",
+                        )
                 elif resolved_fn in ("shutil.rmtree", "shutil.chown"):
                     _add(
                         "ast_banned_call",
@@ -1432,21 +1579,60 @@ def scan_python_ast(
                                     f"Suspicious getattr({target_sym or '...'}, {attr_name!r}) blocked by Tier 0 Safety Gate",
                                 )
 
+            is_std_open_fn = bool(
+                resolved_fn
+                and (
+                    resolved_fn in ("io.open", "_io.open", "io.FileIO", "_io.FileIO", "os.open", "_os.open")
+                    or resolved_fn.endswith(
+                        (".io.open", "._io.open", ".io.FileIO", "._io.FileIO", ".os.open", "._os.open")
+                    )
+                )
+            )
             if isinstance(fn, ast.Name):
-                if fn.id in ("open", "Path") or resolved_fn in ("io.open", "pathlib.Path"):
-                    _check_open_call(node, is_open_fn=(fn.id == "open" or resolved_fn == "io.open"))
+                if fn.id in ("open", "Path") or is_std_open_fn or resolved_fn == "pathlib.Path":
+                    _check_open_call(node, is_open_fn=(fn.id == "open" or is_std_open_fn))
             elif isinstance(fn, ast.Attribute):
-                if resolved_fn == "io.open":
+                if is_std_open_fn:
                     _check_open_call(node, is_open_fn=True)
                 elif resolved_fn == "pathlib.Path":
                     _check_open_call(node, is_open_fn=False)
-                if fn.attr in ("write_text", "write_bytes", "unlink", "rmdir", "symlink_to", "hardlink_to", "mkdir", "touch", "rename") and fs_mode == "read-only":
+                if (
+                    fn.attr
+                    in (
+                        "write_text",
+                        "write_bytes",
+                        "unlink",
+                        "rmdir",
+                        "symlink_to",
+                        "hardlink_to",
+                        "mkdir",
+                        "touch",
+                        "rename",
+                    )
+                    and fs_mode == "read-only"
+                ):
                     _add(
                         "ast_write_in_readonly_pack",
                         node.lineno,
                         f"Filesystem mutation .{fn.attr}() conflicts with permissions.filesystem='read-only'",
                     )
-                if fn.attr == "open" and resolved_fn != "io.open" and fs_mode == "read-only":
+                if fn.attr == "replace" and fs_mode == "read-only" and resolved_fn != "dataclasses.replace":
+                    # Distinguish Path.replace(target) (1 positional arg, or target= kwarg, or Path receiver)
+                    # from str.replace(old, new[, count]) (2+ args) and datetime.replace(tzinfo=...).
+                    recv_is_path = (
+                        (isinstance(fn.value, ast.Call) and _resolve_expr_symbol(fn.value.func, symbol_aliases) in ("Path", "pathlib.Path"))
+                        or (isinstance(fn.value, ast.BinOp) and isinstance(fn.value.op, ast.Div))
+                    )
+                    has_single_target_arg = (len(node.args) == 1 and not node.keywords) or (
+                        len(node.args) == 0 and len(node.keywords) == 1 and node.keywords[0].arg == "target"
+                    )
+                    if recv_is_path or has_single_target_arg:
+                        _add(
+                            "ast_write_in_readonly_pack",
+                            node.lineno,
+                            "Filesystem mutation .replace() conflicts with permissions.filesystem='read-only'",
+                        )
+                if fn.attr == "open" and not is_std_open_fn and fs_mode == "read-only":
                     mode_val: str | None = None
                     if len(node.args) >= 1:
                         mode_val = _eval_static_str(node.args[0])
@@ -1503,22 +1689,61 @@ def scan_python_ast(
     return findings
 
 
-def _sanitized_child_env() -> dict[str, str]:
+def _sanitized_child_env(*, temp_dir: str | None = None) -> dict[str, str]:
     """Build a minimal secret-free environment for isolated verifier execution."""
-    keep = ("PATH", "SYSTEMROOT", "COMSPEC", "TEMP", "TMP", "WINDIR")
+    keep = ("PATH", "SYSTEMROOT", "COMSPEC", "WINDIR")
     env: dict[str, str] = {}
     for key in keep:
         val = os.environ.get(key)
         if val is not None:
             env[key] = val
+    if temp_dir is not None:
+        env["TEMP"] = temp_dir
+        env["TMP"] = temp_dir
+        env["TMPDIR"] = temp_dir
+    else:
+        for key in ("TEMP", "TMP"):
+            val = os.environ.get(key)
+            if val is not None:
+                env[key] = val
     env["PYTHONIOENCODING"] = "utf-8"
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     return env
 
 
-def run_verifier_self_test(pack_dir: Path, timeout_sec: int = 20) -> dict[str, Any]:
-    """Execute pack's bundled verify.py --self-test in isolated mode (-I)."""
-    verify_script = pack_dir / "verify.py"
+def _sandbox_policy_from_permissions(
+    permissions: dict[str, Any] | None,
+    timeout_sec: int,
+) -> dict[str, Any]:
+    perms = permissions if isinstance(permissions, dict) else {}
+    network_mode = str(perms.get("network") or "none")
+    fs_mode = str(perms.get("filesystem") or "read-only")
+    declared_hosts = {
+        h.lower().strip()
+        for h in perms.get("declared_hosts", [])
+        if isinstance(h, str) and h.strip()
+    }
+    allowed_hosts = set(declared_hosts)
+    if network_mode == "read-only-public-apis":
+        allowed_hosts |= PUBLIC_API_HOSTS
+    return {
+        "network": network_mode,
+        "filesystem": fs_mode,
+        "secrets_access": False,
+        "allowed_hosts": sorted(allowed_hosts),
+        "timeout_sec": int(timeout_sec),
+    }
+
+
+def run_verifier_self_test(
+    pack_dir: Path,
+    timeout_sec: int = 20,
+    *,
+    permissions: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Execute pack's bundled verify.py --self-test inside the hardened isolated sandbox (-I + restricted __builtins__ + PEP 578 audit hook)."""
+    resolved_pack_dir = pack_dir.resolve()
+    verify_script = resolved_pack_dir / "verify.py"
     if not verify_script.is_file():
         return {
             "status": "not_applicable",
@@ -1526,23 +1751,49 @@ def run_verifier_self_test(pack_dir: Path, timeout_sec: int = 20) -> dict[str, A
             "message": "No verify.py bundled in pack",
         }
 
-    cmd = [sys.executable, "-I", str(verify_script), "--self-test"]
+    sandbox_harness = Path(__file__).resolve().parent / "sandbox_runner.py"
+    policy = _sandbox_policy_from_permissions(permissions, timeout_sec)
+    sandbox_meta = {
+        "isolated_mode": True,
+        "restricted_builtins": True,
+        "audit_hook": True,
+        "filesystem_policy": policy["filesystem"],
+        "network_policy": policy["network"],
+    }
     try:
-        proc = subprocess.run(
-            cmd,
-            cwd=str(pack_dir),
-            env=_sanitized_child_env(),
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=timeout_sec,
-            check=False,
-        )
+        with tempfile.TemporaryDirectory(prefix="vericrate-sbx-tmp-") as sbx_tmp:
+            cmd = [
+                sys.executable,
+                "-I",
+                "-B",
+                "-X",
+                "utf8",
+                str(sandbox_harness),
+                "--script",
+                str(verify_script),
+                "--policy-json",
+                json.dumps(policy, separators=(",", ":")),
+                "--temp-dir",
+                sbx_tmp,
+                "--",
+                "--self-test",
+            ]
+            proc = subprocess.run(
+                cmd,
+                cwd=str(resolved_pack_dir),
+                env=_sanitized_child_env(temp_dir=sbx_tmp),
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=timeout_sec,
+                check=False,
+            )
     except subprocess.TimeoutExpired:
         return {
             "status": "fail",
             "ok": False,
+            "sandbox": sandbox_meta,
             "message": f"verify.py --self-test timed out after {timeout_sec}s",
         }
 
@@ -1564,6 +1815,7 @@ def run_verifier_self_test(pack_dir: Path, timeout_sec: int = 20) -> dict[str, A
             "stdout": stdout_clean[:1000],
             "stderr": proc.stderr.strip()[:1000],
             "result": parsed_output,
+            "sandbox": sandbox_meta,
             "message": f"verify.py --self-test exited with code {proc.returncode}",
         }
 
@@ -1573,6 +1825,7 @@ def run_verifier_self_test(pack_dir: Path, timeout_sec: int = 20) -> dict[str, A
             "ok": False,
             "returncode": proc.returncode,
             "result": parsed_output,
+            "sandbox": sandbox_meta,
             "message": "verify.py --self-test reported ok=false",
         }
 
@@ -1581,8 +1834,82 @@ def run_verifier_self_test(pack_dir: Path, timeout_sec: int = 20) -> dict[str, A
         "ok": True,
         "returncode": 0,
         "result": parsed_output or {"raw_stdout": stdout_clean[:500]},
+        "sandbox": sandbox_meta,
         "message": "Deterministic self-test passed",
     }
+
+
+def _prewalk_pack_links(raw_pack_dir: Path) -> list[dict[str, Any]]:
+    """Pre-walk `raw_pack_dir` via os.scandir(follow_symlinks=False) before hashing or execution.
+
+    Rejects symlinks, NTFS junctions, broken symlinks, and non-regular files fail-closed with `path_traversal`.
+    """
+    findings: list[dict[str, Any]] = []
+    if _is_link_or_junction(raw_pack_dir):
+        findings.append(
+            {
+                "severity": "error",
+                "code": "path_traversal",
+                "file": ".",
+                "line": 1,
+                "message": f"Pack root directory is a symlink or NTFS junction: {raw_pack_dir}",
+            }
+        )
+        return findings
+
+    pack_root = raw_pack_dir.resolve()
+    if not pack_root.is_dir():
+        return findings
+
+    stack: list[Path] = [pack_root]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                entries = sorted(it, key=lambda e: e.name)
+        except OSError as exc:
+            rel_cur = cur.relative_to(pack_root).as_posix() if cur != pack_root else "."
+            findings.append(
+                {
+                    "severity": "error",
+                    "code": "path_traversal",
+                    "file": rel_cur,
+                    "line": 1,
+                    "message": f"Unable to inspect pack directory {rel_cur!r}: {exc}",
+                }
+            )
+            continue
+        for entry in entries:
+            ep = Path(entry.path)
+            rel_posix = ep.relative_to(pack_root).as_posix()
+            if entry.is_symlink() or _is_link_or_junction(ep):
+                findings.append(
+                    {
+                        "severity": "error",
+                        "code": "path_traversal",
+                        "file": rel_posix,
+                        "line": 1,
+                        "message": f"Symlink or NTFS junction rejected in pack directory: {rel_posix!r}",
+                    }
+                )
+                continue
+            if entry.is_dir(follow_symlinks=False):
+                if entry.name in IGNORED_DIRS:
+                    continue
+                stack.append(ep)
+            elif entry.is_file(follow_symlinks=False):
+                continue
+            else:
+                findings.append(
+                    {
+                        "severity": "error",
+                        "code": "path_traversal",
+                        "file": rel_posix,
+                        "line": 1,
+                        "message": f"Non-regular file or broken symlink rejected in pack directory: {rel_posix!r}",
+                    }
+                )
+    return findings
 
 
 def check_pack(
@@ -1593,9 +1920,24 @@ def check_pack(
     run_tests: bool = True,
 ) -> dict[str, Any]:
     """Run Tier 0 Safety Gate + Tier 1 deterministic checks on a pack directory."""
-    pack_dir = pack_dir.resolve()
+    raw_pack_dir = Path(pack_dir)
     now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     findings: list[dict[str, Any]] = []
+
+    # 0. Pre-walk pack_dir without following symlinks/junctions BEFORE reading manifest, hashing, or executing
+    prewalk_findings = _prewalk_pack_links(raw_pack_dir)
+    if prewalk_findings:
+        return {
+            "ok": False,
+            "pack_dir": str(raw_pack_dir),
+            "verified_at": now_iso,
+            "engine_version": ENGINE_VERSION,
+            "tier_reached": 0,
+            "checks": {"schema_valid": "fail", "safety_gate": "fail", "verifier_tests": "fail"},
+            "findings": prewalk_findings,
+        }
+
+    pack_dir = raw_pack_dir.resolve()
 
     try:
         manifest, manifest_path = load_pack_manifest(pack_dir)
@@ -1827,9 +2169,9 @@ def check_pack(
     ]
     safety_gate_status = "pass" if len(safety_errors) == 0 else "fail"
 
-    # 7. Tier 1 isolated self-test (ONLY if Tier 0 Safety & Schema Gate passed! Never execute unsafe scripts!)
+    # 7. Tier 1 isolated sandboxed self-test (ONLY if Tier 0 Safety & Schema Gate passed! Never execute unsafe scripts!)
     if run_tests and schema_valid and safety_gate_status == "pass":
-        verifier_report = run_verifier_self_test(pack_dir)
+        verifier_report = run_verifier_self_test(pack_dir, permissions=permissions)
     elif not run_tests:
         verifier_report = {"status": "not_applicable", "ok": True, "message": "Skipped (--no-tests)"}
     else:
@@ -1867,7 +2209,6 @@ def check_pack(
     if update_hash and all_ok and manifest_path.suffix == ".json":
         manifest["bundle_sha256"] = computed_sha256
         ver = manifest.setdefault("verification", {})
-        ver["tier_reached"] = max(tier_reached, int(ver.get("tier_reached", 0))) if tier_reached > 0 else 0
         ver["tier_reached"] = tier_reached
         ver["verified_at"] = now_iso
         ver["engine_version"] = ENGINE_VERSION

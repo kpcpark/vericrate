@@ -1,6 +1,6 @@
 # VeriCrate Canonicalization & Content-Pinning Specification (`bundle_sha256`)
 
-> **Normative implementation:** [`packages/cli/vericrate_cli/hashing.py`](../packages/cli/vericrate_cli/hashing.py), [`packages/cli/vericrate_cli/pack_checker.py`](../packages/cli/vericrate_cli/pack_checker.py), and [`packages/cli/vericrate_cli/schemas/tier0-prompt-injection-rules.json`](../packages/cli/vericrate_cli/schemas/tier0-prompt-injection-rules.json).
+> **Normative implementation:** [`packages/cli/vericrate_cli/hashing.py`](../packages/cli/vericrate_cli/hashing.py), [`packages/cli/vericrate_cli/pack_checker.py`](../packages/cli/vericrate_cli/pack_checker.py), [`packages/cli/vericrate_cli/sandbox_runner.py`](../packages/cli/vericrate_cli/sandbox_runner.py), [`packages/cli/vericrate_cli/catalog_signing.py`](../packages/cli/vericrate_cli/catalog_signing.py), [`packages/cli/vericrate_cli/receipt_store.py`](../packages/cli/vericrate_cli/receipt_store.py), and [`packages/cli/vericrate_cli/schemas/tier0-prompt-injection-rules.json`](../packages/cli/vericrate_cli/schemas/tier0-prompt-injection-rules.json).
 > **Goal:** Produce an identical 64-hex lowercase SHA-256 digest for any VeriCrate AI agent pack across Windows, macOS, and Linux, while binding every security-relevant file (including `verify.py`, `SKILL.md`, `vericrate.json`, and `examples/`) to an immutable pin.
 
 ---
@@ -10,10 +10,10 @@
 Given a resolved pack directory `pack_dir`:
 
 1. **Recursive file discovery:** Walk all files under `pack_dir` via `pack_dir.rglob("*")`, skipping directories (empty directories are not hashed).
-2. **Excluded directory segments (`IGNORED_DIRS`):** Any file whose relative path contains any of:
+2. **Excluded directory segments (`IGNORED_DIRS`):** Any file located beneath a directory segment in `IGNORED_DIRS` (matching directory components `rel.parts[:-1]` only, never leaf filenames):
    `.git`, `__pycache__`, `.pytest_cache`, `.mypy_cache`, `.ruff_cache`, `node_modules`, `.venv`, `venv`.
 3. **Excluded filenames & bytecode suffixes (`IGNORED_FILES`):**
-   `.DS_Store`, `Thumbs.db`, `desktop.ini`, and files ending in `.pyc` or `.pyo`.
+   `.DS_Store`, `Thumbs.db`, `desktop.ini`, and files whose basename ends in `.pyc` or `.pyo`.
 4. **Metadata excluded from digest:** File modification timestamps (`mtime`), POSIX permission/execute bits, UID/GID ownership, and empty directories are intentionally excluded for cross-platform determinism.
 5. **Executable verifier (`verify.py`) inclusion:** `verify.py` **is included** in `bundle_sha256` as a normalized text file. Mutating a single byte of `verify.py`, `SKILL.md`, `examples/`, or non-seal fields of `vericrate.json` invalidates `bundle_sha256`.
 
@@ -23,7 +23,7 @@ Given a resolved pack directory `pack_dir`:
 
 Canonical hashing operates in tandem with the Tier 0 Safety Gate in `pack_checker.py`:
 
-- **Symlink escape guard:** Every discovered file path is resolved (`full_path.resolve().relative_to(pack_dir)`). Any symlink resolving outside `pack_dir` fails Tier 0 with `path_traversal`.
+- **Pre-hash symlink, NTFS junction & non-regular file guard:** Before reading manifests, hashing (`compute_bundle_sha256`), or executing `verify.py`, Tier 0 pre-walks `pack_dir` via `os.scandir(follow_symlinks=False)` + symlink/NTFS-junction reparse detection. Any file symlink, directory symlink, NTFS junction, broken symlink, or non-regular file (FIFO/socket/device) fails closed immediately with `path_traversal`. Every hashed file path is additionally verified to resolve within `pack_dir`.
 - **Manifest path guards:** `payload.entrypoint` and every entry in `payload.files` must be a relative path staying strictly within `pack_dir` (rejecting `..`, absolute paths, and symlink escapes).
 - **Strict extension allowlist:** Tier 0 accepts only `.md`, `.txt`, `.json`, `.yaml`, `.yml`, `.mdc`, `.csv`, `.tsv`, `.lean`, `.toml`, `.py`, and the exact filename `lean-toolchain`. Scripts/binaries (`.sh`, `.ps1`, `.js`, `.mjs`, `.exe`, etc.) and files containing NUL bytes (`\x00`) fail closed.
 
@@ -50,6 +50,8 @@ The manifest is read with `utf-8-sig` (stripping a leading UTF-8 BOM if present)
 ```python
 json.dumps(cloned, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
 ```
+
+> **JSON number / floating-point portability note:** `VerifiedItem` v1 manifests use integers, strings, booleans, arrays, and objects (never floats, `NaN`, or `Infinity`). Because cross-language JSON serializers can format whole-valued floats differently (e.g., `1.0` in Python vs `1` in ECMAScript), canonical manifests MUST NOT contain `NaN`/`Infinity` and SHOULD represent numeric fields as integers or decimal strings.
 
 ### B. Normalized Text Files
 All files with lowercase suffix in:
@@ -86,10 +88,11 @@ hashlib.sha256(canonical_manifest_for_hash(record)).hexdigest()
 
 ---
 
-## 6. Tier 0 Zero-Execution & Install-Time Verification Invariants
+## 6. Tier 0 Zero-Execution, Runtime Sandbox & Install-Time Verification Invariants
 
-1. **Zero-Execution on Tier 0 Failure:** `vericrate check pack` validates schema, file extensions, symlinks, hidden Unicode (Bidi, zero-width, Variation Selectors `U+FE00–FE0F` / `U+E0100–E01EF`, Unicode Tag Block `U+E0000–E007F`), NFKC-normalized shell-exfil/prompt-injection patterns, Python AST rules, and `bundle_sha256` **before** spawning `python -I verify.py --self-test`. If any Tier 0 or schema check fails, `verify.py` is never executed.
-2. **Fail-Closed Remote Install:** `vericrate add <slug> --target <target>` downloads every bundle file into an isolated staging directory, rejects traversal paths, recomputes `compute_bundle_sha256(staging_dir)` locally, and aborts without writing a single byte to the workspace if the digest differs from `catalog.json` by even 1 bit.
+1. **Zero-Execution on Tier 0 Failure:** `vericrate check pack` validates schema, file extensions, symlinks, hidden Unicode (Bidi, zero-width, Variation Selectors `U+FE00–FE0F` / `U+E0100–E01EF`, Unicode Tag Block `U+E0000–E007F`), NFKC-normalized shell-exfil/prompt-injection patterns, Python AST rules, and `bundle_sha256` **before** launching `verify.py --self-test`. If any Tier 0 or schema check fails, `verify.py` is never executed.
+2. **Defense-in-Depth Runtime Sandbox ([`sandbox_runner.py`](../packages/cli/vericrate_cli/sandbox_runner.py)):** Once Tier 0 and Schema Gate pass, `verify.py --self-test` executes in isolated mode (`python -I -B -X utf8`, scrubbed secret-free environment, dedicated per-run ephemeral temp directory, timeout, POSIX `rlimit`) under a non-`dict`, slotless immutable `__builtins__` mapping (with guarded `_SafeType`/`_SafeSuper` blocking `type.__setattr__`/`__delattr__`), restricted `sys`/`os`/`os.path`/`operator`/`dataclasses`/`urllib`/`urllib.request` (plus `shutil` when writable; with read-only HTTP response buffering, 32 MiB cap, and immediate socket closure under `read-only-public-apis`) facades, post-preimport `sys.meta_path`/`path_hooks`/`_imp`/`_frozen_importlib*` neutering, and a non-disarmable PEP 578 `sys.addaudithook` enforcing process, dynamic-exec, import allowlist, confined filesystem (`read-only`, workspace/temp confinement, no raw `os.open`/fd/`dir_fd` bypass, & normalized secret-path blocking), and network-host / HTTP-method / SSRF policies at the CPython C boundary.
+3. **Fail-Closed Remote Install, Catalog Pinning & Receipt Drift Verification ([`catalog_signing.py`](../packages/cli/vericrate_cli/catalog_signing.py), [`receipt_store.py`](../packages/cli/vericrate_cli/receipt_store.py)):** `vericrate add <slug> --target <target>` supports offline-signed `catalog.json.sig` (Ed25519 via `--catalog-pubkey`) and exact `--catalog-sha256` pinning, downloads every bundle file into an isolated staging directory, rejects traversal paths/symlinks, recomputes `compute_bundle_sha256(staging_dir)` locally, aborts without writing a single byte on any 1-bit mismatch, and records per-file digests plus canonical envelopes in `.vericrate/receipt.json` for fast offline session drift & cryptographic bundle/render re-verification (`vericrate verify` / `vericrate check drift`) across all 5 targets.
 
 ---
 
@@ -123,7 +126,138 @@ The canonical ruleset spans **7 languages** (`en`, `ko`, `ja`, `zh` Simplified +
 
 ---
 
-## 8. Local Reproducibility Check
+## 8. Minimal Conformance Vectors (Normative Cross-Implementation Suite)
+
+Any independent implementation of VeriCrate canonicalization (`bundle_sha256` and `compute_record_sha256`) MUST reproduce every expected SHA-256 digest below byte-for-byte. Automated cross-checks in `tests/test_canonicalization_conformance.py` parse the JSON vector block directly from this document and verify parity across both the Python reference implementation (`hashing.py`) and an independent Node.js (`node:crypto`) implementation.
+
+| Vector ID | Mode | Invariant Covered | Expected SHA-256 |
+| :--- | :--- | :--- | :--- |
+| `v1-minimal-pack-lf` | `bundle` | Baseline 3-file LF pack (`SKILL.md`, `vericrate.json`, `verify.py`) | `325946ee27705ded35040356e2c429ea92f11a667683f2b66f91a34a54aeb5f7` |
+| `v2-bom-crlf-cr-seal-idempotency` | `bundle` | UTF-8 BOM, CRLF/CR, self-referential seal stripping, ignored files & empty dirs (MUST equal `v1`) | `325946ee27705ded35040356e2c429ea92f11a667683f2b66f91a34a54aeb5f7` |
+| `v3-unicode-nested-manifest` | `bundle` | `ensure_ascii=False` UTF-8 JSON, POSIX path sorting, nested `examples/vericrate.json` kept as normalized text | `95142892ddc522e83e5f7ab4f1e4b7759a7dab884b949654972713d52e889069` |
+| `v4-registry-record` | `record` | Single `/registry` record digest (`compute_record_sha256`) with Unicode + stripped seal fields | `c49c2f946e83d5a1665fab8432b79fec4ea5ef41d91f2bf9a5367095f90a3ef7` |
+| `v5a-framing-boundary-a` | `bundle` | `FILE:`/`SIZE:` length-prefixed framing (`a.txt="12"`, `b.txt="3"`) | `288770796c1e3161eb0621bc47e55c604dda44ce39de393feb3791b2c49623e0` |
+| `v5b-framing-boundary-b` | `bundle` | `FILE:`/`SIZE:` anti-collision pair (`a.txt="1"`, `b.txt="23"`, MUST differ from `v5a`) | `a58840803a844c0186c47c8d44e2a6868effdb7db7f782e1251e8f5c57b003a4` |
+
+<!-- vericrate:conformance-vectors:v1:start -->
+```json
+{
+  "schema_version": "1.0",
+  "vectors": [
+    {
+      "id": "v1-minimal-pack-lf",
+      "kind": "bundle",
+      "files_b64": {
+        "SKILL.md": "IyBEZW1vClJ1biB2ZXJpZnkucHkuCg==",
+        "verify.py": "cHJpbnQoIm9rIikK",
+        "vericrate.json": "ewogICJpZCI6ICJjb25mb3JtYW5jZS1kZW1vIiwKICAia2luZCI6ICJwYWNrIiwKICAic2NoZW1hX3ZlcnNpb24iOiAiMS4wIiwKICAidmVyaWZpY2F0aW9uIjogewogICAgInRpZXJfcmVhY2hlZCI6IDEKICB9LAogICJ2ZXJzaW9uIjogIjEuMC4wIgp9Cg=="
+      },
+      "empty_dirs": [],
+      "expected_included_files": [
+        "SKILL.md",
+        "vericrate.json",
+        "verify.py"
+      ],
+      "expected_canonical_manifest_utf8": "{\"id\":\"conformance-demo\",\"kind\":\"pack\",\"schema_version\":\"1.0\",\"verification\":{\"tier_reached\":1},\"version\":\"1.0.0\"}",
+      "expected_sha256": "325946ee27705ded35040356e2c429ea92f11a667683f2b66f91a34a54aeb5f7"
+    },
+    {
+      "id": "v2-bom-crlf-cr-seal-idempotency",
+      "kind": "bundle",
+      "files_b64": {
+        "SKILL.md": "77u/IyBEZW1vDQpSdW4gdmVyaWZ5LnB5Lg0K",
+        "verify.py": "cHJpbnQoIm9rIikN",
+        "vericrate.json": "77u/ew0KICAgICJ2ZXJzaW9uIjogIjEuMC4wIiwNCiAgICAiYnVuZGxlX3NoYTI1NiI6ICJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwNCiAgICAidmVyaWZpY2F0aW9uIjogew0KICAgICAgICAiYmFkZ2VfcGF0aCI6ICIvYmFkZ2UvY29uZm9ybWFuY2UtZGVtby5zdmciLA0KICAgICAgICAiZW5naW5lX3ZlcnNpb24iOiAidmVyaWNyYXRlLWNsaS8wLjIuNCIsDQogICAgICAgICJyZWNlaXB0X3BhdGgiOiAiL3JlY2VpcHRzL2NvbmZvcm1hbmNlLWRlbW8uanNvbiIsDQogICAgICAgICJ0aWVyX3JlYWNoZWQiOiAxLA0KICAgICAgICAidmVyaWZpZWRfYXQiOiAiMjAyNi0xMi0yM1QwMDowMDowMFoiDQogICAgfSwNCiAgICAic2NoZW1hX3ZlcnNpb24iOiAiMS4wIiwNCiAgICAia2luZCI6ICJwYWNrIiwNCiAgICAiaWQiOiAiY29uZm9ybWFuY2UtZGVtbyINCn0NCg==",
+        ".DS_Store": "anVuaw==",
+        "Thumbs.db": "anVuaw==",
+        "__pycache__/verify.cpython-312.pyc": "AAEC"
+      },
+      "empty_dirs": [
+        "empty_dir"
+      ],
+      "expected_included_files": [
+        "SKILL.md",
+        "vericrate.json",
+        "verify.py"
+      ],
+      "expected_sha256": "325946ee27705ded35040356e2c429ea92f11a667683f2b66f91a34a54aeb5f7"
+    },
+    {
+      "id": "v3-unicode-nested-manifest",
+      "kind": "bundle",
+      "files_b64": {
+        "SKILL.md": "IyDqt5zsuZkK",
+        "examples/pass.json": "eyJvayI6IHRydWV9Cg==",
+        "examples/vericrate.json": "ewogICJidW5kbGVfc2hhMjU2IjogImtlcHQtdmVyYmF0aW0iLAogICJ6IjogMSwKICAiYSI6IDIKfQ0K",
+        "vericrate.json": "ewogICJpZCI6ICJ1bmljb2RlLXBhY2siLAogICJraW5kIjogInBhY2siLAogICJzY2hlbWFfdmVyc2lvbiI6ICIxLjAiLAogICJ0aXRsZSI6ICLqsoDspp0gwrcgVsOpcmlmaWVyIiwKICAidmVyaWZpY2F0aW9uIjogewogICAgInRpZXJfcmVhY2hlZCI6IDEKICB9LAogICJ2ZXJzaW9uIjogIjEuMC4wIgp9Cg=="
+      },
+      "empty_dirs": [],
+      "expected_included_files": [
+        "SKILL.md",
+        "examples/pass.json",
+        "examples/vericrate.json",
+        "vericrate.json"
+      ],
+      "expected_canonical_manifest_utf8": "{\"id\":\"unicode-pack\",\"kind\":\"pack\",\"schema_version\":\"1.0\",\"title\":\"검증 · Vérifier\",\"verification\":{\"tier_reached\":1},\"version\":\"1.0.0\"}",
+      "expected_sha256": "95142892ddc522e83e5f7ab4f1e4b7759a7dab884b949654972713d52e889069"
+    },
+    {
+      "id": "v4-registry-record",
+      "kind": "record",
+      "record": {
+        "bundle_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "id": "conformance-spec",
+        "kind": "registry",
+        "schema_version": "1.0",
+        "title": "Équivalence · 검증",
+        "verification": {
+          "badge_path": "/badge/conformance-spec.svg",
+          "engine_version": "vericrate-cli/0.2.4",
+          "receipt_path": "/receipts/conformance-spec.json",
+          "tier_reached": 2,
+          "verified_at": "2026-12-23T00:00:00Z"
+        },
+        "version": "1.0.0"
+      },
+      "expected_canonical_manifest_utf8": "{\"id\":\"conformance-spec\",\"kind\":\"registry\",\"schema_version\":\"1.0\",\"title\":\"Équivalence · 검증\",\"verification\":{\"tier_reached\":2},\"version\":\"1.0.0\"}",
+      "expected_sha256": "c49c2f946e83d5a1665fab8432b79fec4ea5ef41d91f2bf9a5367095f90a3ef7"
+    },
+    {
+      "id": "v5a-framing-boundary-a",
+      "kind": "bundle",
+      "files_b64": {
+        "a.txt": "MTI=",
+        "b.txt": "Mw=="
+      },
+      "empty_dirs": [],
+      "expected_included_files": [
+        "a.txt",
+        "b.txt"
+      ],
+      "expected_sha256": "288770796c1e3161eb0621bc47e55c604dda44ce39de393feb3791b2c49623e0"
+    },
+    {
+      "id": "v5b-framing-boundary-b",
+      "kind": "bundle",
+      "files_b64": {
+        "a.txt": "MQ==",
+        "b.txt": "MjM="
+      },
+      "empty_dirs": [],
+      "expected_included_files": [
+        "a.txt",
+        "b.txt"
+      ],
+      "expected_sha256": "a58840803a844c0186c47c8d44e2a6868effdb7db7f782e1251e8f5c57b003a4"
+    }
+  ]
+}
+```
+<!-- vericrate:conformance-vectors:v1:end -->
+
+---
+
+## 9. Local Reproducibility Check
 
 Verify any pack directory's canonical `bundle_sha256` locally with zero external dependencies:
 

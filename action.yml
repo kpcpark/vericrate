@@ -58,6 +58,10 @@ inputs:
     description: "Lean-kernel mode only: skip lean4checker replay ('true' or 'false')."
     required: false
     default: "false"
+  require-lean4checker:
+    description: "Lean-kernel mode only: fail closed if lean4checker is unavailable ('true' or 'false')."
+    required: false
+    default: "false"
   skip-comparator:
     description: "Lean-kernel mode only: skip Challenge/Solution comparator ('true' or 'false')."
     required: false
@@ -85,6 +89,12 @@ outputs:
   receipt-digest-sha256:
     description: "Canonical SHA-256 hex digest of the Tier 2 attestation payload (populated in 'lean-kernel' mode)."
     value: ${{ steps.vericrate-run.outputs.receipt-digest-sha256 }}
+  toolchain-sha256:
+    description: "Canonical SHA-256 hex digest of lean-toolchain, lakefile.*, and lake-manifest.json (populated in 'lean-kernel' mode)."
+    value: ${{ steps.vericrate-run.outputs.toolchain-sha256 }}
+  bound-receipt-digest-sha256:
+    description: "Canonical SHA-256 hex digest binding Tier 2 receipt payload with toolchain_sha256 and lean4checker_mode."
+    value: ${{ steps.vericrate-run.outputs.bound-receipt-digest-sha256 }}
 
 runs:
   using: "composite"
@@ -106,6 +116,7 @@ runs:
         INPUT_RECEIPT_OUT: ${{ inputs.receipt-out }}
         INPUT_THEOREMS: ${{ inputs.theorems }}
         INPUT_SKIP_LEAN4CHECKER: ${{ inputs.skip-lean4checker }}
+        INPUT_REQUIRE_LEAN4CHECKER: ${{ inputs.require-lean4checker }}
         INPUT_SKIP_COMPARATOR: ${{ inputs.skip-comparator }}
       run: |
         set -euo pipefail

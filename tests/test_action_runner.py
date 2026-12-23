@@ -563,10 +563,17 @@ class TestActionRunner(unittest.TestCase):
         fake_res = {
             "ok": True,
             "tier_reached": 2,
+            "toolchain_sha256": "b" * 64,
             "checks": {"static_preflight": "pass", "lake_build": "pass", "kernel_check": "pass", "axiom_audit": "pass"},
             "axioms_by_theorem": {"Demo.a": [], "Demo.b": []},
             "metrics": {"theorems_audited": 2},
-            "attestation": {"oidc_available": False, "oidc_attested": False, "receipt_digest_sha256": "a" * 64},
+            "attestation": {
+                "oidc_available": False,
+                "oidc_attested": False,
+                "receipt_digest_sha256": "a" * 64,
+                "toolchain_sha256": "b" * 64,
+                "bound_receipt_digest_sha256": "c" * 64,
+            },
             "findings": [],
         }
         with mock.patch("vericrate_cli.action_runner.check_lean_kernel", return_value=fake_res) as mocked:
@@ -582,11 +589,26 @@ class TestActionRunner(unittest.TestCase):
             )
         self.assertEqual(code, 0)
         self.assertEqual(outputs["ok"], "true")
+        self.assertEqual(outputs["toolchain-sha256"], "b" * 64)
+        self.assertEqual(outputs["bound-receipt-digest-sha256"], "c" * 64)
         mocked.assert_called_once()
         _, kwargs = mocked.call_args
         self.assertEqual(kwargs["target_theorems"], ["Demo.a", "Demo.b"])
         self.assertFalse(kwargs["use_lean4checker"])
+        self.assertFalse(kwargs["require_lean4checker"])
         self.assertFalse(kwargs["use_comparator"])
+
+        with mock.patch("vericrate_cli.action_runner.check_lean_kernel", return_value=fake_res) as mocked_req:
+            code_req, _, _ = run_action(
+                {
+                    "INPUT_MODE": "lean-kernel",
+                    "INPUT_TARGET": "examples/lean-tier2-showcase",
+                    "INPUT_REQUIRE_LEAN4CHECKER": "true",
+                    "INPUT_FAIL_ON_ERROR": "true",
+                }
+            )
+        self.assertEqual(code_req, 0)
+        self.assertTrue(mocked_req.call_args.kwargs["require_lean4checker"])
 
     def test_action_yml_inputs_and_outputs_match_action_runner_parity(self) -> None:
         action_text = (ROOT / "action.yml").read_text(encoding="utf-8")

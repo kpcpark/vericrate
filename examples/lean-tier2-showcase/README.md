@@ -26,7 +26,7 @@ cd examples/lean-tier2-showcase
 lake build
 
 # Run Tier 1 static pre-flight + Tier 2 kernel & axiom audit from the monorepo root
-# (Or run directly via `uvx vericrate` on v0.2.4)
+# (Or run directly via `uvx vericrate` on v0.3.0)
 cd ../..
 PYTHONPATH=packages/cli python3 -m vericrate_cli check lean examples/lean-tier2-showcase
 PYTHONPATH=packages/cli python3 -m vericrate_cli check lean-kernel examples/lean-tier2-showcase --receipt-out tier2-lean-kernel-receipt.json

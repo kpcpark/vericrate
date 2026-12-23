@@ -76,8 +76,9 @@ jobs:
           lake --version
           lake build
 
-      # External repositories should pin `uses: kpcpark/vericrate@<commit-sha>` (or `@v0.2.4`)
-      # for Lake `srcDir` resolution, `receipt-file-sha256`, `receipt-digest-sha256`, and the OIDC Step Summary;
+      # External repositories should pin `uses: kpcpark/vericrate@<commit-sha>` (or `@v0.3.0`)
+      # for Lake `srcDir` resolution, `require-lean4checker`, `receipt-file-sha256`,
+      # `receipt-digest-sha256`, `toolchain-sha256`, `bound-receipt-digest-sha256`, and the OIDC Step Summary;
       # inside this repository, `uses: ./` exercises the current commit's action.yml & CLI.
       - name: Run VeriCrate Tier 2 lean-kernel gate (kpcpark/vericrate)
         id: vericrate-tier2
@@ -95,6 +96,8 @@ jobs:
           RECEIPT_PATH: ${{ steps.vericrate-tier2.outputs.receipt-path }}
           RECEIPT_FILE_SHA256: ${{ steps.vericrate-tier2.outputs.receipt-file-sha256 }}
           RECEIPT_DIGEST_SHA256: ${{ steps.vericrate-tier2.outputs.receipt-digest-sha256 }}
+          TOOLCHAIN_SHA256: ${{ steps.vericrate-tier2.outputs.toolchain-sha256 }}
+          BOUND_RECEIPT_DIGEST_SHA256: ${{ steps.vericrate-tier2.outputs.bound-receipt-digest-sha256 }}
           EXPECTED_SHA: ${{ github.sha }}
           EXPECT_OIDC: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
         run: |
@@ -150,6 +153,36 @@ jobs:
               recomputed_digest,
           )
           assert receipt["attestation"]["receipt_digest_sha256"] == os.environ["RECEIPT_DIGEST_SHA256"]
+          toolchain_sha = receipt.get("toolchain_sha256")
+          assert isinstance(toolchain_sha, str) and len(toolchain_sha) == 64, toolchain_sha
+          assert receipt["attestation"]["toolchain_sha256"] == toolchain_sha
+          assert os.environ["TOOLCHAIN_SHA256"] == toolchain_sha, (
+              os.environ["TOOLCHAIN_SHA256"],
+              toolchain_sha,
+          )
+          recomputed_bound_digest = hashlib.sha256(
+              json.dumps(
+                  {
+                      "ok": receipt["ok"],
+                      "commit_sha": receipt["commit_sha"],
+                      "toolchain": receipt["toolchain"],
+                      "toolchain_sha256": toolchain_sha,
+                      "lean4checker_mode": receipt["metrics"].get("lean4checker_mode"),
+                      "checks": receipt["checks"],
+                      "axioms_by_theorem": receipt["axioms_by_theorem"],
+                  },
+                  sort_keys=True,
+                  separators=(",", ":"),
+              ).encode("utf-8")
+          ).hexdigest()
+          assert receipt["attestation"]["bound_receipt_digest_sha256"] == recomputed_bound_digest, (
+              receipt["attestation"]["bound_receipt_digest_sha256"],
+              recomputed_bound_digest,
+          )
+          assert os.environ["BOUND_RECEIPT_DIGEST_SHA256"] == recomputed_bound_digest, (
+              os.environ["BOUND_RECEIPT_DIGEST_SHA256"],
+              recomputed_bound_digest,
+          )
           if os.environ.get("EXPECT_OIDC") == "true":
               assert receipt["attestation"]["oidc_available"] is True, receipt["attestation"]
           print(

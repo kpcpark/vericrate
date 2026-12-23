@@ -429,9 +429,10 @@ class TestAdversarialSecurity(unittest.TestCase):
     # 9. Proof that verify.py NEVER executes when ANY Tier 0 gate fails
     # ------------------------------------------------------------------
     def test_09_guarantees_verify_py_never_executes_when_tier0_fails(self) -> None:
-        def _make_marker_pack(base: Path, marker: Path) -> Path:
+        def _make_marker_pack(base: Path, marker_name: str) -> tuple[Path, Path]:
             pack_dir = _create_clean_pack(base)
-            # Set workspace-scoped so the marker writer itself passes AST;
+            marker = pack_dir / marker_name
+            # Set workspace-scoped so the marker writer inside pack_dir passes AST and sandbox confinement;
             # this proves the *external* Tier 0 failure prevents execution.
             mpath = pack_dir / "vericrate.json"
             manifest = json.loads(mpath.read_text(encoding="utf-8"))
@@ -445,12 +446,11 @@ class TestAdversarialSecurity(unittest.TestCase):
                 encoding="utf-8",
             )
             _reseal_pack(pack_dir)
-            return pack_dir
+            return pack_dir, marker
 
         # Control check: a clean workspace-scoped pack DOES execute verify.py and create marker
         with tempfile.TemporaryDirectory() as tmp:
-            marker_ok = Path(tmp) / "control_ran.txt"
-            pack_ok = _make_marker_pack(Path(tmp) / "ctrl", marker_ok)
+            pack_ok, marker_ok = _make_marker_pack(Path(tmp) / "ctrl", "control_ran.txt")
             res_ok = check_pack(pack_ok)
             self.assertTrue(res_ok["ok"], res_ok)
             self.assertTrue(marker_ok.is_file(), "Control pack must actually execute verify.py")
@@ -466,8 +466,7 @@ class TestAdversarialSecurity(unittest.TestCase):
         ]
         for trigger in tier0_triggers:
             with self.subTest(trigger=trigger), tempfile.TemporaryDirectory() as tmp:
-                marker = Path(tmp) / f"marker_{trigger}.txt"
-                pack_dir = _make_marker_pack(Path(tmp) / "case", marker)
+                pack_dir, marker = _make_marker_pack(Path(tmp) / "case", f"marker_{trigger}.txt")
                 mpath = pack_dir / "vericrate.json"
                 manifest = json.loads(mpath.read_text(encoding="utf-8"))
 

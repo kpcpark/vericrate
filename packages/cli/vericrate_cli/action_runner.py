@@ -180,6 +180,8 @@ def render_step_summary(
         lines.append(f"| **Item** | {_escape_md_code(id_str)} |")
     if result.get("toolchain"):
         lines.append(f"| **Toolchain** | {_escape_md_code(result['toolchain'])} |")
+    if result.get("toolchain_sha256"):
+        lines.append(f"| **Toolchain SHA-256** | {_escape_md_code(result['toolchain_sha256'])} |")
     if result.get("commit_sha"):
         lines.append(f"| **Commit SHA** | {_escape_md_code(result['commit_sha'])} |")
     if result.get("rubric_version"):
@@ -262,6 +264,7 @@ def render_step_summary(
         src_dirs = [str(s) for s in (m.get("src_dirs") or []) if s]
         audited_modules = [str(mod) for mod in (m.get("audited_modules") or []) if mod]
         l4c_mode = str(m.get("lean4checker_mode") or "not_run")
+        l4c_req = bool(m.get("require_lean4checker"))
         comp_mode = str(m.get("comparator_mode") or "not_applicable")
         theorems_audited = int(m.get("theorems_audited") or len(result.get("axioms_by_theorem") or {}))
 
@@ -273,7 +276,7 @@ def render_step_summary(
                 "| :--- | :--- |",
                 f"| Static Pre-Flight (`check lean`) | {_escape_md_code(checks.get('static_preflight', 'unknown'))} |",
                 f"| `lake build` | {_escape_md_code(checks.get('lake_build', 'unknown'))} |",
-                f"| Kernel Replay / Verification | {_escape_md_code(checks.get('kernel_check', 'unknown'))} (`lean4checker`: {_escape_md_code(l4c_mode)}) |",
+                f"| Kernel Replay / Verification | {_escape_md_code(checks.get('kernel_check', 'unknown'))} (`lean4checker`: {_escape_md_code(l4c_mode)}, required=`{l4c_req}`) |",
                 f"| Standard Axioms Only (`propext`, `Classical.choice`, `Quot.sound`) | {_escape_md_code(checks.get('axiom_audit', 'unknown'))} (`{theorems_audited}` theorem(s)) |",
                 f"| Challenge / Solution Comparator | {_escape_md_code(checks.get('comparator_check', 'not_applicable'))} ({_escape_md_code(comp_mode)}) |",
                 f"| GitHub OIDC Provenance Ready | `{oidc_available}` (attested=`{oidc_attested}`; {_escape_md_code(oidc_status)}) |",
@@ -334,6 +337,12 @@ def render_step_summary(
                 f"| **Receipt Payload SHA-256** | {_escape_md_code(att.get('receipt_digest_sha256') or '<unavailable>')} |",
             ]
         )
+        if att.get("toolchain_sha256"):
+            lines.append(f"| **Toolchain Binding SHA-256** | {_escape_md_code(att['toolchain_sha256'])} |")
+        if att.get("bound_receipt_digest_sha256"):
+            lines.append(
+                f"| **Toolchain-Bound Receipt SHA-256** | {_escape_md_code(att['bound_receipt_digest_sha256'])} |"
+            )
         if receipt_path:
             lines.append(f"| **Receipt Artifact Path** | {_escape_md_code(receipt_path)} |")
         if receipt_file_sha256:
@@ -462,6 +471,7 @@ def run_action(env: dict[str, str] | None = None) -> tuple[int, dict[str, str], 
     receipt_out_raw = (environ.get("INPUT_RECEIPT_OUT") or "").strip()
     theorems_raw = environ.get("INPUT_THEOREMS") or ""
     skip_lean4checker = _parse_bool(environ.get("INPUT_SKIP_LEAN4CHECKER"), default=False)
+    require_lean4checker = _parse_bool(environ.get("INPUT_REQUIRE_LEAN4CHECKER"), default=False)
     skip_comparator = _parse_bool(environ.get("INPUT_SKIP_COMPARATOR"), default=False)
 
     if mode not in VALID_MODES:
@@ -484,6 +494,7 @@ def run_action(env: dict[str, str] | None = None) -> tuple[int, dict[str, str], 
             Path(target),
             target_theorems=theorems,
             use_lean4checker=not skip_lean4checker,
+            require_lean4checker=require_lean4checker,
             use_comparator=not skip_comparator,
             oidc_env=environ,
         )
@@ -508,6 +519,8 @@ def run_action(env: dict[str, str] | None = None) -> tuple[int, dict[str, str], 
     receipt_json = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
     att_obj = result.get("attestation") if isinstance(result.get("attestation"), dict) else {}
     receipt_digest_sha256 = str(att_obj.get("receipt_digest_sha256") or "")
+    toolchain_sha256 = str(result.get("toolchain_sha256") or att_obj.get("toolchain_sha256") or "")
+    bound_receipt_digest_sha256 = str(att_obj.get("bound_receipt_digest_sha256") or "")
 
     written_receipt_path = ""
     receipt_file_sha256 = ""
@@ -527,6 +540,8 @@ def run_action(env: dict[str, str] | None = None) -> tuple[int, dict[str, str], 
         "receipt-path": written_receipt_path,
         "receipt-file-sha256": receipt_file_sha256,
         "receipt-digest-sha256": receipt_digest_sha256,
+        "toolchain-sha256": toolchain_sha256,
+        "bound-receipt-digest-sha256": bound_receipt_digest_sha256,
     }
 
     summary_md = render_step_summary(

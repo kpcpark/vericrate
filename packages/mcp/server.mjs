@@ -46,7 +46,7 @@ export function defaultCachePathForUrl(catalogUrl, cacheDir = DEFAULT_CACHE_DIR)
 
 export const SERVER_INFO = {
   name: "vericrate-mcp",
-  version: "0.2.4",
+  version: "0.3.0",
 };
 
 const PROTOCOL_VERSION = "2024-11-05";

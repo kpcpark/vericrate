@@ -1382,11 +1382,15 @@ def parse_print_axioms_output(
     return parsed
 
 
-def _is_missing_lake_executable(res: CommandResult) -> bool:
+def _is_missing_lake_executable(res: CommandResult, *, exe_name: str = "") -> bool:
+    if res.timed_out:
+        return False
+    if res.returncode == 0:
+        return False
     if res.not_found:
         return True
     combined = (res.stderr + "\n" + res.stdout).lower()
-    return any(
+    if any(
         needle in combined
         for needle in (
             "unknown executable",
@@ -1394,8 +1398,186 @@ def _is_missing_lake_executable(res: CommandResult) -> bool:
             "could not find executable",
             "command not found",
             "is not recognized",
+            "failed to execute",
+        )
+    ):
+        return True
+    if any(needle in combined for needle in ("no such file or directory", "cannot find the file")):
+        # Never misclassify a real missing `.olean`/`.lean` verification failure as missing binary
+        if ".olean" in combined or ".ilean" in combined or ".lean" in combined:
+            return False
+        if res.returncode == 127 or "exec" in combined:
+            return True
+        if exe_name and exe_name.lower() in combined:
+            return True
+    return False
+
+
+def _is_unknown_option_error(res: CommandResult) -> bool:
+    if res.returncode == 0 or res.not_found or res.timed_out:
+        return False
+    combined = (res.stderr + "\n" + res.stdout).lower()
+    return any(
+        needle in combined
+        for needle in (
+            "unknown option",
+            "unrecognized option",
+            "invalid option",
+            "unexpected option",
+            "unknown flag",
+            "only valid when specifying a single module",
         )
     )
+
+
+def _hash_normalized_text_file(path: Path) -> str:
+    text = path.read_text(encoding="utf-8-sig")
+    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+    return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+
+
+def compute_toolchain_binding(
+    repo_dir: Path,
+    toolchain: str | None,
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Compute canonical SHA-256 hash bindings for Lean toolchain, Lakefile, and lake-manifest.json."""
+    resolved_repo = repo_dir.resolve()
+    errors: list[dict[str, Any]] = []
+    hashed_files: dict[str, str] = {}
+    dependencies: list[dict[str, Any]] = []
+    manifest_locked = False
+    declared_requires = False
+
+    if resolved_repo.is_dir():
+        for fname in ("lean-toolchain", "lakefile.toml", "lakefile.lean", "lake-manifest.json"):
+            fpath = resolved_repo / fname
+            if fpath.is_symlink() or fpath.exists():
+                if not _is_within_root(fpath, resolved_repo):
+                    errors.append(
+                        {
+                            "severity": "error",
+                            "code": "symlink_escape",
+                            "file": fname,
+                            "line": 1,
+                            "message": f"Symlink {fname!r} resolves outside repository root or forms a loop (fail-closed)",
+                        }
+                    )
+                    continue
+                if not fpath.is_file():
+                    continue
+                try:
+                    hashed_files[fname] = _hash_normalized_text_file(fpath)
+                except (OSError, UnicodeDecodeError) as exc:
+                    errors.append(
+                        {
+                            "severity": "error",
+                            "code": "toolchain_file_read_error",
+                            "file": fname,
+                            "line": 1,
+                            "message": f"Unable to hash {fname!r}: {exc}",
+                        }
+                    )
+                    continue
+
+                if fname == "lake-manifest.json":
+                    manifest_locked = True
+                    try:
+                        mdata = json.loads(fpath.read_text(encoding="utf-8-sig"))
+                    except Exception as exc:
+                        errors.append(
+                            {
+                                "severity": "error",
+                                "code": "lake_manifest_parse_error",
+                                "file": fname,
+                                "line": 1,
+                                "message": f"Malformed lake-manifest.json rejected (fail-closed): {exc}",
+                            }
+                        )
+                    else:
+                        if not isinstance(mdata, dict):
+                            errors.append(
+                                {
+                                    "severity": "error",
+                                    "code": "lake_manifest_parse_error",
+                                    "file": fname,
+                                    "line": 1,
+                                    "message": "lake-manifest.json root must be a JSON object (fail-closed)",
+                                }
+                            )
+                        else:
+                            raw_pkgs = mdata.get("packages", [])
+                            if not isinstance(raw_pkgs, list):
+                                errors.append(
+                                    {
+                                        "severity": "error",
+                                        "code": "lake_manifest_parse_error",
+                                        "file": fname,
+                                        "line": 1,
+                                        "message": "lake-manifest.json 'packages' field must be a list (fail-closed)",
+                                    }
+                                )
+                            else:
+                                for pkg in raw_pkgs:
+                                    if not isinstance(pkg, dict):
+                                        errors.append(
+                                            {
+                                                "severity": "error",
+                                                "code": "lake_manifest_parse_error",
+                                                "file": fname,
+                                                "line": 1,
+                                                "message": "lake-manifest.json 'packages' entries must be JSON objects (fail-closed)",
+                                            }
+                                        )
+                                        continue
+                                    entry: dict[str, Any] = {}
+                                    for key in ("name", "type", "rev", "url", "dir", "subDir"):
+                                        val = pkg.get(key)
+                                        if val is not None:
+                                            entry[key] = val
+                                    if entry:
+                                        dependencies.append(entry)
+                                dependencies.sort(
+                                    key=lambda item: (
+                                        str(item.get("name", "")),
+                                        str(item.get("rev", "")),
+                                    )
+                                )
+                elif fname == "lakefile.toml":
+                    try:
+                        tdata = tomllib.loads(fpath.read_text(encoding="utf-8-sig", errors="replace"))
+                        req_val = tdata.get("require")
+                        if (isinstance(req_val, list) and len(req_val) > 0) or (
+                            isinstance(req_val, dict) and len(req_val) > 0
+                        ):
+                            declared_requires = True
+                    except tomllib.TOMLDecodeError:
+                        pass
+                elif fname == "lakefile.lean":
+                    raw_lf = fpath.read_text(encoding="utf-8-sig", errors="replace")
+                    stripped_lf = strip_lean_comments_and_strings(raw_lf)
+                    if re.search(r"(?m)(?:^\s*|\bthen\s+)require\s+\S+", stripped_lf):
+                        declared_requires = True
+
+    canonical_input = {
+        "schema_version": "1.0",
+        "toolchain": toolchain,
+        "files": hashed_files,
+    }
+    toolchain_sha256 = hashlib.sha256(
+        json.dumps(canonical_input, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    ).hexdigest()
+
+    has_external_deps = bool(dependencies or declared_requires)
+    binding: dict[str, Any] = {
+        "schema_version": "1.0",
+        "toolchain": toolchain,
+        "toolchain_sha256": toolchain_sha256,
+        "files": hashed_files,
+        "dependencies": dependencies,
+        "has_external_dependencies": has_external_deps,
+        "manifest_locked": manifest_locked,
+    }
+    return binding, errors
 
 
 def _normalize_sig(sig: str) -> str:
@@ -1555,6 +1737,8 @@ def _build_oidc_attestation(
     ok: bool,
     commit_sha: str | None,
     toolchain: str | None,
+    toolchain_sha256: str | None,
+    lean4checker_mode: str,
     checks: dict[str, Any],
     axioms_by_theorem: dict[str, list[str]],
     env: dict[str, str],
@@ -1583,12 +1767,27 @@ def _build_oidc_attestation(
         json.dumps(digest_payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
     ).hexdigest()
 
+    bound_payload = {
+        "ok": ok,
+        "commit_sha": commit_sha,
+        "toolchain": toolchain,
+        "toolchain_sha256": toolchain_sha256,
+        "lean4checker_mode": lean4checker_mode,
+        "checks": checks_snapshot,
+        "axioms_by_theorem": axioms_by_theorem,
+    }
+    bound_digest = hashlib.sha256(
+        json.dumps(bound_payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+
     return {
         "oidc_available": oidc_available,
         "oidc_attested": oidc_attested,
         "predicate_type": "https://vericrate.dev/attestations/lean-kernel-v1",
         "subject_commit_sha": commit_sha,
         "receipt_digest_sha256": digest,
+        "toolchain_sha256": toolchain_sha256,
+        "bound_receipt_digest_sha256": bound_digest,
         "github_repository": env.get("GITHUB_REPOSITORY") or None,
         "github_run_id": env.get("GITHUB_RUN_ID") or None,
         "github_run_attempt": env.get("GITHUB_RUN_ATTEMPT") or None,
@@ -1604,6 +1803,7 @@ def check_lean_kernel(
     target_theorems: list[str] | None = None,
     lake_build_targets: list[str] | None = None,
     use_lean4checker: bool = True,
+    require_lean4checker: bool = False,
     use_comparator: bool = True,
     timeout_sec: int = 600,
     commit_sha: str | None = None,
@@ -1659,6 +1859,9 @@ def check_lean_kernel(
     else:
         src_roots = []
         src_dir_rels = []
+    toolchain_binding, toolchain_binding_errors = compute_toolchain_binding(repo_dir, toolchain)
+    toolchain_sha256 = toolchain_binding["toolchain_sha256"]
+    has_external_deps = bool(toolchain_binding["has_external_dependencies"])
     audited_modules: list[str] = []
 
     def _finalize(ok: bool) -> dict[str, Any]:
@@ -1666,6 +1869,8 @@ def check_lean_kernel(
             ok=ok,
             commit_sha=resolved_sha,
             toolchain=toolchain,
+            toolchain_sha256=toolchain_sha256,
+            lean4checker_mode=lean4checker_mode,
             checks=checks,
             axioms_by_theorem=axioms_by_theorem,
             env=env,
@@ -1676,9 +1881,12 @@ def check_lean_kernel(
         metrics["theorems_audited"] = len(axioms_by_theorem)
         metrics["disallowed_axiom_count"] = len(disallowed_axioms)
         metrics["lean4checker_mode"] = lean4checker_mode
+        metrics["require_lean4checker"] = bool(require_lean4checker)
         metrics["comparator_mode"] = comparator_mode
         metrics["src_dirs"] = src_dir_rels
         metrics["audited_modules"] = list(audited_modules)
+        metrics["toolchain_sha256"] = toolchain_sha256
+        metrics["has_external_dependencies"] = has_external_deps
         receipt: dict[str, Any] = {
             "schema_version": "1.0",
             "receipt_type": "lean-kernel-tier2",
@@ -1687,6 +1895,8 @@ def check_lean_kernel(
             "repo_dir": str(repo_dir),
             "commit_sha": resolved_sha,
             "toolchain": toolchain,
+            "toolchain_sha256": toolchain_sha256,
+            "toolchain_binding": toolchain_binding,
             "verified_at": now_iso,
             "engine_version": ENGINE_VERSION,
             "allowed_axioms": sorted(ALLOWED_STANDARD_AXIOMS),
@@ -1704,6 +1914,25 @@ def check_lean_kernel(
 
     if not static_report.get("ok"):
         return _finalize(False)
+
+    # Fail closed on symlink escape / parse error in lake-manifest.json or toolchain files BEFORE `lake build`
+    if toolchain_binding_errors:
+        findings.extend(toolchain_binding_errors)
+        return _finalize(False)
+
+    if has_external_deps and not toolchain_binding["manifest_locked"]:
+        findings.append(
+            {
+                "severity": "warning",
+                "code": "unpinned_lake_dependencies",
+                "file": "lake-manifest.json",
+                "line": 1,
+                "message": (
+                    "Lake dependencies declared in lakefile without lake-manifest.json; "
+                    "commit lake-manifest.json to bind dependency revisions into toolchain_sha256"
+                ),
+            }
+        )
 
     # Verify Lake project manifest exists safely inside repo_dir
     lake_lean_path = repo_dir / "lakefile.lean"
@@ -1806,45 +2035,7 @@ def check_lean_kernel(
 
     checks["lake_build"] = "pass"
 
-    # 3a. Independent kernel replay via `lean4checker` (optional fallback to #print axioms if unavailable)
-    lean4checker_passed = False
-    lean4checker_failed = False
-    if use_lean4checker:
-        l4c_res = exec_cmd(["lake", "exe", "lean4checker"], repo_dir, timeout_sec)
-        if _is_missing_lake_executable(l4c_res):
-            l4c_fallback = exec_cmd(["lean4checker"], repo_dir, timeout_sec)
-            if not _is_missing_lake_executable(l4c_fallback):
-                l4c_res = l4c_fallback
-                commands.append(_record_command("lean4checker", l4c_res))
-                if l4c_res.returncode == 0 and not l4c_res.timed_out:
-                    lean4checker_passed = True
-                    lean4checker_mode = "path-lean4checker"
-                else:
-                    lean4checker_failed = True
-                    lean4checker_mode = "path-lean4checker"
-            else:
-                lean4checker_mode = "unavailable"
-        else:
-            commands.append(_record_command("lean4checker", l4c_res))
-            if l4c_res.returncode == 0 and not l4c_res.timed_out:
-                lean4checker_passed = True
-                lean4checker_mode = "lake-exe-lean4checker"
-            else:
-                lean4checker_failed = True
-                lean4checker_mode = "lake-exe-lean4checker"
-
-        if lean4checker_failed:
-            findings.append(
-                {
-                    "severity": "error",
-                    "code": "lean4checker_failed",
-                    "file": ".",
-                    "line": 1,
-                    "message": f"`lean4checker` rejected kernel replay (exit code {l4c_res.returncode})",
-                }
-            )
-
-    # 3b. `#print axioms` audit strictly permitting ONLY propext / Classical.choice / Quot.sound
+    # Discover & validate importable modules and target theorems BEFORE running lean4checker / #print axioms
     discovery_errors: list[dict[str, Any]] = []
     modules, discovered = discover_lean_theorems(
         repo_dir, src_roots=src_roots, errors=discovery_errors
@@ -1889,6 +2080,142 @@ def check_lean_kernel(
 
     invalid_modules = [mod for mod in modules_to_import if not _is_valid_lean_ident(mod)]
     audited_modules = list(modules_to_import)
+
+    # 3a. Independent kernel replay via `lean4checker` / Lean 4.28+ `leanchecker` (dependency-environment aware)
+    lean4checker_passed = False
+    lean4checker_failed = False
+    if use_lean4checker and not discovery_errors and not invalid_modules:
+        valid_l4c_modules = list(modules_to_import)
+        # Real `lean4checker`/`leanchecker` `--fresh` only accepts a SINGLE leaf module at a time.
+        # For multi-module or umbrella/prefix modules (e.g. `Demo` when `Demo.Sub` exists),
+        # omit `--fresh` and check all audited modules under `lake env`.
+        use_fresh = (
+            has_external_deps
+            and len(valid_l4c_modules) == 1
+            and not any(m.startswith(valid_l4c_modules[0] + ".") for m in modules)
+        )
+
+        def _run_checker_with_fresh_fallback(
+            base_cmd: list[str],
+            *,
+            exe_name: str,
+            pass_modules: bool,
+        ) -> tuple[CommandResult, bool]:
+            if use_fresh:
+                cmd = [*base_cmd, "--fresh", valid_l4c_modules[0]]
+                res = exec_cmd(cmd, repo_dir, timeout_sec)
+                if not _is_missing_lake_executable(res, exe_name=exe_name) and _is_unknown_option_error(res):
+                    retry_cmd = [*base_cmd, valid_l4c_modules[0]]
+                    return exec_cmd(retry_cmd, repo_dir, timeout_sec), False
+                return res, True
+            cmd = [*base_cmd, *valid_l4c_modules] if (pass_modules and valid_l4c_modules) else list(base_cmd)
+            return exec_cmd(cmd, repo_dir, timeout_sec), False
+
+        # Priority 1: project-local `lake exe lean4checker` (already inherits Lake dependency LEAN_PATH)
+        l4c_res, used_fresh_exe = _run_checker_with_fresh_fallback(
+            ["lake", "exe", "lean4checker"],
+            exe_name="lean4checker",
+            pass_modules=has_external_deps,
+        )
+
+        if not _is_missing_lake_executable(l4c_res, exe_name="lean4checker"):
+            commands.append(_record_command("lean4checker", l4c_res))
+            lean4checker_mode = "lake-exe-lean4checker-fresh" if used_fresh_exe else "lake-exe-lean4checker"
+            if l4c_res.returncode == 0 and not l4c_res.timed_out:
+                lean4checker_passed = True
+            else:
+                lean4checker_failed = True
+        else:
+            # Priority 2: PATH `lean4checker` inside `lake env` (injects full dependency LEAN_PATH for Mathlib/deps)
+            l4c_env, used_fresh_env = _run_checker_with_fresh_fallback(
+                ["lake", "env", "lean4checker"],
+                exe_name="lean4checker",
+                pass_modules=True,
+            )
+            if not _is_missing_lake_executable(l4c_env, exe_name="lean4checker"):
+                l4c_res = l4c_env
+                commands.append(_record_command("lean4checker", l4c_res))
+                lean4checker_mode = (
+                    "lake-env-lean4checker-fresh" if used_fresh_env else "lake-env-lean4checker"
+                )
+                if l4c_res.returncode == 0 and not l4c_res.timed_out:
+                    lean4checker_passed = True
+                else:
+                    lean4checker_failed = True
+            else:
+                # Priority 3: Lean 4.28+ built-in toolchain `leanchecker` inside `lake env`
+                l4c_builtin, used_fresh_builtin = _run_checker_with_fresh_fallback(
+                    ["lake", "env", "leanchecker"],
+                    exe_name="leanchecker",
+                    pass_modules=True,
+                )
+                if not _is_missing_lake_executable(l4c_builtin, exe_name="leanchecker"):
+                    l4c_res = l4c_builtin
+                    commands.append(_record_command("lean4checker", l4c_res))
+                    lean4checker_mode = (
+                        "lake-env-leanchecker-fresh" if used_fresh_builtin else "lake-env-leanchecker"
+                    )
+                    if l4c_res.returncode == 0 and not l4c_res.timed_out:
+                        lean4checker_passed = True
+                    else:
+                        lean4checker_failed = True
+                elif not has_external_deps:
+                    # Priority 4: bare PATH `lean4checker` ONLY for 0-dependency repos (cannot resolve Lake dep LEAN_PATH)
+                    l4c_fallback = exec_cmd(["lean4checker"], repo_dir, timeout_sec)
+                    if not _is_missing_lake_executable(l4c_fallback, exe_name="lean4checker"):
+                        l4c_res = l4c_fallback
+                        commands.append(_record_command("lean4checker", l4c_res))
+                        lean4checker_mode = "path-lean4checker"
+                        if l4c_res.returncode == 0 and not l4c_res.timed_out:
+                            lean4checker_passed = True
+                        else:
+                            lean4checker_failed = True
+                    else:
+                        lean4checker_mode = "unavailable"
+                else:
+                    lean4checker_mode = "unavailable"
+
+        if lean4checker_failed:
+            findings.append(
+                {
+                    "severity": "error",
+                    "code": "lean4checker_failed",
+                    "file": ".",
+                    "line": 1,
+                    "message": f"`lean4checker` rejected kernel replay (exit code {l4c_res.returncode})",
+                }
+            )
+        elif not lean4checker_passed and has_external_deps and not require_lean4checker:
+            findings.append(
+                {
+                    "severity": "warning",
+                    "code": "lean4checker_unavailable",
+                    "file": ".",
+                    "line": 1,
+                    "message": (
+                        "External Lake dependencies detected but `lean4checker` / Lean 4.28+ `leanchecker` "
+                        "is unavailable via `lake exe lean4checker`, `lake env lean4checker`, or "
+                        "`lake env leanchecker`; install `lean4checker` (or upgrade to Lean 4.28+) "
+                        "or pass `--require-lean4checker` to enforce fail-closed independent kernel replay"
+                    ),
+                }
+            )
+
+    if require_lean4checker and not lean4checker_passed and not lean4checker_failed:
+        findings.append(
+            {
+                "severity": "error",
+                "code": "lean4checker_required_unavailable",
+                "file": ".",
+                "line": 1,
+                "message": (
+                    "`--require-lean4checker` is enabled but `lean4checker` could not run "
+                    f"(use_lean4checker={use_lean4checker}, mode={lean4checker_mode!r}); failing closed"
+                ),
+            }
+        )
+
+    # 3b. `#print axioms` audit strictly permitting ONLY propext / Classical.choice / Quot.sound
 
     axiom_audit_ok = False
     if discovery_errors or invalid_theorems or invalid_modules:
@@ -2123,6 +2450,7 @@ def check_lean_kernel(
     kernel_verified = (
         checks["lake_build"] == "pass"
         and not lean4checker_failed
+        and (lean4checker_passed or not require_lean4checker)
         and axiom_audit_ok
         and checks["comparator_check"] in ("pass", "not_applicable")
         and not has_error

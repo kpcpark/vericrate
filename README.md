@@ -13,16 +13,16 @@ VeriCrate is **100% free and open-source (MIT)**, built on a single `VerifiedIte
 
 ### 1. Run Verification Diagnostics (5 Check Modes — CLI or GitHub Action)
 
-Drop the zero-dependency composite GitHub Action into any repository (posts a structured audit summary to `$GITHUB_STEP_SUMMARY` and outputs `ok`, `tier-reached`, `bundle-sha256`, `receipt-json`, `receipt-path`, `receipt-file-sha256`, and `receipt-digest-sha256`, with Lake `srcDir` resolution, `metrics.src_dirs`, `metrics.audited_modules`, and the extended OIDC Step Summary on `@v0.2.4`):
+Drop the zero-dependency composite GitHub Action into any repository (posts a structured audit summary to `$GITHUB_STEP_SUMMARY` and outputs `ok`, `tier-reached`, `bundle-sha256`, `receipt-json`, `receipt-path`, `receipt-file-sha256`, `receipt-digest-sha256`, `toolchain-sha256`, and `bound-receipt-digest-sha256`, with Lake `srcDir` resolution, `require-lean4checker`, `metrics.src_dirs`, `metrics.audited_modules`, and the extended OIDC Step Summary on `@v0.3.0`):
 
 ```yaml
-- uses: kpcpark/vericrate@v0.2.4
+- uses: kpcpark/vericrate@v0.3.0
   with:
     mode: pack # pack | citations | lean | lean-kernel | semantic
     target: ./my-pack
 ```
 
-For **Tier 2 Lean 4 Kernel + GitHub OIDC Provenance** (zero-secret Sigstore attestation backed by `actions/attest-build-provenance@v2` and verified via `gh attestation verify`), see the runnable 0-Mathlib fixture in [`examples/lean-tier2-showcase/`](examples/lean-tier2-showcase/) and [`.github/workflows/tier2-oidc-showcase.yml`](.github/workflows/tier2-oidc-showcase.yml). In OIDC-privileged jobs (`id-token: write`, `attestations: write`), pin `kpcpark/vericrate@<commit-sha>` (or release tag `@v0.2.4`) rather than mutable `@main`, and verify `elan-init.sh` by commit SHA + SHA-256 checksum before executing it:
+For **Tier 2 Lean 4 Kernel + GitHub OIDC Provenance** (zero-secret Sigstore attestation backed by `actions/attest-build-provenance@v2` and verified via `gh attestation verify`), see the runnable 0-Mathlib fixture in [`examples/lean-tier2-showcase/`](examples/lean-tier2-showcase/) and [`.github/workflows/tier2-oidc-showcase.yml`](.github/workflows/tier2-oidc-showcase.yml). In OIDC-privileged jobs (`id-token: write`, `attestations: write`), pin `kpcpark/vericrate@<commit-sha>` (or release tag `@v0.3.0`) rather than mutable `@main`, and verify `elan-init.sh` by commit SHA + SHA-256 checksum before executing it:
 
 ```yaml
 permissions:
@@ -49,7 +49,7 @@ steps:
       elan toolchain install "$(tr -d '\r\n' < examples/lean-tier2-showcase/lean-toolchain)"
       (cd examples/lean-tier2-showcase && lake build)
   - id: vericrate
-    uses: kpcpark/vericrate@v0.2.4 # pin to a commit SHA in production OIDC jobs
+    uses: kpcpark/vericrate@v0.3.0 # pin to a commit SHA in production OIDC jobs
     with:
       mode: lean-kernel
       target: ./examples/lean-tier2-showcase
@@ -78,7 +78,7 @@ steps:
 Or run locally via CLI with zero repo clone (`uvx vericrate` or `npx vericrate`, or after `pip install vericrate` / `npm i -g vericrate`):
 
 ```bash
-# Tier 0+1 — AI Pack Safety Gate (AST RCE/reflection blocker, extension allowlist, bidi/injection, SHA-256) + isolated verify.py --self-test
+# Tier 0+1 — AI Pack Safety Gate (AST RCE/reflection blocker, extension allowlist, bidi/injection, SHA-256) + restricted-builtins/PEP 578 sandboxed verify.py --self-test
 uvx vericrate check pack ./my-pack --json
 
 # Tier 1 — Live arXiv / CrossRef / DataCite Citation & Scope Auditor
@@ -87,8 +87,11 @@ uvx vericrate check citations ./paper.md --scope-terms formal,verification --jso
 # Tier 1 — Fast Static Lean 4 / Palomar Pre-Flight (no Mathlib rebuild required)
 uvx vericrate check lean ./my-lean-repo --json
 
-# Tier 2 — Lean 4 Kernel Build, #print axioms (standard axioms only), Comparator & GitHub OIDC Receipt
+# Tier 2 — Lean 4 Kernel Build, lean4checker (--require-lean4checker), #print axioms (standard axioms only), toolchain_sha256 binding & GitHub OIDC Receipt
 uvx vericrate check lean-kernel ./my-lean-repo --receipt-out tier2-receipt.json --json
+
+# Offline Session Drift Check — Re-verify mounted packs against .vericrate/receipt.json (alias: `check drift`)
+uvx vericrate verify --dest . --json
 
 # Tier 3 — Optional Model-Neutral BYOK Semantic Scope Auditor (Open Rubric v1; openai | anthropic | gemini)
 uvx vericrate check semantic ./my-pack --provider openai --dry-run --json
@@ -122,6 +125,9 @@ uvx vericrate add zero-error-financial-reconciler --target mcp
 
 # Remove a mounted pack and its managed AGENTS.md block cleanly
 uvx vericrate remove zero-error-financial-reconciler --target claude
+
+# Offline cryptographic drift re-verification against .vericrate/receipt.json (optional --catalog-sha256 / --catalog-pubkey pinning)
+uvx vericrate verify --dest .
 ```
 
 Target mount layouts:
@@ -137,8 +143,11 @@ Target mount layouts:
 # Build catalog.json, receipts/*.json, badge/*.svg, llms.txt, sitemap.xml, .well-known/vericrate.json -> dist/public/
 PYTHONPATH=packages/cli python -m vericrate_cli build-catalog --root . --out dist/public
 
-# Optional: merge additional local pack directories via repeatable --extra-packs-dir
+# Optional: merge additional local pack directories via repeatable --extra-packs-dir or sign catalog.json offline (Ed25519 via `build-catalog --sign-key` or `catalog sign`)
 PYTHONPATH=packages/cli python -m vericrate_cli build-catalog --root . --extra-packs-dir ./my-extra-packs --out dist/public
+PYTHONPATH=packages/cli python -m vericrate_cli catalog keygen --out-private tmp/catalog.key.json --out-public tmp/catalog.pub.json
+PYTHONPATH=packages/cli python -m vericrate_cli build-catalog --root . --sign-key tmp/catalog.key.json --out dist/public
+PYTHONPATH=packages/cli python -m vericrate_cli catalog verify dist/public/catalog.json --pubkey tmp/catalog.pub.json
 ```
 
 The hosted web catalog & browser Tier 0 linter is served at https://vericrate.pages.dev (deployed separately from this minimal MIT open-core repository). After updating `/registry` or `/library`, refresh the bundled offline snapshot at `packages/mcp/catalog.fallback.json` from `dist/public/catalog.json` so CI semantic parity checks stay green.
@@ -187,7 +196,7 @@ AI agent packs and Lean 4 formal specifications use purpose-built verification g
 ```text
 vericrate/
 ├── AGENTS.md                         # Standalone clean-room rules & safety invariants
-├── action.yml                        # Reusable composite GitHub Action (kpcpark/vericrate@v0.2.4)
+├── action.yml                        # Reusable composite GitHub Action (kpcpark/vericrate@v0.3.0)
 ├── server.json                       # Official MCP Registry manifest (io.github.kpcpark/vericrate)
 ├── glama.json                        # Glama MCP directory ownership manifest
 ├── smithery.yaml                     # Smithery stdio MCP manifest

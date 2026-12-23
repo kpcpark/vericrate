@@ -1,4 +1,4 @@
 """VeriCrate CLI — zero-dependency 3-in-1 verifier, installer, and catalog builder."""
 
-__version__ = "0.2.4"
+__version__ = "0.3.0"
 ENGINE_VERSION = f"vericrate-cli/{__version__}"

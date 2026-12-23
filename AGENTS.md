@@ -98,7 +98,7 @@
 
 | 필요 시점 | 정본 경로 |
 | :--- | :--- |
-| `v0.2.4` 현황·마일스톤·우선순위·최근 변경 | [`ROADMAP.md`](ROADMAP.md) |
+| `v0.3.0` 현황·마일스톤·우선순위·최근 변경 | [`ROADMAP.md`](ROADMAP.md) |
 | 초기 아키텍처 & Dual-Wing 설계 정본 | [`docs/PHASE0_BLUEPRINT.md`](docs/PHASE0_BLUEPRINT.md) |
 | `bundle_sha256` 정규화 & Tier 0 규격 | [`docs/CANONICALIZATION.md`](docs/CANONICALIZATION.md) |
 | 배포 체크리스트 & 29개 `/registry` 배지 | [`docs/PHASE1A_DISTRIBUTION.md`](docs/PHASE1A_DISTRIBUTION.md) |

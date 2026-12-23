@@ -14,10 +14,10 @@ uvx vericrate --version
 npx vericrate --version
 ```
 
-## Verification Commands (5 Check Modes)
+## Verification Commands (5 Check Modes + Drift & Catalog Verification)
 
 ```bash
-# Tier 0+1 — AI Pack Safety Gate (AST + extension allowlist + hidden Unicode/bidi + SHA-256) + isolated self-test
+# Tier 0+1 — AI Pack Safety Gate (AST + extension allowlist + hidden Unicode/bidi + SHA-256) + restricted-builtins/PEP 578 sandboxed self-test
 vericrate check pack ./my-pack --json
 
 # Tier 1 — Live arXiv / CrossRef / DataCite Citation & Scope Auditor
@@ -26,8 +26,14 @@ vericrate check citations ./paper.md --scope-terms formal,verification --json
 # Tier 1 — Fast Static Lean 4 / Palomar Pre-Flight (no Mathlib rebuild required)
 vericrate check lean ./my-lean-repo --json
 
-# Tier 2 — Lean 4 Kernel Build, #print axioms (standard axioms only), Comparator & OIDC Receipt
+# Tier 2 — Lean 4 Kernel Build, lean4checker (--require-lean4checker), #print axioms, toolchain_sha256 & OIDC Receipt
 vericrate check lean-kernel ./my-lean-repo --receipt-out tier2-receipt.json --json
+
+# Offline Session Drift Verification against .vericrate/receipt.json (`vericrate verify` or `vericrate check drift`)
+vericrate verify --dest . --json
+
+# Offline Ed25519 Catalog Signing & Pin Verification (`catalog keygen|sign|verify`, `--catalog-sha256`, `--catalog-pubkey`)
+vericrate catalog verify ./catalog.json --pubkey ./catalog.pub.json --json
 
 # Tier 3 — Optional Model-Neutral BYOK Semantic Scope Auditor (Open Rubric v1; openai | anthropic | gemini)
 vericrate check semantic ./my-pack --provider openai --dry-run --json
@@ -59,7 +65,7 @@ uvx vericrate remove zero-error-financial-reconciler --target claude
 ## 1-Step GitHub Action
 
 ```yaml
-- uses: kpcpark/vericrate@v0.2.4
+- uses: kpcpark/vericrate@v0.3.0
   with:
     mode: pack # pack | citations | lean | lean-kernel | semantic
     target: ./my-pack

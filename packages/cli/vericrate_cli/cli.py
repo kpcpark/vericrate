@@ -4,12 +4,18 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any
 
 from . import ENGINE_VERSION, __version__
 from .catalog_builder import DEFAULT_GATE_URL, build_catalog
+from .catalog_signing import (
+    generate_catalog_keypair_files,
+    sign_catalog_file,
+    verify_catalog_file,
+)
 from .citation_checker import check_citations
 from .init_cmd import init_manifest
 from .installer import (
@@ -22,6 +28,7 @@ from .installer import (
 from .lean_checker import check_lean_repo
 from .lean_kernel_checker import check_lean_kernel
 from .pack_checker import check_pack
+from .receipt_store import verify_installed_drift
 from .semantic_checker import SUPPORTED_PROVIDERS, check_semantic, get_open_rubric
 
 
@@ -77,10 +84,21 @@ def _print_result(data: dict[str, Any], as_json: bool, kind: str) -> None:
 
     elif kind == "check lean-kernel":
         checks = data.get("checks", {})
+        metrics = data.get("metrics") or {}
+        att = data.get("attestation") or {}
         print(f"  Repo:          {data.get('repo_dir')}")
         print(f"  Tier Reached:  Tier {data.get('tier_reached', 0)}")
         print(f"  Commit SHA:    {data.get('commit_sha') or '<none>'}")
         print(f"  Toolchain:     {data.get('toolchain') or '<none>'}")
+        if data.get("toolchain_sha256"):
+            print(f"  Toolchain SHA: {data.get('toolchain_sha256')}")
+        if att.get("bound_receipt_digest_sha256"):
+            print(f"  Bound Digest:  {att.get('bound_receipt_digest_sha256')}")
+        if metrics.get("lean4checker_mode") is not None:
+            print(
+                f"  lean4checker:  mode={metrics.get('lean4checker_mode')} | "
+                f"required={bool(metrics.get('require_lean4checker'))}"
+            )
         print(
             f"  Checks:        static={checks.get('static_preflight')} | "
             f"build={checks.get('lake_build')} | kernel={checks.get('kernel_check')} | "
@@ -91,6 +109,23 @@ def _print_result(data: dict[str, Any], as_json: bool, kind: str) -> None:
             print(f"  * {thm}: {', '.join(axs) if axs else 'no axioms'}")
         for f in data.get("findings", []):
             print(f"  - [{f['severity'].upper()}] {f['file']}:{f['line']} ({f['code']}): {f['message']}")
+
+    elif kind == "check drift":
+        print(f"  Workspace:     {data.get('dest_dir')}")
+        print(f"  Receipt:       {data.get('receipt_path')}")
+        print(
+            f"  Summary:       checked={data.get('checked_count', 0)} | "
+            f"clean={data.get('clean_count', 0)} | drifted={data.get('drifted_count', 0)} "
+            f"({data.get('duration_ms', 0)}ms)"
+        )
+        for item in data.get("results", []):
+            tag = "OK" if item.get("ok") else "DRIFT"
+            print(
+                f"  - [{tag}] {item.get('slug')} ({item.get('target')}, v{item.get('version')}, "
+                f"files={item.get('files_checked', 0)})"
+            )
+        for f in data.get("findings", []):
+            print(f"  - [{f['severity'].upper()}] {f['file']} ({f['code']}): {f['message']}")
 
     elif kind == "check semantic":
         print(f"  Target:        {data.get('target')} ({data.get('target_kind')})")
@@ -166,7 +201,13 @@ def _print_result(data: dict[str, Any], as_json: bool, kind: str) -> None:
         for p in data.get("removed_paths", []):
             print(f"  - removed:     {p}")
         for p in data.get("updated_files", []):
-            print(f"  ~ updated:     {p} (removed VeriCrate managed block)")
+            p_obj = Path(p)
+            note = (
+                "(updated install receipt)"
+                if p_obj.name == "receipt.json" and p_obj.parent.name == ".vericrate"
+                else "(removed VeriCrate managed block)"
+            )
+            print(f"  ~ updated:     {p} {note}")
 
     elif kind == "build-catalog":
         if data.get("ok"):
@@ -176,21 +217,51 @@ def _print_result(data: dict[str, Any], as_json: bool, kind: str) -> None:
                 f"library={c.get('library')})"
             )
             print(f"  Output Dir:    {data.get('out_dir')}")
+            if data.get("catalog_sha256"):
+                print(f"  Catalog SHA:   {data.get('catalog_sha256')}")
+            if data.get("signed"):
+                print(f"  Signature:     {data.get('catalog_sig_path')} (key_id={data.get('key_id')})")
         else:
             print(json.dumps(data.get("errors", []), indent=2, ensure_ascii=False))
+
+    elif kind == "catalog keygen":
+        print(f"  Key ID:        {data.get('key_id')}")
+        print(f"  Public Key:    {data.get('public_key')}")
+        for p in data.get("written_files", []):
+            print(f"  + {p}")
+        if data.get("private_key"):
+            print(f"  Private Key:   {data.get('private_key')}")
+
+    elif kind == "catalog sign":
+        print(f"  Catalog:       {data.get('catalog_path')}")
+        print(f"  Signature:     {data.get('sig_path')}")
+        print(f"  Key ID:        {data.get('key_id')}")
+        print(f"  Catalog SHA:   {data.get('catalog_sha256')}")
+
+    elif kind == "catalog verify":
+        print(f"  Catalog:       {data.get('catalog_path')}")
+        print(f"  Catalog SHA:   {data.get('catalog_sha256')}")
+        print(
+            f"  Checks:        sha256_pinned={data.get('sha256_pinned')} | "
+            f"signature_verified={data.get('signature_verified')}"
+            + (f" (key_id={data.get('key_id')})" if data.get("key_id") else "")
+        )
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="vericrate",
-        description="VeriCrate — Verification CLI (5 check modes), 5-target AI agent pack manager, and catalog builder.",
+        description="VeriCrate — Verification CLI (5 check modes + session drift), 5-target AI agent pack manager, and offline-signed catalog builder.",
     )
     parser.add_argument("--version", action="version", version=f"vericrate {__version__}")
 
     sub = parser.add_subparsers(dest="command", required=True)
 
     # `vericrate check ...`
-    p_check = sub.add_parser("check", help="Run verification diagnostics (pack, citations, lean, lean-kernel, semantic)")
+    p_check = sub.add_parser(
+        "check",
+        help="Run verification diagnostics (pack, citations, lean, lean-kernel, drift, semantic)",
+    )
     check_sub = p_check.add_subparsers(dest="check_kind", required=True)
 
     p_pack = check_sub.add_parser("pack", help="Run Tier 0 Safety Gate + Tier 1 verifier on a pack")
@@ -228,10 +299,48 @@ def build_parser() -> argparse.ArgumentParser:
         help="Optional explicit lake build target (repeatable)",
     )
     p_lk.add_argument("--skip-lean4checker", action="store_true", help="Skip lean4checker replay")
+    p_lk.add_argument(
+        "--require-lean4checker",
+        action="store_true",
+        help="Fail closed if lean4checker / Lean 4.28+ leanchecker cannot run via lake exe or lake env",
+    )
     p_lk.add_argument("--skip-comparator", action="store_true", help="Skip Challenge/Solution comparator")
     p_lk.add_argument("--timeout", type=int, default=600, help="Per-command timeout in seconds (default 600)")
     p_lk.add_argument("--receipt-out", type=Path, help="Write Tier 2 JSON receipt to file (for OIDC attestation)")
     p_lk.add_argument("--json", action="store_true", help="Emit JSON receipt to stdout")
+
+    def _add_catalog_pin_args(p: argparse.ArgumentParser) -> None:
+        p.add_argument(
+            "--catalog-sha256",
+            help="Pin expected 64-hex SHA-256 of catalog.json bytes (or set VERICRATE_CATALOG_SHA256)",
+        )
+        p.add_argument(
+            "--catalog-pubkey",
+            help="Trusted Ed25519 public key (inline or file path) to verify catalog.json.sig (or set VERICRATE_CATALOG_PUBKEY)",
+        )
+        p.add_argument(
+            "--catalog-sig-url",
+            help="Optional explicit URL or local path for catalog.json.sig (default: <catalog>.sig)",
+        )
+
+    def _add_drift_args(p: argparse.ArgumentParser) -> None:
+        p.add_argument("--dest", type=Path, default=Path.cwd(), help="Workspace project directory (default: cwd)")
+        p.add_argument("--slug", help="Optional single installed pack slug to verify")
+        p.add_argument(
+            "--target",
+            choices=list(SUPPORTED_TARGETS),
+            help="Optional single installed agent target to verify",
+        )
+        p.add_argument("--source", type=Path, help="Optional local catalog.json or repo root for pin cross-check")
+        p.add_argument("--catalog-url", help="Optional remote catalog.json URL for pin cross-check")
+        _add_catalog_pin_args(p)
+        p.add_argument("--json", action="store_true", help="Emit JSON drift report to stdout")
+
+    p_drift = check_sub.add_parser(
+        "drift",
+        help="Fast offline session drift re-verification against .vericrate/receipt.json",
+    )
+    _add_drift_args(p_drift)
 
     p_sem = check_sub.add_parser(
         "semantic",
@@ -283,6 +392,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--catalog-url",
         help="Remote VeriCrate catalog.json URL (default: env VERICRATE_CATALOG_URL or https://vericrate.pages.dev/catalog.json)",
     )
+    _add_catalog_pin_args(p_add)
     p_add.add_argument(
         "--gate-url",
         help="License Gate base URL for gated packs (default: env VERICRATE_GATE_URL or catalog gate_url)",
@@ -293,6 +403,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="License token for gated packs (or set env VERICRATE_LICENSE_TOKEN)",
     )
     p_add.add_argument("--json", action="store_true", help="Emit JSON output")
+
+    # `vericrate verify` (ergonomic alias for `vericrate check drift`)
+    p_verify = sub.add_parser(
+        "verify",
+        help="Fast session drift re-verification of installed packs against .vericrate/receipt.json",
+    )
+    _add_drift_args(p_verify)
 
     # `vericrate list`
     p_list = sub.add_parser("list", help="List or search verified items in local or remote catalog.json")
@@ -307,6 +424,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--catalog-url",
         help="Remote VeriCrate catalog.json URL (default: env VERICRATE_CATALOG_URL or https://vericrate.pages.dev/catalog.json)",
     )
+    _add_catalog_pin_args(p_list)
     p_list.add_argument("--json", action="store_true", help="Emit JSON output")
 
     # `vericrate info`
@@ -317,6 +435,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--catalog-url",
         help="Remote VeriCrate catalog.json URL (default: env VERICRATE_CATALOG_URL or https://vericrate.pages.dev/catalog.json)",
     )
+    _add_catalog_pin_args(p_info)
     p_info.add_argument("--json", action="store_true", help="Emit JSON output")
 
     # `vericrate remove`
@@ -353,7 +472,42 @@ def build_parser() -> argparse.ArgumentParser:
         default=DEFAULT_GATE_URL,
         help="License Gate base URL recorded in catalog.json and .well-known/vericrate.json",
     )
+    p_build.add_argument(
+        "--sign-key",
+        help="Optional offline Ed25519 private key file or inline seed (or env VERICRATE_CATALOG_SIGNING_KEY_FILE / VERICRATE_CATALOG_SIGNING_KEY) to emit catalog.json.sig",
+    )
     p_build.add_argument("--json", action="store_true", help="Emit JSON output")
+
+    # `vericrate catalog keygen|sign|verify`
+    p_cat = sub.add_parser("catalog", help="Offline Ed25519 catalog key generation, signing, and verification")
+    cat_sub = p_cat.add_subparsers(dest="catalog_cmd", required=True)
+
+    p_cat_kg = cat_sub.add_parser("keygen", help="Generate an offline Ed25519 signing keypair")
+    p_cat_kg.add_argument("--out-private", type=Path, help="Output path for private signing key JSON")
+    p_cat_kg.add_argument("--out-public", type=Path, help="Output path for public verification key JSON")
+    p_cat_kg.add_argument("--json", action="store_true", help="Emit JSON output")
+
+    p_cat_sign = cat_sub.add_parser("sign", help="Sign catalog.json offline with an Ed25519 private key")
+    p_cat_sign.add_argument("catalog_path", type=Path, help="Path to catalog.json")
+    p_cat_sign.add_argument(
+        "--key",
+        help="Ed25519 private key file path or inline seed (default: env VERICRATE_CATALOG_SIGNING_KEY_FILE / VERICRATE_CATALOG_SIGNING_KEY)",
+    )
+    p_cat_sign.add_argument("--out", type=Path, help="Output signature path (default: <catalog_path>.sig)")
+    p_cat_sign.add_argument("--json", action="store_true", help="Emit JSON output")
+
+    p_cat_ver = cat_sub.add_parser("verify", help="Verify catalog.json offline via --catalog-sha256 and/or Ed25519 --pubkey")
+    p_cat_ver.add_argument("catalog_path", type=Path, help="Path to catalog.json")
+    p_cat_ver.add_argument("--sig", type=Path, help="Detached signature file path (default: <catalog_path>.sig)")
+    p_cat_ver.add_argument(
+        "--pubkey",
+        help="Trusted Ed25519 public key (inline or file path; or env VERICRATE_CATALOG_PUBKEY)",
+    )
+    p_cat_ver.add_argument(
+        "--catalog-sha256",
+        help="Expected 64-hex SHA-256 of catalog.json bytes (or env VERICRATE_CATALOG_SHA256)",
+    )
+    p_cat_ver.add_argument("--json", action="store_true", help="Emit JSON output")
 
     return parser
 
@@ -392,12 +546,27 @@ def main(argv: list[str] | None = None) -> int:
                     target_theorems=args.theorems,
                     lake_build_targets=args.lake_targets,
                     use_lean4checker=not args.skip_lean4checker,
+                    require_lean4checker=args.require_lean4checker,
                     use_comparator=not args.skip_comparator,
                     timeout_sec=args.timeout,
                 )
                 if args.receipt_out:
                     _write_receipt_file(args.receipt_out, result)
                 _print_result(result, args.json, "check lean-kernel")
+                return 0 if result["ok"] else 1
+
+            if args.check_kind == "drift":
+                result = verify_installed_drift(
+                    args.dest,
+                    slug=args.slug,
+                    target=args.target,
+                    source_root=args.source,
+                    catalog_url=args.catalog_url,
+                    catalog_sha256=args.catalog_sha256,
+                    catalog_pubkey=args.catalog_pubkey,
+                    catalog_sig_url=args.catalog_sig_url,
+                )
+                _print_result(result, args.json, "check drift")
                 return 0 if result["ok"] else 1
 
             if args.check_kind == "semantic":
@@ -455,9 +624,26 @@ def main(argv: list[str] | None = None) -> int:
                 dry_run=args.dry_run,
                 license_token=args.license_token,
                 catalog_url=args.catalog_url,
+                catalog_sha256=args.catalog_sha256,
+                catalog_pubkey=args.catalog_pubkey,
+                catalog_sig_url=args.catalog_sig_url,
                 gate_url=args.gate_url,
             )
             _print_result(result, args.json, "add")
+            return 0 if result["ok"] else 1
+
+        elif args.command == "verify":
+            result = verify_installed_drift(
+                args.dest,
+                slug=args.slug,
+                target=args.target,
+                source_root=args.source,
+                catalog_url=args.catalog_url,
+                catalog_sha256=args.catalog_sha256,
+                catalog_pubkey=args.catalog_pubkey,
+                catalog_sig_url=args.catalog_sig_url,
+            )
+            _print_result(result, args.json, "check drift")
             return 0 if result["ok"] else 1
 
         elif args.command == "list":
@@ -466,6 +652,9 @@ def main(argv: list[str] | None = None) -> int:
                 query=args.query,
                 source_root=args.source,
                 catalog_url=args.catalog_url,
+                catalog_sha256=args.catalog_sha256,
+                catalog_pubkey=args.catalog_pubkey,
+                catalog_sig_url=args.catalog_sig_url,
             )
             _print_result(result, args.json, "list")
             return 0 if result["ok"] else 1
@@ -475,6 +664,9 @@ def main(argv: list[str] | None = None) -> int:
                 args.slug,
                 source_root=args.source,
                 catalog_url=args.catalog_url,
+                catalog_sha256=args.catalog_sha256,
+                catalog_pubkey=args.catalog_pubkey,
+                catalog_sig_url=args.catalog_sig_url,
             )
             _print_result(result, args.json, "info")
             return 0 if result["ok"] else 1
@@ -489,15 +681,55 @@ def main(argv: list[str] | None = None) -> int:
             return 0 if result["ok"] else 1
 
         elif args.command == "build-catalog":
+            sign_key = (
+                args.sign_key
+                or os.environ.get("VERICRATE_CATALOG_SIGNING_KEY_FILE")
+                or os.environ.get("VERICRATE_CATALOG_SIGNING_KEY")
+                or None
+            )
             result = build_catalog(
                 args.root,
                 out_dir=args.out,
                 extra_packs_dirs=args.extra_packs_dirs,
                 base_url=args.base_url,
                 gate_url=args.gate_url,
+                signing_key=sign_key,
             )
             _print_result(result, args.json, "build-catalog")
             return 0 if result["ok"] else 1
+
+        elif args.command == "catalog":
+            if args.catalog_cmd == "keygen":
+                result = generate_catalog_keypair_files(
+                    out_private=args.out_private,
+                    out_public=args.out_public,
+                )
+                _print_result(result, args.json, "catalog keygen")
+                return 0
+            if args.catalog_cmd == "sign":
+                key_arg = (
+                    args.key
+                    or os.environ.get("VERICRATE_CATALOG_SIGNING_KEY_FILE")
+                    or os.environ.get("VERICRATE_CATALOG_SIGNING_KEY")
+                )
+                if not key_arg:
+                    parser.error(
+                        "catalog sign requires --key (or env VERICRATE_CATALOG_SIGNING_KEY_FILE / VERICRATE_CATALOG_SIGNING_KEY)"
+                    )
+                result = sign_catalog_file(args.catalog_path, key_arg, out_sig_path=args.out)
+                _print_result(result, args.json, "catalog sign")
+                return 0
+            if args.catalog_cmd == "verify":
+                pubkey_arg = args.pubkey or os.environ.get("VERICRATE_CATALOG_PUBKEY") or None
+                sha_arg = args.catalog_sha256 or os.environ.get("VERICRATE_CATALOG_SHA256") or None
+                result = verify_catalog_file(
+                    args.catalog_path,
+                    sig_path=args.sig,
+                    pubkey=pubkey_arg,
+                    expected_sha256=sha_arg,
+                )
+                _print_result(result, args.json, "catalog verify")
+                return 0
 
     except Exception as exc:
         if getattr(args, "json", False):

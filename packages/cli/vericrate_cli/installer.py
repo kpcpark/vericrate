@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import hashlib
 import json
 import os
 import re
@@ -20,14 +21,22 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urljoin, urlparse
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
 from . import ENGINE_VERSION
-from .hashing import IGNORED_DIRS, IGNORED_FILES, compute_bundle_sha256
+from .catalog_signing import verify_catalog_sha256_pin, verify_catalog_signature
+from .hashing import IGNORED_DIRS, IGNORED_FILES, _is_link_or_junction, compute_bundle_sha256
+from .receipt_store import (
+    has_other_target_entries,
+    record_install_receipt,
+    remove_install_receipt_entry,
+    validate_existing_receipt,
+)
 
 SUPPORTED_TARGETS = ("claude", "cursor", "codex", "antigravity", "mcp")
 DEFAULT_CATALOG_URL = "https://vericrate.pages.dev/catalog.json"
 DEFAULT_GATE_URL = "https://vericrate-gate.kpcpark.workers.dev"
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{2,63}$")
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -51,29 +60,6 @@ def _validate_version(version: str, label: str = "pack") -> str:
             f"Invalid SemVer version for {label}: {version!r} (expected MAJOR.MINOR.PATCH[-prerelease])"
         )
     return cleaned
-
-
-def _is_link_or_junction(path: Path) -> bool:
-    try:
-        if path.is_symlink():
-            return True
-    except OSError:
-        pass
-    if hasattr(path, "is_junction"):
-        try:
-            if path.is_junction():
-                return True
-        except OSError:
-            pass
-    reparse_flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
-    if reparse_flag:
-        try:
-            st = os.lstat(path)
-            if getattr(st, "st_file_attributes", 0) & reparse_flag:
-                return True
-        except OSError:
-            return False
-    return False
 
 
 def _unlink_or_rmdir_link(path: Path) -> None:
@@ -158,6 +144,26 @@ def _validate_http_url(url: str, label: str) -> str:
     return url
 
 
+def _validate_gate_url(url: str) -> str:
+    cleaned = _validate_http_url(str(url or "").strip(), "gate")
+    if any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in cleaned):
+        raise ValueError(f"Refusing gate URL containing control or whitespace characters: {url!r}")
+    parsed = urlparse(cleaned)
+    host = (parsed.hostname or "").lower()
+    if not host:
+        raise ValueError(f"Invalid gate URL {url!r}: missing hostname")
+    if parsed.username is not None or parsed.password is not None or "@" in parsed.netloc:
+        raise ValueError(f"Refusing gate URL with embedded credentials: {url!r}")
+    if parsed.query or parsed.fragment or "?" in cleaned or "#" in cleaned:
+        raise ValueError(f"Refusing gate URL with query or fragment component: {url!r}")
+    if parsed.scheme == "http" and host not in _LOOPBACK_HOSTS:
+        raise ValueError(
+            f"Refusing insecure plaintext http:// gate URL {url!r}: "
+            "Bearer license tokens require https:// (http:// is permitted only for loopback 127.0.0.1/localhost/::1)"
+        )
+    return cleaned
+
+
 def _safe_rel_path(rel_path: str) -> PurePosixPath:
     if not isinstance(rel_path, str) or not rel_path.strip():
         raise ValueError("Bundle file path must be a non-empty string")
@@ -183,6 +189,39 @@ def _resolve_staging_path(staging_dir: Path, rel_path: str) -> Path:
     return target
 
 
+class _AuthSafeRedirectHandler(HTTPRedirectHandler):
+    """Prevent Authorization Bearer tokens from leaking across hosts or HTTPS->HTTP downgrades."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[override]
+        if not isinstance(newurl, str) or any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in newurl):
+            raise ValueError(f"Refusing redirect with control or whitespace characters: {newurl!r}")
+        orig = urlparse(req.full_url)
+        dest = urlparse(newurl)
+        dest_host = (dest.hostname or "").lower()
+        orig_host = (orig.hostname or "").lower()
+        if dest.scheme not in ("http", "https") or not dest.netloc or not dest_host:
+            raise ValueError(f"Refusing redirect to unsupported scheme: {newurl!r}")
+        if dest.username is not None or dest.password is not None or "@" in dest.netloc:
+            raise ValueError(
+                f"Refusing redirect with embedded credentials for authenticated request: {newurl!r}"
+            )
+        if orig.scheme == "https" and dest.scheme != "https":
+            raise ValueError(
+                f"Refusing HTTPS->HTTP downgrade redirect for authenticated request: {newurl!r}"
+            )
+        if dest.scheme == "http" and dest_host not in _LOOPBACK_HOSTS:
+            raise ValueError(
+                f"Refusing insecure plaintext http:// redirect for authenticated request: {newurl!r}"
+            )
+        if dest_host != orig_host or (dest.port or (443 if dest.scheme == "https" else 80)) != (
+            orig.port or (443 if orig.scheme == "https" else 80)
+        ):
+            raise ValueError(
+                f"Refusing cross-origin redirect for authenticated request from {orig.netloc!r} to {dest.netloc!r}"
+            )
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 def _http_get_bytes(
     url: str,
     *,
@@ -197,9 +236,15 @@ def _http_get_bytes(
     }
     if headers:
         req_headers.update(headers)
+    has_auth = any(k.lower() == "authorization" for k in req_headers)
     req = Request(url, headers=req_headers, method="GET")
     try:
-        with urlopen(req, timeout=timeout) as resp:
+        open_ctx = (
+            build_opener(_AuthSafeRedirectHandler()).open(req, timeout=timeout)
+            if has_auth
+            else urlopen(req, timeout=timeout)
+        )
+        with open_ctx as resp:
             content_type = resp.headers.get("Content-Type", "")
             data = resp.read(max_bytes + 1)
             if len(data) > max_bytes:
@@ -244,6 +289,23 @@ def _strip_frontmatter(md_text: str) -> str:
     if match:
         return md_text[match.end() :].lstrip("\r\n")
     return md_text
+
+
+def _extract_canonical_skill_envelope(raw_skill: str) -> dict[str, str]:
+    """Extract normalized frontmatter/whitespace prefix & suffix around trimmed SKILL.md body."""
+    norm_skill = raw_skill.replace("\r\n", "\n").replace("\r", "\n")
+    stripped_fm = _strip_frontmatter(norm_skill)
+    trimmed_body = stripped_fm.strip()
+    if trimmed_body:
+        fm_prefix_len = len(norm_skill) - len(stripped_fm)
+        leading_ws_len = len(stripped_fm) - len(stripped_fm.lstrip())
+        prefix_len = fm_prefix_len + leading_ws_len
+        prefix = norm_skill[:prefix_len]
+        suffix = norm_skill[prefix_len + len(trimmed_body) :]
+    else:
+        prefix = norm_skill
+        suffix = ""
+    return {"prefix": prefix, "suffix": suffix}
 
 
 def _find_repo_root(start: Path | None = None) -> Path | None:
@@ -300,7 +362,118 @@ def _try_resolve_local_source(
     return None
 
 
-def _fetch_remote_catalog(catalog_url: str, *, timeout: int = 20) -> dict[str, Any]:
+def _load_signature_doc(
+    *,
+    origin: str,
+    catalog_sig_url: str | None,
+    local_catalog_path: Path | None,
+    timeout: int,
+) -> dict[str, Any]:
+    raw_sig: bytes
+    sig_origin: str
+    if catalog_sig_url:
+        parsed_sig = urlparse(catalog_sig_url)
+        if parsed_sig.scheme in ("http", "https") and parsed_sig.netloc:
+            sig_origin = catalog_sig_url
+            raw_sig, _ = _http_get_bytes(
+                catalog_sig_url,
+                headers={"Accept": "application/json"},
+                timeout=timeout,
+                max_bytes=MAX_FILE_BYTES,
+            )
+        else:
+            sig_path = Path(catalog_sig_url).resolve()
+            if _is_link_or_junction(Path(catalog_sig_url)):
+                raise ValueError(f"Symlink rejected for catalog signature file: {catalog_sig_url}")
+            if not sig_path.is_file():
+                raise FileNotFoundError(f"Catalog signature file not found: {sig_path}")
+            sig_origin = str(sig_path)
+            raw_sig = sig_path.read_bytes()
+    elif local_catalog_path is not None:
+        sig_path = local_catalog_path.with_name(local_catalog_path.name + ".sig")
+        if _is_link_or_junction(sig_path):
+            raise ValueError(f"Symlink rejected for catalog signature file: {sig_path}")
+        if not sig_path.is_file():
+            raise FileNotFoundError(f"Catalog signature file not found: {sig_path}")
+        sig_origin = str(sig_path)
+        raw_sig = sig_path.read_bytes()
+    else:
+        parsed_cat = urlparse(origin)
+        if not parsed_cat.path or parsed_cat.path.endswith("/"):
+            raise ValueError(
+                f"Cannot derive default .sig URL from catalog URL {origin!r} (path is empty or directory); "
+                "pass --catalog-sig-url explicitly"
+            )
+        default_sig_url = parsed_cat._replace(
+            path=parsed_cat.path + ".sig",
+            query="",
+            fragment="",
+        ).geturl()
+        sig_origin = default_sig_url
+        raw_sig, _ = _http_get_bytes(
+            default_sig_url,
+            headers={"Accept": "application/json"},
+            timeout=timeout,
+            max_bytes=MAX_FILE_BYTES,
+        )
+
+    try:
+        sig_doc = json.loads(raw_sig.decode("utf-8-sig"))
+    except Exception as exc:
+        raise ValueError(f"Invalid catalog signature JSON from {sig_origin}: {exc}") from exc
+    if not isinstance(sig_doc, dict):
+        raise ValueError(f"Malformed catalog signature envelope from {sig_origin}: expected JSON object")
+    return sig_doc
+
+
+def _verify_catalog_bytes(
+    raw: bytes,
+    doc: dict[str, Any],
+    *,
+    origin: str,
+    catalog_sha256: str | None = None,
+    catalog_pubkey: str | None = None,
+    catalog_sig_url: str | None = None,
+    local_catalog_path: Path | None = None,
+    timeout: int = 20,
+) -> dict[str, Any]:
+    del doc  # Already validated by caller; verify_catalog_signature parses raw bytes directly
+    if catalog_sig_url and not catalog_pubkey:
+        raise ValueError(
+            "--catalog-sig-url requires --catalog-pubkey (or env VERICRATE_CATALOG_PUBKEY)"
+        )
+    actual_sha256 = hashlib.sha256(raw).hexdigest()
+    sha_pinned = False
+    if catalog_sha256:
+        verify_catalog_sha256_pin(raw, catalog_sha256, origin=origin)
+        sha_pinned = True
+
+    sig_info: dict[str, Any] | None = None
+    if catalog_pubkey:
+        sig_doc = _load_signature_doc(
+            origin=origin,
+            catalog_sig_url=catalog_sig_url,
+            local_catalog_path=local_catalog_path,
+            timeout=timeout,
+        )
+        sig_info = verify_catalog_signature(raw, sig_doc, trusted_pubkey=catalog_pubkey)
+
+    return {
+        "catalog_sha256": actual_sha256,
+        "sha256_pinned": sha_pinned,
+        "signature_verified": sig_info is not None,
+        "key_id": sig_info["key_id"] if sig_info else None,
+    }
+
+
+def _fetch_remote_catalog_with_meta(
+    catalog_url: str,
+    *,
+    timeout: int = 20,
+    catalog_sha256: str | None = None,
+    catalog_pubkey: str | None = None,
+    catalog_sig_url: str | None = None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
     raw, _ = _http_get_bytes(
         catalog_url,
         headers={"Accept": "application/json"},
@@ -313,6 +486,21 @@ def _fetch_remote_catalog(catalog_url: str, *, timeout: int = 20) -> dict[str, A
         raise ValueError(f"Invalid catalog JSON from {catalog_url}: {exc}") from exc
     if not isinstance(doc, dict) or not isinstance(doc.get("items"), list):
         raise ValueError(f"Malformed VeriCrate catalog from {catalog_url}: missing 'items' list")
+    meta = _verify_catalog_bytes(
+        raw,
+        doc,
+        origin=catalog_url,
+        catalog_sha256=catalog_sha256,
+        catalog_pubkey=catalog_pubkey,
+        catalog_sig_url=catalog_sig_url,
+        local_catalog_path=None,
+        timeout=timeout,
+    )
+    return doc, meta
+
+
+def _fetch_remote_catalog(catalog_url: str, *, timeout: int = 20) -> dict[str, Any]:
+    doc, _ = _fetch_remote_catalog_with_meta(catalog_url, timeout=timeout)
     return doc
 
 
@@ -433,7 +621,7 @@ def _download_gated_pack(
         raise ValueError(f"Catalog entry for gated pack {slug!r} has invalid bundle_sha256: {expected_sha!r}")
     expected_version = _validate_version(str(item.get("version") or ""), f"gated catalog entry {slug!r}")
 
-    _validate_http_url(gate_url, "gate")
+    _validate_gate_url(gate_url)
     endpoint = (
         f"{gate_url.rstrip('/')}/api/v1/packs/{quote(slug, safe='')}/bundle"
         f"?version={quote(expected_version, safe='')}"
@@ -649,9 +837,28 @@ def build_mcp_config_snippet(
     }
 
 
-def _upsert_managed_block(agents_md: Path, slug: str, snippet: str) -> None:
+def _validate_agents_md_markers(agents_md: Path, slug: str) -> None:
+    """Fail closed if AGENTS.md contains duplicated, reversed, or unpaired markers for `slug`."""
     if _is_link_or_junction(agents_md):
         raise ValueError(f"Refusing to modify symlink or junction target file: {agents_md}")
+    if not agents_md.is_file():
+        return
+    existing = agents_md.read_text(encoding="utf-8-sig")
+    start_marker = f"<!-- vericrate:start:{slug} -->"
+    end_marker = f"<!-- vericrate:end:{slug} -->"
+    s_cnt = existing.count(start_marker)
+    e_cnt = existing.count(end_marker)
+    if s_cnt == 0 and e_cnt == 0:
+        return
+    if s_cnt == 1 and e_cnt == 1 and existing.find(start_marker) < existing.find(end_marker):
+        return
+    raise ValueError(
+        f"Malformed, duplicated, or reversed VeriCrate managed block markers for {slug!r} in {agents_md}"
+    )
+
+
+def _upsert_managed_block(agents_md: Path, slug: str, snippet: str) -> None:
+    _validate_agents_md_markers(agents_md, slug)
     start_marker = f"<!-- vericrate:start:{slug} -->"
     end_marker = f"<!-- vericrate:end:{slug} -->"
     if agents_md.is_file():
@@ -672,8 +879,7 @@ def _remove_managed_block(agents_md: Path, slug: str) -> tuple[bool, bool]:
 
     Returns (block_removed, file_deleted).
     """
-    if _is_link_or_junction(agents_md):
-        raise ValueError(f"Refusing to modify symlink or junction target file: {agents_md}")
+    _validate_agents_md_markers(agents_md, slug)
     if not agents_md.is_file():
         return False, False
     start_marker = f"<!-- vericrate:start:{slug} -->"
@@ -738,7 +944,7 @@ def _collect_pack_assets(
                     ) from exc
                 _walk(entry)
             elif entry.is_file():
-                if entry.name in IGNORED_FILES or entry.suffix in (".pyc", ".pyo"):
+                if entry.name in IGNORED_FILES or entry.name.endswith((".pyc", ".pyo")):
                     continue
                 _safe_rel_path(rel_posix)
                 resolved_file = entry.resolve()
@@ -798,6 +1004,9 @@ def install_pack(
     dry_run: bool = False,
     license_token: str | None = None,
     catalog_url: str | None = None,
+    catalog_sha256: str | None = None,
+    catalog_pubkey: str | None = None,
+    catalog_sig_url: str | None = None,
     gate_url: str | None = None,
     timeout: int = 20,
 ) -> dict[str, Any]:
@@ -813,26 +1022,91 @@ def install_pack(
     env_catalog_url = os.environ.get("VERICRATE_CATALOG_URL") or None
     explicit_remote_url = catalog_url or env_catalog_url
     effective_catalog_url = explicit_remote_url or DEFAULT_CATALOG_URL
+    effective_catalog_sha256 = catalog_sha256 or os.environ.get("VERICRATE_CATALOG_SHA256") or None
+    effective_catalog_pubkey = catalog_pubkey or os.environ.get("VERICRATE_CATALOG_PUBKEY") or None
+    effective_catalog_sig_url = catalog_sig_url or os.environ.get("VERICRATE_CATALOG_SIG_URL") or None
+    if effective_catalog_sig_url and not effective_catalog_pubkey:
+        raise ValueError(
+            "--catalog-sig-url requires --catalog-pubkey (or env VERICRATE_CATALOG_PUBKEY)"
+        )
+    require_catalog_verification = bool(effective_catalog_sha256 or effective_catalog_pubkey)
 
     with contextlib.ExitStack() as stack:
         pack_dir: Path | None = None
         manifest: dict[str, Any] | None = None
         source_mode = "local"
+        catalog_meta: dict[str, Any] | None = None
+        verified_catalog_item: dict[str, Any] | None = None
 
-        # Prefer local source when --source is passed, or when no explicit remote URL is set and item exists locally
-        use_local_first = source_root is not None or explicit_remote_url is None
-        if use_local_first:
-            local = _try_resolve_local_source(slug, source_root=source_root)
-            if local is not None:
+        # When --catalog-sha256 or --catalog-pubkey is requested with --source, verify local catalog.json first (fail-closed)
+        if require_catalog_verification and source_root is not None:
+            catalog_doc, _, catalog_meta = _load_catalog_with_meta(
+                source_root=source_root,
+                catalog_sha256=effective_catalog_sha256,
+                catalog_pubkey=effective_catalog_pubkey,
+                catalog_sig_url=effective_catalog_sig_url,
+                timeout=timeout,
+            )
+            verified_catalog_item = next(
+                (entry for entry in catalog_doc["items"] if entry.get("id") == slug),
+                None,
+            )
+            if verified_catalog_item is None:
+                raise FileNotFoundError(
+                    f"Could not find VeriCrate item {slug!r} in verified local catalog under {source_root}"
+                )
+            if target == "mcp":
+                manifest = verified_catalog_item
+                source_mode = "local"
+            elif verified_catalog_item.get("kind") != "pack":
+                raise ValueError(
+                    f"Item {slug!r} is a /registry formal-spec record, not a mountable /library pack. "
+                    "Use --target mcp to configure MCP discovery or clone its repository URL."
+                )
+            else:
+                local_base = source_root.parent if source_root.is_file() else source_root
+                local = _try_resolve_local_source(slug, source_root=local_base)
+                if local is None:
+                    raise FileNotFoundError(
+                        f"Could not find local pack files for {slug!r} under {local_base}"
+                    )
                 pack_dir, manifest = local
                 source_mode = "local"
-            elif source_root is not None:
-                raise FileNotFoundError(
-                    f"Could not find VeriCrate item {slug!r} under local source {source_root}"
-                )
+                if manifest.get("version") != verified_catalog_item.get("version"):
+                    raise ValueError(
+                        f"Integrity check failed for {slug!r}: local manifest version {manifest.get('version')!r} "
+                        f"does not match verified catalog pin {verified_catalog_item.get('version')!r}"
+                    )
+                if manifest.get("bundle_sha256") != verified_catalog_item.get("bundle_sha256"):
+                    raise ValueError(
+                        f"Integrity check failed for {slug!r}: local manifest bundle_sha256 "
+                        f"{manifest.get('bundle_sha256')} does not match verified catalog pin "
+                        f"{verified_catalog_item.get('bundle_sha256')}"
+                    )
+        else:
+            # Prefer local source when --source is passed, or when no explicit remote URL / catalog pin is set and item exists locally
+            use_local_first = (
+                source_root is not None
+                or (explicit_remote_url is None and not require_catalog_verification)
+            )
+            if use_local_first:
+                local = _try_resolve_local_source(slug, source_root=source_root)
+                if local is not None:
+                    pack_dir, manifest = local
+                    source_mode = "local"
+                elif source_root is not None:
+                    raise FileNotFoundError(
+                        f"Could not find VeriCrate item {slug!r} under local source {source_root}"
+                    )
 
         if manifest is None:
-            catalog_doc = _fetch_remote_catalog(effective_catalog_url, timeout=timeout)
+            catalog_doc, catalog_meta = _fetch_remote_catalog_with_meta(
+                effective_catalog_url,
+                timeout=timeout,
+                catalog_sha256=effective_catalog_sha256,
+                catalog_pubkey=effective_catalog_pubkey,
+                catalog_sig_url=effective_catalog_sig_url,
+            )
             item = next(
                 (entry for entry in catalog_doc["items"] if entry.get("id") == slug),
                 None,
@@ -865,12 +1139,23 @@ def install_pack(
                     stack.enter_context(tempfile.TemporaryDirectory(prefix=f"vericrate-{slug}-"))
                 )
                 if is_gated:
-                    resolved_gate = (
-                        gate_url
-                        or os.environ.get("VERICRATE_GATE_URL")
-                        or catalog_doc.get("gate_url")
-                        or DEFAULT_GATE_URL
-                    )
+                    explicit_gate = gate_url or os.environ.get("VERICRATE_GATE_URL") or None
+                    if explicit_gate:
+                        resolved_gate = explicit_gate
+                    else:
+                        cat_gate = catalog_doc.get("gate_url")
+                        if isinstance(cat_gate, str) and cat_gate.strip():
+                            norm_cat_gate = cat_gate.strip().rstrip("/")
+                            norm_default_gate = DEFAULT_GATE_URL.rstrip("/")
+                            sig_verified = bool(catalog_meta and catalog_meta.get("signature_verified"))
+                            if norm_cat_gate != norm_default_gate and not sig_verified:
+                                raise ValueError(
+                                    f"Refusing untrusted non-default gate_url {cat_gate!r} from unsigned catalog: "
+                                    "verify the catalog with --catalog-pubkey or pass --gate-url / VERICRATE_GATE_URL explicitly"
+                                )
+                            resolved_gate = norm_cat_gate
+                        else:
+                            resolved_gate = DEFAULT_GATE_URL
                     manifest = _download_gated_pack(
                         slug,
                         item,
@@ -905,32 +1190,64 @@ def install_pack(
                         f"{manifest.get('bundle_sha256')}, computed {computed_sha}"
                     )
 
+        receipt_dst = dest / ".vericrate" / "receipt.json"
+        recorded_catalog_url = (
+            effective_catalog_url if source_mode in ("remote", "remote-gated") else None
+        )
+
         if target == "mcp":
             snippet = build_mcp_config_snippet(slug, manifest, catalog_url=effective_catalog_url)
             out_file = dest / ".vericrate" / "mcp-config.json"
+            written_mcp: list[str] = []
+            written_receipt: str | None = None
             if not dry_run:
                 _guard_managed_path(dest, out_file, label="target file")
+                _guard_managed_path(dest, receipt_dst, label="install receipt")
+                validate_existing_receipt(dest)
                 out_file.parent.mkdir(parents=True, exist_ok=True)
                 out_file.write_text(
                     json.dumps(snippet, indent=2, ensure_ascii=False) + "\n",
                     encoding="utf-8",
                 )
+                written_mcp.append(str(out_file))
+                rpath = record_install_receipt(
+                    dest,
+                    slug=slug,
+                    target="mcp",
+                    version=manifest["version"],
+                    source=source_mode,
+                    bundle_sha256=manifest["bundle_sha256"],
+                    mount_root=None,
+                    tracked_files=[out_file],
+                    catalog_url=recorded_catalog_url,
+                    mcp_catalog_url=effective_catalog_url,
+                    catalog_sha256=catalog_meta["catalog_sha256"] if catalog_meta else None,
+                    catalog_signature_verified=bool(catalog_meta and catalog_meta["signature_verified"]),
+                    catalog_key_id=catalog_meta["key_id"] if catalog_meta else None,
+                )
+                written_receipt = str(rpath)
+                written_mcp.append(written_receipt)
             next_step = (
                 "Copy the `mcpServers` block into Claude Code (`.mcp.json`) or "
                 "Cursor (`.cursor/mcp.json`), then restart your client."
             )
-            return {
+            mcp_result: dict[str, Any] = {
                 "ok": True,
                 "slug": slug,
                 "target": "mcp",
                 "source": source_mode,
                 "version": manifest["version"],
                 "bundle_sha256": manifest["bundle_sha256"],
-                "written_files": [] if dry_run else [str(out_file)],
+                "written_files": written_mcp,
+                "receipt_path": written_receipt,
                 "mcp_config": snippet,
                 "next_step": next_step,
                 "dry_run": dry_run,
             }
+            if catalog_meta is not None:
+                mcp_result["catalog_sha256"] = catalog_meta["catalog_sha256"]
+                mcp_result["catalog_verification"] = catalog_meta
+            return mcp_result
 
         if manifest.get("kind") != "pack" or pack_dir is None:
             raise ValueError(
@@ -957,19 +1274,28 @@ def install_pack(
             raise FileNotFoundError(f"Pack entrypoint not found: {skill_path}")
         raw_skill = skill_path.read_text(encoding="utf-8-sig")
         skill_body = _strip_frontmatter(raw_skill)
+        skill_envelope = _extract_canonical_skill_envelope(raw_skill)
         has_verifier = (pack_dir / "verify.py").is_file()
-        has_examples = (pack_dir / "examples").is_dir()
+        has_examples = any(rel.startswith("examples/") for rel, _ in prevalidated_assets)
 
         written_files: list[str] = []
+        tracked_files: list[Path] = []
+        mount_root_rel: str | None = None
+        managed_block_file: Path | None = None
         next_step = ""
+
+        if not dry_run:
+            _guard_managed_path(dest, receipt_dst, label="install receipt")
+            validate_existing_receipt(dest)
 
         if target == "claude":
             out_dir = dest / ".claude" / "skills" / slug
             skill_dst = out_dir / "SKILL.md"
+            mount_root_rel = f".claude/skills/{slug}"
             claude_content = _render_agent_skill(
                 manifest,
                 skill_body,
-                target_dir_rel=f".claude/skills/{slug}",
+                target_dir_rel=mount_root_rel,
                 has_verifier=has_verifier,
                 has_examples=has_examples,
             )
@@ -979,9 +1305,9 @@ def install_pack(
                 out_dir.mkdir(parents=True, exist_ok=True)
                 skill_dst.write_text(claude_content, encoding="utf-8")
                 written_files.append(str(skill_dst))
-                written_files.extend(
-                    _copy_pack_assets(pack_dir, out_dir, clean=False, prevalidated=prevalidated_assets)
-                )
+                copied = _copy_pack_assets(pack_dir, out_dir, clean=False, prevalidated=prevalidated_assets)
+                written_files.extend(copied)
+                tracked_files = [skill_dst, *(Path(p) for p in copied)]
             else:
                 written_files.append(str(skill_dst))
             next_step = (
@@ -994,6 +1320,7 @@ def install_pack(
             rules_dir = dest / ".cursor" / "rules"
             assets_dir = rules_dir / slug
             mdc_dst = rules_dir / f"{slug}.mdc"
+            mount_root_rel = f".cursor/rules/{slug}"
             mdc_content = _render_cursor_mdc(
                 manifest,
                 skill_body,
@@ -1007,9 +1334,9 @@ def install_pack(
                 rules_dir.mkdir(parents=True, exist_ok=True)
                 mdc_dst.write_text(mdc_content, encoding="utf-8")
                 written_files.append(str(mdc_dst))
-                written_files.extend(
-                    _copy_pack_assets(pack_dir, assets_dir, clean=False, prevalidated=prevalidated_assets)
-                )
+                copied = _copy_pack_assets(pack_dir, assets_dir, clean=False, prevalidated=prevalidated_assets)
+                written_files.extend(copied)
+                tracked_files = [mdc_dst, *(Path(p) for p in copied)]
             else:
                 written_files.append(str(mdc_dst))
             next_step = (
@@ -1022,26 +1349,29 @@ def install_pack(
             out_dir = dest / ".codex" / "skills" / slug
             skill_dst = out_dir / "SKILL.md"
             agents_md = dest / "AGENTS.md"
+            mount_root_rel = f".codex/skills/{slug}"
             codex_content = _render_agent_skill(
                 manifest,
                 skill_body,
-                target_dir_rel=f".codex/skills/{slug}",
+                target_dir_rel=mount_root_rel,
                 has_verifier=has_verifier,
                 has_examples=has_examples,
             )
             snippet = _render_codex_agents_snippet(manifest)
             if not dry_run:
                 _guard_managed_path(dest, agents_md, label="target file")
+                _validate_agents_md_markers(agents_md, slug)
                 _guard_managed_path(dest, out_dir, label="target directory")
                 _clean_stale_dir(out_dir)
                 out_dir.mkdir(parents=True, exist_ok=True)
                 skill_dst.write_text(codex_content, encoding="utf-8")
                 written_files.append(str(skill_dst))
-                written_files.extend(
-                    _copy_pack_assets(pack_dir, out_dir, clean=False, prevalidated=prevalidated_assets)
-                )
+                copied = _copy_pack_assets(pack_dir, out_dir, clean=False, prevalidated=prevalidated_assets)
+                written_files.extend(copied)
                 _upsert_managed_block(agents_md, slug, snippet)
                 written_files.append(str(agents_md))
+                tracked_files = [skill_dst, *(Path(p) for p in copied)]
+                managed_block_file = agents_md
             else:
                 written_files.extend([str(skill_dst), str(agents_md)])
             next_step = (
@@ -1053,6 +1383,7 @@ def install_pack(
         elif target == "antigravity":
             out_dir = dest / ".agents" / "skills" / slug
             skill_dst = out_dir / "SKILL.md"
+            mount_root_rel = f".agents/skills/{slug}"
             ag_content = _render_antigravity_skill(
                 manifest,
                 skill_body,
@@ -1065,9 +1396,9 @@ def install_pack(
                 out_dir.mkdir(parents=True, exist_ok=True)
                 skill_dst.write_text(ag_content, encoding="utf-8")
                 written_files.append(str(skill_dst))
-                written_files.extend(
-                    _copy_pack_assets(pack_dir, out_dir, clean=False, prevalidated=prevalidated_assets)
-                )
+                copied = _copy_pack_assets(pack_dir, out_dir, clean=False, prevalidated=prevalidated_assets)
+                written_files.extend(copied)
+                tracked_files = [skill_dst, *(Path(p) for p in copied)]
             else:
                 written_files.append(str(skill_dst))
             next_step = (
@@ -1076,7 +1407,28 @@ def install_pack(
                 else f"Inspect .agents/skills/{slug}/SKILL.md"
             )
 
-        return {
+        written_receipt_path: str | None = None
+        if not dry_run:
+            rpath = record_install_receipt(
+                dest,
+                slug=slug,
+                target=target,
+                version=manifest["version"],
+                source=source_mode,
+                bundle_sha256=manifest["bundle_sha256"],
+                mount_root=mount_root_rel,
+                tracked_files=tracked_files,
+                managed_block_file=managed_block_file,
+                canonical_skill_envelope=skill_envelope if target in ("claude", "codex", "antigravity") else None,
+                catalog_url=recorded_catalog_url,
+                catalog_sha256=catalog_meta["catalog_sha256"] if catalog_meta else None,
+                catalog_signature_verified=bool(catalog_meta and catalog_meta["signature_verified"]),
+                catalog_key_id=catalog_meta["key_id"] if catalog_meta else None,
+            )
+            written_receipt_path = str(rpath)
+            written_files.append(written_receipt_path)
+
+        install_result: dict[str, Any] = {
             "ok": True,
             "slug": slug,
             "target": target,
@@ -1084,9 +1436,14 @@ def install_pack(
             "version": manifest["version"],
             "bundle_sha256": manifest["bundle_sha256"],
             "written_files": written_files,
+            "receipt_path": written_receipt_path,
             "next_step": next_step,
             "dry_run": dry_run,
         }
+        if catalog_meta is not None:
+            install_result["catalog_sha256"] = catalog_meta["catalog_sha256"]
+            install_result["catalog_verification"] = catalog_meta
+        return install_result
 
 
 def remove_pack(
@@ -1105,6 +1462,10 @@ def remove_pack(
     dest = (dest_dir or Path.cwd()).resolve()
     removed_paths: list[str] = []
     updated_files: list[str] = []
+    receipt_path = dest / ".vericrate" / "receipt.json"
+    _guard_managed_path(dest, receipt_path, label="install receipt")
+    if receipt_path.exists():
+        validate_existing_receipt(dest)
 
     if target == "claude":
         out_dir = dest / ".claude" / "skills" / slug
@@ -1131,6 +1492,7 @@ def remove_pack(
         agents_md = dest / "AGENTS.md"
         _guard_managed_path(dest, out_dir, label="target directory")
         _guard_managed_path(dest, agents_md, label="target file")
+        _validate_agents_md_markers(agents_md, slug)
         if out_dir.exists():
             _safe_remove_path(out_dir)
             removed_paths.append(str(out_dir))
@@ -1150,13 +1512,21 @@ def remove_pack(
     elif target == "mcp":
         cfg_file = dest / ".vericrate" / "mcp-config.json"
         _guard_managed_path(dest, cfg_file, label="target file")
-        if cfg_file.is_file():
+        if cfg_file.is_file() and not has_other_target_entries(dest, slug=slug, target="mcp"):
             cfg_file.unlink()
             removed_paths.append(str(cfg_file))
-            try:
-                cfg_file.parent.rmdir()
-            except OSError:
-                pass
+
+    entry_removed, receipt_deleted = remove_install_receipt_entry(dest, slug=slug, target=target)
+    if receipt_deleted:
+        removed_paths.append(str(receipt_path))
+    elif entry_removed:
+        updated_files.append(str(receipt_path))
+
+    if target == "mcp":
+        try:
+            (dest / ".vericrate").rmdir()
+        except OSError:
+            pass
 
     if not removed_paths and not updated_files:
         raise FileNotFoundError(
@@ -1203,59 +1573,154 @@ def _scan_local_manifests(root: Path) -> list[dict[str, Any]]:
     return items
 
 
+def _load_local_catalog_file(
+    path: Path,
+    *,
+    catalog_sha256: str | None = None,
+    catalog_pubkey: str | None = None,
+    catalog_sig_url: str | None = None,
+    timeout: int = 20,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    if _is_link_or_junction(path):
+        raise ValueError(f"Symlink rejected for local catalog file: {path}")
+    raw = path.read_bytes()
+    doc = json.loads(raw.decode("utf-8-sig"))
+    if not isinstance(doc, dict) or not isinstance(doc.get("items"), list):
+        raise ValueError(f"Malformed VeriCrate catalog file: {path}")
+    meta = _verify_catalog_bytes(
+        raw,
+        doc,
+        origin=str(path),
+        catalog_sha256=catalog_sha256,
+        catalog_pubkey=catalog_pubkey,
+        catalog_sig_url=catalog_sig_url,
+        local_catalog_path=path,
+        timeout=timeout,
+    )
+    return doc, meta
+
+
+def _load_catalog_with_meta(
+    *,
+    source_root: Path | None = None,
+    catalog_url: str | None = None,
+    catalog_sha256: str | None = None,
+    catalog_pubkey: str | None = None,
+    catalog_sig_url: str | None = None,
+    timeout: int = 20,
+) -> tuple[dict[str, Any], str, dict[str, Any]]:
+    """Load catalog.json with optional SHA-256 pin and Ed25519 signature verification."""
+    env_catalog_url = os.environ.get("VERICRATE_CATALOG_URL") or None
+    explicit_remote_url = catalog_url or env_catalog_url
+    effective_catalog_url = explicit_remote_url or DEFAULT_CATALOG_URL
+    effective_sha256 = catalog_sha256 or os.environ.get("VERICRATE_CATALOG_SHA256") or None
+    effective_pubkey = catalog_pubkey or os.environ.get("VERICRATE_CATALOG_PUBKEY") or None
+    effective_sig_url = catalog_sig_url or os.environ.get("VERICRATE_CATALOG_SIG_URL") or None
+    if effective_sig_url and not effective_pubkey:
+        raise ValueError(
+            "--catalog-sig-url requires --catalog-pubkey (or env VERICRATE_CATALOG_PUBKEY)"
+        )
+    require_catalog_file = bool(effective_sha256 or effective_pubkey)
+
+    if source_root is not None:
+        if _is_link_or_junction(source_root):
+            raise ValueError(f"Symlink or junction rejected for local source: {source_root}")
+        sr = source_root.resolve()
+        if sr.is_file():
+            doc, meta = _load_local_catalog_file(
+                sr,
+                catalog_sha256=effective_sha256,
+                catalog_pubkey=effective_pubkey,
+                catalog_sig_url=effective_sig_url,
+                timeout=timeout,
+            )
+            return doc, "local", meta
+        for candidate in (
+            sr / "catalog.json",
+            sr / "dist" / "public" / "catalog.json",
+            sr / "packages" / "web" / "public" / "catalog.json",
+        ):
+            if _is_link_or_junction(candidate):
+                raise ValueError(f"Symlink or junction rejected for local catalog file: {candidate}")
+            if candidate.is_file():
+                doc, meta = _load_local_catalog_file(
+                    candidate,
+                    catalog_sha256=effective_sha256,
+                    catalog_pubkey=effective_pubkey,
+                    catalog_sig_url=effective_sig_url,
+                    timeout=timeout,
+                )
+                return doc, "local", meta
+        if require_catalog_file:
+            raise FileNotFoundError(
+                f"Cannot verify --catalog-sha256 / --catalog-pubkey: no catalog.json found under {sr}"
+            )
+        scanned = _scan_local_manifests(sr)
+        if scanned:
+            return (
+                {"items": scanned},
+                "local",
+                {"catalog_sha256": None, "sha256_pinned": False, "signature_verified": False, "key_id": None},
+            )
+        fallback_catalog = sr / "packages" / "mcp" / "catalog.fallback.json"
+        if fallback_catalog.is_file():
+            doc, meta = _load_local_catalog_file(fallback_catalog, timeout=timeout)
+            return doc, "local", meta
+        raise FileNotFoundError(f"No VeriCrate catalog or manifests found under {sr}")
+
+    if explicit_remote_url is None and not require_catalog_file:
+        repo_root = _find_repo_root()
+        if repo_root is not None:
+            for local_catalog in (
+                repo_root / "packages" / "web" / "public" / "catalog.json",
+                repo_root / "dist" / "public" / "catalog.json",
+            ):
+                if _is_link_or_junction(local_catalog):
+                    raise ValueError(f"Symlink or junction rejected for local catalog file: {local_catalog}")
+                if local_catalog.is_file():
+                    doc, meta = _load_local_catalog_file(local_catalog, timeout=timeout)
+                    return doc, "local", meta
+            scanned = _scan_local_manifests(repo_root)
+            if scanned:
+                return (
+                    {"items": scanned},
+                    "local",
+                    {"catalog_sha256": None, "sha256_pinned": False, "signature_verified": False, "key_id": None},
+                )
+            fallback_catalog = repo_root / "packages" / "mcp" / "catalog.fallback.json"
+            if fallback_catalog.is_file():
+                doc, meta = _load_local_catalog_file(fallback_catalog, timeout=timeout)
+                return doc, "local", meta
+
+    doc, meta = _fetch_remote_catalog_with_meta(
+        effective_catalog_url,
+        timeout=timeout,
+        catalog_sha256=effective_sha256,
+        catalog_pubkey=effective_pubkey,
+        catalog_sig_url=effective_sig_url,
+    )
+    return doc, "remote", meta
+
+
 def load_catalog(
     *,
     source_root: Path | None = None,
     catalog_url: str | None = None,
+    catalog_sha256: str | None = None,
+    catalog_pubkey: str | None = None,
+    catalog_sig_url: str | None = None,
     timeout: int = 20,
 ) -> tuple[dict[str, Any], str]:
     """Load catalog.json from an explicit source, local monorepo, or remote URL."""
-    env_catalog_url = os.environ.get("VERICRATE_CATALOG_URL") or None
-    explicit_remote_url = catalog_url or env_catalog_url
-    effective_catalog_url = explicit_remote_url or DEFAULT_CATALOG_URL
-
-    if source_root is not None:
-        sr = source_root.resolve()
-        if sr.is_file():
-            doc = json.loads(sr.read_text(encoding="utf-8-sig"))
-            if not isinstance(doc, dict) or not isinstance(doc.get("items"), list):
-                raise ValueError(f"Malformed VeriCrate catalog file: {sr}")
-            return doc, "local"
-        for candidate in (sr / "catalog.json", sr / "packages" / "web" / "public" / "catalog.json"):
-            if candidate.is_file():
-                doc = json.loads(candidate.read_text(encoding="utf-8-sig"))
-                if not isinstance(doc, dict) or not isinstance(doc.get("items"), list):
-                    raise ValueError(f"Malformed VeriCrate catalog file: {candidate}")
-                return doc, "local"
-        scanned = _scan_local_manifests(sr)
-        if scanned:
-            return {"items": scanned}, "local"
-        fallback_catalog = sr / "packages" / "mcp" / "catalog.fallback.json"
-        if fallback_catalog.is_file():
-            doc = json.loads(fallback_catalog.read_text(encoding="utf-8-sig"))
-            if not isinstance(doc, dict) or not isinstance(doc.get("items"), list):
-                raise ValueError(f"Malformed VeriCrate catalog file: {fallback_catalog}")
-            return doc, "local"
-        raise FileNotFoundError(f"No VeriCrate catalog or manifests found under {sr}")
-
-    if explicit_remote_url is None:
-        repo_root = _find_repo_root()
-        if repo_root is not None:
-            local_catalog = repo_root / "packages" / "web" / "public" / "catalog.json"
-            if local_catalog.is_file():
-                doc = json.loads(local_catalog.read_text(encoding="utf-8-sig"))
-                if isinstance(doc, dict) and isinstance(doc.get("items"), list):
-                    return doc, "local"
-            scanned = _scan_local_manifests(repo_root)
-            if scanned:
-                return {"items": scanned}, "local"
-            fallback_catalog = repo_root / "packages" / "mcp" / "catalog.fallback.json"
-            if fallback_catalog.is_file():
-                doc = json.loads(fallback_catalog.read_text(encoding="utf-8-sig"))
-                if isinstance(doc, dict) and isinstance(doc.get("items"), list):
-                    return doc, "local"
-
-    return _fetch_remote_catalog(effective_catalog_url, timeout=timeout), "remote"
+    doc, source_mode, _ = _load_catalog_with_meta(
+        source_root=source_root,
+        catalog_url=catalog_url,
+        catalog_sha256=catalog_sha256,
+        catalog_pubkey=catalog_pubkey,
+        catalog_sig_url=catalog_sig_url,
+        timeout=timeout,
+    )
+    return doc, source_mode
 
 
 def list_catalog_items(
@@ -1264,15 +1729,21 @@ def list_catalog_items(
     query: str | None = None,
     source_root: Path | None = None,
     catalog_url: str | None = None,
+    catalog_sha256: str | None = None,
+    catalog_pubkey: str | None = None,
+    catalog_sig_url: str | None = None,
     timeout: int = 20,
 ) -> dict[str, Any]:
     """List and filter verified VeriCrate items from local or remote catalog.json."""
     if kind is not None and kind not in ("pack", "registry"):
         raise ValueError(f"Unsupported kind {kind!r}; choose from 'pack', 'registry'")
 
-    doc, source_mode = load_catalog(
+    doc, source_mode, catalog_meta = _load_catalog_with_meta(
         source_root=source_root,
         catalog_url=catalog_url,
+        catalog_sha256=catalog_sha256,
+        catalog_pubkey=catalog_pubkey,
+        catalog_sig_url=catalog_sig_url,
         timeout=timeout,
     )
     items = doc.get("items") or []
@@ -1310,7 +1781,7 @@ def list_catalog_items(
             }
         )
 
-    return {
+    out: dict[str, Any] = {
         "ok": True,
         "engine_version": ENGINE_VERSION,
         "source": source_mode,
@@ -1319,6 +1790,10 @@ def list_catalog_items(
         "total": len(matched),
         "items": matched,
     }
+    if catalog_meta.get("catalog_sha256"):
+        out["catalog_sha256"] = catalog_meta["catalog_sha256"]
+        out["catalog_verification"] = catalog_meta
+    return out
 
 
 def _fallback_install_snippets(item: dict[str, Any]) -> dict[str, str]:
@@ -1348,13 +1823,19 @@ def get_item_info(
     *,
     source_root: Path | None = None,
     catalog_url: str | None = None,
+    catalog_sha256: str | None = None,
+    catalog_pubkey: str | None = None,
+    catalog_sig_url: str | None = None,
     timeout: int = 20,
 ) -> dict[str, Any]:
     """Return pre-install metadata, permissions, tier, SHA-256, and install commands for a slug."""
     _validate_slug(slug)
-    doc, source_mode = load_catalog(
+    doc, source_mode, catalog_meta = _load_catalog_with_meta(
         source_root=source_root,
         catalog_url=catalog_url,
+        catalog_sha256=catalog_sha256,
+        catalog_pubkey=catalog_pubkey,
+        catalog_sig_url=catalog_sig_url,
         timeout=timeout,
     )
     item = next((entry for entry in (doc.get("items") or []) if entry.get("id") == slug), None)
@@ -1370,7 +1851,7 @@ def get_item_info(
         else snippets.get("claude")
     ) or public_spec.get("install_command", "")
 
-    return {
+    out: dict[str, Any] = {
         "ok": True,
         "engine_version": ENGINE_VERSION,
         "source": source_mode,
@@ -1395,3 +1876,7 @@ def get_item_info(
         "repository": item.get("repository"),
         "external_refs": item.get("external_refs"),
     }
+    if catalog_meta.get("catalog_sha256"):
+        out["catalog_sha256"] = catalog_meta["catalog_sha256"]
+        out["catalog_verification"] = catalog_meta
+    return out

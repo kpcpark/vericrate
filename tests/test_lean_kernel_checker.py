@@ -1666,6 +1666,354 @@ class TestLeanKernelChecker(unittest.TestCase):
             self.assertEqual([f["code"] for f in missing_findings], ["comparator_signature_mismatch"])
             self.assertIn("hidden_chal_thm", missing_findings[0]["message"])
 
+    def test_dependency_env_lake_env_lean4checker_fresh_and_require_lean4checker(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _create_lean_project(Path(tmp))
+            (repo / "lake-manifest.json").write_text(
+                json.dumps(
+                    {
+                        "version": "1.3.0",
+                        "packagesDir": ".lake/packages",
+                        "packages": [
+                            {
+                                "type": "git",
+                                "name": "mathlib",
+                                "rev": "1111111111111111111111111111111111111111",
+                                "url": "https://github.com/leanprover-community/mathlib4",
+                            }
+                        ],
+                    },
+                    indent=2,
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+
+            # 1. Dependency repo with PATH lean4checker resolved via `lake env lean4checker --fresh DemoProof`
+            seen_cmds: list[list[str]] = []
+
+            def runner_lake_env_fresh(cmd: list[str], cwd: Path, timeout_sec: int) -> CommandResult:
+                seen_cmds.append(list(cmd))
+                if cmd[:2] == ["lake", "build"]:
+                    return CommandResult(cmd, 0, "ok", "")
+                if cmd[:3] == ["lake", "exe", "lean4checker"]:
+                    return CommandResult(cmd, 1, "", "unknown executable lean4checker")
+                if cmd == ["lake", "env", "lean4checker", "--fresh", "DemoProof"]:
+                    return CommandResult(cmd, 0, "lean4checker fresh ok", "")
+                if cmd[:3] == ["lake", "env", "lean"]:
+                    return CommandResult(cmd, 0, "'Demo.main_thm' depends on axioms: [propext]\n", "")
+                return CommandResult(cmd, 127, "", "not found", not_found=True)
+
+            res_fresh = check_lean_kernel(
+                repo, runner=runner_lake_env_fresh, require_lean4checker=True, oidc_env={}
+            )
+            self.assertTrue(res_fresh["ok"], res_fresh)
+            self.assertEqual(res_fresh["tier_reached"], 2)
+            self.assertEqual(res_fresh["metrics"]["lean4checker_mode"], "lake-env-lean4checker-fresh")
+            self.assertTrue(res_fresh["metrics"]["has_external_dependencies"])
+            self.assertTrue(res_fresh["metrics"]["require_lean4checker"])
+            self.assertIn(["lake", "env", "lean4checker", "--fresh", "DemoProof"], seen_cmds)
+            self.assertEqual(len(res_fresh["toolchain_sha256"]), 64)
+            self.assertEqual(res_fresh["attestation"]["toolchain_sha256"], res_fresh["toolchain_sha256"])
+            self.assertEqual(len(res_fresh["attestation"]["bound_receipt_digest_sha256"]), 64)
+
+            # 2. Older lean4checker rejecting --fresh gracefully retries `lake env lean4checker DemoProof`
+            seen_retry: list[list[str]] = []
+
+            def runner_retry_no_fresh(cmd: list[str], cwd: Path, timeout_sec: int) -> CommandResult:
+                seen_retry.append(list(cmd))
+                if cmd[:2] == ["lake", "build"]:
+                    return CommandResult(cmd, 0, "ok", "")
+                if cmd[:3] == ["lake", "exe", "lean4checker"]:
+                    return CommandResult(cmd, 1, "", "unknown executable lean4checker")
+                if cmd == ["lake", "env", "lean4checker", "--fresh", "DemoProof"]:
+                    return CommandResult(cmd, 1, "", "unknown option --fresh")
+                if cmd == ["lake", "env", "lean4checker", "DemoProof"]:
+                    return CommandResult(cmd, 0, "lean4checker ok", "")
+                if cmd[:3] == ["lake", "env", "lean"]:
+                    return CommandResult(cmd, 0, "'Demo.main_thm' depends on axioms: [propext]\n", "")
+                return CommandResult(cmd, 127, "", "not found", not_found=True)
+
+            res_retry = check_lean_kernel(
+                repo, runner=runner_retry_no_fresh, require_lean4checker=True, oidc_env={}
+            )
+            self.assertTrue(res_retry["ok"], res_retry)
+            self.assertEqual(res_retry["metrics"]["lean4checker_mode"], "lake-env-lean4checker")
+            self.assertIn(["lake", "env", "lean4checker", "DemoProof"], seen_retry)
+
+            # 3. Dependency repo MUST NOT fall back to bare `lean4checker` (no Lake dep LEAN_PATH),
+            #    and `--require-lean4checker` fails closed with lean4checker_required_unavailable
+            bare_called = False
+
+            def runner_only_bare(cmd: list[str], cwd: Path, timeout_sec: int) -> CommandResult:
+                nonlocal bare_called
+                if cmd[:2] == ["lake", "build"]:
+                    return CommandResult(cmd, 0, "ok", "")
+                if cmd == ["lean4checker"]:
+                    bare_called = True
+                    return CommandResult(cmd, 0, "bare ok", "")
+                if cmd[:3] == ["lake", "env", "lean"]:
+                    return CommandResult(cmd, 0, "'Demo.main_thm' depends on axioms: [propext]\n", "")
+                return CommandResult(cmd, 127, "", "not found", not_found=True)
+
+            res_req = check_lean_kernel(
+                repo, runner=runner_only_bare, require_lean4checker=True, oidc_env={}
+            )
+            self.assertFalse(bare_called, "Must not run bare lean4checker without lake env when external deps exist")
+            self.assertFalse(res_req["ok"])
+            self.assertEqual(res_req["tier_reached"], 0)
+            self.assertIn("lean4checker_required_unavailable", {f["code"] for f in res_req["findings"]})
+
+            # 4. --require-lean4checker + --skip-lean4checker fails closed
+            res_skip_req = check_lean_kernel(
+                repo,
+                runner=runner_lake_env_fresh,
+                use_lean4checker=False,
+                require_lean4checker=True,
+                oidc_env={},
+            )
+            self.assertFalse(res_skip_req["ok"])
+            self.assertIn("lean4checker_required_unavailable", {f["code"] for f in res_skip_req["findings"]})
+
+    def test_toolchain_sha256_binding_determinism_sensitivity_and_manifest_fail_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            repo_lf = _create_lean_project(t / "lf")
+            repo_crlf = _create_lean_project(t / "crlf")
+            manifest_json = json.dumps(
+                {"version": "1.3.0", "packages": [{"name": "batteries", "type": "git", "rev": "abc123"}]},
+                indent=2,
+            ) + "\n"
+            (repo_lf / "lake-manifest.json").write_bytes(manifest_json.encode("utf-8"))
+            (repo_crlf / "lake-manifest.json").write_bytes(b"\xef\xbb\xbf" + manifest_json.replace("\n", "\r\n").encode("utf-8"))
+            (repo_crlf / "lean-toolchain").write_bytes(b"\xef\xbb\xbfleanprover/lean4:v4.36.0\r\n")
+            (repo_crlf / "lakefile.toml").write_bytes(b'\xef\xbb\xbfname = "Demo"\r\n')
+
+            def ok_runner(cmd: list[str], cwd: Path, timeout_sec: int) -> CommandResult:
+                if cmd[:2] == ["lake", "build"]:
+                    return CommandResult(cmd, 0, "ok", "")
+                if cmd[:3] == ["lake", "env", "lean4checker"]:
+                    return CommandResult(cmd, 0, "ok", "")
+                if cmd[:3] == ["lake", "env", "lean"]:
+                    return CommandResult(cmd, 0, "'Demo.main_thm' depends on axioms: [propext]\n", "")
+                return CommandResult(cmd, 127, "", "not found", not_found=True)
+
+            r_lf = check_lean_kernel(repo_lf, runner=ok_runner, commit_sha="a" * 40, oidc_env={})
+            r_crlf = check_lean_kernel(repo_crlf, runner=ok_runner, commit_sha="a" * 40, oidc_env={})
+            self.assertTrue(r_lf["ok"], r_lf)
+            self.assertTrue(r_crlf["ok"], r_crlf)
+            # BOM + CRLF vs LF MUST produce identical toolchain_sha256 and bound_receipt_digest_sha256
+            self.assertEqual(r_lf["toolchain_sha256"], r_crlf["toolchain_sha256"])
+            self.assertEqual(
+                r_lf["attestation"]["bound_receipt_digest_sha256"],
+                r_crlf["attestation"]["bound_receipt_digest_sha256"],
+            )
+
+            # Mutating 1 char in lake-manifest.json rev MUST change toolchain_sha256 & bound_receipt_digest_sha256
+            (repo_lf / "lake-manifest.json").write_text(
+                manifest_json.replace("abc123", "abc124"), encoding="utf-8"
+            )
+            r_mut = check_lean_kernel(repo_lf, runner=ok_runner, commit_sha="a" * 40, oidc_env={})
+            self.assertTrue(r_mut["ok"])
+            self.assertNotEqual(r_mut["toolchain_sha256"], r_crlf["toolchain_sha256"])
+            self.assertNotEqual(
+                r_mut["attestation"]["bound_receipt_digest_sha256"],
+                r_crlf["attestation"]["bound_receipt_digest_sha256"],
+            )
+
+            # Corrupted lake-manifest.json fails closed BEFORE invoking `lake build`
+            (repo_lf / "lake-manifest.json").write_text("{broken json", encoding="utf-8")
+            build_called = False
+
+            def forbid_build(cmd: list[str], cwd: Path, timeout_sec: int) -> CommandResult:
+                nonlocal build_called
+                build_called = True
+                return CommandResult(cmd, 0, "ok", "")
+
+            r_bad = check_lean_kernel(repo_lf, runner=forbid_build, oidc_env={})
+            self.assertFalse(r_bad["ok"])
+            self.assertFalse(build_called)
+            self.assertIn("lake_manifest_parse_error", {f["code"] for f in r_bad["findings"]})
+
+            # Non-dict entry in packages list also fails closed
+            (repo_lf / "lake-manifest.json").write_text(
+                json.dumps({"version": "1.3.0", "packages": ["not-an-object"]}), encoding="utf-8"
+            )
+            r_bad_pkg = check_lean_kernel(repo_lf, runner=forbid_build, oidc_env={})
+            self.assertFalse(r_bad_pkg["ok"])
+            self.assertFalse(build_called)
+            self.assertIn("lake_manifest_parse_error", {f["code"] for f in r_bad_pkg["findings"]})
+
+    def test_multi_module_omits_fresh_supports_builtin_leanchecker_and_fails_closed_on_missing_olean(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "multi-mod"
+            repo.mkdir()
+            (repo / "lean-toolchain").write_text("leanprover/lean4:v4.36.0\n", encoding="utf-8")
+            (repo / "lakefile.lean").write_text(
+                'import Lake\nopen Lake DSL\npackage Multi\nmeta if get_config? env = some "dev" then require mathlib from git "https://example.invalid/m"\n',
+                encoding="utf-8",
+            )
+            (repo / "lake-manifest.json").write_text(
+                json.dumps({"version": "1.3.0", "packages": [{"name": "mathlib", "type": "git", "rev": "deadbeef"}]}),
+                encoding="utf-8",
+            )
+            (repo / "ModA.lean").write_text("theorem thm_a : 1 = 1 := rfl\n", encoding="utf-8")
+            (repo / "ModB.lean").write_text("theorem thm_b : 2 = 2 := rfl\n", encoding="utf-8")
+
+            # 1. Multi-module dependency repo MUST NOT pass --fresh with multiple modules;
+            #    falls through to Lean 4.28+ built-in `lake env leanchecker ModA ModB`!
+            seen_cmds: list[list[str]] = []
+
+            def runner_builtin_leanchecker(cmd: list[str], cwd: Path, timeout_sec: int) -> CommandResult:
+                seen_cmds.append(list(cmd))
+                if cmd[:2] == ["lake", "build"]:
+                    return CommandResult(cmd, 0, "ok", "")
+                if cmd[:3] == ["lake", "exe", "lean4checker"]:
+                    return CommandResult(cmd, 1, "", "unknown executable lean4checker")
+                if cmd[:3] == ["lake", "env", "lean4checker"]:
+                    return CommandResult(cmd, 1, "", "error: failed to execute 'lean4checker': No such file or directory")
+                if cmd == ["lake", "env", "leanchecker", "ModA", "ModB"]:
+                    return CommandResult(cmd, 0, "leanchecker ok", "")
+                if cmd[:3] == ["lake", "env", "lean"]:
+                    return CommandResult(
+                        cmd,
+                        0,
+                        "'thm_a' does not depend on any axioms\n'thm_b' does not depend on any axioms\n",
+                        "",
+                    )
+                return CommandResult(cmd, 127, "", "not found", not_found=True)
+
+            res_multi = check_lean_kernel(
+                repo, runner=runner_builtin_leanchecker, require_lean4checker=True, oidc_env={}
+            )
+            self.assertTrue(res_multi["ok"], res_multi)
+            self.assertEqual(res_multi["metrics"]["lean4checker_mode"], "lake-env-leanchecker")
+            self.assertIn(["lake", "env", "leanchecker", "ModA", "ModB"], seen_cmds)
+            self.assertFalse(any("--fresh" in c for c in seen_cmds), seen_cmds)
+
+            # 2. Missing `.olean` file error during lean4checker MUST fail closed as `lean4checker_failed`,
+            #    NEVER misclassified as unavailable!
+            def runner_olean_missing(cmd: list[str], cwd: Path, timeout_sec: int) -> CommandResult:
+                if cmd[:2] == ["lake", "build"]:
+                    return CommandResult(cmd, 0, "ok", "")
+                if cmd[:3] == ["lake", "exe", "lean4checker"]:
+                    return CommandResult(cmd, 1, "", "unknown executable lean4checker")
+                if cmd[:3] == ["lake", "env", "lean4checker"]:
+                    return CommandResult(cmd, 1, "", "error: .lake/build/lib/ModA.olean: no such file or directory")
+                if cmd[:3] == ["lake", "env", "lean"]:
+                    return CommandResult(
+                        cmd,
+                        0,
+                        "'thm_a' does not depend on any axioms\n'thm_b' does not depend on any axioms\n",
+                        "",
+                    )
+                return CommandResult(cmd, 127, "", "not found", not_found=True)
+
+            res_olean = check_lean_kernel(repo, runner=runner_olean_missing, oidc_env={})
+            self.assertFalse(res_olean["ok"], "Missing .olean must fail closed, never silent pass!")
+            self.assertEqual(res_olean["tier_reached"], 0)
+            self.assertIn("lean4checker_failed", {f["code"] for f in res_olean["findings"]})
+
+    def test_umbrella_prefix_module_omits_fresh_timeout_not_missing_and_invalid_utf8_toolchain(self) -> None:
+        from vericrate_cli.lean_kernel_checker import (
+            _is_missing_lake_executable,
+            compute_toolchain_binding,
+        )
+
+        # 1. Timed-out command whose stderr mentions "command not found" MUST NOT be classified missing
+        timed_out_res = CommandResult(
+            ["lake", "env", "lean4checker"], 124, "", "command not found", timed_out=True
+        )
+        self.assertFalse(_is_missing_lake_executable(timed_out_res, exe_name="lean4checker"))
+
+        # 2. Invalid UTF-8 in lean-toolchain returns structured toolchain_file_read_error (no crash)
+        with tempfile.TemporaryDirectory() as tmp:
+            bad_repo = Path(tmp) / "bad-utf8"
+            bad_repo.mkdir()
+            (bad_repo / "lean-toolchain").write_bytes(b"\xff\xfe\x80\x81")
+            _, bind_errs = compute_toolchain_binding(bad_repo, None)
+            self.assertIn("toolchain_file_read_error", {e["code"] for e in bind_errs})
+
+        # 3. Umbrella/prefix module (`Demo` + `Demo.Sub`, theorem in `Demo`) omits `--fresh`,
+        #    and `"only valid when specifying a single module"` triggers non-`--fresh` fallback
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "umbrella"
+            (repo / "Demo").mkdir(parents=True)
+            (repo / "lean-toolchain").write_text("leanprover/lean4:v4.36.0\n", encoding="utf-8")
+            (repo / "lakefile.toml").write_text('name = "Demo"\n', encoding="utf-8")
+            (repo / "lake-manifest.json").write_text(
+                json.dumps({"version": "1.3.0", "packages": [{"name": "batteries", "type": "git", "rev": "123"}]}),
+                encoding="utf-8",
+            )
+            (repo / "Demo.lean").write_text("import Demo.Sub\ntheorem top_thm : True := trivial\n", encoding="utf-8")
+            (repo / "Demo" / "Sub.lean").write_text("def helper : Nat := 1\n", encoding="utf-8")
+
+            seen_umbrella: list[list[str]] = []
+
+            def runner_umbrella(cmd: list[str], cwd: Path, timeout_sec: int) -> CommandResult:
+                seen_umbrella.append(list(cmd))
+                if cmd[:2] == ["lake", "build"]:
+                    return CommandResult(cmd, 0, "ok", "")
+                if cmd[:3] == ["lake", "exe", "lean4checker"]:
+                    return CommandResult(cmd, 1, "", "unknown executable lean4checker")
+                if cmd == ["lake", "env", "lean4checker", "Demo"]:
+                    return CommandResult(cmd, 0, "ok", "")
+                if cmd[:3] == ["lake", "env", "lean"]:
+                    return CommandResult(cmd, 0, "'top_thm' does not depend on any axioms\n", "")
+                return CommandResult(cmd, 127, "", "not found", not_found=True)
+
+            res_umb = check_lean_kernel(repo, runner=runner_umbrella, require_lean4checker=True, oidc_env={})
+            self.assertTrue(res_umb["ok"], res_umb)
+            self.assertIn(["lake", "env", "lean4checker", "Demo"], seen_umbrella)
+            self.assertFalse(any("--fresh" in c for c in seen_umbrella), seen_umbrella)
+
+            # Single-module fallback when checker replies "only valid when specifying a single module"
+            (repo / "Demo" / "Sub.lean").unlink()
+            seen_fb: list[list[str]] = []
+
+            def runner_single_msg(cmd: list[str], cwd: Path, timeout_sec: int) -> CommandResult:
+                seen_fb.append(list(cmd))
+                if cmd[:2] == ["lake", "build"]:
+                    return CommandResult(cmd, 0, "ok", "")
+                if cmd[:3] == ["lake", "exe", "lean4checker"]:
+                    return CommandResult(cmd, 1, "", "unknown executable lean4checker")
+                if cmd == ["lake", "env", "lean4checker", "--fresh", "Demo"]:
+                    return CommandResult(cmd, 1, "", "--fresh is only valid when specifying a single module")
+                if cmd == ["lake", "env", "lean4checker", "Demo"]:
+                    return CommandResult(cmd, 0, "ok", "")
+                if cmd[:3] == ["lake", "env", "lean"]:
+                    return CommandResult(cmd, 0, "'top_thm' does not depend on any axioms\n", "")
+                return CommandResult(cmd, 127, "", "not found", not_found=True)
+
+            res_fb = check_lean_kernel(repo, runner=runner_single_msg, require_lean4checker=True, oidc_env={})
+            self.assertTrue(res_fb["ok"], res_fb)
+            self.assertEqual(res_fb["metrics"]["lean4checker_mode"], "lake-env-lean4checker")
+            self.assertIn(["lake", "env", "lean4checker", "Demo"], seen_fb)
+
+            # Warning text includes Lean 4.28+ `lake env leanchecker` & CLI text surfaces mode/required/bound digest
+            def runner_unavail(cmd: list[str], cwd: Path, timeout_sec: int) -> CommandResult:
+                if cmd[:2] == ["lake", "build"]:
+                    return CommandResult(cmd, 0, "ok", "")
+                if cmd[:3] == ["lake", "env", "lean"]:
+                    return CommandResult(cmd, 0, "'top_thm' does not depend on any axioms\n", "")
+                return CommandResult(cmd, 127, "", "command not found", not_found=True)
+
+            res_warn = check_lean_kernel(repo, runner=runner_unavail, oidc_env={})
+            self.assertTrue(res_warn["ok"], res_warn)
+            warn_msgs = [f["message"] for f in res_warn["findings"] if f["code"] == "lean4checker_unavailable"]
+            self.assertTrue(warn_msgs and "lake env leanchecker" in warn_msgs[0], warn_msgs)
+
+            import contextlib
+            import io
+            from vericrate_cli.cli import _print_result
+
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                _print_result(res_fb, as_json=False, kind="check lean-kernel")
+            txt = buf.getvalue()
+            self.assertIn("Bound Digest:", txt)
+            self.assertIn("lean4checker:  mode=lake-env-lean4checker | required=True", txt)
+
 
 if __name__ == "__main__":
     unittest.main()

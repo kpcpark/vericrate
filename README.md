@@ -202,6 +202,7 @@ vericrate/
 │   └── workflows/
 │       ├── ci.yml                    # Automated CI verification, Action test & fallback catalog parity
 │       ├── pr-submission-verify.yml  # Safe read-only PR auto-verifier for /packs and /registry
+│       ├── publish-mcp-registry.yml  # Manual SHA-pinned GitHub OIDC Official MCP Registry publisher
 │       ├── release.yml               # Zero-secret 4-channel v* release (GitHub, PyPI, npm, MCP Registry)
 │       └── tier2-oidc-showcase.yml   # Live Tier 2 Lean 4 kernel + GitHub OIDC attestation showcase
 ├── examples/

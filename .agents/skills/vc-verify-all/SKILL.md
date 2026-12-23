@@ -21,7 +21,7 @@ Execute these exact Windows PowerShell 5.1 commands from the repository root to 
 ```powershell
 $env:PYTHONPATH = "$PWD\packages\cli"
 
-# 1. All Python unit, integration & 10-category adversarial security tests
+# 1. All Python unit, integration & 11-class adversarial security tests
 uv run --no-project python -m unittest discover -s tests -v
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 

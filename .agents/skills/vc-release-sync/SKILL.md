@@ -45,7 +45,7 @@ Replace `X.Y.Z` with the target release version:
 
 ```powershell
 $target = "X.Y.Z"
-uv run --no-project python -c "import json, re, tomllib; from pathlib import Path; target = '$target'; versions = {'pyproject': tomllib.loads(Path('packages/cli/pyproject.toml').read_text(encoding='utf-8'))['project']['version'], '__init__': re.search(r'__version__\s*=\s*\x22([^\x22]+)\x22', Path('packages/cli/vericrate_cli/__init__.py').read_text(encoding='utf-8')).group(1), 'cli_pkg': json.loads(Path('packages/cli/package.json').read_text(encoding='utf-8'))['version'], 'mcp_pkg': json.loads(Path('packages/mcp/package.json').read_text(encoding='utf-8'))['version'], 'mcp_srv': re.search(r'version:\s*\x22([^\x22]+)\x22', Path('packages/mcp/server.mjs').read_text(encoding='utf-8')).group(1), 'server_root': json.loads(Path('server.json').read_text(encoding='utf-8'))['version'], 'server_pkg0': json.loads(Path('server.json').read_text(encoding='utf-8'))['packages'][0]['version']}; assert len(versions) == 7; bad = {k: v for k, v in versions.items() if v != target}; assert not bad, f'Mismatch vs {target}: {bad}'; mcp = json.loads(Path('packages/mcp/package.json').read_text(encoding='utf-8')); srv = json.loads(Path('server.json').read_text(encoding='utf-8')); assert mcp['mcpName'] == srv['name'], 'mcpName mismatch'; print(f'All 7 manifest fields across 6 files + mcpName verified for v{target}')"
+uv run --no-project python -c "import json, re, tomllib; from pathlib import Path; target = '$target'; versions = {'pyproject': tomllib.loads(Path('packages/cli/pyproject.toml').read_text(encoding='utf-8'))['project']['version'], '__init__': re.search(r'__version__\s*=\s*\x22([^\x22]+)\x22', Path('packages/cli/vericrate_cli/__init__.py').read_text(encoding='utf-8')).group(1), 'cli_pkg': json.loads(Path('packages/cli/package.json').read_text(encoding='utf-8'))['version'], 'mcp_pkg': json.loads(Path('packages/mcp/package.json').read_text(encoding='utf-8'))['version'], 'mcp_srv': re.search(r'export\s+const\s+SERVER_INFO\s*=\s*\{[^}]*\bversion\s*:\s*\x22([^\x22]+)\x22', Path('packages/mcp/server.mjs').read_text(encoding='utf-8'), re.DOTALL).group(1), 'server_root': json.loads(Path('server.json').read_text(encoding='utf-8'))['version'], 'server_pkg0': json.loads(Path('server.json').read_text(encoding='utf-8'))['packages'][0]['version']}; assert len(versions) == 7; bad = {k: v for k, v in versions.items() if v != target}; assert not bad, f'Mismatch vs {target}: {bad}'; mcp = json.loads(Path('packages/mcp/package.json').read_text(encoding='utf-8')); srv = json.loads(Path('server.json').read_text(encoding='utf-8')); assert isinstance(srv.get('name'), str) and srv['name'] and mcp.get('mcpName') == srv['name'], 'mcpName mismatch'; assert isinstance(mcp.get('name'), str) and mcp['name'] and srv['packages'][0].get('identifier') == mcp['name'], 'identifier mismatch'; print(f'All 7 manifest fields across 6 files + MCP identity verified for v{target}')"
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 ```
 
@@ -53,8 +53,8 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 ## Step 4 — Full Verification Suite & Dry-Run Packaging
 
-1. Run the complete [`vc-verify-all`](../vc-verify-all/SKILL.md) suite (or invoke `vc-verifier`).
-2. Dry-run npm & Python packaging locally without uploading:
+1. Run the complete [`vc-verify-all`](../vc-verify-all/SKILL.md) suite (including `tests/test_release_workflow.py`, which audits all `id-token: write` workflows) or invoke `vc-verifier`.
+2. Dry-run npm & Python packaging locally without uploading (matching the pinned toolchain in `release.yml`):
 
 ```powershell
 # npm tarballs dry-run (vericrate & @vericrate/mcp)
@@ -64,23 +64,30 @@ if ($c1 -ne 0) { exit $c1 }
 Push-Location packages\mcp; npm.cmd pack --dry-run; $c2 = $LASTEXITCODE; Pop-Location
 if ($c2 -ne 0) { exit $c2 }
 
-# Python sdist & wheel dry-run into gitignored tmp/
-uv run --with build --no-project python -m build packages/cli --outdir tmp/release-dryrun/pypi
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+# Python sdist & wheel dry-run into gitignored tmp/ (pinned build + setuptools, --no-isolation)
+uv run --with build==1.6.1 --with packaging==26.4 --with pyproject_hooks==1.3.3 --with setuptools==84.2.1 --no-project python -m build --no-isolation packages/cli --outdir tmp/release-dryrun/pypi
+$c3 = $LASTEXITCODE
+if (Test-Path -LiteralPath packages\cli\vericrate.egg-info) { Remove-Item -Recurse -Force packages\cli\vericrate.egg-info }
+if ($c3 -ne 0) { exit $c3 }
 ```
 
-Verify the wheel/sdist includes `vericrate_cli/schemas/*.json`, the `@vericrate/mcp` tarball includes `package/catalog.fallback.json`, and neither npm tarball contains secrets, `.agents/`, or `tmp/` artifacts.
+Verify all 4 built archives match the automated `Verify built PyPI & npm archives (schemas, fallback catalog & hygiene)` gate in `release.yml`:
+- Every root `schemas/*.json` matches `packages/cli/vericrate_cli/schemas/*.json` byte-for-byte with strict UTF-8 (no BOM).
+- Exact version-pinned archive filenames (`vericrate-X.Y.Z-*.whl`, `vericrate-X.Y.Z.tar.gz` with root `vericrate-X.Y.Z/`, `vericrate-X.Y.Z.tgz`, `vericrate-mcp-X.Y.Z.tgz`).
+- PyPI wheel (`vericrate_cli/schemas/*.json`), PyPI sdist (`vericrate-X.Y.Z/vericrate_cli/schemas/*.json`), and `vericrate` CLI npm tarball (`package/vericrate_cli/schemas/*.json`) all ship the exact bundled schema files byte-for-byte.
+- `@vericrate/mcp` tarball ships `package/server.mjs` and byte-identical `package/catalog.fallback.json`.
+- Archive-wide hygiene across all 4 archives: zero path traversal/NUL/drive-letter colons, zero duplicate or case-colliding entries, zero symlinks/hardlinks/non-regular file modes, zero `.agents/`, `tmp/`, `.git/`, `.env`/`.env.*` (except `.env.example`), `*.pem`, `*.key`, `*.p12`, or `*-bundle.json` members.
 
 ---
 
-## Step 5 — 4-Channel Pre-Flight Checklist
+## Step 5 — 4-Channel OIDC Supply-Chain Pre-Flight Checklist
 
-Confirm readiness across all 4 automated jobs in `.github/workflows/release.yml`:
+Confirm readiness across all 4 automated jobs in `.github/workflows/release.yml` and the sibling manual workflow `.github/workflows/publish-mcp-registry.yml` (all `id-token: write` workflows keep top-level `permissions: { contents: read }`, job-scoped `id-token: write`, and full 40-char commit-SHA-pinned third-party Actions):
 
-1. **GitHub Release (`build-and-release`):** Builds wheel/sdist, npm `.tgz`, `SHA256SUMS.txt`, and publishes release via `GITHUB_TOKEN`.
-2. **PyPI (`publish-pypi`):** Uses OIDC Trusted Publishing (`vars.ENABLE_PYPI_TRUSTED_PUBLISHING=true`) or `PYPI_API_TOKEN`.
-3. **npm (`publish-npm`):** Publishes `vericrate` and `@vericrate/mcp` with `--access public --provenance` via OIDC (`vars.ENABLE_NPM_TRUSTED_PUBLISHING=true`) or `NPM_TOKEN`.
-4. **Official MCP Registry (`publish-mcp-registry`):** Polls npm for `@vericrate/mcp@X.Y.Z`, validates `server.json`, and publishes `io.github.kpcpark/vericrate` via GitHub OIDC.
+1. **GitHub Release (`build-and-release`):** Hash-pinned Python `build==1.6.1`/`setuptools==84.2.1` (`--require-hashes --only-binary=:all:` + `--no-isolation`), Node 24 native npm packing, consolidated archive schema/fallback/hygiene verification, flat-basename `SHA256SUMS.txt` (directly verifiable via `sha256sum -c SHA256SUMS.txt` on flattened Release assets), and release publication via `GITHUB_TOKEN`.
+2. **PyPI (`publish-pypi`):** Downloads `vericrate-release-artifacts`, verifies `SHA256SUMS.txt` against `release-artifacts/pypi/`, checks `PYPI_TOKEN_PRESENT` without exposing raw secrets to shell mode-detection, and publishes via SHA-pinned `pypa/gh-action-pypi-publish` using OIDC (`vars.ENABLE_PYPI_TRUSTED_PUBLISHING=true`) or `PYPI_API_TOKEN`.
+3. **npm (`publish-npm`):** Uses Node 24 native npm (`>= 11.5.1`, zero unpinned `npm install -g`), downloads `vericrate-release-artifacts`, verifies `SHA256SUMS.txt` + npm CLI version floor, and publishes the exact verified `.tgz` tarballs (`vericrate-X.Y.Z.tgz`, `vericrate-mcp-X.Y.Z.tgz`) with `--access public --provenance` in isolated OIDC vs token steps (`secrets.NPM_TOKEN` is never injected into the OIDC step).
+4. **Official MCP Registry (`publish-mcp-registry` in `release.yml` & `.github/workflows/publish-mcp-registry.yml`):** Verifies `server.json` / `packages/mcp/package.json` / `SERVER_INFO.version` / `mcpName` / `identifier` parity, polls npm for `@vericrate/mcp@X.Y.Z` (in `release.yml`), installs pinned `mcp-publisher v1.8.41` with dual SHA-256 verification (archive + extracted regular non-symlink binary) and fail-closed `--version` check, validates `server.json`, and publishes `io.github.kpcpark/vericrate` via GitHub OIDC.
 
 ---
 

@@ -14,7 +14,7 @@ Public milestones across distribution (**Phase 1A**), optional non-custodial mon
 | **`/registry`** | **29 public MIT Lean 4 specs** (`v4.36.0`, **376,035** lines / **331** files, `0 sorry`, standard axioms only, **29/29** Zenodo DOIs, **21** Tier 2 / **8** Tier 1, **7** Palomar) |
 | **`/library`** | **12 AI agent packs** (6 Track A SOP + 6 Track B Technical; English seed + BCP-47 schema; **81/81** `verify.py` self-tests) |
 | **CLI & Action** | **5 check modes** (`pack`, `citations`, `lean`, `lean-kernel`, `semantic`) + 5-target installer (`claude`, `cursor`, `codex`, `antigravity`, `mcp`) via `uvx`/`npx` & `kpcpark/vericrate@v0.2.4` |
-| **Channels** | Cloudflare Pages (separate hosting repo), GitHub Releases, PyPI (`vericrate==0.2.4`), npm (`vericrate@0.2.4`, `@vericrate/mcp@0.2.4` SLSA), Official MCP Registry (`io.github.kpcpark/vericrate`) — published via 4-channel OIDC on `v0.2.4` tag push |
+| **Channels** | Cloudflare Pages (separate hosting repo), GitHub Releases (flat `SHA256SUMS.txt`), PyPI (`vericrate==0.2.4`), npm (`vericrate@0.2.4`, `@vericrate/mcp@0.2.4` verified `.tgz` + SLSA), Official MCP Registry (`io.github.kpcpark/vericrate`) — published via commit-SHA-pinned 4-channel OIDC (`release.yml` & `publish-mcp-registry.yml`) |
 
 ---
 
@@ -46,7 +46,7 @@ Public milestones across distribution (**Phase 1A**), optional non-custodial mon
 
 ## 4. Recent Changelog (Rolling 5 Releases)
 
-- **`v0.2.4`:** Added canonical 7-language (`en`/`ko`/`ja`/`zh`/`es`/`fr`/`de`) × 4-axis (28-rule) Tier 0 prompt-injection ruleset; shipped live Tier 2 Lean 4 kernel + GitHub OIDC showcase (`examples/lean-tier2-showcase/`, `tier2-oidc-showcase.yml`), Lake `srcDir` resolution, `receipt-file-sha256`/`receipt-digest-sha256` Action outputs, and hardened Lean 4 lexer/syntax/axiom checks; slimmed repo to minimal MIT open-core with bundled `@vericrate/mcp` fallback catalog (`catalog.fallback.json`), `--extra-packs-dir`, version-pinned installer, and 6-file/7-field CI/release guard.
+- **`v0.2.4`:** Added canonical 7-language (`en`/`ko`/`ja`/`zh`/`es`/`fr`/`de`) × 4-axis (28-rule) Tier 0 prompt-injection ruleset; shipped live Tier 2 Lean 4 kernel + GitHub OIDC showcase (`examples/lean-tier2-showcase/`, `tier2-oidc-showcase.yml`), Lake `srcDir` resolution, `receipt-file-sha256`/`receipt-digest-sha256` Action outputs, and hardened Lean 4 lexer/syntax/axiom checks; slimmed repo to minimal MIT open-core with bundled `@vericrate/mcp` fallback catalog (`catalog.fallback.json`), `--extra-packs-dir`, version-pinned installer, and 6-file/7-field CI/release guard; hardened OIDC release supply chain across `release.yml` & `publish-mcp-registry.yml` (40-char commit-SHA-pinned Actions, hash-pinned Python build, Node 24 native npm publishing verified `.tgz` artifacts with isolated OIDC/token steps, dual-SHA-256 pinned `mcp-publisher v1.8.41`, flat `SHA256SUMS.txt` checksum gates, and archive-wide schema/fallback/hygiene verification).
 - **`v0.2.3`:** Hardened Tier 0 Unicode Tag Block (`U+E0000–E007F`), Variation Selectors, and NFKC checks (CLI & browser); tightened `check lean-kernel` BOM/`section`/axiom checks; published `docs/CANONICALIZATION.md`.
 - **`v0.2.2`:** Added browser `FileReader` local file linter (512 KB cap, 0 bytes uploaded) and UTF-8 BOM / malformed-input hardening across all 12 `verify.py` parsers.
 - **`v0.2.1`:** Standardized English seed catalog with BCP-47 schema support, aligned pack parity & security scope docs, synced 4-channel OIDC metadata.

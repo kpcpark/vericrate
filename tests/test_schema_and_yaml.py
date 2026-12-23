@@ -139,10 +139,10 @@ class TestSchemaAndYaml(unittest.TestCase):
         self.assertEqual(parsed["notes"], "Line one\nLine two")
 
     def test_bundled_cli_schema_matches_root_schema(self) -> None:
-        root_schema = (ROOT / "schemas" / "verified-item.schema.json").read_text(encoding="utf-8")
+        root_schema = (ROOT / "schemas" / "verified-item.schema.json").read_bytes()
         bundled_schema = (
             ROOT / "packages" / "cli" / "vericrate_cli" / "schemas" / "verified-item.schema.json"
-        ).read_text(encoding="utf-8")
+        ).read_bytes()
         self.assertEqual(bundled_schema, root_schema)
 
 

@@ -23,7 +23,7 @@ Every figure below is verified directly against `packages/mcp/catalog.fallback.j
 | **Live Browser Quick Linter** | 100% client-side Tier 0 pre-flight on https://vericrate.pages.dev for `SKILL.md`, `vericrate.json`, and Lean 4 (`.lean`), including local file loading via browser `FileReader` (512 KB cap, UTF-8/NUL validation, extension-based mode detection, 0 bytes uploaded) |
 | **3-Tier Hybrid Verification** | **Tier 0+1** hardened Fail-Closed Safety Gate + deterministic `verify.py`, **Tier 2** `check lean-kernel` (`lake build`, `lean4checker`, `#print axioms` standard-only, Comparator, GitHub OIDC `actions/attest-build-provenance@v2` receipt), **Tier 3** `check semantic` model-neutral BYOK Open Rubric v1 (`openai` / `anthropic` / `gemini`, deterministic `prompt_sha256` & `input_sha256`, offline `--dry-run`) |
 | **Multilingual Tier 0 Scope** | Extension allowlist, path-traversal guards, Python AST blocking, Trojan Source Bidi / Unicode Tag Block (`U+E0000–E007F`) / Variation Selector (`U+FE00–FE0F`, `U+E0100–E01EF`) controls, NFKC normalization, `secrets_access: false`, and canonical SHA-256 pinning (`docs/CANONICALIZATION.md`) apply uniformly to every pack regardless of language; static `SKILL.md` prompt-injection detection uses the canonical 7-language (`en`, `ko`, `ja`, `zh`, `es`, `fr`, `de`) × 4-threat-axis (28-rule) ruleset shared between CLI and browser quick linter |
-| **Security & Automated Tests** | **169 automated open-core tests** (**151** Python tests incl. **11 adversarial attack classes** covering 50+ attack vectors: `.sh`/`.ps1`/`.js`/binaries, `../escape.py` path traversal, symlink/junction guards, `U+202E` Bidi / `U+E0000` Tag Block / Variation Selectors / NFKC fullwidth bypasses, 7-language × 4-axis prompt-injection & ReDoS checks, `getattr`/`__builtins__`/`importlib` AST bypasses, `.env`/SSH/undeclared URLs, 1-byte `bundle_sha256` tamper, `secrets_access: true`, read-only write attempts, zero-execution proof on Tier 0 failure, UTF-8 BOM & malformed-input resilience across all 12 `verify.py` scripts, Lean static & kernel lexer/syntax/`srcDir`/axiom checks, 5-mode Action runner & malformed `check semantic` JSON + **10** workspace guard tests + **8** MCP server tests) |
+| **Security & Automated Tests** | **177 automated open-core tests** (**159** Python tests incl. **11 adversarial attack classes** covering 50+ attack vectors: `.sh`/`.ps1`/`.js`/binaries, `../escape.py` path traversal, symlink/junction guards, `U+202E` Bidi / `U+E0000` Tag Block / Variation Selectors / NFKC fullwidth bypasses, 7-language × 4-axis prompt-injection & ReDoS checks, `getattr`/`__builtins__`/`importlib` AST bypasses, `.env`/SSH/undeclared URLs, 1-byte `bundle_sha256` tamper, `secrets_access: true`, read-only write attempts, zero-execution proof on Tier 0 failure, UTF-8 BOM & malformed-input resilience across all 12 `verify.py` scripts, Lean static & kernel lexer/syntax/`srcDir`/axiom checks, 5-mode Action runner & malformed `check semantic` JSON, and OIDC release supply-chain & archive-hygiene workflow tests + **10** workspace guard tests + **8** MCP server tests) |
 | **PR Auto-Verification** | Read-only `.github/workflows/pr-submission-verify.yml` (`pull_request`, `contents: read`, never `pull_request_target`) auto-auditing submitted packs & registry records for Tier 0, duplicate IDs, and duplicate SHA-256 |
 | **Agent Targets Supported** | 5 native layouts: Claude Code (`.claude/skills/<slug>/`), Cursor (`.cursor/rules/<slug>.mdc` + co-located `.cursor/rules/<slug>/verify.py` & `examples/`), Codex (`.codex/skills/<slug>/` + managed `AGENTS.md` block), Antigravity (`.agents/skills/<slug>/`), MCP (`.vericrate/mcp-config.json`) |
 | **Machine Endpoints** | `/catalog.json`, `/llms.txt`, `/sitemap.xml`, `/.well-known/vericrate.json`, `/receipts/<slug>.json`, `/badge/<slug>.svg`, `/packs/<slug>/` |
@@ -71,7 +71,7 @@ VeriCrate puts both wings on one unified JSON Schema (VerifiedItem v1), one zero
   * /library: 12 production packs (English seed catalog; community packs in any language welcome via PR) totaling 11,605 lines (10,600 lines of Python stdlib verify.py parsers + 1,005 lines of SKILL.md, 89 fixtures, 81/81 self-tests). They parse real Markdown P&L tables/CSVs (Decimal ROUND_HALF_UP), raw commercial contracts, Lean 4 repos, third-party SKILL.md/MCP JSON configs, git diffs, and citation briefs directly.
 
 - Security & release hygiene:
-  * 169 automated open-core tests (151 Python including an 11-class adversarial security suite of 50+ attack vectors + 10 workspace guard + 8 MCP server tests), plus a read-only PR auto-verification workflow (pull_request, contents: read, never pull_request_target).
+  * 177 automated open-core tests (159 Python including an 11-class adversarial security suite of 50+ attack vectors and OIDC release workflow supply-chain tests + 10 workspace guard + 8 MCP server tests), plus a read-only PR auto-verification workflow (pull_request, contents: read, never pull_request_target).
   * Zero-secret OIDC releases across PyPI (vericrate==0.2.4), npm (vericrate@0.2.4 & @vericrate/mcp@0.2.4 with SLSA provenance), and Official MCP Registry (io.github.kpcpark/vericrate).
   * Live client-side browser linter on the homepage supporting paste or local file loading (FileReader, 512 KB cap, UTF-8/NUL checks, astral-plane codePointAt Unicode & NFKC checks) for SKILL.md, vericrate.json, and Lean 4 (.lean) with 0 bytes uploaded.
 
@@ -116,7 +116,7 @@ Most shared `SKILL.md` files and agent rules are copied from unpinned repos with
    - **Extension allowlist:** Blocks `.sh`, `.ps1`, `.js`, `.mjs`, executables, and disguised NUL/invalid-UTF-8 binaries.
    - **Hardened Python AST blocker:** Blocks `subprocess`, `os.system`, `eval`/`exec`, `getattr`/`__builtins__`/`importlib`/`operator.attrgetter` obfuscation, `.env`/SSH key reads, and file writes under `filesystem: read-only`.
    - **Hidden Unicode & NFKC injection scan:** Catches `U+202E` Bidi Trojan Source, Unicode Tag Block (`U+E0000–E007F`), and Variation Selectors (`U+FE00–FE0F`, `U+E0100–E01EF`) in both `SKILL.md` and `verify.py`, plus NFKC-normalized pipe-to-shell exfil and 7-language (`en`/`ko`/`ja`/`zh`/`es`/`fr`/`de`) prompt-injection rules.
-   - **Zero-execution guarantee:** Verified by adversarial tests (151 Python tests incl. 11 attack classes, plus 10 workspace guard and 8 MCP server tests) that `verify.py` never executes if any Tier 0 Safety or Schema check fails.
+   - **Zero-execution guarantee:** Verified by adversarial tests (159 Python tests incl. 11 attack classes, plus 10 workspace guard and 8 MCP server tests) that `verify.py` never executes if any Tier 0 Safety or Schema check fails.
    - You can also paste or load any local `SKILL.md`, `vericrate.json`, or `.lean` file (via browser `FileReader`, 512 KB cap, UTF-8/NUL validation) directly on the homepage with 0 bytes uploaded.
 
 3. **12 production packs (`10,600` lines of stdlib `verify.py` + `1,005` lines of `SKILL.md`, `89` fixtures, `81/81` self-tests; English seed catalog, community packs in any language welcome via PR):**
@@ -235,7 +235,7 @@ https://vericrate.pages.dev
 ```text
 Shared agent skill packs rarely have security gates or hash pins.
 
-VeriCrate v0.2.4 Tier 0 (169 tests, 11 attack classes):
+VeriCrate v0.2.4 Tier 0 (177 tests, 11 attack classes):
 - Extension allowlist (no .sh/.ps1/.js/binaries)
 - Python AST blocker (no RCE/getattr/__builtins__/.env)
 - 7-lang injection, Bidi/Tag/VS & NFKC
@@ -318,7 +318,7 @@ During installation, the CLI fetches `catalog.json`, downloads every canonical b
 
 ## 2. Hardened Tier 0 Safety Gate (Verified by 11 Adversarial Attack Classes)
 
-Before indexing or executing a single line of a pack's `verify.py`, `vericrate check pack <dir>` enforces a Fail-Closed Tier 0 Safety & Schema Gate backed by **169 automated open-core tests** (**151** Python tests including **11 dedicated adversarial attack classes** covering 50+ bypass scenarios, **10** workspace guard tests, and **8** MCP server tests):
+Before indexing or executing a single line of a pack's `verify.py`, `vericrate check pack <dir>` enforces a Fail-Closed Tier 0 Safety & Schema Gate backed by **177 automated open-core tests** (**159** Python tests including **11 dedicated adversarial attack classes** covering 50+ bypass scenarios and OIDC release workflow security checks, **10** workspace guard tests, and **8** MCP server tests):
 
 - **Strict file-type allowlist & binary guard:** Rejects `.sh`, `.ps1`, `.js`, `.mjs`, `.exe`, `.bin`, and disguised binary/NUL or invalid-UTF-8 payloads inside text extensions.
 - **Path-traversal guard:** Rejects `../` or absolute paths in `payload.entrypoint`, `payload.files`, symlinks, and remote/gated bundles (normative spec in `docs/CANONICALIZATION.md`).

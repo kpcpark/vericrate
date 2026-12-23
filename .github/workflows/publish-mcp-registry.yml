@@ -5,22 +5,97 @@ on:
 
 permissions:
   contents: read
-  id-token: write
 
 jobs:
   publish-mcp-registry:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - name: Install mcp-publisher CLI
+      - name: Verify server.json, @vericrate/mcp & server.mjs parity
+        env:
+          GITHUB_REF: ${{ github.ref }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re
+          from pathlib import Path
+
+          pkg = json.loads(Path("packages/mcp/package.json").read_text(encoding="utf-8"))
+          srv = json.loads(Path("server.json").read_text(encoding="utf-8"))
+          mcp_srv_text = Path("packages/mcp/server.mjs").read_text(encoding="utf-8")
+          m_srv = re.search(
+              r'export\s+const\s+SERVER_INFO\s*=\s*\{[^}]*\bversion\s*:\s*"([^"]+)"',
+              mcp_srv_text,
+              flags=re.DOTALL,
+          )
+          assert m_srv, "Could not find SERVER_INFO.version in packages/mcp/server.mjs"
+          mcp_srv_ver = m_srv.group(1)
+
+          ver = pkg["version"]
+          assert isinstance(ver, str) and ver and ver.strip() == ver, f"Invalid package version: {ver!r}"
+          assert mcp_srv_ver == ver, f"packages/mcp/server.mjs SERVER_INFO.version ({mcp_srv_ver}) != {ver}"
+          assert srv["version"] == ver, f"server.json version ({srv['version']}) != {ver}"
+          assert srv["packages"][0]["version"] == ver, (
+              f"server.json packages[0].version ({srv['packages'][0]['version']}) != {ver}"
+          )
+          assert isinstance(srv.get("name"), str) and srv["name"], "server.json missing non-empty name"
+          assert pkg.get("mcpName") == srv["name"], (
+              f"mcpName mismatch: {pkg.get('mcpName')!r} != {srv.get('name')!r}"
+          )
+          assert isinstance(pkg.get("name"), str) and pkg["name"], "packages/mcp/package.json missing non-empty name"
+          assert srv["packages"][0].get("identifier") == pkg["name"], (
+              f"identifier mismatch: {srv['packages'][0].get('identifier')!r} != {pkg.get('name')!r}"
+          )
+
+          ref = os.environ.get("GITHUB_REF", "")
+          ref_name = os.environ.get("GITHUB_REF_NAME", "")
+          if ref.startswith("refs/tags/v"):
+              tag_ver = ref_name.removeprefix("v")
+              assert ver == tag_ver, f"Git tag {ref_name} does not match manifest version {ver}"
+          print(f"Verified server.json, @vericrate/mcp & server.mjs parity for v{ver}")
+          PY
+
+      - name: Install pinned mcp-publisher CLI (SHA-256 verified)
         run: |
           set -euo pipefail
-          curl -fsSL "https://github.com/modelcontextprotocol/registry/releases/latest/download/mcp-publisher_linux_amd64.tar.gz" \
-            | tar -xz mcp-publisher
-          chmod +x ./mcp-publisher
-          ./mcp-publisher --version || ./mcp-publisher --help | head -n 5
+          TMP_DIR="$(mktemp -d)"
+          trap 'rm -rf "$TMP_DIR"' EXIT
+          MCP_PUBLISHER_VERSION="v1.8.41"
+          MCP_PUBLISHER_TGZ_SHA256="19c312e8ca959461cdcd66dd64439a0cbfba0ba0ad546faf9ab2b69d66955821"
+          MCP_PUBLISHER_BIN_SHA256="1baf73e16ad551d126967dbc4d87b7ea68f1a91df3dfcc5b91e58732a8ac2eef"
+          ARCHIVE_PATH="${TMP_DIR}/mcp-publisher_linux_amd64.tar.gz"
+          curl --proto '=https' --tlsv1.2 --connect-timeout 15 --max-time 120 -fsSL \
+            "https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}/mcp-publisher_linux_amd64.tar.gz" \
+            -o "$ARCHIVE_PATH"
+          printf '%s  %s\n' "$MCP_PUBLISHER_TGZ_SHA256" "$ARCHIVE_PATH" | sha256sum -c -
+          tar --no-same-owner --no-same-permissions -xzf "$ARCHIVE_PATH" -C "$TMP_DIR" mcp-publisher
+          if [ ! -f "${TMP_DIR}/mcp-publisher" ] || [ -L "${TMP_DIR}/mcp-publisher" ]; then
+            echo "::error::Extracted mcp-publisher is not a regular file"
+            exit 1
+          fi
+          printf '%s  %s\n' "$MCP_PUBLISHER_BIN_SHA256" "${TMP_DIR}/mcp-publisher" | sha256sum -c -
+          rm -f ./mcp-publisher
+          install -m 0755 "${TMP_DIR}/mcp-publisher" ./mcp-publisher
+          if ! VERSION_OUTPUT="$(./mcp-publisher --version 2>&1)"; then
+            rm -f ./mcp-publisher
+            echo "::error::mcp-publisher --version failed: ${VERSION_OUTPUT}"
+            exit 1
+          fi
+          printf '%s\n' "$VERSION_OUTPUT"
+          EXPECTED_VER="${MCP_PUBLISHER_VERSION#v}"
+          case "$VERSION_OUTPUT" in
+            *"mcp-publisher ${EXPECTED_VER} "*|*"mcp-publisher ${EXPECTED_VER}"|*"mcp-publisher ${EXPECTED_VER}"$'\n'*) ;;
+            *)
+              rm -f ./mcp-publisher
+              echo "::error::Unexpected mcp-publisher version output: ${VERSION_OUTPUT}"
+              exit 1
+              ;;
+          esac
 
       - name: Validate server.json
         run: ./mcp-publisher validate

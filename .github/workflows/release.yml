@@ -16,17 +16,17 @@ jobs:
       contents: write
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
 
-      - name: Set up Node.js 22
-        uses: actions/setup-node@v4
+      - name: Set up Node.js 24
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: "22"
+          node-version: "24"
 
       - name: Verify version parity across all 6 release files (7 fields)
         env:
@@ -39,14 +39,41 @@ jobs:
 
           py_ver = tomllib.loads(Path("packages/cli/pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
           init_text = Path("packages/cli/vericrate_cli/__init__.py").read_text(encoding="utf-8")
-          init_ver = re.search(r'__version__\s*=\s*"([^"]+)"', init_text).group(1)
-          cli_npm_ver = json.loads(Path("packages/cli/package.json").read_text(encoding="utf-8"))["version"]
-          mcp_npm_ver = json.loads(Path("packages/mcp/package.json").read_text(encoding="utf-8"))["version"]
+          m_init = re.search(r'__version__\s*=\s*"([^"]+)"', init_text)
+          assert m_init, "Could not find __version__ in packages/cli/vericrate_cli/__init__.py"
+          init_ver = m_init.group(1)
+
+          cli_pkg = json.loads(Path("packages/cli/package.json").read_text(encoding="utf-8"))
+          cli_npm_ver = cli_pkg["version"]
+          mcp_pkg = json.loads(Path("packages/mcp/package.json").read_text(encoding="utf-8"))
+          mcp_npm_ver = mcp_pkg["version"]
+
           mcp_srv_text = Path("packages/mcp/server.mjs").read_text(encoding="utf-8")
-          mcp_srv_ver = re.search(r'version:\s*"([^"]+)"', mcp_srv_text).group(1)
+          m_srv = re.search(
+              r'export\s+const\s+SERVER_INFO\s*=\s*\{[^}]*\bversion\s*:\s*"([^"]+)"',
+              mcp_srv_text,
+              flags=re.DOTALL,
+          )
+          assert m_srv, "Could not find SERVER_INFO.version in packages/mcp/server.mjs"
+          mcp_srv_ver = m_srv.group(1)
+
           srv_json = json.loads(Path("server.json").read_text(encoding="utf-8"))
           srv_ver = srv_json["version"]
-          srv_pkg_ver = srv_json["packages"][0]["version"]
+          srv_pkg0 = srv_json["packages"][0]
+          srv_pkg_ver = srv_pkg0["version"]
+
+          assert isinstance(srv_json.get("name"), str) and srv_json["name"], (
+              "server.json missing non-empty name"
+          )
+          assert mcp_pkg.get("mcpName") == srv_json["name"], (
+              f"mcpName mismatch: packages/mcp/package.json ({mcp_pkg.get('mcpName')!r}) != server.json ({srv_json.get('name')!r})"
+          )
+          assert isinstance(mcp_pkg.get("name"), str) and mcp_pkg["name"], (
+              "packages/mcp/package.json missing non-empty name"
+          )
+          assert srv_pkg0.get("identifier") == mcp_pkg["name"], (
+              f"MCP package identifier mismatch: server.json packages[0].identifier ({srv_pkg0.get('identifier')!r}) != packages/mcp/package.json name ({mcp_pkg.get('name')!r})"
+          )
 
           versions = {
               "packages/cli/pyproject.toml": py_ver,
@@ -61,13 +88,14 @@ jobs:
           unique = set(versions.values())
           assert len(unique) == 1, f"Version mismatch across manifests: {versions}"
           ver = next(iter(unique))
+          assert isinstance(ver, str) and ver and ver.strip() == ver, f"Invalid release version: {ver!r}"
 
           ref = os.environ.get("GITHUB_REF", "")
           ref_name = os.environ.get("GITHUB_REF_NAME", "")
           if ref.startswith("refs/tags/v"):
               tag_ver = ref_name.removeprefix("v")
               assert ver == tag_ver, f"Git tag {ref_name} does not match manifest version {ver}"
-          print(f"Verified consistent release version across 6 files / 7 fields: {ver}")
+          print(f"Verified consistent release version across 6 files / 7 fields + MCP identity: {ver}")
           PY
 
       - name: Run full verification suite before packaging
@@ -102,36 +130,320 @@ jobs:
 
       - name: Build Python sdist & wheel (vericrate)
         run: |
+          set -euo pipefail
           mkdir -p release-artifacts/pypi
-          python -m pip install --upgrade pip build
-          python -m build packages/cli --outdir release-artifacts/pypi
+          BUILD_REQ="$(mktemp)"
+          trap 'rm -f "$BUILD_REQ"; rm -rf packages/cli/vericrate.egg-info' EXIT
+          cat <<'REQ' > "$BUILD_REQ"
+          build==1.6.1 --hash=sha256:ecd351a4be9d35a9eaaba244a7687143c9c7d4aea6ac964e7e7ddab20cbcf4e7
+          packaging==26.4 --hash=sha256:81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2
+          pyproject_hooks==1.3.3 --hash=sha256:5fc53fdac9f7bd63fbcdc868fb5f90b4784d78a53a3d3388cd738b807441a20b
+          setuptools==84.2.1 --hash=sha256:ca140b45d5325a9478f880e351484f62fef15f336462e449ca0c03c873d589c2
+          REQ
+          python -m pip install --no-input --disable-pip-version-check --only-binary=:all: --require-hashes -r "$BUILD_REQ"
+          python -m build --no-isolation packages/cli --outdir release-artifacts/pypi
 
       - name: Pack npm tarballs (vericrate & @vericrate/mcp)
         run: |
+          set -euo pipefail
           mkdir -p release-artifacts/npm
           (cd packages/cli && npm pack --pack-destination ../../release-artifacts/npm)
           (cd packages/mcp && npm pack --pack-destination ../../release-artifacts/npm)
-          python - <<'PY'
-          import tarfile
-          from pathlib import Path
 
-          mcp_tarballs = sorted(Path("release-artifacts/npm").glob("vericrate-mcp-*.tgz"))
-          assert len(mcp_tarballs) == 1, f"Expected 1 @vericrate/mcp tarball, found: {mcp_tarballs}"
-          with tarfile.open(mcp_tarballs[0], "r:gz") as tf:
-              members = set(tf.getnames())
-          assert "package/catalog.fallback.json" in members, (
-              f"Missing package/catalog.fallback.json in {mcp_tarballs[0].name}: {sorted(members)}"
+      - name: Verify built PyPI & npm archives (schemas, fallback catalog & hygiene)
+        run: |
+          python - <<'PY'
+          import fnmatch, json, stat, tarfile, tomllib, zipfile
+          from pathlib import Path, PurePosixPath
+
+          py_ver = tomllib.loads(Path("packages/cli/pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+          cli_npm_ver = json.loads(Path("packages/cli/package.json").read_text(encoding="utf-8"))["version"]
+          mcp_npm_ver = json.loads(Path("packages/mcp/package.json").read_text(encoding="utf-8"))["version"]
+          assert py_ver == cli_npm_ver == mcp_npm_ver, (
+              f"Manifest version mismatch during archive verification: {(py_ver, cli_npm_ver, mcp_npm_ver)}"
           )
-          print(f"Verified package/catalog.fallback.json inside {mcp_tarballs[0].name}.")
+          ver = py_ver
+
+          schema_dir = Path("packages/cli/vericrate_cli/schemas")
+          expected_schemas = sorted(p.name for p in schema_dir.glob("*.json"))
+          assert expected_schemas, f"No schema JSON files found under {schema_dir}"
+          for required in ("verified-item.schema.json", "tier0-prompt-injection-rules.json"):
+              assert required in expected_schemas, f"Missing required CLI schema source: {required}"
+
+          root_schema_dir = Path("schemas")
+          root_schemas = sorted(p.name for p in root_schema_dir.glob("*.json"))
+          assert root_schemas, f"No root schema JSON files found under {root_schema_dir}"
+          assert "verified-item.schema.json" in root_schemas, "Missing root schemas/verified-item.schema.json"
+          for name in root_schemas:
+              root_path = root_schema_dir / name
+              assert root_path.is_file() and not root_path.is_symlink(), f"Invalid root schema: {root_path}"
+              cli_path = schema_dir / name
+              assert cli_path.is_file() and not cli_path.is_symlink(), (
+                  f"Root schema {root_path} missing from CLI schemas dir {schema_dir}"
+              )
+              assert root_path.read_bytes() == cli_path.read_bytes(), (
+                  f"Root {root_path} differs from {cli_path}"
+              )
+
+          expected_bytes = {}
+          for name in expected_schemas:
+              schema_path = schema_dir / name
+              assert schema_path.is_file() and not schema_path.is_symlink(), f"Invalid CLI schema file: {schema_path}"
+              raw = schema_path.read_bytes()
+              assert raw, f"Empty schema file: {schema_path}"
+              assert not raw.startswith(b"\xef\xbb\xbf"), f"UTF-8 BOM disallowed in schema file: {schema_path}"
+              json.loads(raw.decode("utf-8"))
+              expected_bytes[name] = raw
+
+          fb_source = Path("packages/mcp/catalog.fallback.json")
+          assert fb_source.is_file() and not fb_source.is_symlink(), f"Invalid fallback catalog source: {fb_source}"
+          expected_fb = fb_source.read_bytes()
+          assert expected_fb, f"Empty fallback catalog source: {fb_source}"
+          assert not expected_fb.startswith(b"\xef\xbb\xbf"), f"UTF-8 BOM disallowed in {fb_source}"
+          json.loads(expected_fb.decode("utf-8"))
+
+          def normalize_safe_member(raw_name: str, archive_name: str) -> PurePosixPath:
+              assert raw_name, f"Empty member name in {archive_name}"
+              assert "\x00" not in raw_name, f"NUL byte in member {raw_name!r} in {archive_name}"
+              assert not raw_name.startswith("/"), f"Absolute path member {raw_name!r} in {archive_name}"
+              assert "\\" not in raw_name, f"Backslash path member {raw_name!r} in {archive_name}"
+              p = PurePosixPath(raw_name)
+              assert not p.is_absolute(), f"Absolute path member {raw_name!r} in {archive_name}"
+              assert p.parts, f"Empty normalized path {raw_name!r} in {archive_name}"
+              assert ".." not in p.parts, f"Path traversal member {raw_name!r} in {archive_name}"
+              assert not any(":" in part for part in p.parts), (
+                  f"Colon/drive-letter path member {raw_name!r} in {archive_name}"
+              )
+              return p
+
+          def assert_member_hygiene(p: PurePosixPath, archive_name: str) -> None:
+              for part in p.parts:
+                  low = part.lower()
+                  assert low not in (".agents", "tmp", ".git"), (
+                      f"Forbidden clean-room/temp member {p.as_posix()!r} in {archive_name}"
+                  )
+                  assert not ((low == ".env" or low.startswith(".env.")) and low != ".env.example"), (
+                      f"Forbidden secret .env member {p.as_posix()!r} in {archive_name}"
+                  )
+                  assert not low.endswith((".pem", ".key", ".p12")), (
+                      f"Forbidden key/cert member {p.as_posix()!r} in {archive_name}"
+                  )
+                  assert not low.endswith("-bundle.json"), (
+                      f"Forbidden gated bundle member {p.as_posix()!r} in {archive_name}"
+                  )
+
+          def assert_no_file_shadows_dir(
+              all_paths: list[PurePosixPath], file_paths: set[str], archive_name: str
+          ) -> None:
+              folded_files = {fp.casefold() for fp in file_paths}
+              for p in all_paths:
+                  for parent in p.parents:
+                      if parent.parts and parent.as_posix().casefold() in folded_files:
+                          raise AssertionError(
+                              f"File member {parent.as_posix()!r} shadows parent directory of {p.as_posix()!r} in {archive_name}"
+                          )
+
+          # --- Verify exact built PyPI artifact filenames ---
+          pypi_dir = Path("release-artifacts/pypi")
+          pypi_entries = sorted(pypi_dir.iterdir())
+          assert len(pypi_entries) == 2, f"Expected exactly 2 PyPI artifacts in {pypi_dir}, found: {[p.name for p in pypi_entries]}"
+          for entry in pypi_entries:
+              assert entry.is_file() and not entry.is_symlink(), f"Non-regular PyPI artifact: {entry}"
+          wheels = [p for p in pypi_entries if fnmatch.fnmatch(p.name, f"vericrate-{ver}-*.whl")]
+          assert len(wheels) == 1, f"Expected 1 wheel matching vericrate-{ver}-*.whl, found: {[p.name for p in pypi_entries]}"
+          wheel_path = wheels[0]
+          sdist_path = pypi_dir / f"vericrate-{ver}.tar.gz"
+          assert sdist_path in pypi_entries, (
+              f"Expected sdist {sdist_path.name} in {pypi_dir}, found: {[p.name for p in pypi_entries]}"
+          )
+
+          # --- Inspect PyPI wheel archive-wide ---
+          with zipfile.ZipFile(wheel_path, "r") as zf:
+              bad_member = zf.testzip()
+              assert bad_member is None, f"Corrupted zip member {bad_member!r} in {wheel_path.name}"
+              seen_wheel: set[str] = set()
+              seen_wheel_folded: set[str] = set()
+              wheel_all_paths: list[PurePosixPath] = []
+              wheel_file_paths: set[str] = set()
+              wheel_schema_entries = {}
+              for zi in zf.infolist():
+                  p = normalize_safe_member(zi.filename, wheel_path.name)
+                  norm = p.as_posix()
+                  folded = norm.casefold()
+                  assert norm not in seen_wheel, f"Duplicate wheel member {zi.filename!r} in {wheel_path.name}"
+                  assert folded not in seen_wheel_folded, (
+                      f"Case-colliding wheel member {zi.filename!r} in {wheel_path.name}"
+                  )
+                  seen_wheel.add(norm)
+                  seen_wheel_folded.add(folded)
+                  wheel_all_paths.append(p)
+                  assert_member_hygiene(p, wheel_path.name)
+
+                  mode = zi.external_attr >> 16
+                  fmt = stat.S_IFMT(mode)
+                  if zi.is_dir():
+                      assert fmt in (0, stat.S_IFDIR), (
+                          f"Non-directory file mode {oct(mode)} on directory entry {zi.filename!r} in {wheel_path.name}"
+                      )
+                      assert zi.file_size == 0 and zf.read(zi) == b"", (
+                          f"Non-empty directory entry {zi.filename!r} (size={zi.file_size}) in {wheel_path.name}"
+                      )
+                  else:
+                      assert fmt in (0, stat.S_IFREG), (
+                          f"Non-regular file mode {oct(mode)} for {zi.filename!r} in {wheel_path.name}"
+                      )
+                      wheel_file_paths.add(norm)
+
+                  if p.parts[:2] != ("vericrate_cli", "schemas"):
+                      continue
+                  if zi.is_dir() and len(p.parts) == 2:
+                      continue
+                  assert len(p.parts) == 3, f"Unexpected nested wheel schema member {zi.filename!r} in {wheel_path.name}"
+                  assert not zi.is_dir(), f"Unexpected directory under vericrate_cli/schemas/: {zi.filename!r}"
+                  wheel_schema_entries[p.parts[2]] = zi
+
+              assert_no_file_shadows_dir(wheel_all_paths, wheel_file_paths, wheel_path.name)
+              assert set(wheel_schema_entries.keys()) == set(expected_bytes.keys()), (
+                  f"Wheel schemas mismatch in {wheel_path.name}: "
+                  f"found={sorted(wheel_schema_entries)}, expected={sorted(expected_bytes)}"
+              )
+              for name, raw in expected_bytes.items():
+                  assert zf.read(wheel_schema_entries[name]) == raw, (
+                      f"Content mismatch for vericrate_cli/schemas/{name} in {wheel_path.name}"
+                  )
+
+          def inspect_tarball(
+              archive_path: Path, expected_root: str
+          ) -> tuple[tarfile.TarFile, dict[str, tarfile.TarInfo], dict[str, tarfile.TarInfo]]:
+              tf = tarfile.open(archive_path, "r:gz")
+              try:
+                  seen: set[str] = set()
+                  seen_folded: set[str] = set()
+                  all_paths: list[PurePosixPath] = []
+                  files: dict[str, tarfile.TarInfo] = {}
+                  dirs: dict[str, tarfile.TarInfo] = {}
+                  for m in tf.getmembers():
+                      p = normalize_safe_member(m.name, archive_path.name)
+                      norm = p.as_posix()
+                      folded = norm.casefold()
+                      assert norm not in seen, f"Duplicate tar member {m.name!r} in {archive_path.name}"
+                      assert folded not in seen_folded, (
+                          f"Case-colliding tar member {m.name!r} in {archive_path.name}"
+                      )
+                      seen.add(norm)
+                      seen_folded.add(folded)
+                      all_paths.append(p)
+                      assert_member_hygiene(p, archive_path.name)
+                      assert m.isfile() or m.isdir(), (
+                          f"Non-regular/non-directory tar member {m.name!r} (type={m.type!r}) in {archive_path.name}"
+                      )
+                      assert p.parts[0] == expected_root, (
+                          f"Unexpected archive root {p.parts[0]!r} for member {m.name!r} in {archive_path.name} "
+                          f"(expected {expected_root!r})"
+                      )
+                      if m.isfile():
+                          files[norm] = m
+                      else:
+                          assert m.size == 0, (
+                              f"Non-empty directory tar member {m.name!r} (size={m.size}) in {archive_path.name}"
+                          )
+                          dirs[norm] = m
+                  assert_no_file_shadows_dir(all_paths, set(files.keys()), archive_path.name)
+                  return tf, files, dirs
+              except BaseException:
+                  tf.close()
+                  raise
+
+          def verify_tar_schemas(
+              tf: tarfile.TarFile,
+              archive_name: str,
+              label: str,
+              schema_prefix: tuple[str, ...],
+              files: dict[str, tarfile.TarInfo],
+              dirs: dict[str, tarfile.TarInfo],
+          ) -> None:
+              prefix_len = len(schema_prefix)
+              for d_norm in dirs:
+                  parts = PurePosixPath(d_norm).parts
+                  if parts[:prefix_len] == schema_prefix and len(parts) > prefix_len:
+                      raise AssertionError(
+                          f"Unexpected directory under {'/'.join(schema_prefix)}/: {d_norm!r} in {archive_name}"
+                      )
+              schema_entries = {}
+              for f_norm, m in files.items():
+                  parts = PurePosixPath(f_norm).parts
+                  if parts[:prefix_len] != schema_prefix:
+                      continue
+                  assert len(parts) == prefix_len + 1, (
+                      f"Unexpected nested {label} schema entry {m.name!r} in {archive_name}"
+                  )
+                  schema_entries[parts[prefix_len]] = m
+              assert set(schema_entries.keys()) == set(expected_bytes.keys()), (
+                  f"{label} schemas mismatch in {archive_name}: "
+                  f"found={sorted(schema_entries)}, expected={sorted(expected_bytes)}"
+              )
+              for name, raw in expected_bytes.items():
+                  extracted = tf.extractfile(schema_entries[name])
+                  assert extracted is not None and extracted.read() == raw, (
+                      f"Content mismatch for {'/'.join(schema_prefix)}/{name} in {archive_name}"
+                  )
+
+          # --- Inspect PyPI sdist archive-wide ---
+          sdist_root = f"vericrate-{ver}"
+          tf, sdist_files, sdist_dirs = inspect_tarball(sdist_path, sdist_root)
+          with tf:
+              verify_tar_schemas(
+                  tf, sdist_path.name, "Sdist", (sdist_root, "vericrate_cli", "schemas"), sdist_files, sdist_dirs
+              )
+
+          # --- Verify exact built npm artifact filenames ---
+          npm_dir = Path("release-artifacts/npm")
+          npm_entries = sorted(npm_dir.iterdir())
+          assert len(npm_entries) == 2, f"Expected exactly 2 npm tarballs in {npm_dir}, found: {[p.name for p in npm_entries]}"
+          for entry in npm_entries:
+              assert entry.is_file() and not entry.is_symlink(), f"Non-regular npm artifact: {entry}"
+          cli_tgz = npm_dir / f"vericrate-{ver}.tgz"
+          mcp_tgz = npm_dir / f"vericrate-mcp-{ver}.tgz"
+          assert cli_tgz in npm_entries and mcp_tgz in npm_entries, (
+              f"Expected {cli_tgz.name} and {mcp_tgz.name} in {npm_dir}, found: {[p.name for p in npm_entries]}"
+          )
+
+          # --- Inspect CLI npm tarball archive-wide ---
+          tf, cli_files, cli_dirs = inspect_tarball(cli_tgz, "package")
+          with tf:
+              verify_tar_schemas(
+                  tf, cli_tgz.name, "CLI tarball", ("package", "vericrate_cli", "schemas"), cli_files, cli_dirs
+              )
+
+          # --- Inspect MCP npm tarball archive-wide ---
+          tf, mcp_files, _ = inspect_tarball(mcp_tgz, "package")
+          with tf:
+              assert "package/server.mjs" in mcp_files, (
+                  f"Missing package/server.mjs in {mcp_tgz.name}"
+              )
+              assert "package/catalog.fallback.json" in mcp_files, (
+                  f"Missing package/catalog.fallback.json in {mcp_tgz.name}"
+              )
+              extracted_fb = tf.extractfile(mcp_files["package/catalog.fallback.json"])
+              assert extracted_fb is not None and extracted_fb.read() == expected_fb, (
+                  f"Content mismatch for package/catalog.fallback.json in {mcp_tgz.name}"
+              )
+
+          print(
+              f"Verified schemas/*.json ({', '.join(expected_schemas)}), fallback catalog & archive-wide hygiene "
+              f"across {wheel_path.name}, {sdist_path.name}, {cli_tgz.name}, and {mcp_tgz.name}."
+          )
           PY
 
       - name: Generate SHA256SUMS.txt
         run: |
-          (cd release-artifacts && sha256sum pypi/* npm/* > SHA256SUMS.txt)
+          set -euo pipefail
+          (cd release-artifacts/pypi && sha256sum -- *) > release-artifacts/SHA256SUMS.txt
+          (cd release-artifacts/npm && sha256sum -- *) >> release-artifacts/SHA256SUMS.txt
           cat release-artifacts/SHA256SUMS.txt
 
       - name: Upload release artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: vericrate-release-artifacts
           path: release-artifacts/
@@ -167,20 +479,56 @@ jobs:
       id-token: write
     steps:
       - name: Download built PyPI distributions
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: vericrate-release-artifacts
           path: release-artifacts
 
+      - name: Verify PyPI artifact SHA-256 checksums
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          VER="${TAG_NAME#v}"
+          SDIST="vericrate-${VER}.tar.gz"
+          shopt -s nullglob dotglob
+          ALL_PYPI=(release-artifacts/pypi/*)
+          test "${#ALL_PYPI[@]}" -eq 2
+          WHEELS=(release-artifacts/pypi/vericrate-"${VER}"-*.whl)
+          test "${#WHEELS[@]}" -eq 1
+          WHL="$(basename -- "${WHEELS[0]}")"
+          test -f "release-artifacts/pypi/${WHL}" && test ! -L "release-artifacts/pypi/${WHL}"
+          test -f "release-artifacts/pypi/${SDIST}" && test ! -L "release-artifacts/pypi/${SDIST}"
+          test -f "release-artifacts/SHA256SUMS.txt" && test ! -L "release-artifacts/SHA256SUMS.txt"
+          test "$(tr -cd '\r' < release-artifacts/SHA256SUMS.txt | wc -c)" -eq 0
+          SUMS_FILE="$(mktemp)"
+          trap 'rm -f "$SUMS_FILE"' EXIT
+          awk -v a="$WHL" -v b="$SDIST" '
+            BEGIN { bad = 0; total = 0 }
+            {
+              total++
+              hash = substr($0, 1, 64)
+              sep = substr($0, 65, 2)
+              name = substr($0, 67)
+              if (length(hash) != 64 || hash !~ /^[0-9a-f]+$/ || sep != "  " || name !~ /^[A-Za-z0-9._+-]+$/) {
+                bad = 1
+                next
+              }
+              if (name == a || name == b) { seen[name]++; print }
+            }
+            END { if (bad || total != 4 || seen[a] != 1 || seen[b] != 1) exit 1 }
+          ' release-artifacts/SHA256SUMS.txt > "$SUMS_FILE"
+          (cd release-artifacts/pypi && sha256sum -c -) < "$SUMS_FILE"
+
       - name: Determine PyPI publish mode
         id: check-pypi
         env:
-          PYPI_API_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
+          PYPI_TOKEN_PRESENT: ${{ secrets.PYPI_API_TOKEN != '' }}
           ENABLE_OIDC: ${{ vars.ENABLE_PYPI_TRUSTED_PUBLISHING }}
         run: |
           if [ "${ENABLE_OIDC:-}" = "true" ]; then
             echo "mode=oidc" >> "$GITHUB_OUTPUT"
-          elif [ -n "${PYPI_API_TOKEN:-}" ]; then
+          elif [ "${PYPI_TOKEN_PRESENT:-}" = "true" ]; then
             echo "mode=token" >> "$GITHUB_OUTPUT"
           else
             echo "mode=skip" >> "$GITHUB_OUTPUT"
@@ -194,13 +542,13 @@ jobs:
 
       - name: Publish vericrate to PyPI via OIDC Trusted Publishing
         if: steps.check-pypi.outputs.mode == 'oidc'
-        uses: pypa/gh-action-pypi-publish@release/v1
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1 (v1.14.3)
         with:
           packages-dir: release-artifacts/pypi/
 
       - name: Publish vericrate to PyPI via API token
         if: steps.check-pypi.outputs.mode == 'token'
-        uses: pypa/gh-action-pypi-publish@release/v1
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1 (v1.14.3)
         with:
           password: ${{ secrets.PYPI_API_TOKEN }}
           packages-dir: release-artifacts/pypi/
@@ -213,16 +561,19 @@ jobs:
       contents: read
       id-token: write
     outputs:
-      published: ${{ steps.npm-publish.outputs.published }}
+      published: ${{ steps.npm-publish-oidc.outputs.published || steps.npm-publish-token.outputs.published }}
       mode: ${{ steps.check-npm.outputs.mode }}
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Set up Node.js 22
-        uses: actions/setup-node@v4
+      - name: Set up Node.js 24
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: "22"
+          node-version: "24"
+
+      - name: Download built npm tarballs
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: vericrate-release-artifacts
+          path: release-artifacts
 
       - name: Determine npm publish mode (OIDC Trusted Publishing preferred)
         id: check-npm
@@ -244,34 +595,84 @@ jobs:
             echo "Skipping npm publish: neither OIDC nor NPM_TOKEN configured."
           fi
 
-      - name: Upgrade npm CLI (>= 11.5.1 required for OIDC Trusted Publishing)
-        if: steps.check-npm.outputs.mode == 'oidc'
-        run: |
-          npm install -g npm@latest
-          npm --version
-
-      - name: Publish vericrate and @vericrate/mcp via npm OIDC Trusted Publishing
-        id: npm-publish
-        if: steps.check-npm.outputs.mode != 'skip'
+      - name: Verify npm tarball SHA-256 checksums and CLI floor
         env:
-          PUBLISH_MODE: ${{ steps.check-npm.outputs.mode }}
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          VER="${TAG_NAME#v}"
+          CLI_TGZ="vericrate-${VER}.tgz"
+          MCP_TGZ="vericrate-mcp-${VER}.tgz"
+          shopt -s nullglob dotglob
+          ALL_NPM=(release-artifacts/npm/*)
+          test "${#ALL_NPM[@]}" -eq 2
+          test -f "release-artifacts/npm/${CLI_TGZ}" && test ! -L "release-artifacts/npm/${CLI_TGZ}"
+          test -f "release-artifacts/npm/${MCP_TGZ}" && test ! -L "release-artifacts/npm/${MCP_TGZ}"
+          test -f "release-artifacts/SHA256SUMS.txt" && test ! -L "release-artifacts/SHA256SUMS.txt"
+          test "$(tr -cd '\r' < release-artifacts/SHA256SUMS.txt | wc -c)" -eq 0
+          SUMS_FILE="$(mktemp)"
+          trap 'rm -f "$SUMS_FILE"' EXIT
+          awk -v a="$CLI_TGZ" -v b="$MCP_TGZ" '
+            BEGIN { bad = 0; total = 0 }
+            {
+              total++
+              hash = substr($0, 1, 64)
+              sep = substr($0, 65, 2)
+              name = substr($0, 67)
+              if (length(hash) != 64 || hash !~ /^[0-9a-f]+$/ || sep != "  " || name !~ /^[A-Za-z0-9._+-]+$/) {
+                bad = 1
+                next
+              }
+              if (name == a || name == b) { seen[name]++; print }
+            }
+            END { if (bad || total != 4 || seen[a] != 1 || seen[b] != 1) exit 1 }
+          ' release-artifacts/SHA256SUMS.txt > "$SUMS_FILE"
+          (cd release-artifacts/npm && sha256sum -c -) < "$SUMS_FILE"
+          NPM_VER="$(npm --version)"
+          echo "Using bundled npm ${NPM_VER} (Node $(node --version))"
+          node -e '
+            const m = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/.exec(process.argv[1].trim());
+            if (!m) process.exit(1);
+            const cur = [Number(m[1]), Number(m[2]), Number(m[3])];
+            const pre = Boolean(m[4]);
+            const min = [11, 5, 1];
+            for (let i = 0; i < 3; i++) {
+              if (cur[i] > min[i]) process.exit(0);
+              if (cur[i] < min[i]) process.exit(1);
+            }
+            process.exit(pre ? 1 : 0);
+          ' "$NPM_VER"
+
+      - name: Publish verified npm tarballs via OIDC Trusted Publishing
+        id: npm-publish-oidc
+        if: steps.check-npm.outputs.mode == 'oidc'
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          VER="${TAG_NAME#v}"
+          # Zero-secret OIDC mode: ensure NODE_AUTH_TOKEN is completely unset and no ~/.npmrc exists
+          unset NODE_AUTH_TOKEN || true
+          rm -f ~/.npmrc || true
+          npm publish "release-artifacts/npm/vericrate-${VER}.tgz" --access public --provenance
+          npm publish "release-artifacts/npm/vericrate-mcp-${VER}.tgz" --access public --provenance
+          echo "published=true" >> "$GITHUB_OUTPUT"
+
+      - name: Publish verified npm tarballs via API token
+        id: npm-publish-token
+        if: steps.check-npm.outputs.mode == 'token'
+        env:
+          TAG_NAME: ${{ github.ref_name }}
           FALLBACK_NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           set -euo pipefail
-          if [ "$PUBLISH_MODE" = "oidc" ]; then
-            # Zero-secret OIDC mode: ensure NODE_AUTH_TOKEN is completely unset
-            unset NODE_AUTH_TOKEN || true
-            rm -f ~/.npmrc || true
-            (cd packages/cli && npm publish --access public --provenance)
-            (cd packages/mcp && npm publish --access public --provenance)
-          else
-            trap 'rm -f ~/.npmrc' EXIT
-            rm -f ~/.npmrc
-            (umask 077 && printf '//registry.npmjs.org/:_authToken=%s\n' "$FALLBACK_NPM_TOKEN" > ~/.npmrc)
-            (cd packages/cli && npm publish --access public --provenance)
-            (cd packages/mcp && npm publish --access public --provenance)
-            rm -f ~/.npmrc
-          fi
+          VER="${TAG_NAME#v}"
+          trap 'rm -f ~/.npmrc' EXIT
+          rm -f ~/.npmrc
+          (umask 077 && printf '//registry.npmjs.org/:_authToken=%s\n' "$FALLBACK_NPM_TOKEN" > ~/.npmrc)
+          npm publish "release-artifacts/npm/vericrate-${VER}.tgz" --access public --provenance
+          npm publish "release-artifacts/npm/vericrate-mcp-${VER}.tgz" --access public --provenance
+          rm -f ~/.npmrc
           echo "published=true" >> "$GITHUB_OUTPUT"
 
   publish-mcp-registry:
@@ -283,23 +684,41 @@ jobs:
       id-token: write
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Verify server.json version matches git tag and @vericrate/mcp
         env:
           TAG_NAME: ${{ github.ref_name }}
         run: |
           python3 - <<'PY'
-          import json, os
+          import json, os, re
           from pathlib import Path
 
           tag_ver = os.environ["TAG_NAME"].removeprefix("v")
           pkg = json.loads(Path("packages/mcp/package.json").read_text(encoding="utf-8"))
           srv = json.loads(Path("server.json").read_text(encoding="utf-8"))
+          mcp_srv_text = Path("packages/mcp/server.mjs").read_text(encoding="utf-8")
+          m_srv = re.search(
+              r'export\s+const\s+SERVER_INFO\s*=\s*\{[^}]*\bversion\s*:\s*"([^"]+)"',
+              mcp_srv_text,
+              flags=re.DOTALL,
+          )
+          assert m_srv, "Could not find SERVER_INFO.version in packages/mcp/server.mjs"
+          mcp_srv_ver = m_srv.group(1)
+
           assert pkg["version"] == tag_ver, f"packages/mcp/package.json ({pkg['version']}) != {tag_ver}"
+          assert mcp_srv_ver == tag_ver, f"packages/mcp/server.mjs SERVER_INFO.version ({mcp_srv_ver}) != {tag_ver}"
           assert srv["version"] == tag_ver, f"server.json version ({srv['version']}) != {tag_ver}"
           assert srv["packages"][0]["version"] == tag_ver, f"server.json packages[0].version != {tag_ver}"
-          print(f"Verified server.json & @vericrate/mcp parity for v{tag_ver}")
+          assert isinstance(srv.get("name"), str) and srv["name"], "server.json missing non-empty name"
+          assert pkg.get("mcpName") == srv["name"], (
+              f"mcpName mismatch: {pkg.get('mcpName')!r} != {srv.get('name')!r}"
+          )
+          assert isinstance(pkg.get("name"), str) and pkg["name"], "packages/mcp/package.json missing non-empty name"
+          assert srv["packages"][0].get("identifier") == pkg["name"], (
+              f"identifier mismatch: {srv['packages'][0].get('identifier')!r} != {pkg.get('name')!r}"
+          )
+          print(f"Verified server.json, @vericrate/mcp & server.mjs parity for v{tag_ver}")
           PY
 
       - name: Wait for @vericrate/mcp version propagation on npm registry
@@ -321,19 +740,49 @@ jobs:
                       sys.exit(0)
               except Exception as exc:
                   print(f"Poll attempt {attempt}/60 error: {exc}")
-              print(f"Waiting for npm validation/propagation ({attempt}/60)...")
-              time.sleep(10)
+              if attempt < 60:
+                  print(f"Waiting for npm validation/propagation ({attempt}/60)...")
+                  time.sleep(10)
           print(f"::error::Timed out waiting for @vericrate/mcp@{ver} on npm registry")
           sys.exit(1)
           PY
 
-      - name: Install mcp-publisher CLI
+      - name: Install pinned mcp-publisher CLI (SHA-256 verified)
         run: |
           set -euo pipefail
-          curl -fsSL "https://github.com/modelcontextprotocol/registry/releases/latest/download/mcp-publisher_linux_amd64.tar.gz" \
-            | tar -xz mcp-publisher
-          chmod +x ./mcp-publisher
-          ./mcp-publisher --version || ./mcp-publisher --help | head -n 5
+          TMP_DIR="$(mktemp -d)"
+          trap 'rm -rf "$TMP_DIR"' EXIT
+          MCP_PUBLISHER_VERSION="v1.8.41"
+          MCP_PUBLISHER_TGZ_SHA256="19c312e8ca959461cdcd66dd64439a0cbfba0ba0ad546faf9ab2b69d66955821"
+          MCP_PUBLISHER_BIN_SHA256="1baf73e16ad551d126967dbc4d87b7ea68f1a91df3dfcc5b91e58732a8ac2eef"
+          ARCHIVE_PATH="${TMP_DIR}/mcp-publisher_linux_amd64.tar.gz"
+          curl --proto '=https' --tlsv1.2 --connect-timeout 15 --max-time 120 -fsSL \
+            "https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}/mcp-publisher_linux_amd64.tar.gz" \
+            -o "$ARCHIVE_PATH"
+          printf '%s  %s\n' "$MCP_PUBLISHER_TGZ_SHA256" "$ARCHIVE_PATH" | sha256sum -c -
+          tar --no-same-owner --no-same-permissions -xzf "$ARCHIVE_PATH" -C "$TMP_DIR" mcp-publisher
+          if [ ! -f "${TMP_DIR}/mcp-publisher" ] || [ -L "${TMP_DIR}/mcp-publisher" ]; then
+            echo "::error::Extracted mcp-publisher is not a regular file"
+            exit 1
+          fi
+          printf '%s  %s\n' "$MCP_PUBLISHER_BIN_SHA256" "${TMP_DIR}/mcp-publisher" | sha256sum -c -
+          rm -f ./mcp-publisher
+          install -m 0755 "${TMP_DIR}/mcp-publisher" ./mcp-publisher
+          if ! VERSION_OUTPUT="$(./mcp-publisher --version 2>&1)"; then
+            rm -f ./mcp-publisher
+            echo "::error::mcp-publisher --version failed: ${VERSION_OUTPUT}"
+            exit 1
+          fi
+          printf '%s\n' "$VERSION_OUTPUT"
+          EXPECTED_VER="${MCP_PUBLISHER_VERSION#v}"
+          case "$VERSION_OUTPUT" in
+            *"mcp-publisher ${EXPECTED_VER} "*|*"mcp-publisher ${EXPECTED_VER}"|*"mcp-publisher ${EXPECTED_VER}"$'\n'*) ;;
+            *)
+              rm -f ./mcp-publisher
+              echo "::error::Unexpected mcp-publisher version output: ${VERSION_OUTPUT}"
+              exit 1
+              ;;
+          esac
 
       - name: Validate server.json
         run: ./mcp-publisher validate

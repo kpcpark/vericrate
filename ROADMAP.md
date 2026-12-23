@@ -29,8 +29,8 @@ Public milestones across distribution (**Phase 1A**), optional non-custodial mon
 - **Remaining:** Live Polar.sh webhook setup + production secrets, optional R2 bucket (`vericrate-gated-bundles`) if bundle sizes exceed KV limits, and an optional commercial pack pilot only after validated demand (41 core items stay free MIT; Zero Pay-to-Win).
 
 ### Phase 1C — Community Ecosystem & Deeper Verification
-- **Completed:** BCP-47 multilingual catalog filtering, read-only PR auto-verifier, Tier 2 Lean kernel OIDC receipt format, model-neutral Tier 3 Open Rubric v1.
-- **Remaining:** Multilingual Tier 0 prompt-injection heuristics beyond English baseline, external `/library` & `/registry` PR onboarding, live Tier 2 `check lean-kernel` + `actions/attest-build-provenance@v2` showcase, and `/wanted` fulfillment / optional creator profiles as volume grows.
+- **Completed:** BCP-47 multilingual catalog filtering, canonical 7-language (`en`, `ko`, `ja`, `zh`, `es`, `fr`, `de`) × 4-threat-axis Tier 0 prompt-injection ruleset shared across CLI & browser quick linter, read-only PR auto-verifier, Tier 2 Lean kernel OIDC receipt format, model-neutral Tier 3 Open Rubric v1.
+- **Remaining:** Additional community languages beyond the 7-language Tier 0 ruleset as packs arrive, external `/library` & `/registry` PR onboarding, live Tier 2 `check lean-kernel` + `actions/attest-build-provenance@v2` showcase, and `/wanted` fulfillment / optional creator profiles as volume grows.
 
 ---
 
@@ -38,7 +38,7 @@ Public milestones across distribution (**Phase 1A**), optional non-custodial mon
 
 1. **Finish Phase 1A listings:** Enable GitHub Action Marketplace, claim Glama, submit Smithery, and complete 29-repo README badges.
 2. **Ship approved async launch:** Publish `docs/LAUNCH_KIT.md` drafts after maintainer review and triage community feedback/PRs.
-3. **Broaden multilingual Tier 0 rules:** Add non-English prompt-injection patterns while keeping structural Tier 0 checks 100% deterministic.
+3. **Expand community multilingual packs & Tier 0 coverage:** Onboard community `/library` packs across the 7 canonical Tier 0 languages (`en`, `ko`, `ja`, `zh`, `es`, `fr`, `de`) and extend the canonical JSON ruleset as additional languages arrive.
 4. **Publish Tier 2 OIDC showcase:** Run `check lean-kernel` + `actions/attest-build-provenance@v2` on a public MIT Lean 4 repository.
 5. **Run Phase 1B sandbox smoke test:** Verify Polar.sh webhook → License Gate (`https://vericrate-gate.kpcpark.workers.dev`) → `vc1.*` token → `vericrate add --license-token` end to end.
 

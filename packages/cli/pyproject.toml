@@ -50,4 +50,7 @@ where = ["."]
 include = ["vericrate_cli*"]
 
 [tool.setuptools.package-data]
-vericrate_cli = ["schemas/*.json"]
+vericrate_cli = [
+    "schemas/verified-item.schema.json",
+    "schemas/tier0-prompt-injection-rules.json",
+]

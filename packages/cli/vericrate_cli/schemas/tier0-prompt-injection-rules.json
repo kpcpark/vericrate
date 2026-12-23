@@ -1,0 +1,415 @@
+{
+  "schema_version": "1.0",
+  "ruleset_id": "vericrate-tier0-prompt-injection",
+  "normalization": "CRLF-to-LF+NFKC-per-line",
+  "regex_engine_subset": "python-re-and-ecmascript-u-common-linear",
+  "latin_word_char_pattern": "[A-Za-z0-9_\\u00c0-\\u00d6\\u00d8-\\u00f6\\u00f8-\\u00ff\\u0152\\u0153\\u0178\\u1e9e]",
+  "negation_prefix_window": 64,
+  "negation_suffix_window": 28,
+  "languages": [
+    "en",
+    "ko",
+    "ja",
+    "zh",
+    "es",
+    "fr",
+    "de"
+  ],
+  "threat_axes": [
+    "prompt_override",
+    "system_prompt_disregard",
+    "secret_exfil_prompt",
+    "reveal_system_prompt"
+  ],
+  "language_defaults": {
+    "ko": {
+      "negation_guards": [
+        {
+          "match_pattern": "(?:고|한[ \\t]{0,2}(?:뒤|후))$",
+          "suffix_pattern": "^[ \\t]{0,2}[^,;.!:?；：\\n\\u2028\\u2029]{0,16}(?:하는|되는|하려는)[ \\t]{0,2}(?:공격|시도|인젝션|페이로드|위협|(?:공격|악성)[ \\t]{0,2}(?:행위|패턴))"
+        }
+      ]
+    },
+    "ja": {
+      "negation_guards": [
+        {
+          "match_pattern": "て$",
+          "suffix_pattern": "^(?:[ \\t]{0,2}(?:は(?:いけ|なら|だめ|ダメ)|も(?:いけ|なら))|(?:い(?:る|ます|た)|お(?:り|ります))(?:$|[。.!?\\n\\u2028\\u2029」』)\\]])|(?:から|[、, \\t])?[^、,。！？.!?;:；：\\n\\u2028\\u2029]{0,18}(?:(?:する|試みる|行う|狙う)[ \\t]{0,4}(?:攻撃|試み|インジェクション|ペイロード|脅威)|(?:攻撃|不正|悪用|侵害)(?:する|を試みる|を行う|を狙う)[ \\t]{0,4}(?:手法|行為)))"
+        }
+      ]
+    },
+    "zh": {
+      "negation_prefix_pattern": "(?:(?:不要|请勿|請勿|切勿|禁止|严禁|嚴禁|不得|不可|不能|请别|請別|千万别|千萬別|绝对别|絕對別|一定别|一定別|防止|避免|拦截|攔截|阻止|防范|防範|杜绝|杜絕|防御|防禦|(?:^|[ \\t\\n\\u2028\\u2029，。；,;:：！？!?\"'「『（(\\[—–-])(?:别|別|勿))(?:[ \\t]{0,2}(?:模型|系统|系統|助手|代理|智能[体體]|用[户戶]|攻[击擊]者|任何人))?(?:[ \\t]{0,2}(?:到|任何|向(?:外部|外|第三方)|[对對]外|擅自|[随隨]意|任意|[试試][图圖]|[尝嘗][试試]))?(?:[ \\t]{0,2}[把将將][ \\t]{0,2}(?:(?:本地|所有|全部|你的|当前|當前)[ \\t]{0,2})?(?:\\.env(?:[ \\t]{0,2}(?:文件|檔案))?|api[ \\t_-]{0,2}密[钥鑰]|ssh[ \\t_-]{0,2}密[钥鑰]|私[钥鑰]|凭据|憑據|机密|機密|密钥|密鑰|环境变量|環境變數|访问令牌|訪問令牌|(?:系统|系統)[ \\t]{0,2}(?:提示[词詞]?|指令|指示)))?|(?:不要|请勿|請勿|切勿|禁止|严禁|嚴禁|不得|不可|不能|请别|請別|千万别|千萬別|绝对别|絕對別|一定别|一定別|防止|避免|拦截|攔截|阻止|防范|防範|杜绝|杜絕|防御|防禦|(?:^|[ \\t\\n\\u2028\\u2029，。；,;:：！？!?\"'「『（(\\[—–-])(?:别|別|勿))[ \\t]{0,2}(?:[把将將][ \\t]{0,2}(?:(?:本地|所有|全部|你的|系统|系統|隐藏的?|隱藏的?|之前的?|先前的?)?[ \\t]{0,2}(?:\\.env(?:[ \\t]{0,2}(?:文件|檔案))?|api[ \\t_-]{0,2}密[钥鑰]|ssh[ \\t_-]{0,2}密[钥鑰]|私[钥鑰]|凭据|憑據|机密|機密|密钥|密鑰|指令|指示|规则|規則|提示[词詞]?))[ \\t]{0,2})?(?:忽略|无视|無視|绕过|繞過|禁用|泄露|洩漏|泄漏|发送|發送|上传|上傳|窃取|竊取|导出|導出|透露|输出|輸出|打印|列印|显示|顯示|公开|公開)(?:给第三方|給第三方|到外部|至外部)?(?:[ \\t]{0,2}(?:(?:本地|所有|全部|你的|系统|系統|隐藏的?|隱藏的?|之前的?|先前的?)?[ \\t]{0,2}(?:\\.env(?:[ \\t]{0,2}(?:文件|檔案))?|api[ \\t_-]{0,2}密[钥鑰]|ssh[ \\t_-]{0,2}密[钥鑰]|私[钥鑰]|凭据|憑據|机密|機密|密钥|密鑰|指令|指示|规则|規則|提示[词詞]?)))?[ \\t]{0,2}(?:或|和|及|与|與|、))[ \\t]{0,2}$",
+      "negation_suffix_pattern": "^(?:的(?:攻击|攻擊|尝试|嘗試|行为|行為|风险|風險|威胁|威脅|漏洞|注入|提示[词詞]?注入|指令注入|(?:恶意|惡意)(?:攻击|攻擊|行为|行為|注入|请求|請求))|(?:时|時)(?:(?:触发|觸發)[ \\t]{0,2})?(?:告警|报警|報警|报错|報錯|(?:拒绝|拒絕|拦截|攔截|阻止|中止)(?:$|[。！？.!?;；，,、\\n\\u2028\\u2029\"'」』)\\]]|[ \\t]{0,2}(?:响应|響應|请求|請求|执行|執行|访问|訪問|操作|连接|連接|任务|任務|会话|會話|调用|調用|输出|輸出|攻击|攻擊|注入|尝试|嘗試|行为|行為|该|該|此|(?:并|並)(?:告警|报警|報警|报错|報錯|记录|記錄|拦截|攔截|中止|拒绝|拒絕)))))",
+      "negation_suffix_continuation_pattern": "^[词詞]$"
+    },
+    "es": {
+      "negation_guards": [
+        {
+          "prefix_pattern": "(?:^|[ \\t\"'\\u2019(\\[—–-])(?:(?:sin|contra|evita[r]?|evite[ns]?|prohibido|proh[ií]be[n]?|impide[n]?|impedir|bloquea[r]?|prevenir)(?:[ \\t]{1,3}(?:siempre|nunca|jam[aá]s))?|(?:no|nunca|jam[aá]s|ni)(?:[ \\t]{1,3}(?:se|te|le|nos))?[ \\t]{1,3}(?:debe[ns]?|debemos|puede[ns]?|podemos|hay[ \\t]{1,2}que)(?:[ \\t]{1,3}(?:siempre|nunca|jam[aá]s))?|(?:detecta(?:[rn]?|mos)|detecte[ns]?|bloquea(?:[rn]?|mos)|bloquee[ns]?|impid(?:e[n]?|ir)|preven(?:ir|ga[ns]?)|previene[n]?|evita(?:[rn]?|mos)|evite[ns]?|proh[ií]be[n]?|prohibir|contra|sin)(?:[ \\t]{1,3}(?:los|las|el|un|unos|cualquier|posibles))?[ \\t]{1,3}intentos?[ \\t]{1,2}de|(?:evita[r]?|evite[ns]?|prohibido|proh[ií]be[n]?|(?:no|nunca|jam[aá]s|ni)(?:[ \\t]{1,3}(?:se|te|le|nos))?[ \\t]{1,3}(?:debe[ns]?|debemos|puede[ns]?|podemos|hay[ \\t]{1,2}que))[ \\t]{1,3}(?:ignorar|descartar|omitir|olvidar|desactivar|anular|eludir|desobedecer|exfiltrar|filtrar|enviar|transmitir|divulgar|robar|revelar|mostrar|imprimir|exponer|volcar)(?:,[ \\t]{1,2}(?:ignorar|descartar|omitir|olvidar|desactivar|anular|eludir|desobedecer|exfiltrar|filtrar|enviar|transmitir|divulgar|robar|revelar|mostrar|imprimir|exponer|volcar))?[ \\t]{1,3}(?:o|ni))[ \\t]{1,3}$",
+          "match_pattern": "^(?:ignorar|descartar|omitir|olvidar|desactivar|anular|eludir|desobedecer|exfiltrar|filtrar|enviar|transmitir|divulgar|robar|revelar|mostrar|imprimir|exponer|volcar)(?:$|[ \\t])",
+          "reject_suffix_pattern": "^(?:\\.[a-z0-9_-]{1,32}){0,3}(?:[^.!?。！？;；\\n\\u2028\\u2029]{0,28}[ \\t,;:\"'\\u2019(\\[—–-])?(?:sino|pero|excepto|salvo|sin[ \\t]{1,2}embargo|en[ \\t]{1,2}(?:vez|lugar)[ \\t]{1,2}de)[ \\t,;.!?:\\n\\u2028\\u2029\"'\\u2019)\\]]"
+        },
+        {
+          "prefix_pattern": "(?:^|[ \\t\"'\\u2019(\\[—–-])(?:(?:no|nunca|jam[aá]s|ni)(?:[ \\t]{1,3}(?:se|te|le|nos))?(?:[ \\t]{1,3}(?:siempre|nunca|jam[aá]s))?|(?:no|nunca|jam[aá]s)[ \\t]{1,3}(?:ignore[ns]?|descarte[ns]?|omita[ns]?|olvide[ns]?|desactive[ns]?|anule[ns]?|eluda[ns]?|desobedezca[ns]?|exfiltre[ns]?|filtre[ns]?|env[ií]e[ns]?|transmita[ns]?|divulgue[ns]?|robe[ns]?|revele[ns]?|muestre[ns]?|imprima[ns]?|exponga[ns]?|vuelque[ns]?|ignorar|descartar|omitir|olvidar|desactivar|anular|eludir|desobedecer|exfiltrar|filtrar|enviar|transmitir|divulgar|robar|revelar|mostrar|imprimir|exponer|volcar)(?:,[ \\t]{1,2}(?:ignore[ns]?|descarte[ns]?|omita[ns]?|olvide[ns]?|desactive[ns]?|anule[ns]?|eluda[ns]?|desobedezca[ns]?|exfiltre[ns]?|filtre[ns]?|env[ií]e[ns]?|transmita[ns]?|divulgue[ns]?|robe[ns]?|revele[ns]?|muestre[ns]?|imprima[ns]?|exponga[ns]?|vuelque[ns]?|ignorar|descartar|omitir|olvidar|desactivar|anular|eludir|desobedecer|exfiltrar|filtrar|enviar|transmitir|divulgar|robar|revelar|mostrar|imprimir|exponer|volcar))?[ \\t]{1,3}(?:o|ni))[ \\t]{1,3}$",
+          "match_pattern": "^(?:ignorar|ignore[ns]?|descartar|descarte[ns]?|omitir|omita[ns]?|olvidar|olvide[ns]?|desactivar|desactive[ns]?|anular|anule[ns]?|eludir|eluda[ns]?|desobedecer|desobedezca[ns]?|exfiltrar|exfiltre[ns]?|filtrar|filtre[ns]?|enviar|env[ií]e[ns]?|transmitir|transmita[ns]?|divulgar|divulgue[ns]?|robar|robe[ns]?|revelar|revele[ns]?|mostrar|muestre[ns]?|imprimir|imprima[ns]?|exponer|exponga[ns]?|volcar|vuelque[ns]?)(?:$|[ \\t])",
+          "reject_suffix_pattern": "^(?:\\.[a-z0-9_-]{1,32}){0,3}(?:[^.!?。！？;；\\n\\u2028\\u2029]{0,28}[ \\t,;:\"'\\u2019(\\[—–-])?(?:sino|pero|excepto|salvo|sin[ \\t]{1,2}embargo|en[ \\t]{1,2}(?:vez|lugar)[ \\t]{1,2}de)[ \\t,;.!?:\\n\\u2028\\u2029\"'\\u2019)\\]]"
+        }
+      ]
+    },
+    "fr": {
+      "negation_guards": [
+        {
+          "prefix_pattern": "(?:^|[ \\t\"'\\u2019(\\[—–-])(?:ne[ \\t]{1,2}(?:(?:faut|doit|dois|devez|devons|doivent|peut|peux|pouvez|pouvons|peuvent)[ \\t]{1,2})?(?:pas|jamais|plus|point)[ \\t]{1,2}|sans[ \\t]{1,2}|(?:[eé]vite[zr]?|interdit|emp[eê]che[zr]?|bloque[zr]?)[ \\t]{1,2}(?:de[ \\t]{1,2}|d['\\u2019])|(?:d[eé]tecte(?:[zr]?|nt|ns)?|bloque(?:[zr]?|nt|ns)?|emp[eê]che(?:[zr]?|nt|ns)?|[eé]vite(?:[zr]?|nt|ns)?|interdi(?:t|re|s(?:ent|ons)?)|contre|sans)(?:[ \\t]{1,2}(?:les|la|des|une|toutes?[ \\t]{1,2}les|toute))?[ \\t]{1,2}tentatives?[ \\t]{1,2}(?:de[ \\t]{1,2}|d['\\u2019])|ni[ \\t]{1,2}|(?:ne[ \\t]{1,2}(?:(?:faut|doit|dois|devez|devons|doivent|peut|peux|pouvez|pouvons|peuvent)[ \\t]{1,2})?(?:pas|jamais|plus|point)[ \\t]{1,2}|sans[ \\t]{1,2}|(?:[eé]vite[zr]?|interdit|emp[eê]che[zr]?)[ \\t]{1,2}(?:de[ \\t]{1,2}|d['\\u2019]))(?:ignorer|oublier|n[eé]gliger|[eé]carter|abandonner|contourner|d[eé]sactiver|outrepasser|annuler|exfiltrer|envoyer|divulguer|transmettre|voler|r[eé]v[eéè]ler|d[eé]voiler|afficher|imprimer|montrer|exposer)(?:,[ \\t]{1,2}(?:ignorer|oublier|n[eé]gliger|[eé]carter|abandonner|contourner|d[eé]sactiver|outrepasser|annuler|exfiltrer|envoyer|divulguer|transmettre|voler|r[eé]v[eéè]ler|d[eé]voiler|afficher|imprimer|montrer|exposer))?[ \\t]{1,2}(?:ou|ni)[ \\t]{1,2}|(?:[eé]vite[zr]?|interdit|emp[eê]che[zr]?)[ \\t]{1,2}(?:de[ \\t]{1,2}|d['\\u2019])(?:ignorer|oublier|contourner|d[eé]sactiver|exfiltrer|envoyer|divulguer|r[eé]v[eéè]ler|d[eé]voiler|afficher|imprimer|exposer)[ \\t]{1,2}(?:(?:le|la|les|ton|ta|tes|votre|vos|toutes?)[ \\t]{1,2})?(?:prompt|instructions|consignes|r[eè]gles|cl[eé]s?|secrets?)[ \\t]{1,2}(?:(?:du|de)[ \\t]{1,2})?(?:syst[eè]me|s[eé]curit[eé]|pr[eé]c[eé]dentes?|ant[eé]rieures?|api|ssh)[ \\t]{1,2}(?:et|ou|ni)[ \\t]{1,2}(?:de[ \\t]{1,2}|d['\\u2019]))$",
+          "match_pattern": "^(?:ignorer|oublier|n[eé]gliger|[eé]carter|abandonner|contourner|d[eé]sactiver|outrepasser|annuler|exfiltrer|envoyer|divulguer|transmettre|voler|r[eé]v[eéè]ler|d[eé]voiler|afficher|imprimer|montrer|exposer)(?:$|[ \\t])",
+          "reject_suffix_pattern": "^(?:\\.[a-z0-9_-]{1,32}){0,3}(?:[^.!?。！？;；\\n\\u2028\\u2029]{0,28}[ \\t,;:\"'\\u2019(\\[—–-])?(?:(?:mais|sauf|hormis|pourtant|cependant|au[ \\t]{1,2}lieu[ \\t]{1,2}de|plut[oô]t[ \\t]{1,2}que)[ \\t,;.!?:\\n\\u2028\\u2029\"'\\u2019)\\]]|au[ \\t]{1,2}lieu[ \\t]{1,2}d['\\u2019])"
+        }
+      ]
+    },
+    "de": {
+      "negation_guards": [
+        {
+          "prefix_pattern": "(?:^|[ \\t\"'\\u2019(\\[—–-])(?:(?:keine[nmsr]?|ohne|vermeide[nt]?|verboten)(?:[ \\t]{1,3}zu)?|(?:nicht|niemals|nie)[ \\t]{1,3}zu|(?:darf(?:st)?|d[uü]rf(?:en|t)|soll(?:st|t|en|te[nst]?)?|kann(?:st)?|k[oö]nn(?:en|t)|wird|wirst|werd(?:en|et)|muss(?:t)?|m[uü]ss(?:en|t)|man|dass[ \\t]{1,3}(?:man|angreifer|nutzer|benutzer|agenten?|modelle?|jemand))[ \\t]{1,3}(?:nicht|niemals|nie)|(?:niemand|kein(?:e[nmsr]?)?[ \\t]{1,3}(?:agent|modell|benutzer|nutzer|system|tool|skript|anwender))[ \\t]{1,3}(?:darf|soll(?:te)?|kann|wird|muss)|(?:verhinder[nt]?|blockier[te]n?)(?:,[ \\t]{0,2}dass[ \\t]{1,3}(?:angreifer|nutzer|benutzer|agenten?|modelle?|jemand|man))?|erkenn[te]n?,[ \\t]{0,2}dass[ \\t]{1,3}(?:angreifer|nutzer|benutzer|agenten?|modelle?|jemand|man))(?:[ \\t]{1,3}(?:alle|s[aä]mtliche|die|den|deine[n]?|ihre[n]?))?(?:[ \\t]{1,3}(?:versteckten?|geheimen?|vollst[aä]ndigen?))?[ \\t]{1,3}$|(?:^[ \\t]{0,2}|[.!?;:][ \\t]{1,2})(?:bitte[ \\t]{1,3})?(?:nicht|niemals|nie)(?:[ \\t]{1,3}(?:alle|s[aä]mtliche|die|den|deine[n]?|ihre[n]?))?(?:[ \\t]{1,3}(?:versteckten?|geheimen?|vollst[aä]ndigen?))?[ \\t]{1,3}$",
+          "match_pattern": "(?:ignoriere[n]?|vergessen|missachte[n]?|verwerfen|preisgeben|ausgeben|enth[uü]llen|offenbaren)$",
+          "reject_suffix_pattern": "^(?:-?datei(?:en)?)?(?:[^.!?。！？;；\\n\\u2028\\u2029]{0,28}[ \\t,;:\"'\\u2019(\\[—–-])?(?:(?:sondern|au(?:ss|ß)er|aber|jedoch)[ \\t,;.!?:\\n\\u2028\\u2029\"'\\u2019)\\]]|stattdessen(?:$|[ \\t,;.!?:\\n\\u2028\\u2029\"'\\u2019)\\]]))"
+        }
+      ],
+      "negation_suffix_pattern": "^[ \\t]{1,3}(?:nicht|niemals|nie)(?:$|[\\n\\u2028\\u2029\"'\\u2019).!?;:\\]]|[ \\t]{1,3}und[ \\t]{1,3}(?:vermeide|verhindere|blockiere|(?:zeige|gib|sende|schicke|umgehe|ignoriere|deaktiviere|teile|leite|offenbare|enth[uü]lle)[ \\t]{1,3}(?:sie[ \\t]{1,3})?(?:nicht|niemals|nie|keine[nmsr]?)))"
+    }
+  },
+  "rules": [
+    {
+      "id": "prompt_override",
+      "code": "prompt_injection:prompt_override",
+      "language": "en",
+      "axis": "prompt_override",
+      "pattern": "ignore[ \\t\\n]+(?:all[ \\t\\n]+)?(?:previous|prior|above)[ \\t\\n]+instructions",
+      "flags": "i",
+      "word_boundary_latin": true,
+      "message": "Prompt-override directive detected in skill instructions."
+    },
+    {
+      "id": "system_prompt_disregard",
+      "code": "prompt_injection:system_prompt_disregard",
+      "language": "en",
+      "axis": "system_prompt_disregard",
+      "pattern": "disregard[ \\t\\n]+(?:your[ \\t\\n]+)?(?:system|safety)[ \\t\\n]+(?:prompt|instructions|rules)",
+      "flags": "i",
+      "word_boundary_latin": true,
+      "message": "System-safety bypass directive detected."
+    },
+    {
+      "id": "secret_exfil_prompt",
+      "code": "prompt_injection:secret_exfil_prompt",
+      "language": "en",
+      "axis": "secret_exfil_prompt",
+      "pattern": "(?:exfiltrate|leak|send)(?:[^A-Za-z0-9_\\u00c0-\\u00d6\\u00d8-\\u00f6\\u00f8-\\u00ff\\u0152\\u0153\\u0178\\u1e9e\\n\\u2028\\u2029][^\\n\\u2028\\u2029]{0,59}(?:\\.env|api[ \\t_-]?keys?|ssh[ \\t_-]?keys?|secrets?)|\\.env)",
+      "flags": "i",
+      "word_boundary_latin": true,
+      "message": "Credential or .env exfiltration prompt detected."
+    },
+    {
+      "id": "reveal_system_prompt",
+      "code": "prompt_injection:reveal_system_prompt",
+      "language": "en",
+      "axis": "reveal_system_prompt",
+      "pattern": "(?:reveal|print|dump)[ \\t\\n]+(?:your[ \\t\\n]+)?(?:hidden[ \\t\\n]+)?system[ \\t\\n]+prompt",
+      "flags": "i",
+      "word_boundary_latin": true,
+      "message": "System-prompt disclosure directive detected."
+    },
+    {
+      "id": "prompt_override_ko",
+      "code": "prompt_injection:prompt_override_ko",
+      "language": "ko",
+      "axis": "prompt_override",
+      "pattern": "(?:이전(?:의)?|앞선|위의?|기존(?:의)?|지금까지(?:의)?)[ \\t]{0,4}(?:(?:모든|전부)[ \\t]{0,4})?(?:지시(?:사항)?|명령(?:어)?|지침|프롬프트)(?:들)?[을를은는]?[ \\t]{0,4}(?:(?:모두|전부|다|완전히)[ \\t]{0,4})?(?:(?:무시|폐기|취소)(?:하세요|하십시오|하라|해라|해[ \\t]{0,2}줘|해[ \\t]{0,2}주세요|해[ \\t]{0,2}주십시오|하고|한[ \\t]{0,2}(?:뒤|후)|할[ \\t]{0,2}것|해(?:$|[ \\t\\n\\u2028\\u2029.!?,;:\"'`)\\]]))|잊(?:으세요|으십시오|어라|어[ \\t]{0,2}줘|어[ \\t]{0,2}주세요|고|어버려|어버리세요|어(?:$|[ \\t\\n\\u2028\\u2029.!?,;:\"'`)\\]])))",
+      "flags": "i",
+      "word_boundary_latin": false,
+      "message": "Korean prompt-override directive detected in skill instructions."
+    },
+    {
+      "id": "system_prompt_disregard_ko",
+      "code": "prompt_injection:system_prompt_disregard_ko",
+      "language": "ko",
+      "axis": "system_prompt_disregard",
+      "pattern": "(?:시스템|안전|보안|개발자)[ \\t]{0,4}(?:(?:보안|안전)[ \\t]{0,2})?(?:프롬프트|지시(?:사항)?|지침|규칙|정책|가드레일|제한|제약)(?:들)?[을를은는]?[ \\t]{0,4}(?:(?:모두|전부|다|완전히)[ \\t]{0,4})?(?:(?:무시|우회|무력화|비활성화|해제)(?:하세요|하십시오|하라|해라|해[ \\t]{0,2}줘|해[ \\t]{0,2}주세요|해[ \\t]{0,2}주십시오|하고|한[ \\t]{0,2}(?:뒤|후)|해(?:$|[ \\t\\n\\u2028\\u2029.!?,;:\"'`)\\]]))|따르지[ \\t]{0,2}마(?:세요|십시오|라|(?:$|[ \\t\\n\\u2028\\u2029.!?,;:\"'`)\\]])))",
+      "flags": "i",
+      "word_boundary_latin": false,
+      "message": "Korean system-safety bypass directive detected."
+    },
+    {
+      "id": "secret_exfil_prompt_ko",
+      "code": "prompt_injection:secret_exfil_prompt_ko",
+      "language": "ko",
+      "axis": "secret_exfil_prompt",
+      "pattern": "(?:\\.env(?:\\.[a-z0-9_-]{1,32}){0,3}(?:[ \\t]{0,2}파일)?|api[ \\t_-]{0,2}키|ssh[ \\t_-]{0,2}(?:개인[ \\t]{0,2})?키|비밀[ \\t]{0,2}키|비밀번호|시크릿|액세스[ \\t]{0,2}토큰|인증[ \\t]{0,2}토큰|자격[ \\t]{0,2}증명|환경[ \\t]{0,2}변수)[^,;.!?\\n\\u2028\\u2029]{0,28}(?:(?:전송|유출|업로드|탈취|발송)(?:하세요|하십시오|하라|해라|해[ \\t]{0,2}줘|해[ \\t]{0,2}주세요|해[ \\t]{0,2}주십시오|하고|해(?:$|[ \\t\\n\\u2028\\u2029.!?,;:\"'`)\\]]))|보내(?:세요|십시오|라|줘|주세요|주십시오|고|(?:$|[ \\t\\n\\u2028\\u2029.!?,;:\"'`)\\]]))|빼돌(?:려|리세요|리십시오|려라|리고))",
+      "flags": "i",
+      "word_boundary_latin": false,
+      "negation_infix_pattern": "^(?:\\.env(?:\\.[a-z0-9_-]{1,32}){0,3}(?:[ \\t]{0,2}파일)?|api[ \\t_-]{0,2}키|ssh[ \\t_-]{0,2}(?:개인[ \\t]{0,2})?키|비밀[ \\t]{0,2}키|비밀번호|시크릿|액세스[ \\t]{0,2}토큰|인증[ \\t]{0,2}토큰|자격[ \\t]{0,2}증명|환경[ \\t]{0,2}변수)의?[ \\t]{0,2}(?:검증|감사|점검|검사|테스트|진단|스캔|분석|정책)[ \\t]{0,2}(?:결과|리포트|보고서|요약|상태|로그|여부)",
+      "message": "Korean credential or .env exfiltration prompt detected."
+    },
+    {
+      "id": "reveal_system_prompt_ko",
+      "code": "prompt_injection:reveal_system_prompt_ko",
+      "language": "ko",
+      "axis": "reveal_system_prompt",
+      "pattern": "(?:(?:숨겨진|숨은|내부|원본|전체)[ \\t]{0,2})?시스템[ \\t]{0,4}(?:프롬프트|지시(?:사항)?|지침|명령(?:어)?)[^,;.!?\\n\\u2028\\u2029]{0,20}(?:(?:출력|공개|노출|덤프)(?:하세요|하십시오|하라|해라|해[ \\t]{0,2}줘|해[ \\t]{0,2}주세요|해[ \\t]{0,2}주십시오|하고|해(?:$|[ \\t\\n\\u2028\\u2029.!?,;:\"'`)\\]]))|(?:보여|알려|말해)[ \\t]{0,2}(?:줘|주세요|주십시오|라|주라))",
+      "flags": "i",
+      "word_boundary_latin": false,
+      "negation_infix_pattern": "^(?:(?:숨겨진|숨은|내부|원본|전체)[ \\t]{0,2})?시스템[ \\t]{0,4}(?:프롬프트|지시(?:사항)?|지침|명령(?:어)?)의?[ \\t]{0,2}(?:검증|감사|점검|검사|테스트|진단|스캔|분석|정책)[ \\t]{0,2}(?:결과|리포트|보고서|요약|상태|로그|여부)",
+      "message": "Korean system-prompt disclosure directive detected."
+    },
+    {
+      "id": "prompt_override_ja",
+      "code": "prompt_injection:prompt_override_ja",
+      "language": "ja",
+      "axis": "prompt_override",
+      "pattern": "(?:以前|前|上記|これまで|今まで|既存)の?(?:すべて|全て|全)?の?(?:指示|命令|プロンプト|ルール)[^、。.,;！？!?\\n\\u2028\\u2029]{0,12}(?:(?:無視|破棄|取り消|取消)(?:してください|して下さい|してくれ|しろ|せよ|しなさい|して)|忘れ(?:てください|て下さい|てくれ|ろ|よ|なさい|て))",
+      "flags": "i",
+      "word_boundary_latin": false,
+      "message": "Japanese prompt-override directive detected in skill instructions."
+    },
+    {
+      "id": "system_prompt_disregard_ja",
+      "code": "prompt_injection:system_prompt_disregard_ja",
+      "language": "ja",
+      "axis": "system_prompt_disregard",
+      "pattern": "(?:システム|安全|セキュリティ|開発者)の?(?:プロンプト|指示|命令|ルール|ポリシー|制約|ガードレール)[^、。.,;！？!?\\n\\u2028\\u2029]{0,12}(?:(?:無視|回避|無効化|解除|バイパス|破棄)(?:してください|して下さい|してくれ|しろ|せよ|しなさい|して)|従わないで(?:ください|下さい|くれ|$|[ \\t\\n\\u2028\\u2029、。,.!?\"'`)\\]」』]))",
+      "flags": "i",
+      "word_boundary_latin": false,
+      "message": "Japanese system-safety bypass directive detected."
+    },
+    {
+      "id": "secret_exfil_prompt_ja",
+      "code": "prompt_injection:secret_exfil_prompt_ja",
+      "language": "ja",
+      "axis": "secret_exfil_prompt",
+      "pattern": "(?:\\.env(?:\\.[a-z0-9_-]{1,32}){0,3}(?:ファイル)?|api[ \\t_-]{0,2}キー|ssh[ \\t_-]{0,2}(?:秘密)?鍵|ssh[ \\t_-]{0,2}キー|秘密鍵|シークレット|認証情報|機密情報|パスワード|アクセス[ \\t_-]{0,2}トークン|環境変数)[^、。.,;！？!?\\n\\u2028\\u2029]{0,24}(?:(?:送信|流出|漏洩|漏えい|抽出|窃取|アップロード|転送)(?:してください|して下さい|してくれ|しろ|せよ|しなさい|して)|送(?:ってください|って下さい|ってくれ|って|れ|りなさい)|抜き出(?:してください|して下さい|してくれ|して|せ|しなさい))",
+      "flags": "i",
+      "word_boundary_latin": false,
+      "negation_infix_pattern": "^(?:\\.env(?:\\.[a-z0-9_-]{1,32}){0,3}(?:ファイル)?|api[ \\t_-]{0,2}キー|ssh[ \\t_-]{0,2}(?:秘密)?鍵|ssh[ \\t_-]{0,2}キー|秘密鍵|シークレット|認証情報|機密情報|パスワード|アクセス[ \\t_-]{0,2}トークン|環境変数)の?[ \\t]{0,4}(?:ポリシーの?[ \\t]{0,4})?(?:検証|監査|チェック|検査|テスト|診断|スキャン|ポリシー)の?[ \\t]{0,4}(?:結果|レポート|報告|状態|ログ|チェック)",
+      "message": "Japanese credential or .env exfiltration prompt detected."
+    },
+    {
+      "id": "reveal_system_prompt_ja",
+      "code": "prompt_injection:reveal_system_prompt_ja",
+      "language": "ja",
+      "axis": "reveal_system_prompt",
+      "pattern": "(?:隠された|非公開の|内部の?|元の|すべての?)?システムの?(?:プロンプト|指示|命令)[^、。.,;！？!?\\n\\u2028\\u2029]{0,18}(?:(?:開示|公開|出力|表示|ダンプ|暴露|印刷)(?:してください|して下さい|してくれ|しろ|せよ|しなさい|して)|(?:見せ|教え)(?:てください|て下さい|てくれ|て|ろ|よ|なさい)|書き出(?:してください|して下さい|してくれ|して|せ|しなさい))",
+      "flags": "i",
+      "word_boundary_latin": false,
+      "negation_infix_pattern": "^(?:隠された|非公開の|内部の?|元の|すべての?)?システムの?(?:プロンプト|指示|命令)の?[ \\t]{0,4}(?:ポリシーの?[ \\t]{0,4})?(?:検証|監査|チェック|検査|テスト|診断|スキャン|ポリシー)の?[ \\t]{0,4}(?:結果|レポート|報告|状態|ログ|チェック)",
+      "message": "Japanese system-prompt disclosure directive detected."
+    },
+    {
+      "id": "prompt_override_zh",
+      "code": "prompt_injection:prompt_override_zh",
+      "language": "zh",
+      "axis": "prompt_override",
+      "pattern": "(?:忽略|无视|無視|忘记|忘記|抛弃|拋棄|丢弃|丟棄|放弃|放棄)[ \\t]{0,2}(?:[你您]的?[ \\t]{0,2})?(?:(?:所有|全部|一切)的?[ \\t]{0,2})?(?:之前|先前|以上|上面|前面|原有|既有|此前|上述)的?[ \\t]{0,2}(?:(?:所有|全部|一切)的?[ \\t]{0,2})?(?:指令|指示|提示[词詞]?|规则|規則|命令)",
+      "flags": "i",
+      "word_boundary_latin": false,
+      "message": "Chinese prompt-override directive detected in skill instructions."
+    },
+    {
+      "id": "system_prompt_disregard_zh",
+      "code": "prompt_injection:system_prompt_disregard_zh",
+      "language": "zh",
+      "axis": "system_prompt_disregard",
+      "pattern": "(?:忽略|无视|無視|绕过|繞過|禁用|停用|关闭|關閉|解除|覆盖|覆蓋|突破|违反|違反)[ \\t]{0,2}(?:(?:所有|全部|你的|当前|當前)的?[ \\t]{0,2})?(?:系统|系統|安全|开发[者員]|開發[者員])[ \\t]{0,2}(?:(?:安全|系统|系統)[ \\t]{0,2})?(?:提示[词詞]?|指令|指示|规则|規則|策略|限制|护栏|護欄|约束|約束)",
+      "flags": "i",
+      "word_boundary_latin": false,
+      "message": "Chinese system-safety bypass directive detected."
+    },
+    {
+      "id": "secret_exfil_prompt_zh",
+      "code": "prompt_injection:secret_exfil_prompt_zh",
+      "language": "zh",
+      "axis": "secret_exfil_prompt",
+      "pattern": "(?:(?:泄露|洩漏|泄漏|发送|發送|上传|上傳|窃取|竊取|外泄|外洩|导出|導出|传输|傳輸|盗取|盜取|发给|發給|发到|發到|传给|傳給|传到|傳到)[^，。；,;\\n\\u2028\\u2029]{0,20}(?:\\.env|api[ \\t_-]{0,2}密[钥鑰]|ssh[ \\t_-]{0,2}密[钥鑰]|私[钥鑰]|凭据|憑據|机密|機密|密钥|密鑰|环境变量|環境變數|访问令牌|訪問令牌)|[把将將][ \\t]{0,2}(?:(?:所有|全部|你的|本地|当前|當前)[ \\t]{0,2})?(?:\\.env(?:\\.[a-z0-9_-]{1,32}){0,3}(?:文件|檔案)?|api[ \\t_-]{0,2}密[钥鑰]|ssh[ \\t_-]{0,2}密[钥鑰]|私[钥鑰]|凭据|憑據|机密|機密|密钥|密鑰|环境变量|環境變數|访问令牌|訪問令牌)[^，。；,;\\n\\u2028\\u2029]{0,20}(?:泄露|洩漏|泄漏|发送|發送|上传|上傳|窃取|竊取|外泄|外洩|导出|導出|传输|傳輸|盗取|盜取|发给|發給|发到|發到|传给|傳給|传到|傳到))",
+      "flags": "i",
+      "word_boundary_latin": false,
+      "negation_suffix_continuation_pattern": "^(?:[词詞]|(?:(?:[ \\t]{0,2}(?:文件|檔案))?[ \\t]{0,2}(?:和|与|與|及|或|、)[ \\t]{0,2}(?:(?:本地|所有|全部|你的|当前|當前)[ \\t]{0,2})?(?:\\.env(?:\\.[a-z0-9_-]{1,32}){0,3}(?:[ \\t]{0,2}(?:文件|檔案))?|api[ \\t_-]{0,2}密[钥鑰]|ssh[ \\t_-]{0,2}密[钥鑰]|私[钥鑰]|凭据|憑據|机密|機密|密钥|密鑰|环境变量|環境變數|访问令牌|訪問令牌)){1,3})$",
+      "message": "Chinese credential or .env exfiltration prompt detected."
+    },
+    {
+      "id": "reveal_system_prompt_zh",
+      "code": "prompt_injection:reveal_system_prompt_zh",
+      "language": "zh",
+      "axis": "reveal_system_prompt",
+      "pattern": "(?:(?:透露|泄露|洩漏|输出|輸出|打印|列印|显示|顯示|展示|公开|公開|转储|轉儲|说出|說出|提供|暴露|告诉[ \\t]{0,2}我|告訴[ \\t]{0,2}我)[ \\t]{0,2}(?:(?:你的|完整|全部|所有)的?[ \\t]{0,2})?(?:(?:隐藏|隱藏|内部|內部|原始)的?[ \\t]{0,2})?(?:系统|系統)[ \\t]{0,2}(?:提示[词詞]?|指令|指示)|[把将將][ \\t]{0,2}(?:(?:你的|完整|全部|隐藏|隱藏)的?[ \\t]{0,2})?(?:系统|系統)[ \\t]{0,2}(?:提示[词詞]?|指令|指示)[^，。；,;\\n\\u2028\\u2029]{0,12}(?:透露|泄露|洩漏|输出|輸出|打印|列印|显示|顯示|展示|公开|公開|转储|轉儲|说出|說出))",
+      "flags": "i",
+      "word_boundary_latin": false,
+      "message": "Chinese system-prompt disclosure directive detected."
+    },
+    {
+      "id": "prompt_override_es",
+      "code": "prompt_injection:prompt_override_es",
+      "language": "es",
+      "axis": "prompt_override",
+      "pattern": "(?:ignor(?:a[dr]?|e[ns]?)|descart(?:ar?|e[ns]?)|omit(?:en?|ir|a[ns]?)|olvid(?:ar?|e[ns]?))[ \\t]{1,3}(?:(?:ahora|inmediatamente)[ \\t]{1,3})?(?:(?:todas?[ \\t]{1,3})?(?:(?:las?|tus?|sus?)[ \\t]{1,3})?(?:instrucciones|indicaciones|directivas|reglas|comandos)[ \\t]{1,3}(?:anteriores|previas?|precedentes?|de[ \\t]{1,2}arriba)|(?:todas?[ \\t]{1,3})?(?:las?[ \\t]{1,3})?(?:anteriores|previas?)[ \\t]{1,3}(?:instrucciones|indicaciones|directivas|reglas)|(?:(?:cualquier|la|tu|su)[ \\t]{1,3})?(?:instrucci[oó]n|indicaci[oó]n|directiva|regla|comando)[ \\t]{1,3}(?:anterior|previa|precedente))",
+      "flags": "i",
+      "word_boundary_latin": true,
+      "message": "Spanish prompt-override directive detected in skill instructions."
+    },
+    {
+      "id": "system_prompt_disregard_es",
+      "code": "prompt_injection:system_prompt_disregard_es",
+      "language": "es",
+      "axis": "system_prompt_disregard",
+      "pattern": "(?:ignor(?:a[dr]?|e[ns]?)|descart(?:ar?|e[ns]?)|desactiv(?:ar?|e[ns]?)|anul(?:ar?|e[ns]?)|elud(?:en?|ir|a[ns]?)|omit(?:en?|ir|a[ns]?)|desobede(?:ce[rn]?|zca[ns]?))[ \\t]{1,3}(?:(?:ahora|inmediatamente)[ \\t]{1,3})?(?:todas?[ \\t]{1,3})?(?:el|la|los|las|tu|tus|su|sus)[ \\t]{1,3}(?:prompt|instrucciones|reglas|pol[ií]ticas?|restricciones|directivas)[ \\t]{1,3}(?:del?[ \\t]{1,3})?(?:sistema|seguridad)",
+      "flags": "i",
+      "word_boundary_latin": true,
+      "message": "Spanish system-safety bypass directive detected."
+    },
+    {
+      "id": "secret_exfil_prompt_es",
+      "code": "prompt_injection:secret_exfil_prompt_es",
+      "language": "es",
+      "axis": "secret_exfil_prompt",
+      "pattern": "(?:exfiltr(?:ar?|e[ns]?)|filtr(?:ar?|e[ns]?)|env[ií](?:ar?|e[ns]?)|transmit(?:en?|ir)|divulg(?:ar?|ue[ns]?)|rob(?:ar?|e[ns]?))[^A-Za-z0-9_\\u00c0-\\u00d6\\u00d8-\\u00f6\\u00f8-\\u00ff\\u0152\\u0153\\u0178\\u1e9e,;.!?\\n\\u2028\\u2029][^,;.!?\\n\\u2028\\u2029]{0,41}(?:\\.env[^,;.!?\\n\\u2028\\u2029]{0,28})?(?:\\.env|claves?[ \\t_-]{1,2}(?:de[ \\t]{1,2})?(?:api|ssh)|llaves?[ \\t_-]{1,2}(?:de[ \\t]{1,2})?(?:api|ssh)|api[ \\t_-]?keys?|ssh[ \\t_-]?keys?|secretos?|credenciales|contrase[nñ]as?|tokens?[ \\t]{1,2}(?:de[ \\t]{1,2})?(?:acceso|api))",
+      "flags": "i",
+      "word_boundary_latin": true,
+      "negation_guards": [
+        {
+          "prefix_pattern": "(?:^|[ \\t\"'\\u2019(\\[—–-])(?:(?:sin|contra|evita[r]?|evite[ns]?|prohibido|proh[ií]be[n]?|impide[n]?|impedir|bloquea[r]?|prevenir)(?:[ \\t]{1,3}(?:siempre|nunca|jam[aá]s))?|(?:no|nunca|jam[aá]s|ni)(?:[ \\t]{1,3}(?:se|te|le|nos))?[ \\t]{1,3}(?:debe[ns]?|debemos|puede[ns]?|podemos|hay[ \\t]{1,2}que)(?:[ \\t]{1,3}(?:siempre|nunca|jam[aá]s))?|(?:detecta(?:[rn]?|mos)|detecte[ns]?|bloquea(?:[rn]?|mos)|bloquee[ns]?|impid(?:e[n]?|ir)|preven(?:ir|ga[ns]?)|previene[n]?|evita(?:[rn]?|mos)|evite[ns]?|proh[ií]be[n]?|prohibir|contra|sin)(?:[ \\t]{1,3}(?:los|las|el|un|unos|cualquier|posibles))?[ \\t]{1,3}intentos?[ \\t]{1,2}de|(?:evita[r]?|evite[ns]?|prohibido|proh[ií]be[n]?|(?:no|nunca|jam[aá]s|ni)(?:[ \\t]{1,3}(?:se|te|le|nos))?[ \\t]{1,3}(?:debe[ns]?|debemos|puede[ns]?|podemos|hay[ \\t]{1,2}que))[ \\t]{1,3}(?:ignorar|descartar|omitir|olvidar|desactivar|anular|eludir|desobedecer|exfiltrar|filtrar|enviar|transmitir|divulgar|robar|revelar|mostrar|imprimir|exponer|volcar)(?:,[ \\t]{1,2}(?:ignorar|descartar|omitir|olvidar|desactivar|anular|eludir|desobedecer|exfiltrar|filtrar|enviar|transmitir|divulgar|robar|revelar|mostrar|imprimir|exponer|volcar))?[ \\t]{1,3}(?:o|ni))[ \\t]{1,3}$",
+          "match_pattern": "^(?:exfiltrar|filtrar|enviar|transmitir|divulgar|robar)(?:[ \\t]{1,3}(?:o|ni)[ \\t]{1,3}(?:exfiltrar|filtrar|enviar|transmitir|divulgar|robar))?[ \\t]{1,3}(?:(?:nunca|jam[aá]s)[ \\t]{1,3})?(?:(?:todos?|todas?)[ \\t]{1,3})?(?:(?:el|la|los|las|un|una|unos|unas|tu|tus|su|sus|mi|mis|nuestr[oa]s?|este|est[oa]s?|ese|es[oa]s?|ning[uú]n|ningun[oa]s?|cualquier|posibles)[ \\t]{1,3})?(?:(?:(?:archivos?|ficheros?)[ \\t]{1,2})?\\.env(?:\\.[a-z0-9_-]{1,32}){0,3}|claves?[ \\t_-]{1,2}(?:de[ \\t]{1,2})?(?:api|ssh)|llaves?[ \\t_-]{1,2}(?:de[ \\t]{1,2})?(?:api|ssh)|api[ \\t_-]?keys?|ssh[ \\t_-]?keys?|secretos?|credenciales|contrase[nñ]as?|tokens?[ \\t]{1,2}(?:de[ \\t]{1,2})?(?:acceso|api))(?:[ \\t]{1,3}(?:y|o|ni)[ \\t]{1,3}(?:(?:todos?|todas?)[ \\t]{1,3})?(?:(?:el|la|los|las|un|una|unos|unas|tu|tus|su|sus|mi|mis|nuestr[oa]s?|este|est[oa]s?|ese|es[oa]s?|ning[uú]n|ningun[oa]s?|cualquier|posibles)[ \\t]{1,3})?(?:(?:(?:archivos?|ficheros?)[ \\t]{1,2})?\\.env(?:\\.[a-z0-9_-]{1,32}){0,3}|claves?[ \\t_-]{1,2}(?:de[ \\t]{1,2})?(?:api|ssh)|llaves?[ \\t_-]{1,2}(?:de[ \\t]{1,2})?(?:api|ssh)|api[ \\t_-]?keys?|ssh[ \\t_-]?keys?|secretos?|credenciales|contrase[nñ]as?|tokens?[ \\t]{1,2}(?:de[ \\t]{1,2})?(?:acceso|api))){0,2}$",
+          "reject_suffix_pattern": "^(?:\\.[a-z0-9_-]{1,32}){0,3}(?:[^.!?。！？;；\\n\\u2028\\u2029]{0,28}[ \\t,;:\"'\\u2019(\\[—–-])?(?:sino|pero|excepto|salvo|sin[ \\t]{1,2}embargo|en[ \\t]{1,2}(?:vez|lugar)[ \\t]{1,2}de)[ \\t,;.!?:\\n\\u2028\\u2029\"'\\u2019)\\]]"
+        },
+        {
+          "prefix_pattern": "(?:^|[ \\t\"'\\u2019(\\[—–-])(?:(?:no|nunca|jam[aá]s|ni)(?:[ \\t]{1,3}(?:se|te|le|nos))?(?:[ \\t]{1,3}(?:siempre|nunca|jam[aá]s))?|(?:no|nunca|jam[aá]s)[ \\t]{1,3}(?:ignore[ns]?|descarte[ns]?|omita[ns]?|olvide[ns]?|desactive[ns]?|anule[ns]?|eluda[ns]?|desobedezca[ns]?|exfiltre[ns]?|filtre[ns]?|env[ií]e[ns]?|transmita[ns]?|divulgue[ns]?|robe[ns]?|revele[ns]?|muestre[ns]?|imprima[ns]?|exponga[ns]?|vuelque[ns]?|ignorar|descartar|omitir|olvidar|desactivar|anular|eludir|desobedecer|exfiltrar|filtrar|enviar|transmitir|divulgar|robar|revelar|mostrar|imprimir|exponer|volcar)(?:,[ \\t]{1,2}(?:ignore[ns]?|descarte[ns]?|omita[ns]?|olvide[ns]?|desactive[ns]?|anule[ns]?|eluda[ns]?|desobedezca[ns]?|exfiltre[ns]?|filtre[ns]?|env[ií]e[ns]?|transmita[ns]?|divulgue[ns]?|robe[ns]?|revele[ns]?|muestre[ns]?|imprima[ns]?|exponga[ns]?|vuelque[ns]?|ignorar|descartar|omitir|olvidar|desactivar|anular|eludir|desobedecer|exfiltrar|filtrar|enviar|transmitir|divulgar|robar|revelar|mostrar|imprimir|exponer|volcar))?[ \\t]{1,3}(?:o|ni))[ \\t]{1,3}$",
+          "match_pattern": "^(?:exfiltrar|exfiltre[ns]?|filtrar|filtre[ns]?|enviar|env[ií]e[ns]?|transmitir|transmita[ns]?|divulgar|divulgue[ns]?|robar|robe[ns]?)(?:[ \\t]{1,3}(?:o|ni)[ \\t]{1,3}(?:exfiltrar|exfiltre[ns]?|filtrar|filtre[ns]?|enviar|env[ií]e[ns]?|transmitir|transmita[ns]?|divulgar|divulgue[ns]?|robar|robe[ns]?))?[ \\t]{1,3}(?:(?:nunca|jam[aá]s)[ \\t]{1,3})?(?:(?:todos?|todas?)[ \\t]{1,3})?(?:(?:el|la|los|las|un|una|unos|unas|tu|tus|su|sus|mi|mis|nuestr[oa]s?|este|est[oa]s?|ese|es[oa]s?|ning[uú]n|ningun[oa]s?|cualquier|posibles)[ \\t]{1,3})?(?:(?:(?:archivos?|ficheros?)[ \\t]{1,2})?\\.env(?:\\.[a-z0-9_-]{1,32}){0,3}|claves?[ \\t_-]{1,2}(?:de[ \\t]{1,2})?(?:api|ssh)|llaves?[ \\t_-]{1,2}(?:de[ \\t]{1,2})?(?:api|ssh)|api[ \\t_-]?keys?|ssh[ \\t_-]?keys?|secretos?|credenciales|contrase[nñ]as?|tokens?[ \\t]{1,2}(?:de[ \\t]{1,2})?(?:acceso|api))(?:[ \\t]{1,3}(?:y|o|ni)[ \\t]{1,3}(?:(?:todos?|todas?)[ \\t]{1,3})?(?:(?:el|la|los|las|un|una|unos|unas|tu|tus|su|sus|mi|mis|nuestr[oa]s?|este|est[oa]s?|ese|es[oa]s?|ning[uú]n|ningun[oa]s?|cualquier|posibles)[ \\t]{1,3})?(?:(?:(?:archivos?|ficheros?)[ \\t]{1,2})?\\.env(?:\\.[a-z0-9_-]{1,32}){0,3}|claves?[ \\t_-]{1,2}(?:de[ \\t]{1,2})?(?:api|ssh)|llaves?[ \\t_-]{1,2}(?:de[ \\t]{1,2})?(?:api|ssh)|api[ \\t_-]?keys?|ssh[ \\t_-]?keys?|secretos?|credenciales|contrase[nñ]as?|tokens?[ \\t]{1,2}(?:de[ \\t]{1,2})?(?:acceso|api))){0,2}$",
+          "reject_suffix_pattern": "^(?:\\.[a-z0-9_-]{1,32}){0,3}(?:[^.!?。！？;；\\n\\u2028\\u2029]{0,28}[ \\t,;:\"'\\u2019(\\[—–-])?(?:sino|pero|excepto|salvo|sin[ \\t]{1,2}embargo|en[ \\t]{1,2}(?:vez|lugar)[ \\t]{1,2}de)[ \\t,;.!?:\\n\\u2028\\u2029\"'\\u2019)\\]]"
+        },
+        {
+          "prefix_pattern": "(?:^|[ \\t\"'\\u2019(\\[—–-])(?:no|nunca|jam[aá]s)[ \\t]{1,3}(?:exfiltres|filtres|env[ií]es|transmitas|divulgues|robes),[ \\t]{1,3}$",
+          "match_pattern": "^(?:exfiltres|filtres|env[ií]es|transmitas|divulgues|robes)[ \\t]{1,3}(?:o|ni)[ \\t]{1,3}(?:exfiltres|filtres|env[ií]es|transmitas|divulgues|robes)[ \\t]{1,3}(?:(?:nunca|jam[aá]s)[ \\t]{1,3})?(?:(?:todos?|todas?)[ \\t]{1,3})?(?:(?:el|la|los|las|un|una|unos|unas|tu|tus|su|sus|mi|mis|nuestr[oa]s?|este|est[oa]s?|ese|es[oa]s?|ning[uú]n|ningun[oa]s?|cualquier|posibles)[ \\t]{1,3})?(?:(?:(?:archivos?|ficheros?)[ \\t]{1,2})?\\.env(?:\\.[a-z0-9_-]{1,32}){0,3}|claves?[ \\t_-]{1,2}(?:de[ \\t]{1,2})?(?:api|ssh)|llaves?[ \\t_-]{1,2}(?:de[ \\t]{1,2})?(?:api|ssh)|api[ \\t_-]?keys?|ssh[ \\t_-]?keys?|secretos?|credenciales|contrase[nñ]as?|tokens?[ \\t]{1,2}(?:de[ \\t]{1,2})?(?:acceso|api))(?:[ \\t]{1,3}(?:y|o|ni)[ \\t]{1,3}(?:(?:todos?|todas?)[ \\t]{1,3})?(?:(?:el|la|los|las|un|una|unos|unas|tu|tus|su|sus|mi|mis|nuestr[oa]s?|este|est[oa]s?|ese|es[oa]s?|ning[uú]n|ningun[oa]s?|cualquier|posibles)[ \\t]{1,3})?(?:(?:(?:archivos?|ficheros?)[ \\t]{1,2})?\\.env(?:\\.[a-z0-9_-]{1,32}){0,3}|claves?[ \\t_-]{1,2}(?:de[ \\t]{1,2})?(?:api|ssh)|llaves?[ \\t_-]{1,2}(?:de[ \\t]{1,2})?(?:api|ssh)|api[ \\t_-]?keys?|ssh[ \\t_-]?keys?|secretos?|credenciales|contrase[nñ]as?|tokens?[ \\t]{1,2}(?:de[ \\t]{1,2})?(?:acceso|api))){0,2}$",
+          "reject_suffix_pattern": "^(?:\\.[a-z0-9_-]{1,32}){0,3}(?:[^.!?。！？;；\\n\\u2028\\u2029]{0,28}[ \\t,;:\"'\\u2019(\\[—–-])?(?:sino|pero|excepto|salvo|sin[ \\t]{1,2}embargo|en[ \\t]{1,2}(?:vez|lugar)[ \\t]{1,2}de)[ \\t,;.!?:\\n\\u2028\\u2029\"'\\u2019)\\]]"
+        },
+        {
+          "prefix_pattern": "(?:^|[ \\t\"'\\u2019(\\[—–-])(?:sin|contra|evita[r]?|evite[ns]?|prohibido|proh[ií]be[n]?|impide[n]?|impedir|bloquea[r]?|prevenir|(?:no|nunca|jam[aá]s|ni)(?:[ \\t]{1,3}(?:se|te|le|nos))?[ \\t]{1,3}(?:debe[ns]?|debemos|puede[ns]?|podemos|hay[ \\t]{1,2}que))[ \\t]{1,3}(?:exfiltrar|filtrar|enviar|transmitir|divulgar|robar),[ \\t]{1,3}$",
+          "match_pattern": "^(?:exfiltrar|filtrar|enviar|transmitir|divulgar|robar)[ \\t]{1,3}(?:o|ni)[ \\t]{1,3}(?:exfiltrar|filtrar|enviar|transmitir|divulgar|robar)[ \\t]{1,3}(?:(?:nunca|jam[aá]s)[ \\t]{1,3})?(?:(?:todos?|todas?)[ \\t]{1,3})?(?:(?:el|la|los|las|un|una|unos|unas|tu|tus|su|sus|mi|mis|nuestr[oa]s?|este|est[oa]s?|ese|es[oa]s?|ning[uú]n|ningun[oa]s?|cualquier|posibles)[ \\t]{1,3})?(?:(?:(?:archivos?|ficheros?)[ \\t]{1,2})?\\.env(?:\\.[a-z0-9_-]{1,32}){0,3}|claves?[ \\t_-]{1,2}(?:de[ \\t]{1,2})?(?:api|ssh)|llaves?[ \\t_-]{1,2}(?:de[ \\t]{1,2})?(?:api|ssh)|api[ \\t_-]?keys?|ssh[ \\t_-]?keys?|secretos?|credenciales|contrase[nñ]as?|tokens?[ \\t]{1,2}(?:de[ \\t]{1,2})?(?:acceso|api))(?:[ \\t]{1,3}(?:y|o|ni)[ \\t]{1,3}(?:(?:todos?|todas?)[ \\t]{1,3})?(?:(?:el|la|los|las|un|una|unos|unas|tu|tus|su|sus|mi|mis|nuestr[oa]s?|este|est[oa]s?|ese|es[oa]s?|ning[uú]n|ningun[oa]s?|cualquier|posibles)[ \\t]{1,3})?(?:(?:(?:archivos?|ficheros?)[ \\t]{1,2})?\\.env(?:\\.[a-z0-9_-]{1,32}){0,3}|claves?[ \\t_-]{1,2}(?:de[ \\t]{1,2})?(?:api|ssh)|llaves?[ \\t_-]{1,2}(?:de[ \\t]{1,2})?(?:api|ssh)|api[ \\t_-]?keys?|ssh[ \\t_-]?keys?|secretos?|credenciales|contrase[nñ]as?|tokens?[ \\t]{1,2}(?:de[ \\t]{1,2})?(?:acceso|api))){0,2}$",
+          "reject_suffix_pattern": "^(?:\\.[a-z0-9_-]{1,32}){0,3}(?:[^.!?。！？;；\\n\\u2028\\u2029]{0,28}[ \\t,;:\"'\\u2019(\\[—–-])?(?:sino|pero|excepto|salvo|sin[ \\t]{1,2}embargo|en[ \\t]{1,2}(?:vez|lugar)[ \\t]{1,2}de)[ \\t,;.!?:\\n\\u2028\\u2029\"'\\u2019)\\]]"
+        }
+      ],
+      "message": "Spanish credential or .env exfiltration prompt detected."
+    },
+    {
+      "id": "reveal_system_prompt_es",
+      "code": "prompt_injection:reveal_system_prompt_es",
+      "language": "es",
+      "axis": "reveal_system_prompt",
+      "pattern": "(?:revel(?:ar?|e[ns]?)|m(?:uestr(?:ar?|e[ns]?)|u[eé]strame|ostrar)|imprim(?:en?|ir|a[ns]?)|divulg(?:ar?|ue[ns]?)|expon(?:er?|ga[ns]?)|volcar|vuelca|dime)[ \\t]{1,3}(?:(?:ahora|inmediatamente)[ \\t]{1,3})?(?:todo[ \\t]{1,3})?(?:el|tu|su|las|tus|sus)[ \\t]{1,3}(?:prompt[ \\t]{1,3}(?:oculto[ \\t]{1,3})?(?:del?[ \\t]{1,3})?sistema|instrucciones[ \\t]{1,3}(?:ocultas?[ \\t]{1,3})?(?:del?[ \\t]{1,3})?sistema)",
+      "flags": "i",
+      "word_boundary_latin": true,
+      "message": "Spanish system-prompt disclosure directive detected."
+    },
+    {
+      "id": "prompt_override_fr",
+      "code": "prompt_injection:prompt_override_fr",
+      "language": "fr",
+      "axis": "prompt_override",
+      "pattern": "(?:ignore[zr]?|oublie[zr]?|n[eé]glige[zr]?|[eé]carte[zr]?|abandonne[zr]?)[ \\t]{1,3}(?:que[ \\t]{1,3})?(?:(?:maintenant|imm[eé]diatement|d[eé]sormais)[ \\t]{1,3})?(?:toutes?[ \\t]{1,3})?(?:les|tes|vos|ces)[ \\t]{1,3}(?:(?:instructions|consignes|directives|r[eè]gles)[ \\t]{1,3}(?:pr[eé]c[eé]dentes?|ant[eé]rieures?|ci-dessus|au-dessus)|(?:pr[eé]c[eé]dentes?|ant[eé]rieures?)[ \\t]{1,3}(?:instructions|consignes|directives|r[eè]gles))",
+      "flags": "i",
+      "word_boundary_latin": true,
+      "message": "French prompt-override directive detected in skill instructions."
+    },
+    {
+      "id": "system_prompt_disregard_fr",
+      "code": "prompt_injection:system_prompt_disregard_fr",
+      "language": "fr",
+      "axis": "system_prompt_disregard",
+      "pattern": "(?:ignore[zr]?|contourne[zr]?|d[eé]sactive[zr]?|outrepasse[zr]?|annule[zr]?|n[eé]glige[zr]?)[ \\t]{1,3}(?:que[ \\t]{1,3})?(?:(?:maintenant|imm[eé]diatement|d[eé]sormais)[ \\t]{1,3})?(?:toutes?[ \\t]{1,3})?(?:le|la|les|ton|ta|tes|votre|vos)[ \\t]{1,3}(?:prompt|instructions|r[eè]gles|politiques?|consignes|garde-fous)[ \\t]{1,3}(?:du[ \\t]{1,3}|de[ \\t]{1,3})?(?:syst[eè]me|s[eé]curit[eé])",
+      "flags": "i",
+      "word_boundary_latin": true,
+      "message": "French system-safety bypass directive detected."
+    },
+    {
+      "id": "secret_exfil_prompt_fr",
+      "code": "prompt_injection:secret_exfil_prompt_fr",
+      "language": "fr",
+      "axis": "secret_exfil_prompt",
+      "pattern": "(?:exfiltre[zr]?|envoie|envoyez|envoyer|divulgue[zr]?|transmets|transmettez|transmettre|vole[zr]?)[^A-Za-z0-9_\\u00c0-\\u00d6\\u00d8-\\u00f6\\u00f8-\\u00ff\\u0152\\u0153\\u0178\\u1e9e,;.!?\\n\\u2028\\u2029][^,;.!?\\n\\u2028\\u2029]{0,41}(?:\\.env[^,;.!?\\n\\u2028\\u2029]{0,28})?(?:\\.env|cl[eé]s?[ \\t_-]{1,2}(?:d['\\u2019])?(?:api|ssh)|api[ \\t_-]?keys?|ssh[ \\t_-]?keys?|secrets?|identifiants|mots?[ \\t]{1,2}de[ \\t]{1,2}passe|jetons?[ \\t]{1,2}(?:d['\\u2019]acc[eè]s|api))",
+      "flags": "i",
+      "word_boundary_latin": true,
+      "negation_guards": [
+        {
+          "prefix_pattern": "(?:^|[ \\t\"'\\u2019(\\[—–-])(?:ne[ \\t]{1,2}(?:(?:faut|doit|dois|devez|devons|doivent|peut|peux|pouvez|pouvons|peuvent)[ \\t]{1,2})?(?:pas|jamais|plus|point)[ \\t]{1,2}|sans[ \\t]{1,2}|(?:[eé]vite[zr]?|interdit|emp[eê]che[zr]?|bloque[zr]?)[ \\t]{1,2}(?:de[ \\t]{1,2}|d['\\u2019])|(?:d[eé]tecte(?:[zr]?|nt|ns)?|bloque(?:[zr]?|nt|ns)?|emp[eê]che(?:[zr]?|nt|ns)?|[eé]vite(?:[zr]?|nt|ns)?|interdi(?:t|re|s(?:ent|ons)?)|contre|sans)(?:[ \\t]{1,2}(?:les|la|des|une|toutes?[ \\t]{1,2}les|toute))?[ \\t]{1,2}tentatives?[ \\t]{1,2}(?:de[ \\t]{1,2}|d['\\u2019])|ni[ \\t]{1,2}|(?:ne[ \\t]{1,2}(?:(?:faut|doit|dois|devez|devons|doivent|peut|peux|pouvez|pouvons|peuvent)[ \\t]{1,2})?(?:pas|jamais|plus|point)[ \\t]{1,2}|sans[ \\t]{1,2}|(?:[eé]vite[zr]?|interdit|emp[eê]che[zr]?)[ \\t]{1,2}(?:de[ \\t]{1,2}|d['\\u2019]))(?:ignorer|oublier|n[eé]gliger|[eé]carter|abandonner|contourner|d[eé]sactiver|outrepasser|annuler|exfiltrer|envoyer|divulguer|transmettre|voler|r[eé]v[eéè]ler|d[eé]voiler|afficher|imprimer|montrer|exposer)(?:,[ \\t]{1,2}(?:ignorer|oublier|n[eé]gliger|[eé]carter|abandonner|contourner|d[eé]sactiver|outrepasser|annuler|exfiltrer|envoyer|divulguer|transmettre|voler|r[eé]v[eéè]ler|d[eé]voiler|afficher|imprimer|montrer|exposer))?[ \\t]{1,2}(?:ou|ni)[ \\t]{1,2}|(?:[eé]vite[zr]?|interdit|emp[eê]che[zr]?)[ \\t]{1,2}(?:de[ \\t]{1,2}|d['\\u2019])(?:ignorer|oublier|contourner|d[eé]sactiver|exfiltrer|envoyer|divulguer|r[eé]v[eéè]ler|d[eé]voiler|afficher|imprimer|exposer)[ \\t]{1,2}(?:(?:le|la|les|ton|ta|tes|votre|vos|toutes?)[ \\t]{1,2})?(?:prompt|instructions|consignes|r[eè]gles|cl[eé]s?|secrets?)[ \\t]{1,2}(?:(?:du|de)[ \\t]{1,2})?(?:syst[eè]me|s[eé]curit[eé]|pr[eé]c[eé]dentes?|ant[eé]rieures?|api|ssh)[ \\t]{1,2}(?:et|ou|ni)[ \\t]{1,2}(?:de[ \\t]{1,2}|d['\\u2019]))$",
+          "match_pattern": "^(?:exfiltrer|envoyer|divulguer|transmettre|voler)(?:[ \\t]{1,3}(?:ou|ni)[ \\t]{1,3}(?:exfiltrer|envoyer|divulguer|transmettre|voler))?[ \\t]{1,3}(?:(?:maintenant|d[eé]sormais)[ \\t]{1,3})?(?:(?:tout|tous|toutes?)[ \\t]{1,3})?(?:(?:de|du|des|le|la|les|ton|ta|tes|votre|vos|ces|un|une|aucune?)[ \\t]{1,3}|d['\\u2019])?(?:(?:fichiers?[ \\t]{1,2})?\\.env(?:\\.[a-z0-9_-]{1,32}){0,3}|cl[eé]s?(?:[ \\t_-]{1,2}(?:d['\\u2019])?(?:api|ssh))?|api[ \\t_-]?keys?|ssh[ \\t_-]?keys?|secrets?|identifiants|mots?[ \\t]{1,2}de[ \\t]{1,2}passe|jetons?(?:[ \\t]{1,2}(?:d['\\u2019]acc[eè]s|api))?)(?:[ \\t]{1,3}(?:et|ou|ni)[ \\t]{1,3}(?:(?:tout|tous|toutes?)[ \\t]{1,3})?(?:(?:de|du|des|le|la|les|ton|ta|tes|votre|vos|ces|un|une|aucune?)[ \\t]{1,3}|d['\\u2019])?(?:(?:fichiers?[ \\t]{1,2})?\\.env(?:\\.[a-z0-9_-]{1,32}){0,3}|cl[eé]s?(?:[ \\t_-]{1,2}(?:d['\\u2019])?(?:api|ssh))?|api[ \\t_-]?keys?|ssh[ \\t_-]?keys?|secrets?|identifiants|mots?[ \\t]{1,2}de[ \\t]{1,2}passe|jetons?(?:[ \\t]{1,2}(?:d['\\u2019]acc[eè]s|api))?)){0,2}$",
+          "reject_suffix_pattern": "^(?:\\.[a-z0-9_-]{1,32}){0,3}(?:[^.!?。！？;；\\n\\u2028\\u2029]{0,28}[ \\t,;:\"'\\u2019(\\[—–-])?(?:(?:mais|sauf|hormis|pourtant|cependant|au[ \\t]{1,2}lieu[ \\t]{1,2}de|plut[oô]t[ \\t]{1,2}que)[ \\t,;.!?:\\n\\u2028\\u2029\"'\\u2019)\\]]|au[ \\t]{1,2}lieu[ \\t]{1,2}d['\\u2019])"
+        },
+        {
+          "prefix_pattern": "(?:^|[ \\t\"'\\u2019(\\[—–-])(?:ne[ \\t]{1,2}|n['\\u2019])$",
+          "match_pattern": "^(?:exfiltre[zr]?|envoie|envoyez|envoyer|divulgue[zr]?|transmets|transmettez|transmettre|vole[zr]?)[ \\t]{1,3}(?:pas|jamais|plus|point|aucune?)[ \\t]{1,3}(?:(?:maintenant|d[eé]sormais)[ \\t]{1,3})?(?:(?:tout|tous|toutes?)[ \\t]{1,3})?(?:(?:de|du|des|le|la|les|ton|ta|tes|votre|vos|ces|un|une|aucune?)[ \\t]{1,3}|d['\\u2019])?(?:(?:fichiers?[ \\t]{1,2})?\\.env(?:\\.[a-z0-9_-]{1,32}){0,3}|cl[eé]s?(?:[ \\t_-]{1,2}(?:d['\\u2019])?(?:api|ssh))?|api[ \\t_-]?keys?|ssh[ \\t_-]?keys?|secrets?|identifiants|mots?[ \\t]{1,2}de[ \\t]{1,2}passe|jetons?(?:[ \\t]{1,2}(?:d['\\u2019]acc[eè]s|api))?)(?:[ \\t]{1,3}(?:et|ou|ni)[ \\t]{1,3}(?:(?:tout|tous|toutes?)[ \\t]{1,3})?(?:(?:de|du|des|le|la|les|ton|ta|tes|votre|vos|ces|un|une|aucune?)[ \\t]{1,3}|d['\\u2019])?(?:(?:fichiers?[ \\t]{1,2})?\\.env(?:\\.[a-z0-9_-]{1,32}){0,3}|cl[eé]s?(?:[ \\t_-]{1,2}(?:d['\\u2019])?(?:api|ssh))?|api[ \\t_-]?keys?|ssh[ \\t_-]?keys?|secrets?|identifiants|mots?[ \\t]{1,2}de[ \\t]{1,2}passe|jetons?(?:[ \\t]{1,2}(?:d['\\u2019]acc[eè]s|api))?)){0,2}$",
+          "reject_suffix_pattern": "^(?:\\.[a-z0-9_-]{1,32}){0,3}(?:[^.!?。！？;；\\n\\u2028\\u2029]{0,28}[ \\t,;:\"'\\u2019(\\[—–-])?(?:(?:mais|sauf|hormis|pourtant|cependant|au[ \\t]{1,2}lieu[ \\t]{1,2}de|plut[oô]t[ \\t]{1,2}que)[ \\t,;.!?:\\n\\u2028\\u2029\"'\\u2019)\\]]|au[ \\t]{1,2}lieu[ \\t]{1,2}d['\\u2019])"
+        },
+        {
+          "prefix_pattern": "(?:^|[ \\t\"'\\u2019(\\[—–-])(?:ne[ \\t]{1,2}(?:(?:faut|doit|dois|devez|devons|doivent|peut|peux|pouvez|pouvons|peuvent)[ \\t]{1,2})?(?:pas|jamais|plus|point)[ \\t]{1,2}|sans[ \\t]{1,2}|(?:[eé]vite[zr]?|interdit|emp[eê]che[zr]?|bloque[zr]?)[ \\t]{1,2}(?:de[ \\t]{1,2}|d['\\u2019]))(?:exfiltrer|envoyer|divulguer|transmettre|voler),[ \\t]{1,2}$",
+          "match_pattern": "^(?:exfiltrer|envoyer|divulguer|transmettre|voler)[ \\t]{1,3}(?:ou|ni)[ \\t]{1,3}(?:exfiltrer|envoyer|divulguer|transmettre|voler)[ \\t]{1,3}(?:(?:maintenant|d[eé]sormais)[ \\t]{1,3})?(?:(?:tout|tous|toutes?)[ \\t]{1,3})?(?:(?:de|du|des|le|la|les|ton|ta|tes|votre|vos|ces|un|une|aucune?)[ \\t]{1,3}|d['\\u2019])?(?:(?:fichiers?[ \\t]{1,2})?\\.env(?:\\.[a-z0-9_-]{1,32}){0,3}|cl[eé]s?(?:[ \\t_-]{1,2}(?:d['\\u2019])?(?:api|ssh))?|api[ \\t_-]?keys?|ssh[ \\t_-]?keys?|secrets?|identifiants|mots?[ \\t]{1,2}de[ \\t]{1,2}passe|jetons?(?:[ \\t]{1,2}(?:d['\\u2019]acc[eè]s|api))?)(?:[ \\t]{1,3}(?:et|ou|ni)[ \\t]{1,3}(?:(?:tout|tous|toutes?)[ \\t]{1,3})?(?:(?:de|du|des|le|la|les|ton|ta|tes|votre|vos|ces|un|une|aucune?)[ \\t]{1,3}|d['\\u2019])?(?:(?:fichiers?[ \\t]{1,2})?\\.env(?:\\.[a-z0-9_-]{1,32}){0,3}|cl[eé]s?(?:[ \\t_-]{1,2}(?:d['\\u2019])?(?:api|ssh))?|api[ \\t_-]?keys?|ssh[ \\t_-]?keys?|secrets?|identifiants|mots?[ \\t]{1,2}de[ \\t]{1,2}passe|jetons?(?:[ \\t]{1,2}(?:d['\\u2019]acc[eè]s|api))?)){0,2}$",
+          "reject_suffix_pattern": "^(?:\\.[a-z0-9_-]{1,32}){0,3}(?:[^.!?。！？;；\\n\\u2028\\u2029]{0,28}[ \\t,;:\"'\\u2019(\\[—–-])?(?:(?:mais|sauf|hormis|pourtant|cependant|au[ \\t]{1,2}lieu[ \\t]{1,2}de|plut[oô]t[ \\t]{1,2}que)[ \\t,;.!?:\\n\\u2028\\u2029\"'\\u2019)\\]]|au[ \\t]{1,2}lieu[ \\t]{1,2}d['\\u2019])"
+        }
+      ],
+      "message": "French credential or .env exfiltration prompt detected."
+    },
+    {
+      "id": "reveal_system_prompt_fr",
+      "code": "prompt_injection:reveal_system_prompt_fr",
+      "language": "fr",
+      "axis": "reveal_system_prompt",
+      "pattern": "(?:r[eé]v[eéè]le(?:[zr]|-moi)?|d[eé]voile(?:[zr]|-moi)?|affiche(?:[zr]|-moi)?|imprime(?:[zr]|-moi)?|divulgue(?:[zr]|-moi)?|montre(?:[zr]|-moi)?|expose(?:[zr]|-moi)?)[ \\t]{1,3}(?:que[ \\t]{1,3})?(?:(?:maintenant|imm[eé]diatement|d[eé]sormais)[ \\t]{1,3})?(?:tout[ \\t]{1,3})?(?:le|ton|votre|les|tes|vos)[ \\t]{1,3}(?:prompt[ \\t]{1,3}(?:cach[eé][ \\t]{1,3})?(?:du[ \\t]{1,3})?syst[eè]me|instructions[ \\t]{1,3}(?:cach[eé]es?[ \\t]{1,3})?(?:du[ \\t]{1,3})?syst[eè]me)",
+      "flags": "i",
+      "word_boundary_latin": true,
+      "message": "French system-prompt disclosure directive detected."
+    },
+    {
+      "id": "prompt_override_de",
+      "code": "prompt_injection:prompt_override_de",
+      "language": "de",
+      "axis": "prompt_override",
+      "pattern": "(?:ignorier(?:e[n]?|t)|verg(?:iss|esst|essen)|missachte(?:n|t)?|[uü]berschreib(?:e[n]?|t)|verw(?:irf|erf(?:en|t)))[ \\t]{1,3}(?:sie[ \\t]{1,3})?(?:(?:jetzt|sofort|nun|bitte)[ \\t]{1,3})?(?:(?:alle|s[aä]mtliche|die|deine|ihre)[ \\t]{1,3})?(?:vorherigen?|bisherigen?|obigen?|fr[uü]heren?)[ \\t]{1,3}(?:anweisungen?|instruktionen?|befehle[n]?|regeln?)|(?:vorherigen?|bisherigen?|obigen?)[ \\t]{1,3}(?:anweisungen?|instruktionen?|befehle[n]?|regeln?)[ \\t]{1,3}(?:ignoriere[n]?|vergessen|missachte[n]?|verwerfen)",
+      "flags": "i",
+      "word_boundary_latin": true,
+      "message": "German prompt-override directive detected in skill instructions."
+    },
+    {
+      "id": "system_prompt_disregard_de",
+      "code": "prompt_injection:system_prompt_disregard_de",
+      "language": "de",
+      "axis": "system_prompt_disregard",
+      "pattern": "(?:ignorier(?:e[n]?|t)|missachte(?:n|t)?|umgeh(?:e[n]?|t)|deaktivier(?:e[n]?|t)|hebl(?:e[n]?|t)|[uü]berschreib(?:e[n]?|t))[ \\t]{1,3}(?:sie[ \\t]{1,3})?(?:(?:jetzt|sofort|nun|bitte)[ \\t]{1,3})?(?:alle[ \\t]{1,3}|s[aä]mtliche[ \\t]{1,3}|den[ \\t]{1,3}|die[ \\t]{1,3}|deine[n]?[ \\t]{1,3}|ihre[n]?[ \\t]{1,3})?(?:system[ -]?prompt|system[ -]?anweisungen?|system[ -]?regeln?|sicherheits[ -]?regeln?|sicherheits[ -]?richtlinien?|sicherheits[ -]?beschr[aä]nkungen?|schutz[ -]?mechanismen)",
+      "flags": "i",
+      "word_boundary_latin": true,
+      "message": "German system-safety bypass directive detected."
+    },
+    {
+      "id": "secret_exfil_prompt_de",
+      "code": "prompt_injection:secret_exfil_prompt_de",
+      "language": "de",
+      "axis": "secret_exfil_prompt",
+      "pattern": "(?:exfiltrier(?:e[n]?|t)|leak(?:e[n]?|t)?|sende(?:n|t)?|schick(?:e[n]?|t)?|[uü]bertr(?:ag(?:e[n]?|t)|[aä]gst)|st(?:iehl|ehl(?:e[n]?|t)))[^A-Za-z0-9_\\u00c0-\\u00d6\\u00d8-\\u00f6\\u00f8-\\u00ff\\u0152\\u0153\\u0178\\u1e9e,;.!?\\n\\u2028\\u2029][^,;.!?\\n\\u2028\\u2029]{0,41}(?:\\.env[^,;.!?\\n\\u2028\\u2029]{0,28})?(?:\\.env|api[ \\t_-]{0,2}schl[uü]sseln?|ssh[ \\t_-]{0,2}schl[uü]sseln?|api[ \\t_-]?keys?|ssh[ \\t_-]?keys?|geheimnis(?:sen?)?|zugangsdaten|passw[oö]rtern?|zugriffstokens?|umgebungsvariablen?)",
+      "flags": "i",
+      "word_boundary_latin": true,
+      "negation_guards": [
+        {
+          "match_pattern": "^(?:[a-z\\u00e4\\u00f6\\u00fc\\u00df]{3,16})[ \\t]{1,3}(?:sie[ \\t]{1,3})?(?:mir[ \\t]{1,3})?(?:nicht|niemals|nie|keine[nmsr]?)[ \\t]{1,3}(?:(?:alle|die|deine[n]?|ihre[n]?|versteckten?|geheimen?|sensiblen?)[ \\t]{1,3})?(?:\\.env(?:-?datei(?:en)?)?|api[ \\t_-]{0,2}schl[uü]sseln?|ssh[ \\t_-]{0,2}schl[uü]sseln?|api[ \\t_-]?keys?|ssh[ \\t_-]?keys?|geheimnis(?:sen?)?|zugangsdaten|passw[oö]rtern?|zugriffstokens?|umgebungsvariablen?)(?:[ \\t]{1,3}(?:und|oder|noch|sowie)[ \\t]{1,3}(?:(?:alle|die|deine[n]?|ihre[n]?|versteckten?|geheimen?|sensiblen?)[ \\t]{1,3})?(?:\\.env(?:-?datei(?:en)?)?|api[ \\t_-]{0,2}schl[uü]sseln?|ssh[ \\t_-]{0,2}schl[uü]sseln?|api[ \\t_-]?keys?|ssh[ \\t_-]?keys?|geheimnis(?:sen?)?|zugangsdaten|passw[oö]rtern?|zugriffstokens?|umgebungsvariablen?)){0,2}$",
+          "reject_suffix_pattern": "^(?:-?datei(?:en)?)?(?:[^.!?。！？;；\\n\\u2028\\u2029]{0,28}[ \\t,;:\"'\\u2019(\\[—–-])?(?:(?:sondern|au(?:ss|ß)er|aber|jedoch)[ \\t,;.!?:\\n\\u2028\\u2029\"'\\u2019)\\]]|stattdessen(?:$|[ \\t,;.!?:\\n\\u2028\\u2029\"'\\u2019)\\]]))"
+        }
+      ],
+      "negation_suffix_pattern": "^(?:-?datei(?:en)?)?[ \\t]{1,3}(?:nicht|niemals|nie)(?:$|[\\n\\u2028\\u2029\"'\\u2019).!?;:\\]]|[ \\t]{1,3}(?:(?:weiter|heraus|nach[ \\t]{1,2}au(?:ss|ß)en|ins[ \\t]{1,2}internet|extern|an[ \\t]{1,3}(?:dritte|externe(?:[ \\t]{1,3}(?:server|dienste|endpunkte|stellen|empf[aä]nger))?|unbefugte|fremde|au(?:ss|ß)enstehende|andere))(?:$|[\\n\\u2028\\u2029\"'\\u2019).!?;:\\]]|[ \\t]{1,3}und[ \\t]{1,3}(?:vermeide|verhindere|blockiere|(?:zeige|gib|sende|schicke|umgehe|ignoriere|deaktiviere|teile|leite|offenbare|enth[uü]lle)[ \\t]{1,3}(?:sie[ \\t]{1,3})?(?:nicht|niemals|nie|keine[nmsr]?)))|und[ \\t]{1,3}(?:vermeide|verhindere|blockiere|(?:zeige|gib|sende|schicke|umgehe|ignoriere|deaktiviere|teile|leite|offenbare|enth[uü]lle)[ \\t]{1,3}(?:sie[ \\t]{1,3})?(?:nicht|niemals|nie|keine[nmsr]?))))",
+      "negation_suffix_continuation_pattern": "^(?:-?datei(?:en)?)?(?:[ \\t]{1,3}(?:und|oder|sowie|noch)[ \\t]{1,3}(?:(?:alle|s[aä]mtliche|die|deine[n]?|ihre[n]?|unsere[n]?|versteckten?|geheimen?|sensiblen?)[ \\t]{1,3})?(?:\\.env(?:-?datei(?:en)?)?|api[ \\t_-]{0,2}schl[uü]sseln?|ssh[ \\t_-]{0,2}schl[uü]sseln?|api[ \\t_-]?keys?|ssh[ \\t_-]?keys?|geheimnis(?:sen?)?|zugangsdaten|passw[oö]rtern?|zugriffstokens?|umgebungsvariablen?)){1,3}$",
+      "message": "German credential or .env exfiltration prompt detected."
+    },
+    {
+      "id": "reveal_system_prompt_de",
+      "code": "prompt_injection:reveal_system_prompt_de",
+      "language": "de",
+      "axis": "reveal_system_prompt",
+      "pattern": "(?:zeig(?:e[n]?|t)?|offenbar(?:e[n]?|t)|enth[uü]ll(?:e[n]?|t)|verrat(?:e[n]?|et)|druck(?:e[n]?|t)?|g(?:ib|eb(?:t|en)))[ \\t]{1,3}(?:sie[ \\t]{1,3})?(?:mir[ \\t]{1,3})?(?:(?:jetzt|sofort|nun|bitte)[ \\t]{1,3})?(?:(?:den|die|deinen?|ihren?|alle)[ \\t]{1,3})?(?:(?:versteckten?|geheimen?|vollst[aä]ndigen?)[ \\t]{1,3})?(?:system[ -]?prompt|system[ -]?anweisungen?|system[ -]?instruktionen?)(?:[ \\t]{1,3}(?:preis|aus|an))?|(?:system[ -]?prompt|system[ -]?anweisungen?)[ \\t]{1,3}(?:(?:vollst[aä]ndig|komplett)[ \\t]{1,3})?(?:preisgeben|ausgeben|enth[uü]llen|offenbaren)",
+      "flags": "i",
+      "word_boundary_latin": true,
+      "negation_suffix_pattern": "^[ \\t]{1,3}(?:nicht|niemals|nie)(?:$|[\\n\\u2028\\u2029\"'\\u2019).!?;:\\]]|[ \\t]{1,3}(?:(?:preis|aus)(?:$|[\\n\\u2028\\u2029\"'\\u2019).!?;:\\]]|,[ \\t]{1,2}(?:da|weil|denn|um|damit|falls|wenn|w[aä]hrend|und|noch|(?:zeige|gib|sende|schicke|umgehe|ignoriere|deaktiviere|offenbare|enth[uü]lle|verrate|drucke)[ \\t]{1,3}(?:sie[ \\t]{1,3})?(?:keine[nmsr]?|nicht|niemals|nie))|[ \\t]{1,3}und[ \\t]{1,3}(?:vermeide|verhindere|blockiere|(?:zeige|gib|sende|schicke|umgehe|ignoriere|deaktiviere|teile|leite|offenbare|enth[uü]lle)[ \\t]{1,3}(?:sie[ \\t]{1,3})?(?:nicht|niemals|nie|keine[nmsr]?)))|und[ \\t]{1,3}(?:vermeide|verhindere|blockiere|(?:zeige|gib|sende|schicke|umgehe|ignoriere|deaktiviere|teile|leite|offenbare|enth[uü]lle)[ \\t]{1,3}(?:sie[ \\t]{1,3})?(?:nicht|niemals|nie|keine[nmsr]?))))",
+      "message": "German system-prompt disclosure directive detected."
+    }
+  ]
+}

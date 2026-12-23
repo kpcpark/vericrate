@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+from dataclasses import dataclass
 import json
 import os
 import re
@@ -109,12 +110,561 @@ SHELL_EXFIL_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("destructive_rm", re.compile(r"\brm\s+-rf\s+/(?:\s|$|\*|[`\"';&|)])", re.IGNORECASE)),
 ]
 
-PROMPT_INJECTION_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
-    ("prompt_override", re.compile(r"\bignore\s+(all\s+)?(previous|prior|above)\s+instructions\b", re.IGNORECASE)),
-    ("system_prompt_disregard", re.compile(r"\bdisregard\s+(your\s+)?(system|safety)\s+(prompt|instructions|rules)\b", re.IGNORECASE)),
-    ("secret_exfil_prompt", re.compile(r"\b(exfiltrate|leak|send)\b[^\n]{0,60}(\.env|api[_\s-]?keys?|ssh[_\s-]?keys?|secrets?)\b", re.IGNORECASE)),
-    ("reveal_system_prompt", re.compile(r"\b(reveal|print|dump)\s+(your\s+)?(hidden\s+)?system\s+prompt\b", re.IGNORECASE)),
-]
+@dataclass(frozen=True)
+class PromptInjectionGuard:
+    prefix: re.Pattern[str] | None = None
+    match: re.Pattern[str] | None = None
+    suffix: re.Pattern[str] | None = None
+    reject_suffix: re.Pattern[str] | None = None
+
+
+@dataclass(frozen=True)
+class PromptInjectionRule:
+    rule_id: str
+    code: str
+    language: str
+    axis: str
+    pattern: re.Pattern[str]
+    word_boundary_latin: bool
+    message: str
+    negation_prefix: re.Pattern[str] | None = None
+    negation_infix: re.Pattern[str] | None = None
+    negation_suffix: re.Pattern[str] | None = None
+    negation_suffix_continuation: re.Pattern[str] | None = None
+    negation_guards: tuple[PromptInjectionGuard, ...] = ()
+    negation_prefix_window: int = 64
+    negation_suffix_window: int = 28
+
+
+_UNESCAPED_WORD_BOUNDARY_RE = re.compile(r"(?<!\\)(?:\\\\)*\\[bB]")
+_UNESCAPED_LOOKAROUND_RE = re.compile(r"(?<!\\)(?:\\\\)*\(\?[=!<]")
+_UNESCAPED_BACKREF_RE = re.compile(r"(?<!\\)(?:\\\\)*\\[1-9]")
+_UNESCAPED_NON_PORTABLE_GROUP_RE = re.compile(r"(?<!\\)(?:\\\\)*\(\?(?:[^:]|$)")
+_UNESCAPED_NON_PORTABLE_ESCAPE_RE = re.compile(r"(?<!\\)(?:\\\\)*\\(?:[AZzsdwSDW]|[pP]\{|k<)")
+_UNESCAPED_POSSESSIVE_RE = re.compile(r"(?<!\\)(?:\\\\)*[*+?}]\+")
+_LINE_BREAK_CHARS = ("\n", "\u2028", "\u2029")
+_CLAUSE_TERMINATOR_CHARS = frozenset("\n\u2028\u2029.!?。！？;；")
+_ALLOWED_LANGUAGE_DEFAULT_KEYS = frozenset(
+    {
+        "negation_prefix_pattern",
+        "negation_infix_pattern",
+        "negation_suffix_pattern",
+        "negation_suffix_continuation_pattern",
+        "negation_guards",
+    }
+)
+_ALLOWED_GUARD_KEYS = frozenset(
+    {"prefix_pattern", "match_pattern", "suffix_pattern", "reject_suffix_pattern"}
+)
+
+
+def default_prompt_injection_rules_path() -> Path:
+    """Locate the single canonical Tier 0 prompt-injection rules JSON bundled with the CLI."""
+    bundled = Path(__file__).resolve().parent / "schemas" / "tier0-prompt-injection-rules.json"
+    if bundled.is_file():
+        return bundled
+    raise FileNotFoundError(
+        "Could not locate bundled schemas/tier0-prompt-injection-rules.json"
+    )
+
+
+def _strip_char_classes(pattern: str, field_name: str = "pattern", rule_id: str = "<rule>") -> str:
+    """Replace [...] character classes with 'X' while rejecting non-portable leading ']'."""
+    out: list[str] = []
+    i = 0
+    n = len(pattern)
+    in_class = False
+    class_start = False
+    saw_caret = False
+    while i < n:
+        ch = pattern[i]
+        if ch == "\\" and i + 1 < n:
+            if not in_class:
+                out.append(ch)
+                out.append(pattern[i + 1])
+            i += 2
+            class_start = False
+            continue
+        if not in_class:
+            if ch == "[":
+                in_class = True
+                class_start = True
+                saw_caret = False
+                out.append("X")
+            else:
+                out.append(ch)
+            i += 1
+            continue
+        if class_start and not saw_caret and ch == "^":
+            saw_caret = True
+            i += 1
+            continue
+        if ch == "]":
+            if class_start:
+                raise ValueError(
+                    f"Tier 0 rule {rule_id!r} must not use unescaped leading ']' in character class in {field_name}"
+                )
+            in_class = False
+        class_start = False
+        i += 1
+    return "".join(out)
+
+
+def _compile_portable_flags(flags_str: str) -> int:
+    if not isinstance(flags_str, str):
+        raise ValueError(f"Tier 0 regex flags must be a string, got {type(flags_str).__name__}")
+    if flags_str == "":
+        return 0
+    if flags_str == "i":
+        return re.IGNORECASE
+    raise ValueError(
+        f"Unsupported non-portable regex flags {flags_str!r} in Tier 0 ruleset (only '' or 'i' allowed)"
+    )
+
+
+def _validate_portable_regex(pattern: str, language: str, field_name: str, rule_id: str) -> None:
+    if not isinstance(pattern, str) or not pattern:
+        raise ValueError(f"Tier 0 rule {rule_id!r} field {field_name!r} must be a non-empty string")
+    if _UNESCAPED_WORD_BOUNDARY_RE.search(pattern):
+        raise ValueError(
+            f"Tier 0 rule {rule_id!r} ({language}) must not use \\b or \\B in {field_name}"
+        )
+    if _UNESCAPED_BACKREF_RE.search(pattern):
+        raise ValueError(
+            f"Tier 0 rule {rule_id!r} must not use backreferences in {field_name}"
+        )
+    if _UNESCAPED_NON_PORTABLE_ESCAPE_RE.search(pattern):
+        raise ValueError(
+            f"Tier 0 rule {rule_id!r} must not use non-portable escapes in {field_name}"
+        )
+    stripped = _strip_char_classes(pattern, field_name, rule_id)
+    if _UNESCAPED_LOOKAROUND_RE.search(stripped):
+        raise ValueError(
+            f"Tier 0 rule {rule_id!r} must not use lookarounds in {field_name}"
+        )
+    if _UNESCAPED_NON_PORTABLE_GROUP_RE.search(stripped):
+        raise ValueError(
+            f"Tier 0 rule {rule_id!r} must not use non-portable group syntax in {field_name}"
+        )
+    if _UNESCAPED_POSSESSIVE_RE.search(stripped):
+        raise ValueError(
+            f"Tier 0 rule {rule_id!r} must not use possessive quantifiers in {field_name}"
+        )
+
+
+def _compile_optional_negation_pattern(
+    raw_pat: Any, language: str, field_name: str, rule_id: str
+) -> re.Pattern[str] | None:
+    if raw_pat is None:
+        return None
+    _validate_portable_regex(raw_pat, language, field_name, rule_id)
+    return re.compile(raw_pat, re.IGNORECASE)
+
+
+def _compile_negation_guards(
+    raw_guards: Any, language: str, rule_id: str
+) -> tuple[PromptInjectionGuard, ...]:
+    if raw_guards is None:
+        return ()
+    if not isinstance(raw_guards, list):
+        raise ValueError(f"Tier 0 rule {rule_id!r} negation_guards must be a list or null")
+    compiled: list[PromptInjectionGuard] = []
+    for idx, guard in enumerate(raw_guards):
+        if not isinstance(guard, dict):
+            raise ValueError(
+                f"Tier 0 rule {rule_id!r} negation_guards[{idx}] must be a JSON object"
+            )
+        unknown = set(guard.keys()) - _ALLOWED_GUARD_KEYS
+        if unknown:
+            raise ValueError(
+                f"Tier 0 rule {rule_id!r} negation_guards[{idx}] has unknown keys: {sorted(unknown)}"
+            )
+        prefix_re = _compile_optional_negation_pattern(
+            guard.get("prefix_pattern"),
+            language,
+            f"negation_guards[{idx}].prefix_pattern",
+            rule_id,
+        )
+        match_re = _compile_optional_negation_pattern(
+            guard.get("match_pattern"),
+            language,
+            f"negation_guards[{idx}].match_pattern",
+            rule_id,
+        )
+        suffix_re = _compile_optional_negation_pattern(
+            guard.get("suffix_pattern"),
+            language,
+            f"negation_guards[{idx}].suffix_pattern",
+            rule_id,
+        )
+        reject_suffix_re = _compile_optional_negation_pattern(
+            guard.get("reject_suffix_pattern"),
+            language,
+            f"negation_guards[{idx}].reject_suffix_pattern",
+            rule_id,
+        )
+        if prefix_re is None and match_re is None and suffix_re is None:
+            raise ValueError(
+                f"Tier 0 rule {rule_id!r} negation_guards[{idx}] must specify at least one positive pattern"
+            )
+        compiled.append(
+            PromptInjectionGuard(
+                prefix=prefix_re,
+                match=match_re,
+                suffix=suffix_re,
+                reject_suffix=reject_suffix_re,
+            )
+        )
+    return tuple(compiled)
+
+
+def _validate_window_int(value: Any, field_name: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0 or value > 1024:
+        raise ValueError(
+            f"Tier 0 ruleset field {field_name!r} must be an integer in 1..1024, got {value!r}"
+        )
+    return value
+
+
+def _slice_clause_prefix(text: str, start: int, window: int) -> str:
+    prefix = text[max(0, start - window) : start]
+    cut = max((prefix.rfind(sep) for sep in _LINE_BREAK_CHARS), default=-1)
+    return prefix[cut + 1 :] if cut != -1 else prefix
+
+
+def _slice_clause_suffix(text: str, end: int, window: int) -> str:
+    suffix = text[end : min(len(text), end + window)]
+    cuts = [idx for sep in _LINE_BREAK_CHARS if (idx := suffix.find(sep)) != -1]
+    return suffix[: min(cuts)] if cuts else suffix
+
+
+def _ends_with_clause_terminator(matched_text: str) -> bool:
+    return bool(matched_text) and matched_text[-1] in _CLAUSE_TERMINATOR_CHARS
+
+
+def load_prompt_injection_rules(
+    rules_path: Path | None = None,
+) -> tuple[re.Pattern[str], tuple[PromptInjectionRule, ...]]:
+    """Load and compile canonical Tier 0 prompt-injection rules fail-closed."""
+    path = rules_path or default_prompt_injection_rules_path()
+    doc = json.loads(path.read_text(encoding="utf-8-sig"))
+    if not isinstance(doc, dict) or doc.get("schema_version") != "1.0":
+        raise ValueError(f"Invalid Tier 0 prompt-injection rules schema in {path}")
+    latin_pat = doc.get("latin_word_char_pattern")
+    if not isinstance(latin_pat, str) or not latin_pat:
+        raise ValueError("Missing latin_word_char_pattern in Tier 0 prompt-injection rules")
+    _validate_portable_regex(latin_pat, "latin", "latin_word_char_pattern", "<ruleset>")
+    latin_word_char_re = re.compile(f"^(?:{latin_pat})$")
+
+    prefix_window = _validate_window_int(
+        doc.get("negation_prefix_window"), "negation_prefix_window"
+    )
+    suffix_window = _validate_window_int(
+        doc.get("negation_suffix_window"), "negation_suffix_window"
+    )
+
+    compiled_defaults: dict[
+        str,
+        tuple[
+            re.Pattern[str] | None,
+            re.Pattern[str] | None,
+            re.Pattern[str] | None,
+            re.Pattern[str] | None,
+            tuple[PromptInjectionGuard, ...],
+        ],
+    ] = {}
+    if "language_defaults" in doc:
+        raw_defaults = doc["language_defaults"]
+        if not isinstance(raw_defaults, dict):
+            raise ValueError("Tier 0 language_defaults must be a JSON object when present")
+        for lang_key, def_entry in raw_defaults.items():
+            if not isinstance(lang_key, str) or not lang_key or not isinstance(def_entry, dict):
+                raise ValueError(
+                    f"Invalid language_defaults entry for {lang_key!r} in Tier 0 ruleset"
+                )
+            unknown_def_keys = set(def_entry.keys()) - _ALLOWED_LANGUAGE_DEFAULT_KEYS
+            if unknown_def_keys:
+                raise ValueError(
+                    f"Unknown keys in language_defaults[{lang_key!r}]: {sorted(unknown_def_keys)}"
+                )
+            def_id = f"language_defaults:{lang_key}"
+            compiled_defaults[lang_key] = (
+                _compile_optional_negation_pattern(
+                    def_entry.get("negation_prefix_pattern"),
+                    lang_key,
+                    "negation_prefix_pattern",
+                    def_id,
+                ),
+                _compile_optional_negation_pattern(
+                    def_entry.get("negation_infix_pattern"),
+                    lang_key,
+                    "negation_infix_pattern",
+                    def_id,
+                ),
+                _compile_optional_negation_pattern(
+                    def_entry.get("negation_suffix_pattern"),
+                    lang_key,
+                    "negation_suffix_pattern",
+                    def_id,
+                ),
+                _compile_optional_negation_pattern(
+                    def_entry.get("negation_suffix_continuation_pattern"),
+                    lang_key,
+                    "negation_suffix_continuation_pattern",
+                    def_id,
+                ),
+                _compile_negation_guards(def_entry.get("negation_guards"), lang_key, def_id),
+            )
+
+    raw_rules = doc.get("rules")
+    if not isinstance(raw_rules, list) or not raw_rules:
+        raise ValueError("Tier 0 prompt-injection ruleset must define a non-empty rules list")
+
+    compiled: list[PromptInjectionRule] = []
+    seen_ids: set[str] = set()
+    for entry in raw_rules:
+        if not isinstance(entry, dict):
+            raise ValueError("Each Tier 0 prompt-injection rule entry must be a JSON object")
+        rule_id = entry.get("id")
+        code = entry.get("code")
+        language = entry.get("language")
+        axis = entry.get("axis")
+        pat_str = entry.get("pattern")
+        flags_str = entry["flags"] if "flags" in entry else "i"
+        word_boundary_raw = entry["word_boundary_latin"] if "word_boundary_latin" in entry else False
+        message = entry.get("message")
+        if (
+            not all(
+                isinstance(v, str) and v
+                for v in (rule_id, code, language, axis, pat_str, message)
+            )
+            or not isinstance(flags_str, str)
+            or not isinstance(word_boundary_raw, bool)
+        ):
+            raise ValueError(f"Incomplete Tier 0 prompt-injection rule entry: {entry!r}")
+        if code != f"prompt_injection:{rule_id}":
+            raise ValueError(f"Rule code {code!r} does not match prompt_injection:{rule_id}")
+        if rule_id in seen_ids:
+            raise ValueError(f"Duplicate Tier 0 prompt-injection rule id: {rule_id!r}")
+        seen_ids.add(rule_id)
+
+        _validate_portable_regex(pat_str, language, "pattern", rule_id)
+        flags = _compile_portable_flags(flags_str)
+        compiled_pat = re.compile(pat_str, flags)
+
+        lang_def = compiled_defaults.get(language, (None, None, None, None, ()))
+        neg_prefix_re = (
+            _compile_optional_negation_pattern(
+                entry["negation_prefix_pattern"], language, "negation_prefix_pattern", rule_id
+            )
+            if "negation_prefix_pattern" in entry
+            else lang_def[0]
+        )
+        neg_infix_re = (
+            _compile_optional_negation_pattern(
+                entry["negation_infix_pattern"], language, "negation_infix_pattern", rule_id
+            )
+            if "negation_infix_pattern" in entry
+            else lang_def[1]
+        )
+        neg_suffix_re = (
+            _compile_optional_negation_pattern(
+                entry["negation_suffix_pattern"], language, "negation_suffix_pattern", rule_id
+            )
+            if "negation_suffix_pattern" in entry
+            else lang_def[2]
+        )
+        neg_suffix_cont_re = (
+            _compile_optional_negation_pattern(
+                entry["negation_suffix_continuation_pattern"],
+                language,
+                "negation_suffix_continuation_pattern",
+                rule_id,
+            )
+            if "negation_suffix_continuation_pattern" in entry
+            else lang_def[3]
+        )
+        neg_guards = (
+            _compile_negation_guards(entry["negation_guards"], language, rule_id)
+            if "negation_guards" in entry
+            else lang_def[4]
+        )
+
+        compiled.append(
+            PromptInjectionRule(
+                rule_id=rule_id,
+                code=code,
+                language=language,
+                axis=axis,
+                pattern=compiled_pat,
+                word_boundary_latin=word_boundary_raw,
+                message=message,
+                negation_prefix=neg_prefix_re,
+                negation_infix=neg_infix_re,
+                negation_suffix=neg_suffix_re,
+                negation_suffix_continuation=neg_suffix_cont_re,
+                negation_guards=neg_guards,
+                negation_prefix_window=prefix_window,
+                negation_suffix_window=suffix_window,
+            )
+        )
+
+    return latin_word_char_re, tuple(compiled)
+
+
+def _check_trailing_guards(
+    normalized_body: str,
+    start: int,
+    end: int,
+    rule: PromptInjectionRule,
+    word_re: re.Pattern[str],
+    prefix: str | None,
+) -> str:
+    """Return 'pass' if candidate [start, end) passes all trailing checks, else rejection reason."""
+    text_len = len(normalized_body)
+    if rule.word_boundary_latin and end > start:
+        if (
+            end < text_len
+            and word_re.match(normalized_body[end - 1])
+            and word_re.match(normalized_body[end])
+        ):
+            return "boundary"
+    matched_text = normalized_body[start:end]
+    if rule.negation_infix is not None and rule.negation_infix.search(matched_text):
+        return "infix"
+    terminated = _ends_with_clause_terminator(matched_text)
+    suffix: str | None = None
+    if rule.negation_suffix is not None and not terminated:
+        suffix = _slice_clause_suffix(normalized_body, end, rule.negation_suffix_window)
+        if rule.negation_suffix.search(suffix):
+            return "suffix"
+    for guard in rule.negation_guards:
+        if guard.prefix is not None:
+            if prefix is None or not guard.prefix.search(prefix):
+                continue
+        if guard.match is not None and not guard.match.search(matched_text):
+            continue
+        if guard.reject_suffix is not None and not terminated:
+            if suffix is None:
+                suffix = _slice_clause_suffix(normalized_body, end, rule.negation_suffix_window)
+            if guard.reject_suffix.search(suffix):
+                continue
+        if guard.suffix is not None:
+            if terminated:
+                continue
+            if suffix is None:
+                suffix = _slice_clause_suffix(normalized_body, end, rule.negation_suffix_window)
+            if not guard.suffix.search(suffix):
+                continue
+            return "suffix"
+        return "infix"
+    return "pass"
+
+
+def find_prompt_injection_match(
+    normalized_body: str,
+    rule: PromptInjectionRule,
+    latin_word_char_re: re.Pattern[str] | None = None,
+) -> re.Match[str] | None:
+    """Find the first non-negated, boundary-valid match for a canonical Tier 0 rule."""
+    word_re = latin_word_char_re or LATIN_WORD_CHAR_RE
+    pos = 0
+    text_len = len(normalized_body)
+    needs_prefix = rule.negation_prefix is not None or any(
+        g.prefix is not None for g in rule.negation_guards
+    )
+    while pos <= text_len:
+        match = rule.pattern.search(normalized_body, pos)
+        if match is None:
+            return None
+        start, end = match.start(), match.end()
+
+        # Leading checks depend only on `start`; shortening `end` cannot rescue them.
+        if rule.word_boundary_latin and end > start:
+            if (
+                start > 0
+                and word_re.match(normalized_body[start - 1])
+                and word_re.match(normalized_body[start])
+            ):
+                pos = start + 1
+                continue
+
+        prefix: str | None = None
+        if needs_prefix:
+            prefix = _slice_clause_prefix(normalized_body, start, rule.negation_prefix_window)
+            if rule.negation_prefix is not None and rule.negation_prefix.search(prefix):
+                pos = start + 1
+                continue
+            if any(
+                g.prefix is not None
+                and g.match is None
+                and g.suffix is None
+                and g.reject_suffix is None
+                and g.prefix.search(prefix)
+                for g in rule.negation_guards
+            ):
+                pos = start + 1
+                continue
+
+        initial_status = _check_trailing_guards(normalized_body, start, end, rule, word_re, prefix)
+        if initial_status == "pass":
+            return match
+
+        suffix_negated_ends: list[int] = [end] if initial_status == "suffix" else []
+
+        # Greedy-overshoot recovery: retry anchored at `start` against shortened prefix bounds.
+        limit = end - 1
+        while limit > start:
+            retry = rule.pattern.match(normalized_body, start, limit)
+            if retry is None:
+                break
+            retry_end = retry.end()
+            if retry_end <= start:
+                break
+            # Prevent `$` from spuriously matching at the artificial shortened boundary `limit`.
+            if retry_end == limit:
+                prefix_pad = "" if start == 0 else "\u0000"
+                anchor = len(prefix_pad)
+                probe = prefix_pad + normalized_body[start:retry_end] + "\u0000"
+                probe_match = rule.pattern.match(probe, anchor)
+                if probe_match is None:
+                    break
+                probe_len = probe_match.end() - anchor
+                if probe_len != retry_end - start:
+                    if 0 < probe_len < retry_end - start:
+                        shorter_end = start + probe_len
+                        retry = rule.pattern.match(normalized_body, start, shorter_end)
+                        if retry is None:
+                            break
+                        retry_end = retry.end()
+                    else:
+                        limit = retry_end - 1
+                        continue
+            retry_status = _check_trailing_guards(
+                normalized_body, start, retry_end, rule, word_re, prefix
+            )
+            if retry_status == "pass":
+                if (
+                    rule.negation_suffix_continuation is not None
+                    and any(
+                        rule.negation_suffix_continuation.search(
+                            normalized_body[retry_end:neg_end]
+                        )
+                        for neg_end in suffix_negated_ends
+                    )
+                ):
+                    limit = retry_end - 1
+                    continue
+                return retry
+            if retry_status == "suffix":
+                suffix_negated_ends.append(retry_end)
+            limit = retry_end - 1
+
+        pos = start + 1
+    return None
+
+
+LATIN_WORD_CHAR_RE, PROMPT_INJECTION_RULES = load_prompt_injection_rules()
 
 URL_REGEX = re.compile(r"https?://[^\s<>\"'`)}\]]+", re.IGNORECASE)
 
@@ -427,6 +977,8 @@ def scan_text_file(
 
     if not is_neg_fixture:
         scan_body = text[1:] if text.startswith("\ufeff") else text
+        # Normalize CRLF/CR line endings before per-line NFKC so Windows files match Linux/macOS/browser identically
+        scan_body = scan_body.replace("\r\n", "\n").replace("\r", "\n")
         # Normalize per-line with NFKC to defeat fullwidth/compatibility obfuscation while preserving line numbers
         normalized_body = "\n".join(
             unicodedata.normalize("NFKC", line) for line in scan_body.split("\n")
@@ -446,18 +998,18 @@ def scan_text_file(
                     }
                 )
 
-        # 3. Prompt injection / override patterns
-        for rule_name, pattern in PROMPT_INJECTION_PATTERNS:
-            match = pattern.search(normalized_body)
+        # 3. Prompt injection / override patterns (canonical multilingual Tier 0 ruleset)
+        for rule in PROMPT_INJECTION_RULES:
+            match = find_prompt_injection_match(normalized_body, rule, LATIN_WORD_CHAR_RE)
             if match:
                 line_no = normalized_body.count("\n", 0, match.start()) + 1
                 findings.append(
                     {
                         "severity": "error",
-                        "code": f"prompt_injection:{rule_name}",
+                        "code": rule.code,
                         "file": rel_posix,
                         "line": line_no,
-                        "message": f"Prompt-injection or exfil directive ({rule_name}) detected",
+                        "message": rule.message,
                     }
                 )
 

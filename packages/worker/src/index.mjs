@@ -298,34 +298,48 @@ async function handleBundleDelivery(request, env, slug, version) {
     );
   }
 
-  const r2Key = version ? `packs/${slug}/${version}.json` : `packs/${slug}/latest.json`;
-  const kvBundleKey = version ? `bundle:${slug}:${version}` : `bundle:${slug}:latest`;
+  const lookupKeys = version
+    ? [
+        { r2Key: `packs/${slug}/${version}.json`, kvKey: `bundle:${slug}:${version}`, fromLatest: false },
+        { r2Key: `packs/${slug}/latest.json`, kvKey: `bundle:${slug}:latest`, fromLatest: true },
+      ]
+    : [{ r2Key: `packs/${slug}/latest.json`, kvKey: `bundle:${slug}:latest`, fromLatest: true }];
+
   let bundle = null;
   let storageBackend = null;
+  let matchedFromLatest = false;
 
-  if (env.PACK_BUNDLES && typeof env.PACK_BUNDLES.get === "function") {
-    const obj = await env.PACK_BUNDLES.get(r2Key);
-    if (obj) {
-      try {
-        bundle = typeof obj.json === "function" ? await obj.json() : JSON.parse(await obj.text());
-        storageBackend = "r2";
-      } catch {
-        return jsonResponse({ ok: false, error: "Stored R2 bundle object is corrupted" }, 500);
+  for (const target of lookupKeys) {
+    if (!bundle && env.PACK_BUNDLES && typeof env.PACK_BUNDLES.get === "function") {
+      const obj = await env.PACK_BUNDLES.get(target.r2Key);
+      if (obj) {
+        try {
+          bundle = typeof obj.json === "function" ? await obj.json() : JSON.parse(await obj.text());
+          storageBackend = "r2";
+          matchedFromLatest = target.fromLatest;
+        } catch {
+          return jsonResponse({ ok: false, error: "Stored R2 bundle object is corrupted" }, 500);
+        }
       }
     }
-  }
 
-  if (!bundle && env.LICENSES && typeof env.LICENSES.get === "function") {
-    const rawKv = await env.LICENSES.get(kvBundleKey);
-    if (rawKv) {
-      try {
-        bundle = JSON.parse(rawKv);
-        storageBackend = "kv";
-      } catch {
-        return jsonResponse({ ok: false, error: "Stored KV bundle object is corrupted" }, 500);
+    if (!bundle && env.LICENSES && typeof env.LICENSES.get === "function") {
+      const rawKv = await env.LICENSES.get(target.kvKey);
+      if (rawKv) {
+        try {
+          bundle = JSON.parse(rawKv);
+          storageBackend = "kv";
+          matchedFromLatest = target.fromLatest;
+        } catch {
+          return jsonResponse({ ok: false, error: "Stored KV bundle object is corrupted" }, 500);
+        }
       }
     }
+
+    if (bundle) break;
   }
+
+  const primaryR2Key = version ? `packs/${slug}/${version}.json` : `packs/${slug}/latest.json`;
 
   if (!bundle) {
     if (!env.PACK_BUNDLES && !env.LICENSES) {
@@ -335,7 +349,7 @@ async function handleBundleDelivery(request, env, slug, version) {
       );
     }
     return jsonResponse(
-      { ok: false, error: `Private bundle not found for '${slug}' (${r2Key})` },
+      { ok: false, error: `Private bundle not found for '${slug}' (${primaryR2Key})` },
       404
     );
   }
@@ -343,6 +357,8 @@ async function handleBundleDelivery(request, env, slug, version) {
   if (
     !bundle ||
     typeof bundle !== "object" ||
+    typeof bundle.version !== "string" ||
+    !/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?$/.test(bundle.version) ||
     !SHA256_REGEX.test(String(bundle.bundle_sha256 || "")) ||
     !bundle.files ||
     typeof bundle.files !== "object"
@@ -353,11 +369,19 @@ async function handleBundleDelivery(request, env, slug, version) {
     );
   }
 
+  if (version && bundle.version !== version) {
+    const status = matchedFromLatest ? 404 : 500;
+    return jsonResponse(
+      { ok: false, error: `Private bundle version '${version}' not found for '${slug}'` },
+      status
+    );
+  }
+
   return jsonResponse(
     {
       ok: true,
       pack_id: slug,
-      version: String(bundle.version || "1.0.0"),
+      version: bundle.version,
       bundle_sha256: bundle.bundle_sha256,
       storage: storageBackend,
       license: {
@@ -370,7 +394,7 @@ async function handleBundleDelivery(request, env, slug, version) {
     200,
     {
       "X-VeriCrate-Bundle-SHA256": bundle.bundle_sha256,
-      "X-VeriCrate-Pack-Version": String(bundle.version || "1.0.0"),
+      "X-VeriCrate-Pack-Version": bundle.version,
     }
   );
 }

@@ -32,6 +32,10 @@ export const DEFAULT_CATALOG_PATH = path.resolve(
   "public",
   "catalog.json"
 );
+export const DEFAULT_FALLBACK_CATALOG_PATH = path.resolve(
+  __dirname,
+  "catalog.fallback.json"
+);
 export const DEFAULT_CATALOG_URL = "https://vericrate.pages.dev/catalog.json";
 export const DEFAULT_CACHE_PATH = path.join(
   os.tmpdir(),
@@ -129,18 +133,36 @@ async function fetchRemoteCatalog(catalogUrl, { fetchImpl = globalThis.fetch, ti
   }
 }
 
+function normalizeCatalogUrl(urlStr) {
+  try {
+    return new URL(String(urlStr)).toString();
+  } catch {
+    return String(urlStr || "").trim();
+  }
+}
+
 /**
- * Resolve VeriCrate catalog with remote URL + local cache fallback:
+ * Resolve VeriCrate catalog with remote-first + writable cache + bundled snapshot fallback:
  *   1. Explicit local path (`catalogPath` or `VERICRATE_CATALOG_PATH`)
- *   2. Explicit remote URL (`catalogUrl` or `VERICRATE_CATALOG_URL`) -> cache fallback
- *   3. Auto mode: local monorepo default if present, else `DEFAULT_CATALOG_URL` -> cache fallback
+ *   2. Remote-first (`catalogUrl` / `VERICRATE_CATALOG_URL` / `DEFAULT_CATALOG_URL`)
+ *      -> writable local cache (`cachePath` / `VERICRATE_CATALOG_CACHE_PATH`)
+ *      -> fallback snapshot (`fallbackPath` / `VERICRATE_CATALOG_FALLBACK_PATH`, or bundled
+ *         `catalog.fallback.json` whenever `targetUrl === DEFAULT_CATALOG_URL`)
+ *   3. Fail-closed for custom non-default URLs when remote fails, cache misses, and no explicit fallback is set.
  */
+function nonEmptyStr(val) {
+  return typeof val === "string" && val.trim().length > 0 ? val.trim() : null;
+}
+
 export async function resolveCatalog(options = {}) {
   const env = options.env || process.env;
-  const explicitPath = options.catalogPath ?? env.VERICRATE_CATALOG_PATH ?? null;
-  const explicitUrl = options.catalogUrl ?? env.VERICRATE_CATALOG_URL ?? null;
-  const cachePath = options.cachePath ?? env.VERICRATE_CATALOG_CACHE_PATH ?? DEFAULT_CACHE_PATH;
-  const defaultLocalPath = options.defaultLocalPath ?? DEFAULT_CATALOG_PATH;
+  const explicitPath = nonEmptyStr(options.catalogPath) ?? nonEmptyStr(env.VERICRATE_CATALOG_PATH);
+  const explicitUrl = nonEmptyStr(options.catalogUrl) ?? nonEmptyStr(env.VERICRATE_CATALOG_URL);
+  const cachePath =
+    nonEmptyStr(options.cachePath) ?? nonEmptyStr(env.VERICRATE_CATALOG_CACHE_PATH) ?? DEFAULT_CACHE_PATH;
+  const explicitFallbackPath =
+    nonEmptyStr(options.fallbackPath) ?? nonEmptyStr(env.VERICRATE_CATALOG_FALLBACK_PATH);
+  const bundledFallbackPath = nonEmptyStr(options.bundledFallbackPath) ?? DEFAULT_FALLBACK_CATALOG_PATH;
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
   const timeoutMs = options.timeoutMs ?? 10000;
 
@@ -149,12 +171,7 @@ export async function resolveCatalog(options = {}) {
     return { catalog, source: "local", location: path.resolve(explicitPath) };
   }
 
-  const targetUrl = explicitUrl || (!fs.existsSync(path.resolve(defaultLocalPath)) ? DEFAULT_CATALOG_URL : null);
-
-  if (!targetUrl) {
-    const catalog = loadCatalog(defaultLocalPath);
-    return { catalog, source: "local-default", location: path.resolve(defaultLocalPath) };
-  }
+  const targetUrl = explicitUrl || DEFAULT_CATALOG_URL;
 
   try {
     const catalog = await fetchRemoteCatalog(targetUrl, { fetchImpl, timeoutMs });
@@ -170,8 +187,24 @@ export async function resolveCatalog(options = {}) {
         warning: `Failed to fetch remote catalog (${err.message}); using cached copy at ${path.resolve(cachePath)}.`,
       };
     }
+
+    const isDefaultUrl =
+      normalizeCatalogUrl(targetUrl) === normalizeCatalogUrl(DEFAULT_CATALOG_URL);
+    const fallbackCandidate = explicitFallbackPath || (isDefaultUrl ? bundledFallbackPath : null);
+    if (fallbackCandidate) {
+      const fallbackDoc = readCachedCatalog(fallbackCandidate);
+      if (fallbackDoc) {
+        return {
+          catalog: fallbackDoc,
+          source: explicitFallbackPath ? "fallback" : "bundled-fallback",
+          location: path.resolve(fallbackCandidate),
+          warning: `Failed to fetch remote catalog (${err.message}); using fallback catalog at ${path.resolve(fallbackCandidate)}.`,
+        };
+      }
+    }
+
     throw new Error(
-      `Failed to load remote catalog from ${targetUrl} (${err.message}) and no valid cache exists at ${path.resolve(cachePath)}.`
+      `Failed to load remote catalog from ${targetUrl} (${err.message}) and no valid cache exists at ${path.resolve(cachePath)}${fallbackCandidate ? ` (fallback unavailable at ${path.resolve(fallbackCandidate)})` : ""}.`
     );
   }
 }
@@ -181,6 +214,7 @@ export function parseCliArgs(argv = process.argv.slice(2)) {
     catalogPath: null,
     catalogUrl: null,
     cachePath: null,
+    fallbackPath: null,
     httpPort: null,
     showHelp: false,
     showVersion: false,
@@ -204,6 +238,10 @@ export function parseCliArgs(argv = process.argv.slice(2)) {
       opts.cachePath = argv[++i];
     } else if (arg.startsWith("--cache-path=")) {
       opts.cachePath = arg.slice("--cache-path=".length);
+    } else if (arg === "--fallback-path" && i + 1 < argv.length) {
+      opts.fallbackPath = argv[++i];
+    } else if (arg.startsWith("--fallback-path=")) {
+      opts.fallbackPath = arg.slice("--fallback-path=".length);
     } else if (arg === "--http") {
       const next = argv[i + 1];
       if (next && /^\d+$/.test(next)) {
@@ -598,9 +636,10 @@ async function runCli() {
     process.stdout.write(
       `Usage: vericrate-mcp [options]\n\n` +
         `Options:\n` +
-        `  --catalog-url <url>     Remote catalog.json URL (default fallback: ${DEFAULT_CATALOG_URL})\n` +
-        `  --catalog-path <path>   Local catalog.json file path\n` +
-        `  --cache-path <path>     Local cache file for remote catalog fallback\n` +
+        `  --catalog-url <url>     Remote catalog.json URL (default: ${DEFAULT_CATALOG_URL})\n` +
+        `  --catalog-path <path>   Explicit local catalog.json file path (offline mode)\n` +
+        `  --cache-path <path>     Writable local cache file for remote catalog refresh\n` +
+        `  --fallback-path <path>  Optional offline fallback catalog.json snapshot\n` +
         `  --http [port]           Run local HTTP JSON-RPC mode on 127.0.0.1 (default 8787)\n` +
         `  --version, -v           Print server version\n` +
         `  --help, -h              Show this help\n`
@@ -612,6 +651,7 @@ async function runCli() {
     catalogPath: opts.catalogPath,
     catalogUrl: opts.catalogUrl,
     cachePath: opts.cachePath,
+    fallbackPath: opts.fallbackPath,
   });
   if (resolved.warning) {
     process.stderr.write(`[vericrate-mcp] ${resolved.warning}\n`);

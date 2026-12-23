@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from . import ENGINE_VERSION, __version__
-from .catalog_builder import build_catalog
+from .catalog_builder import DEFAULT_GATE_URL, build_catalog
 from .citation_checker import check_citations
 from .init_cmd import init_manifest
 from .installer import (
@@ -336,9 +336,22 @@ def build_parser() -> argparse.ArgumentParser:
     p_build.add_argument("--root", type=Path, default=Path.cwd(), help="VeriCrate repository root")
     p_build.add_argument("--out", type=Path, help="Output public directory")
     p_build.add_argument(
+        "--extra-packs-dir",
+        action="append",
+        type=Path,
+        dest="extra_packs_dirs",
+        default=[],
+        help="Additional directory containing pack subdirectories (repeatable)",
+    )
+    p_build.add_argument(
         "--base-url",
         default="https://vericrate.pages.dev",
         help="Public base URL for llms.txt, sitemap.xml, and receipts",
+    )
+    p_build.add_argument(
+        "--gate-url",
+        default=DEFAULT_GATE_URL,
+        help="License Gate base URL recorded in catalog.json and .well-known/vericrate.json",
     )
     p_build.add_argument("--json", action="store_true", help="Emit JSON output")
 
@@ -476,7 +489,13 @@ def main(argv: list[str] | None = None) -> int:
             return 0 if result["ok"] else 1
 
         elif args.command == "build-catalog":
-            result = build_catalog(args.root, out_dir=args.out, base_url=args.base_url)
+            result = build_catalog(
+                args.root,
+                out_dir=args.out,
+                extra_packs_dirs=args.extra_packs_dirs,
+                base_url=args.base_url,
+                gate_url=args.gate_url,
+            )
             _print_result(result, args.json, "build-catalog")
             return 0 if result["ok"] else 1
 

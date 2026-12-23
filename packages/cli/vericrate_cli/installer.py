@@ -22,7 +22,7 @@ from urllib.parse import quote, urljoin, urlparse
 from urllib.request import Request, urlopen
 
 from . import ENGINE_VERSION
-from .hashing import compute_bundle_sha256
+from .hashing import IGNORED_DIRS, IGNORED_FILES, compute_bundle_sha256
 
 SUPPORTED_TARGETS = ("claude", "cursor", "codex", "antigravity", "mcp")
 DEFAULT_CATALOG_URL = "https://vericrate.pages.dev/catalog.json"
@@ -30,6 +30,7 @@ DEFAULT_GATE_URL = "https://vericrate-gate.kpcpark.workers.dev"
 
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{2,63}$")
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+SEMVER_RE = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?$")
 MAX_FILE_BYTES = 5 * 1024 * 1024
 MAX_BUNDLE_BYTES = 20 * 1024 * 1024
 
@@ -40,6 +41,19 @@ def _validate_slug(slug: str) -> str:
             f"Invalid VeriCrate slug {slug!r}: must match {SLUG_RE.pattern}"
         )
     return slug
+
+
+def _validate_version(version: str, label: str = "pack") -> str:
+    cleaned = str(version or "").strip()
+    if not SEMVER_RE.fullmatch(cleaned):
+        raise ValueError(
+            f"Invalid SemVer version for {label}: {version!r} (expected MAJOR.MINOR.PATCH[-prerelease])"
+        )
+    return cleaned
+
+
+def _is_link_or_junction(path: Path) -> bool:
+    return path.is_symlink() or (hasattr(path, "is_junction") and path.is_junction())
 
 
 def _validate_http_url(url: str, label: str) -> str:
@@ -166,6 +180,10 @@ def _try_resolve_local_source(
 
     for candidate in candidates:
         manifest_path = candidate / "vericrate.json"
+        if _is_link_or_junction(candidate) and manifest_path.exists():
+            raise ValueError(f"Symlink rejected as local pack directory: {candidate}")
+        if _is_link_or_junction(manifest_path):
+            raise ValueError(f"Symlink rejected for local pack manifest: {manifest_path}")
         if manifest_path.is_file():
             manifest = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
             return candidate, manifest
@@ -178,6 +196,8 @@ def _try_resolve_local_source(
         registry_candidates.append(repo_root / "registry" / f"{slug}.json")
 
     for reg_file in registry_candidates:
+        if _is_link_or_junction(reg_file):
+            raise ValueError(f"Symlink rejected for local registry manifest: {reg_file}")
         if reg_file.is_file():
             manifest = json.loads(reg_file.read_text(encoding="utf-8-sig"))
             return reg_file.parent, manifest
@@ -235,6 +255,7 @@ def _download_public_pack(
     expected_sha = str(item.get("bundle_sha256") or "")
     if not SHA256_RE.fullmatch(expected_sha):
         raise ValueError(f"Remote catalog entry for {slug!r} has invalid bundle_sha256: {expected_sha!r}")
+    expected_version = _validate_version(str(item.get("version") or ""), f"catalog entry {slug!r}")
 
     files_to_fetch = _public_file_list(item)
     pack_base = urljoin(catalog_url, f"packs/{quote(slug, safe='')}/")
@@ -264,10 +285,17 @@ def _download_public_pack(
         manifest = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
     except Exception as exc:
         raise ValueError(f"Downloaded vericrate.json for {slug!r} is not valid JSON: {exc}") from exc
+    if not isinstance(manifest, dict):
+        raise ValueError(f"Downloaded vericrate.json for {slug!r} must be a JSON object")
 
     if manifest.get("id") != slug:
         raise ValueError(
             f"Integrity check failed for {slug!r}: manifest id {manifest.get('id')!r} does not match requested slug"
+        )
+    if manifest.get("version") != expected_version:
+        raise ValueError(
+            f"Integrity check failed for {slug!r}: manifest version {manifest.get('version')!r} "
+            f"does not match catalog pin {expected_version!r}"
         )
     if manifest.get("bundle_sha256") != expected_sha:
         raise ValueError(
@@ -308,9 +336,13 @@ def _download_gated_pack(
     expected_sha = str(item.get("bundle_sha256") or "")
     if not SHA256_RE.fullmatch(expected_sha):
         raise ValueError(f"Catalog entry for gated pack {slug!r} has invalid bundle_sha256: {expected_sha!r}")
+    expected_version = _validate_version(str(item.get("version") or ""), f"gated catalog entry {slug!r}")
 
     _validate_http_url(gate_url, "gate")
-    endpoint = f"{gate_url.rstrip('/')}/api/v1/packs/{quote(slug, safe='')}/bundle"
+    endpoint = (
+        f"{gate_url.rstrip('/')}/api/v1/packs/{quote(slug, safe='')}/bundle"
+        f"?version={quote(expected_version, safe='')}"
+    )
     raw, _ = _http_get_bytes(
         endpoint,
         headers={
@@ -332,6 +364,11 @@ def _download_gated_pack(
     if envelope.get("pack_id") != slug:
         raise ValueError(
             f"Integrity check failed for {slug!r}: gate returned pack_id {envelope.get('pack_id')!r}"
+        )
+    if envelope.get("version") != expected_version:
+        raise ValueError(
+            f"Integrity check failed for {slug!r}: gate returned version {envelope.get('version')!r}, "
+            f"expected {expected_version!r}"
         )
     if envelope.get("bundle_sha256") != expected_sha:
         raise ValueError(
@@ -359,10 +396,26 @@ def _download_gated_pack(
     manifest_path = staging_dir / "vericrate.json"
     if not manifest_path.is_file():
         raise FileNotFoundError(f"Gated bundle for {slug!r} is missing vericrate.json")
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
-    if manifest.get("id") != slug or manifest.get("bundle_sha256") != expected_sha:
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
+    except Exception as exc:
+        raise ValueError(f"Gated vericrate.json for {slug!r} is not valid JSON: {exc}") from exc
+    if not isinstance(manifest, dict):
+        raise ValueError(f"Gated vericrate.json for {slug!r} must be a JSON object")
+    if manifest.get("id") != slug:
         raise ValueError(
-            f"Integrity check failed for gated pack {slug!r}: manifest does not match catalog pin {expected_sha}"
+            f"Integrity check failed for gated pack {slug!r}: manifest id {manifest.get('id')!r} "
+            f"does not match requested slug"
+        )
+    if manifest.get("version") != expected_version:
+        raise ValueError(
+            f"Integrity check failed for gated pack {slug!r}: manifest version {manifest.get('version')!r} "
+            f"does not match catalog pin {expected_version!r}"
+        )
+    if manifest.get("bundle_sha256") != expected_sha:
+        raise ValueError(
+            f"Integrity check failed for gated pack {slug!r}: manifest bundle_sha256 "
+            f"{manifest.get('bundle_sha256')} does not match catalog pin {expected_sha}"
         )
 
     computed_sha, _ = compute_bundle_sha256(staging_dir)
@@ -553,22 +606,90 @@ def _remove_managed_block(agents_md: Path, slug: str) -> tuple[bool, bool]:
     return True, False
 
 
-def _copy_pack_assets(pack_dir: Path, target_dir: Path) -> list[str]:
-    written: list[str] = []
+def _collect_pack_assets(
+    pack_dir: Path,
+    *,
+    exclude: set[str] | None = None,
+) -> list[tuple[str, Path]]:
+    """Pre-validate and collect all canonical pack assets, rejecting file/dir symlinks and junctions."""
+    if _is_link_or_junction(pack_dir):
+        raise ValueError(f"Symlink rejected as pack root directory: {pack_dir}")
+    pack_root = pack_dir.resolve()
+    if not pack_root.is_dir():
+        raise FileNotFoundError(f"Pack directory does not exist: {pack_dir}")
+
+    excluded = exclude or set()
+    collected: list[tuple[str, Path]] = []
+
+    def _walk(current: Path) -> None:
+        for entry in sorted(current.iterdir(), key=lambda p: p.name):
+            rel_parts = entry.relative_to(pack_root).parts
+            rel_posix = PurePosixPath(*rel_parts).as_posix()
+            if _is_link_or_junction(entry):
+                raise ValueError(f"Symlink rejected in pack assets: {rel_posix!r}")
+            if entry.is_dir():
+                if entry.name in IGNORED_DIRS:
+                    continue
+                resolved_dir = entry.resolve()
+                try:
+                    resolved_dir.relative_to(pack_root)
+                except ValueError as exc:
+                    raise ValueError(
+                        f"Directory escaping pack root rejected: {rel_posix!r}"
+                    ) from exc
+                _walk(entry)
+            elif entry.is_file():
+                if entry.name in IGNORED_FILES or entry.suffix in (".pyc", ".pyo"):
+                    continue
+                _safe_rel_path(rel_posix)
+                resolved_file = entry.resolve()
+                try:
+                    resolved_file.relative_to(pack_root)
+                except ValueError as exc:
+                    raise ValueError(
+                        f"File escaping pack root rejected: {rel_posix!r}"
+                    ) from exc
+                if rel_posix not in excluded:
+                    collected.append((rel_posix, entry))
+            else:
+                raise ValueError(f"Unsupported non-regular file in pack assets: {rel_posix!r}")
+
+    _walk(pack_root)
+    collected.sort(key=lambda pair: pair[0])
+    return collected
+
+
+def _clean_stale_dir(target_dir: Path) -> None:
+    """Remove an existing target directory cleanly before writing fresh pack assets."""
+    if _is_link_or_junction(target_dir):
+        raise ValueError(f"Refusing to overwrite symlink target directory: {target_dir}")
+    if target_dir.exists():
+        if target_dir.is_dir():
+            shutil.rmtree(target_dir)
+        else:
+            target_dir.unlink()
+
+
+def _copy_pack_assets(
+    pack_dir: Path,
+    target_dir: Path,
+    *,
+    exclude: set[str] | None = None,
+    clean: bool = True,
+    prevalidated: list[tuple[str, Path]] | None = None,
+) -> list[str]:
+    assets = prevalidated if prevalidated is not None else _collect_pack_assets(pack_dir, exclude=exclude)
+    if clean:
+        _clean_stale_dir(target_dir)
     target_dir.mkdir(parents=True, exist_ok=True)
-    for name in ("vericrate.json", "verify.py"):
-        src = pack_dir / name
-        if src.is_file():
-            dst = target_dir / name
-            shutil.copy2(src, dst)
-            written.append(str(dst))
-    examples_src = pack_dir / "examples"
-    if examples_src.is_dir():
-        examples_dst = target_dir / "examples"
-        if examples_dst.exists():
-            shutil.rmtree(examples_dst)
-        shutil.copytree(examples_src, examples_dst)
-        written.append(str(examples_dst))
+    written: list[str] = []
+    for rel_posix, src in assets:
+        if _is_link_or_junction(src):
+            raise ValueError(f"Symlink rejected in pack assets: {rel_posix!r}")
+        dst = target_dir / Path(*PurePosixPath(rel_posix).parts)
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, dst, follow_symlinks=False)
+        written.append(str(dst))
     return written
 
 
@@ -680,6 +801,7 @@ def install_pack(
                     f"Pack {slug!r} has a gated payload. Inspect its public_spec or pass --license-token."
                 )
             if manifest.get("kind") == "pack" and pack_dir is not None and (pack_dir / "vericrate.json").is_file():
+                _collect_pack_assets(pack_dir)
                 computed_sha, _ = compute_bundle_sha256(pack_dir)
                 if computed_sha != manifest.get("bundle_sha256"):
                     raise ValueError(
@@ -719,12 +841,21 @@ def install_pack(
                 "Use --target mcp to configure MCP discovery or clone its repository URL."
             )
 
+        _validate_version(str(manifest.get("version") or ""), f"manifest for {slug!r}")
+
         payload_files = manifest.get("payload", {}).get("files")
         if isinstance(payload_files, list):
             for decl_entry in payload_files:
                 _resolve_staging_path(pack_dir, str(decl_entry))
 
-        skill_path = _resolve_staging_path(pack_dir, str(manifest["payload"]["entrypoint"]))
+        asset_exclude = set() if target == "cursor" else {"SKILL.md"}
+        prevalidated_assets = _collect_pack_assets(pack_dir, exclude=asset_exclude)
+
+        entrypoint_pure = _safe_rel_path(str(manifest["payload"]["entrypoint"]))
+        raw_skill_candidate = pack_dir / Path(*entrypoint_pure.parts)
+        if _is_link_or_junction(raw_skill_candidate):
+            raise ValueError(f"Symlink rejected as pack entrypoint: {entrypoint_pure.as_posix()!r}")
+        skill_path = _resolve_staging_path(pack_dir, entrypoint_pure.as_posix())
         if not skill_path.is_file():
             raise FileNotFoundError(f"Pack entrypoint not found: {skill_path}")
         raw_skill = skill_path.read_text(encoding="utf-8-sig")
@@ -746,10 +877,13 @@ def install_pack(
                 has_examples=has_examples,
             )
             if not dry_run:
+                _clean_stale_dir(out_dir)
                 out_dir.mkdir(parents=True, exist_ok=True)
                 skill_dst.write_text(claude_content, encoding="utf-8")
                 written_files.append(str(skill_dst))
-                written_files.extend(_copy_pack_assets(pack_dir, out_dir))
+                written_files.extend(
+                    _copy_pack_assets(pack_dir, out_dir, clean=False, prevalidated=prevalidated_assets)
+                )
             else:
                 written_files.append(str(skill_dst))
             next_step = (
@@ -769,10 +903,15 @@ def install_pack(
                 has_examples=has_examples,
             )
             if not dry_run:
+                if _is_link_or_junction(mdc_dst):
+                    raise ValueError(f"Refusing to overwrite symlink target file: {mdc_dst}")
+                _clean_stale_dir(assets_dir)
                 rules_dir.mkdir(parents=True, exist_ok=True)
                 mdc_dst.write_text(mdc_content, encoding="utf-8")
                 written_files.append(str(mdc_dst))
-                written_files.extend(_copy_pack_assets(pack_dir, assets_dir))
+                written_files.extend(
+                    _copy_pack_assets(pack_dir, assets_dir, clean=False, prevalidated=prevalidated_assets)
+                )
             else:
                 written_files.append(str(mdc_dst))
             next_step = (
@@ -794,10 +933,15 @@ def install_pack(
             )
             snippet = _render_codex_agents_snippet(manifest)
             if not dry_run:
+                if _is_link_or_junction(agents_md):
+                    raise ValueError(f"Refusing to overwrite symlink target file: {agents_md}")
+                _clean_stale_dir(out_dir)
                 out_dir.mkdir(parents=True, exist_ok=True)
                 skill_dst.write_text(codex_content, encoding="utf-8")
                 written_files.append(str(skill_dst))
-                written_files.extend(_copy_pack_assets(pack_dir, out_dir))
+                written_files.extend(
+                    _copy_pack_assets(pack_dir, out_dir, clean=False, prevalidated=prevalidated_assets)
+                )
                 _upsert_managed_block(agents_md, slug, snippet)
                 written_files.append(str(agents_md))
             else:
@@ -818,10 +962,13 @@ def install_pack(
                 has_examples=has_examples,
             )
             if not dry_run:
+                _clean_stale_dir(out_dir)
                 out_dir.mkdir(parents=True, exist_ok=True)
                 skill_dst.write_text(ag_content, encoding="utf-8")
                 written_files.append(str(skill_dst))
-                written_files.extend(_copy_pack_assets(pack_dir, out_dir))
+                written_files.extend(
+                    _copy_pack_assets(pack_dir, out_dir, clean=False, prevalidated=prevalidated_assets)
+                )
             else:
                 written_files.append(str(skill_dst))
             next_step = (
@@ -928,8 +1075,10 @@ def _scan_local_manifests(root: Path) -> list[dict[str, Any]]:
         if not pdir.is_dir():
             continue
         for child in sorted(pdir.iterdir()):
+            if child.name.startswith("."):
+                continue
             mpath = child / "vericrate.json"
-            if child.is_dir() and mpath.is_file():
+            if child.is_dir() and not _is_link_or_junction(child) and not _is_link_or_junction(mpath) and mpath.is_file():
                 data = json.loads(mpath.read_text(encoding="utf-8-sig"))
                 item_id = data.get("id")
                 if item_id and item_id not in seen:
@@ -975,6 +1124,12 @@ def load_catalog(
         scanned = _scan_local_manifests(sr)
         if scanned:
             return {"items": scanned}, "local"
+        fallback_catalog = sr / "packages" / "mcp" / "catalog.fallback.json"
+        if fallback_catalog.is_file():
+            doc = json.loads(fallback_catalog.read_text(encoding="utf-8-sig"))
+            if not isinstance(doc, dict) or not isinstance(doc.get("items"), list):
+                raise ValueError(f"Malformed VeriCrate catalog file: {fallback_catalog}")
+            return doc, "local"
         raise FileNotFoundError(f"No VeriCrate catalog or manifests found under {sr}")
 
     if explicit_remote_url is None:
@@ -988,6 +1143,11 @@ def load_catalog(
             scanned = _scan_local_manifests(repo_root)
             if scanned:
                 return {"items": scanned}, "local"
+            fallback_catalog = repo_root / "packages" / "mcp" / "catalog.fallback.json"
+            if fallback_catalog.is_file():
+                doc = json.loads(fallback_catalog.read_text(encoding="utf-8-sig"))
+                if isinstance(doc, dict) and isinstance(doc.get("items"), list):
+                    return doc, "local"
 
     return _fetch_remote_catalog(effective_catalog_url, timeout=timeout), "remote"
 

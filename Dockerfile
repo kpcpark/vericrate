@@ -15,12 +15,12 @@ LABEL org.opencontainers.image.title="VeriCrate Discovery MCP" \
 
 WORKDIR /app
 
-# Copy only the zero-dependency MCP server and bundled catalog snapshot
-COPY packages/mcp/package.json packages/mcp/server.mjs ./packages/mcp/
-COPY packages/web/public/catalog.json ./packages/web/public/catalog.json
+# Copy only the zero-dependency MCP server and bundled fallback catalog snapshot
+COPY packages/mcp/package.json packages/mcp/server.mjs packages/mcp/catalog.fallback.json ./packages/mcp/
 
 ENV NODE_ENV=production \
-    VERICRATE_CATALOG_CACHE_PATH=/app/packages/web/public/catalog.json
+    VERICRATE_CATALOG_FALLBACK_PATH=/app/packages/mcp/catalog.fallback.json \
+    VERICRATE_CATALOG_CACHE_PATH=/tmp/vericrate-mcp/catalog-cache.json
 
 USER node
 

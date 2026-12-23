@@ -8,11 +8,12 @@ import shutil
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 from . import ENGINE_VERSION
 from .hashing import compute_bundle_sha256
 from .pack_checker import check_pack
-from .schema_validator import validate_verified_item
+from .schema_validator import default_schema_path, validate_verified_item
 
 DEFAULT_GATE_URL = "https://vericrate-gate.kpcpark.workers.dev"
 
@@ -192,24 +193,42 @@ def _render_sitemap_xml(items: list[dict[str, Any]], base_url: str, generated_at
     )
 
 
+def _validate_http_url(url: str, label: str) -> str:
+    cleaned = str(url or "").strip().rstrip("/")
+    parsed = urlparse(cleaned)
+    if parsed.scheme not in ("https", "http") or not parsed.netloc:
+        raise ValueError(f"Invalid {label} URL {url!r}: must be an http:// or https:// URL")
+    return cleaned
+
+
 def build_catalog(
     repo_root: Path,
     *,
     out_dir: Path | None = None,
+    extra_packs_dirs: list[Path] | tuple[Path, ...] | None = None,
     base_url: str = "https://vericrate.pages.dev",
     gate_url: str = DEFAULT_GATE_URL,
     schema_path: Path | None = None,
 ) -> dict[str, Any]:
     """Validate all registry/ and packs/ items and generate deterministic static artifacts."""
     repo_root = repo_root.resolve()
-    out_root = (out_dir or (repo_root / "packages" / "web" / "public")).resolve()
-    base_url = base_url.rstrip("/")
-    gate_url = gate_url.rstrip("/")
+    if out_dir is not None:
+        out_root = out_dir.resolve()
+    elif (repo_root / "packages" / "web").is_dir():
+        out_root = (repo_root / "packages" / "web" / "public").resolve()
+    else:
+        out_root = (repo_root / "dist" / "public").resolve()
+    base_url = _validate_http_url(base_url, "base")
+    gate_url = _validate_http_url(gate_url, "gate")
     now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     registry_dir = repo_root / "registry"
     packs_dir = repo_root / "packs"
-    schema = schema_path or (repo_root / "schemas" / "verified-item.schema.json")
+    if schema_path is not None:
+        schema = schema_path
+    else:
+        repo_schema = repo_root / "schemas" / "verified-item.schema.json"
+        schema = repo_schema if repo_schema.is_file() else default_schema_path()
 
     errors: list[dict[str, Any]] = []
     catalog_items: list[dict[str, Any]] = []
@@ -239,10 +258,32 @@ def build_catalog(
             enriched["install_snippets"] = _install_snippets_for_item(record)
             catalog_items.append(enriched)
 
-    # 2. Validate & run Tier 0+1 checks on all /library packs
+    # 2. Validate & run Tier 0+1 checks on all /library packs (root packs/ + optional --extra-packs-dir)
     pack_sources: dict[str, Path] = {}
+    pack_roots: list[Path] = []
+    seen_pack_roots: set[Path] = set()
     if packs_dir.is_dir():
-        for pack_dir in sorted(p for p in packs_dir.iterdir() if p.is_dir()):
+        resolved_packs = packs_dir.resolve()
+        pack_roots.append(resolved_packs)
+        seen_pack_roots.add(resolved_packs)
+    for raw_extra in extra_packs_dirs or []:
+        extra_resolved = Path(raw_extra).resolve()
+        if not extra_resolved.is_dir():
+            errors.append(
+                {
+                    "extra_packs_dir": str(extra_resolved),
+                    "error": f"Extra packs directory does not exist: {extra_resolved}",
+                }
+            )
+            continue
+        if extra_resolved not in seen_pack_roots:
+            seen_pack_roots.add(extra_resolved)
+            pack_roots.append(extra_resolved)
+
+    for current_packs_dir in pack_roots:
+        for pack_dir in sorted(
+            p for p in current_packs_dir.iterdir() if p.is_dir() and not p.name.startswith(".")
+        ):
             report = check_pack(pack_dir, schema_path=schema, update_hash=False, run_tests=True)
             if not report["ok"]:
                 errors.append(
@@ -316,6 +357,7 @@ def build_catalog(
         d.mkdir(parents=True, exist_ok=True)
 
     # Write per-item SVG badges, Verification Receipts, and free public pack assets
+    exported_public_slugs: set[str] = set()
     for item in catalog_items:
         slug = item["id"]
         (badge_dir / f"{slug}.svg").write_text(render_badge_svg(item), encoding="utf-8")
@@ -359,11 +401,22 @@ def build_catalog(
                     f"Exported static pack {slug!r} failed Fail-Closed SHA-256 verification: "
                     f"expected {item['bundle_sha256']}, got {exported_sha}"
                 )
+            exported_public_slugs.add(slug)
         elif slug in pack_sources and item["payload"]["gated"]:
             # Ensure no stale public directory exists for gated packs
             stale_dst = public_packs_dir / slug
             if stale_dst.exists():
                 shutil.rmtree(stale_dst)
+
+    # Prune any stale/removed/flipped directories or files left under out_root/packs/
+    for existing in sorted(public_packs_dir.iterdir()):
+        if existing.name not in exported_public_slugs:
+            if hasattr(existing, "is_junction") and existing.is_junction():
+                existing.rmdir()
+            elif existing.is_dir() and not existing.is_symlink():
+                shutil.rmtree(existing)
+            else:
+                existing.unlink()
 
     counts = {
         "total": len(catalog_items),

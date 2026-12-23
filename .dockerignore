@@ -2,11 +2,7 @@
 .github
 .agents
 node_modules
-packages/web/node_modules
-packages/web/dist
-packages/web/public/packs
-packages/web/public/badge
-packages/web/public/receipts
+packages/web
 packages/cli
 packages/worker
 docs

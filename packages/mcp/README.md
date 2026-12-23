@@ -12,7 +12,7 @@ Zero-dependency Node.js ESM Model Context Protocol (MCP) server exposing VeriCra
 
 ## Quickstart (Zero-Clone Remote Mode via `npx`)
 
-Works anywhere with Node.js 18+ without cloning the repository. Fetches `https://vericrate.pages.dev/catalog.json` automatically and caches the last good snapshot locally for offline resilience.
+Works anywhere with Node.js 18+ without cloning the repository. Resolves the catalog **remote-first** (`https://vericrate.pages.dev/catalog.json`), persists refreshes to a writable local cache, and automatically falls back to the bundled `catalog.fallback.json` snapshot when offline (custom non-default `--catalog-url` endpoints fail closed unless `--fallback-path` / `VERICRATE_CATALOG_FALLBACK_PATH` is explicitly configured).
 
 ### Claude Code / Cursor / Codex / Antigravity MCP Config
 
@@ -49,9 +49,10 @@ Works anywhere with Node.js 18+ without cloning the repository. Fetches `https:/
 
 | Flag | Environment Variable | Default | Description |
 | :--- | :--- | :--- | :--- |
-| `--catalog-url <url>` | `VERICRATE_CATALOG_URL` | `https://vericrate.pages.dev/catalog.json` | Remote VeriCrate `catalog.json` URL |
-| `--catalog-path <path>` | `VERICRATE_CATALOG_PATH` | Monorepo `packages/web/public/catalog.json` if present | Explicit local `catalog.json` file |
-| `--cache-path <path>` | `VERICRATE_CATALOG_CACHE_PATH` | `<tmpdir>/vericrate-mcp/catalog-cache.json` | Local fallback cache for remote fetches |
+| `--catalog-url <url>` | `VERICRATE_CATALOG_URL` | `https://vericrate.pages.dev/catalog.json` | Remote VeriCrate `catalog.json` URL (fetched remote-first) |
+| `--catalog-path <path>` | `VERICRATE_CATALOG_PATH` | — | Explicit local `catalog.json` file (offline mode, skips network) |
+| `--cache-path <path>` | `VERICRATE_CATALOG_CACHE_PATH` | `<tmpdir>/vericrate-mcp/catalog-cache.json` | Writable local cache for remote fetches |
+| `--fallback-path <path>` | `VERICRATE_CATALOG_FALLBACK_PATH` | Bundled `catalog.fallback.json` (for default URL only) | Explicit offline fallback catalog snapshot |
 | `--http [port]` | — | `8787` | Optional local HTTP JSON-RPC mode on `127.0.0.1` |
 
 ## Links

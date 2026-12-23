@@ -7,6 +7,10 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  DEFAULT_CATALOG_PATH,
+  DEFAULT_CATALOG_URL,
+  DEFAULT_FALLBACK_CATALOG_PATH,
+  SERVER_INFO,
   handleToolCall,
   loadCatalog,
   parseCliArgs,
@@ -290,6 +294,121 @@ test("MCP discovery manifests (server.json, glama.json, smithery.yaml) match @ve
   const dockerfile = fs.readFileSync(path.join(repoRoot, "Dockerfile"), "utf-8");
   assert.match(dockerfile, /USER node/);
   assert.match(dockerfile, /ENTRYPOINT \["node", "\/app\/packages\/mcp\/server\.mjs"\]/);
+  assert.match(dockerfile, /packages\/mcp\/catalog\.fallback\.json/);
+  assert.match(dockerfile, /VERICRATE_CATALOG_FALLBACK_PATH=\/app\/packages\/mcp\/catalog\.fallback\.json/);
+  assert.match(dockerfile, /VERICRATE_CATALOG_CACHE_PATH=\/tmp\/vericrate-mcp\/catalog-cache\.json/);
+
+  assert.ok(Array.isArray(pkg.files) && pkg.files.includes("catalog.fallback.json"));
+  assert.equal(typeof DEFAULT_CATALOG_PATH, "string");
+  assert.equal(fs.existsSync(DEFAULT_FALLBACK_CATALOG_PATH), true);
+  assert.match(SERVER_INFO.version, /^\d+\.\d+\.\d+/);
+});
+
+test("MCP resolveCatalog enforces remote-first -> writable cache -> bundled fallback for default URL and fail-closed for custom URLs", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vericrate-mcp-fallback-"));
+  const cacheFile = path.join(tmpDir, "cache.json");
+  const fallbackDoc = loadCatalog(DEFAULT_FALLBACK_CATALOG_PATH);
+  assert.equal(fallbackDoc.counts.total, 41);
+
+  try {
+    // 1. Default URL offline + no cache -> falls back cleanly to bundled catalog.fallback.json
+    const failingFetch = async () => {
+      throw new Error("simulated offline network");
+    };
+    const bundledRes = await resolveCatalog({
+      catalogUrl: DEFAULT_CATALOG_URL,
+      cachePath: cacheFile,
+      fetchImpl: failingFetch,
+      env: {},
+    });
+    assert.equal(bundledRes.source, "bundled-fallback");
+    assert.equal(bundledRes.catalog.counts.total, 41);
+    assert.match(bundledRes.warning, /fallback catalog/i);
+
+    // 2. Default URL online (auto mode without explicit URL) -> remote-first + writes cache
+    const remoteCatalog = {
+      ...fallbackDoc,
+      generated_at: "2026-12-23T00:00:00Z",
+    };
+    const okFetch = async (url) => {
+      assert.equal(url, DEFAULT_CATALOG_URL);
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return remoteCatalog;
+        },
+      };
+    };
+    const liveRes = await resolveCatalog({
+      cachePath: cacheFile,
+      fetchImpl: okFetch,
+      env: {},
+    });
+    assert.equal(liveRes.source, "remote");
+    assert.equal(liveRes.catalog.generated_at, "2026-12-23T00:00:00Z");
+    assert.equal(fs.existsSync(cacheFile), true);
+
+    // 3. Default URL offline AFTER cache populated -> prefers writable cache over bundled fallback
+    const cachedRes = await resolveCatalog({
+      cachePath: cacheFile,
+      fetchImpl: failingFetch,
+      env: {},
+    });
+    assert.equal(cachedRes.source, "cache");
+    assert.equal(cachedRes.catalog.generated_at, "2026-12-23T00:00:00Z");
+
+    // 4. Custom non-default URL offline + no cache + no explicit fallback -> FAIL-CLOSED
+    const missingCache = path.join(tmpDir, "missing-cache.json");
+    await assert.rejects(
+      () =>
+        resolveCatalog({
+          catalogUrl: "https://custom.invalid.example/catalog.json",
+          cachePath: missingCache,
+          fetchImpl: failingFetch,
+          env: {},
+        }),
+      /no valid cache exists/
+    );
+
+    // 5. Custom non-default URL offline + explicit fallbackPath -> uses explicit fallback
+    const explicitFbRes = await resolveCatalog({
+      catalogUrl: "https://custom.invalid.example/catalog.json",
+      cachePath: missingCache,
+      fallbackPath: DEFAULT_FALLBACK_CATALOG_PATH,
+      fetchImpl: failingFetch,
+      env: {},
+    });
+    assert.equal(explicitFbRes.source, "fallback");
+    assert.equal(explicitFbRes.catalog.counts.total, 41);
+
+    // 6. parseCliArgs supports --fallback-path
+    const cliOpts = parseCliArgs(["--fallback-path=/app/packages/mcp/catalog.fallback.json"]);
+    assert.equal(cliOpts.fallbackPath, "/app/packages/mcp/catalog.fallback.json");
+
+    // 7. Empty-string env vars: VERICRATE_CATALOG_FALLBACK_PATH="" disables explicit override (fail-closed on custom URL),
+    //    and VERICRATE_CATALOG_CACHE_PATH="" falls back cleanly to DEFAULT_CACHE_PATH rather than cwd
+    await assert.rejects(
+      () =>
+        resolveCatalog({
+          catalogUrl: "https://custom.invalid.example/catalog.json",
+          fetchImpl: failingFetch,
+          env: {
+            VERICRATE_CATALOG_FALLBACK_PATH: "",
+            VERICRATE_CATALOG_CACHE_PATH: missingCache,
+          },
+        }),
+      /no valid cache exists/
+    );
+    const liveWithEmptyCacheEnv = await resolveCatalog({
+      fetchImpl: okFetch,
+      env: { VERICRATE_CATALOG_CACHE_PATH: "" },
+    });
+    assert.equal(liveWithEmptyCacheEnv.source, "remote");
+    assert.notEqual(liveWithEmptyCacheEnv.cachePath, process.cwd());
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });
 
 test("MCP stdio server handles malformed, null, non-object JSON-RPC, empty queries, missing slugs, and BOM catalog", async () => {

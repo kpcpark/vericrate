@@ -34,6 +34,7 @@
   },
   "files": [
     "server.mjs",
+    "catalog.fallback.json",
     "README.md",
     "LICENSE"
   ],

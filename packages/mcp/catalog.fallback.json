@@ -1,0 +1,4437 @@
+{
+  "schema_version": "1.0",
+  "generated_at": "2026-12-22T23:35:11Z",
+  "engine_version": "vericrate-cli/0.2.3",
+  "base_url": "https://vericrate.pages.dev",
+  "gate_url": "https://vericrate-gate.kpcpark.workers.dev",
+  "counts": {
+    "total": 41,
+    "registry": 29,
+    "library": 12,
+    "formal_spec": 29,
+    "enterprise_sop": 6,
+    "technical_verification": 6
+  },
+  "items": [
+    {
+      "schema_version": "1.0",
+      "id": "async-technical-comms-hygiene",
+      "kind": "pack",
+      "track": "enterprise-sop",
+      "title": "Async Technical & Client Comms Hygiene Linter",
+      "summary": "Audits asynchronous technical emails, GitHub issue/PR replies, RFCs, and incident updates (.json/.md/.txt) to block unapproved live-call offers, credential/path/PII exposure, placeholder stubs, unverified affiliation claims, and unanswered questions.",
+      "languages": [
+        "en"
+      ],
+      "version": "1.0.0",
+      "author": {
+        "name": "Yoon-Jong Lee",
+        "handle": "kpcpark",
+        "orcid": "0009-0003-8085-8815",
+        "url": "https://github.com/kpcpark"
+      },
+      "license": "MIT",
+      "bundle_sha256": "d10627cf386595ff596e69598e7188fe7bb902e65b609cfe1d3533edf3442db1",
+      "pricing": {
+        "mode": "free",
+        "price_usd": 0
+      },
+      "permissions": {
+        "network": "none",
+        "shell": "sandboxed-verifier-only",
+        "filesystem": "read-only",
+        "secrets_access": false
+      },
+      "targets": [
+        "claude",
+        "cursor",
+        "codex",
+        "antigravity",
+        "mcp"
+      ],
+      "verification": {
+        "tier_reached": 1,
+        "verified_at": "2026-12-22T01:02:59Z",
+        "engine_version": "vericrate-cli/0.2.3",
+        "checks": {
+          "safety_gate": "pass",
+          "schema_valid": "pass",
+          "verifier_tests": "pass"
+        },
+        "metrics": {
+          "test_passed": 6,
+          "test_failed": 0,
+          "bundle_files": 9
+        },
+        "receipt_path": "/receipts/async-technical-comms-hygiene.json",
+        "badge_path": "/badge/async-technical-comms-hygiene.svg"
+      },
+      "public_spec": {
+        "problem": "AI-drafted external emails, GitHub replies, RFCs, and incident updates often slip in unapproved synchronous meeting offers, expose tokens, phone numbers, personal emails, or local workstation paths, leave TBD placeholders or unverified endorsement claims, or omit answers to incoming questions.",
+        "failure_modes_prevented": [
+          "Unapproved synchronous call, Zoom, Google Meet, or Calendly offers in async-only workflows",
+          "Accidental disclosure of API tokens, Bearer credentials, phone numbers, local workstation paths, or personal emails",
+          "Unfinished placeholder stubs (TBD, TODO, [INSERT LINK]) and unverified institutional affiliation or endorsement claims",
+          "Partial responses that miss 1:1 answers to incoming questions or add unapproved SLA/legal guarantees"
+        ],
+        "sample_interface": "Input: structured .json draft (incoming_questions[], reply_blocks[], draft_body) OR direct .md/.txt email/issue draft (optional YAML frontmatter)\nVerifier: python verify.py draft.md | python verify.py draft.json | python verify.py --self-test\nOutput: {\"ok\": true, \"input_format\": \"markdown\", \"questions_mapped\": 2, \"leaks_detected\": 0, \"error_count\": 0, \"errors\": []}",
+        "install_command": "vericrate add async-technical-comms-hygiene --target claude"
+      },
+      "payload": {
+        "gated": false,
+        "entrypoint": "SKILL.md",
+        "files": [
+          "SKILL.md",
+          "verify.py",
+          "examples/fail_call_and_secret.md",
+          "examples/fail_local_path_leak.txt",
+          "examples/fail_reply.json",
+          "examples/pass_incident_update.txt",
+          "examples/pass_issue_reply.md",
+          "examples/pass_reply.json"
+        ]
+      },
+      "tags": [
+        "enterprise-sop",
+        "async-comms",
+        "privacy-hygiene",
+        "technical-writing"
+      ],
+      "install_snippets": {
+        "claude": "uvx vericrate add async-technical-comms-hygiene --target claude",
+        "cursor": "uvx vericrate add async-technical-comms-hygiene --target cursor",
+        "codex": "uvx vericrate add async-technical-comms-hygiene --target codex",
+        "antigravity": "uvx vericrate add async-technical-comms-hygiene --target antigravity",
+        "mcp": "uvx vericrate add async-technical-comms-hygiene --target mcp"
+      },
+      "public_files": [
+        "SKILL.md",
+        "examples/fail_call_and_secret.md",
+        "examples/fail_local_path_leak.txt",
+        "examples/fail_reply.json",
+        "examples/pass_incident_update.txt",
+        "examples/pass_issue_reply.md",
+        "examples/pass_reply.json",
+        "vericrate.json",
+        "verify.py"
+      ],
+      "public_preview": {
+        "skill_path": "/packs/async-technical-comms-hygiene/SKILL.md",
+        "has_verifier": true,
+        "example_files": [
+          "examples/fail_call_and_secret.md",
+          "examples/fail_local_path_leak.txt",
+          "examples/fail_reply.json",
+          "examples/pass_incident_update.txt",
+          "examples/pass_issue_reply.md",
+          "examples/pass_reply.json"
+        ]
+      }
+    },
+    {
+      "schema_version": "1.0",
+      "id": "b2b-vendor-security-triage",
+      "kind": "pack",
+      "track": "enterprise-sop",
+      "title": "B2B Vendor Security Questionnaire Evidence Mapper",
+      "summary": "Triages JSON and CSV enterprise security questionnaires (SOC 2, ISO 27001, SIG Lite, DPA) by validating evidence expiry, 4 mandatory high-risk domains, duplicate controls, and contradictory approvals.",
+      "languages": [
+        "en"
+      ],
+      "version": "1.0.0",
+      "author": {
+        "name": "Yoon-Jong Lee",
+        "handle": "kpcpark",
+        "orcid": "0009-0003-8085-8815",
+        "url": "https://github.com/kpcpark"
+      },
+      "license": "MIT",
+      "bundle_sha256": "88804fa981e589fffd7a8a7d925f7c01946ea1d2d90e82abbbb3625b2b8551c5",
+      "pricing": {
+        "mode": "free",
+        "price_usd": 0
+      },
+      "permissions": {
+        "network": "none",
+        "shell": "sandboxed-verifier-only",
+        "filesystem": "read-only",
+        "secrets_access": false
+      },
+      "targets": [
+        "claude",
+        "cursor",
+        "codex",
+        "antigravity",
+        "mcp"
+      ],
+      "verification": {
+        "tier_reached": 1,
+        "verified_at": "2026-12-22T01:02:59Z",
+        "engine_version": "vericrate-cli/0.2.3",
+        "checks": {
+          "safety_gate": "pass",
+          "schema_valid": "pass",
+          "verifier_tests": "pass"
+        },
+        "metrics": {
+          "test_passed": 5,
+          "test_failed": 0,
+          "bundle_files": 8
+        },
+        "receipt_path": "/receipts/b2b-vendor-security-triage.json",
+        "badge_path": "/badge/b2b-vendor-security-triage.svg"
+      },
+      "public_spec": {
+        "problem": "Teams triaging or answering B2B vendor security questionnaires with AI risk making unsupported 'Yes' attestations, citing expired SOC 2/ISO 27001/pentest reports, omitting critical security domains, or approving vendors while high/critical blockers remain unresolved.",
+        "failure_modes_prevented": [
+          "Unsupported 'yes' or 'partial' security attestations lacking verifiable source evidence anchors",
+          "Citing expired or undated SOC 2, ISO 27001, pentest, or policy artifacts past review_date",
+          "Contradictory approvals ('decision: approve') or 'verified' statuses while high/critical blockers or gaps remain open",
+          "Omitting mandatory high-risk security domains (encryption, MFA/SSO, incident notification SLA, subprocessor/DPA)",
+          "Duplicate control_id/question_id entries or unflagged security gaps without compensating controls"
+        ],
+        "sample_interface": "Inputs:\n- JSON triage packet: review_date/evaluation_date, evidence_catalog[], optional certifications[], decision, answers[]\n- CSV export: control_id,domain,question,answer,evidence_ref,evidence_expires,risk_level,status\nVerifier:\n  python verify.py questionnaire.json\n  python verify.py vendor_export.csv --review-date 2026-12-22\nOutput:\n  {\"ok\": true, \"format\": \"csv\", \"review_date\": \"2026-12-22\", \"answers_checked\": 6, \"evidence_anchored\": 6, \"unresolved_blockers\": [], \"errors\": []}",
+        "install_command": "vericrate add b2b-vendor-security-triage --target claude"
+      },
+      "payload": {
+        "gated": false,
+        "entrypoint": "SKILL.md",
+        "files": [
+          "SKILL.md",
+          "verify.py",
+          "examples/pass_triage.json",
+          "examples/fail_triage.json",
+          "examples/pass_vendor_questionnaire.csv",
+          "examples/fail_expired_soc2_and_blocker.csv",
+          "examples/fail_contradictory_approval.json"
+        ]
+      },
+      "tags": [
+        "enterprise-sop",
+        "security-triage",
+        "soc2",
+        "vendor-risk"
+      ],
+      "install_snippets": {
+        "claude": "uvx vericrate add b2b-vendor-security-triage --target claude",
+        "cursor": "uvx vericrate add b2b-vendor-security-triage --target cursor",
+        "codex": "uvx vericrate add b2b-vendor-security-triage --target codex",
+        "antigravity": "uvx vericrate add b2b-vendor-security-triage --target antigravity",
+        "mcp": "uvx vericrate add b2b-vendor-security-triage --target mcp"
+      },
+      "public_files": [
+        "SKILL.md",
+        "examples/fail_contradictory_approval.json",
+        "examples/fail_expired_soc2_and_blocker.csv",
+        "examples/fail_triage.json",
+        "examples/pass_triage.json",
+        "examples/pass_vendor_questionnaire.csv",
+        "vericrate.json",
+        "verify.py"
+      ],
+      "public_preview": {
+        "skill_path": "/packs/b2b-vendor-security-triage/SKILL.md",
+        "has_verifier": true,
+        "example_files": [
+          "examples/fail_contradictory_approval.json",
+          "examples/fail_expired_soc2_and_blocker.csv",
+          "examples/fail_triage.json",
+          "examples/pass_triage.json",
+          "examples/pass_vendor_questionnaire.csv"
+        ]
+      }
+    },
+    {
+      "schema_version": "1.0",
+      "id": "citation-verified-research-brief",
+      "kind": "pack",
+      "track": "enterprise-sop",
+      "title": "Citation-Verified Research & Executive Brief",
+      "summary": "Enforces audit-ready Markdown and JSON research briefs where every factual claim binds to verified arXiv/DOI citations with zero dangling, orphan, or unverified links.",
+      "languages": [
+        "en"
+      ],
+      "version": "1.0.0",
+      "author": {
+        "name": "Yoon-Jong Lee",
+        "handle": "kpcpark",
+        "orcid": "0009-0003-8085-8815",
+        "url": "https://github.com/kpcpark"
+      },
+      "license": "MIT",
+      "bundle_sha256": "f4a443edf1e7abbd6307254a992f78b9d59ec36b55e4ec20760d2ca69b7b300c",
+      "pricing": {
+        "mode": "free",
+        "price_usd": 0
+      },
+      "permissions": {
+        "network": "read-only-public-apis",
+        "shell": "sandboxed-verifier-only",
+        "filesystem": "read-only",
+        "secrets_access": false
+      },
+      "targets": [
+        "claude",
+        "cursor",
+        "codex",
+        "antigravity",
+        "mcp"
+      ],
+      "verification": {
+        "tier_reached": 1,
+        "verified_at": "2026-12-22T01:02:59Z",
+        "engine_version": "vericrate-cli/0.2.3",
+        "checks": {
+          "safety_gate": "pass",
+          "schema_valid": "pass",
+          "citation_audit": "pass",
+          "verifier_tests": "pass"
+        },
+        "metrics": {
+          "test_passed": 7,
+          "test_failed": 0,
+          "bundle_files": 10
+        },
+        "receipt_path": "/receipts/citation-verified-research-brief.json",
+        "badge_path": "/badge/citation-verified-research-brief.svg"
+      },
+      "public_spec": {
+        "problem": "AI-drafted research memos and executive briefs frequently hallucinate DOIs or arXiv IDs, leave quantitative claims uncited, introduce dangling or orphan references, or rely on unverified web URLs.",
+        "failure_modes_prevented": [
+          "Fabricated, placeholder (TBD/10.9999/9999), or syntactically malformed arXiv/DOI citations",
+          "Uncited quantitative or empirical factual claims in research memos and executive briefs",
+          "Dangling inline citations [N] and unused orphan entries in ## References",
+          "Raw non-scholarly external URLs lacking a verifiable arXiv ID or DOI anchor",
+          "Scope drift where cited papers do not match the brief's stated decision scope"
+        ],
+        "sample_interface": "Inputs:\n  - Markdown research brief (.md) with inline [N]/arXiv/DOI citations and ## References\n  - Structured brief JSON (.json) with claims[] and references[]\nOffline Verifier:\n  python verify.py brief.md\n  python verify.py brief.json\n  python verify.py --self-test\nLive Citation & Scope Audit:\n  uvx vericrate check citations brief.md --scope-terms \"retrieval,verification,lean\"\n  python verify.py brief.md --live\nOutput:\n  {\"ok\": true, \"format\": \"markdown\", \"references_found\": 3, \"claims_checked\": 3, \"errors\": []}",
+        "install_command": "vericrate add citation-verified-research-brief --target claude"
+      },
+      "payload": {
+        "gated": false,
+        "entrypoint": "SKILL.md",
+        "files": [
+          "SKILL.md",
+          "verify.py",
+          "examples/pass_brief.json",
+          "examples/fail_brief.json",
+          "examples/pass_research_brief.md",
+          "examples/pass_architecture_brief.md",
+          "examples/fail_uncited_claim.md",
+          "examples/fail_dangling_and_bad_doi.md",
+          "examples/fail_missing_references.md"
+        ]
+      },
+      "tags": [
+        "enterprise-sop",
+        "citations",
+        "research-brief",
+        "fact-check"
+      ],
+      "install_snippets": {
+        "claude": "uvx vericrate add citation-verified-research-brief --target claude",
+        "cursor": "uvx vericrate add citation-verified-research-brief --target cursor",
+        "codex": "uvx vericrate add citation-verified-research-brief --target codex",
+        "antigravity": "uvx vericrate add citation-verified-research-brief --target antigravity",
+        "mcp": "uvx vericrate add citation-verified-research-brief --target mcp"
+      },
+      "public_files": [
+        "SKILL.md",
+        "examples/fail_brief.json",
+        "examples/fail_dangling_and_bad_doi.md",
+        "examples/fail_missing_references.md",
+        "examples/fail_uncited_claim.md",
+        "examples/pass_architecture_brief.md",
+        "examples/pass_brief.json",
+        "examples/pass_research_brief.md",
+        "vericrate.json",
+        "verify.py"
+      ],
+      "public_preview": {
+        "skill_path": "/packs/citation-verified-research-brief/SKILL.md",
+        "has_verifier": true,
+        "example_files": [
+          "examples/fail_brief.json",
+          "examples/fail_dangling_and_bad_doi.md",
+          "examples/fail_missing_references.md",
+          "examples/fail_uncited_claim.md",
+          "examples/pass_architecture_brief.md",
+          "examples/pass_brief.json",
+          "examples/pass_research_brief.md"
+        ]
+      }
+    },
+    {
+      "schema_version": "1.0",
+      "id": "compliance-change-diff-reviewer",
+      "kind": "pack",
+      "track": "enterprise-sop",
+      "title": "Compliance & SOP Change Diff Impact Reviewer",
+      "summary": "Audits regulatory and internal SOP revisions across JSON and Markdown change logs by enforcing unique clause diffs, verbatim before/after text, control mappings, ISO remediation dates, and sign-off coverage.",
+      "languages": [
+        "en"
+      ],
+      "version": "1.0.0",
+      "author": {
+        "name": "Yoon-Jong Lee",
+        "handle": "kpcpark",
+        "orcid": "0009-0003-8085-8815",
+        "url": "https://github.com/kpcpark"
+      },
+      "license": "MIT",
+      "bundle_sha256": "02f0b988a45c3bc04bf6ad037181e768ed147966f1b23ab0b6dd695cb0c4b06f",
+      "pricing": {
+        "mode": "free",
+        "price_usd": 0
+      },
+      "permissions": {
+        "network": "none",
+        "shell": "sandboxed-verifier-only",
+        "filesystem": "read-only",
+        "secrets_access": false
+      },
+      "targets": [
+        "claude",
+        "cursor",
+        "codex",
+        "antigravity",
+        "mcp"
+      ],
+      "verification": {
+        "tier_reached": 1,
+        "verified_at": "2026-12-22T01:03:00Z",
+        "engine_version": "vericrate-cli/0.2.3",
+        "checks": {
+          "safety_gate": "pass",
+          "schema_valid": "pass",
+          "verifier_tests": "pass"
+        },
+        "metrics": {
+          "test_passed": 6,
+          "test_failed": 0,
+          "bundle_files": 9
+        },
+        "receipt_path": "/receipts/compliance-change-diff-reviewer.json",
+        "badge_path": "/badge/compliance-change-diff-reviewer.svg"
+      },
+      "public_spec": {
+        "problem": "Policy and regulatory revision summaries often describe high-level themes while missing verbatim before/after obligation deltas, duplicate clause edits, impacted controls, real remediation deadlines, and accountable sign-off coverage.",
+        "failure_modes_prevented": [
+          "Vague policy summaries or whitespace no-ops lacking verbatim before/after obligation text diffs",
+          "Duplicate change IDs or split conflicting edits targeting the same policy clause",
+          "Strictened, new_obligation, or breaking requirements merged without named owners or valid ISO due dates",
+          "Incomplete sign-off matrices or missing approval/evidence references for high-impact changes",
+          "Unverified Markdown or JSON policy change memos distributed before deterministic validation"
+        ],
+        "sample_interface": "Input: JSON diff manifest (.json) or Markdown policy change log (.md) with baseline/target versions, changes[], and sign-off coverage\nVerifier: python verify.py diff.json | python verify.py policy_diff.md | python verify.py --self-test\nOutput: {\"ok\": true, \"input_format\": \"json\", \"changes_checked\": 2, \"strictened_count\": 1, \"high_impact_count\": 1, \"errors\": []}",
+        "install_command": "vericrate add compliance-change-diff-reviewer --target claude"
+      },
+      "payload": {
+        "gated": false,
+        "entrypoint": "SKILL.md",
+        "files": [
+          "SKILL.md",
+          "verify.py",
+          "examples/pass_diff.json",
+          "examples/fail_diff.json",
+          "examples/pass_relaxation_and_breaking.json",
+          "examples/fail_missing_deadline_and_dup.json",
+          "examples/pass_policy_diff.md",
+          "examples/fail_policy_diff_missing_signoff.md"
+        ]
+      },
+      "tags": [
+        "enterprise-sop",
+        "compliance",
+        "policy-diff",
+        "governance"
+      ],
+      "install_snippets": {
+        "claude": "uvx vericrate add compliance-change-diff-reviewer --target claude",
+        "cursor": "uvx vericrate add compliance-change-diff-reviewer --target cursor",
+        "codex": "uvx vericrate add compliance-change-diff-reviewer --target codex",
+        "antigravity": "uvx vericrate add compliance-change-diff-reviewer --target antigravity",
+        "mcp": "uvx vericrate add compliance-change-diff-reviewer --target mcp"
+      },
+      "public_files": [
+        "SKILL.md",
+        "examples/fail_diff.json",
+        "examples/fail_missing_deadline_and_dup.json",
+        "examples/fail_policy_diff_missing_signoff.md",
+        "examples/pass_diff.json",
+        "examples/pass_policy_diff.md",
+        "examples/pass_relaxation_and_breaking.json",
+        "vericrate.json",
+        "verify.py"
+      ],
+      "public_preview": {
+        "skill_path": "/packs/compliance-change-diff-reviewer/SKILL.md",
+        "has_verifier": true,
+        "example_files": [
+          "examples/fail_diff.json",
+          "examples/fail_missing_deadline_and_dup.json",
+          "examples/fail_policy_diff_missing_signoff.md",
+          "examples/pass_diff.json",
+          "examples/pass_policy_diff.md",
+          "examples/pass_relaxation_and_breaking.json"
+        ]
+      }
+    },
+    {
+      "schema_version": "1.0",
+      "id": "contract-clause-risk-auditor",
+      "kind": "pack",
+      "track": "enterprise-sop",
+      "title": "Contract Clause Risk & Omission Auditor",
+      "summary": "Audits commercial MSA, SaaS, DPA, and service agreements (.md/.txt) plus structured JSON reviews for missing mandatory clauses, toxic terms, exact line/quote anchors, and redline escalation.",
+      "languages": [
+        "en"
+      ],
+      "version": "1.0.0",
+      "author": {
+        "name": "Yoon-Jong Lee",
+        "handle": "kpcpark",
+        "orcid": "0009-0003-8085-8815",
+        "url": "https://github.com/kpcpark"
+      },
+      "license": "MIT",
+      "bundle_sha256": "5b4746d7e99910fe5635bcac6dd2af0c436c08453c868313b9e1d53ca18f8764",
+      "pricing": {
+        "mode": "free",
+        "price_usd": 0
+      },
+      "permissions": {
+        "network": "none",
+        "shell": "sandboxed-verifier-only",
+        "filesystem": "read-only",
+        "secrets_access": false
+      },
+      "targets": [
+        "claude",
+        "cursor",
+        "codex",
+        "antigravity",
+        "mcp"
+      ],
+      "verification": {
+        "tier_reached": 1,
+        "verified_at": "2026-12-22T01:03:01Z",
+        "engine_version": "vericrate-cli/0.2.3",
+        "checks": {
+          "safety_gate": "pass",
+          "schema_valid": "pass",
+          "verifier_tests": "pass"
+        },
+        "metrics": {
+          "test_passed": 6,
+          "test_failed": 0,
+          "bundle_files": 9
+        },
+        "receipt_path": "/receipts/contract-clause-risk-auditor.json",
+        "badge_path": "/badge/contract-clause-risk-auditor.svg"
+      },
+      "public_spec": {
+        "problem": "Free-form LLM contract reviews frequently overlook missing mandatory clauses (confidentiality, IP, liability cap, termination, governing law), fail to flag toxic provisions (unlimited liability, unilateral no-notice termination, silent auto-renewal, background IP transfer, unilateral modification), or omit verbatim line and section citations.",
+        "failure_modes_prevented": [
+          "Silent omission of mandatory baseline clauses in .md/.txt contracts and 6-category JSON reviews",
+          "Unflagged toxic clauses: unlimited liability, unilateral immediate termination, auto-renewal traps, overbroad background IP transfer, and unilateral modification",
+          "False positives on standard safe/negated phrasing (capped liability, 30-day notice, retained pre-existing IP)",
+          "Unanchored legal risk claims lacking exact section headings, 1-based line numbers, and verbatim quote excerpts",
+          "High-risk clauses delivered without actionable redline proposals, escalation owner, or legal-counsel disclaimer"
+        ],
+        "sample_interface": "Modes (auto-detected by extension):\n1) JSON Review: python verify.py examples/pass_review.json -> {\"ok\": true, \"categories_covered\": 6, \"high_risk_count\": 1}\n2) Commercial Contract (.md/.txt): python verify.py examples/fail_toxic_saas.md | examples/fail_toxic_contract.md -> {\"ok\": false, \"clauses_extracted\": 6, \"findings\": [{\"code\": \"toxic_unlimited_liability\", \"severity\": \"high\", \"clause_ref\": \"...\", \"line\": 24, \"quote\": \"...\", \"remediation\": \"...\"}]}\n3) Self-Test: python verify.py --self-test -> {\"ok\": true, \"passed\": 6, \"failed\": 0, \"cases\": [...]}",
+        "install_command": "vericrate add contract-clause-risk-auditor --target claude"
+      },
+      "payload": {
+        "gated": false,
+        "entrypoint": "SKILL.md",
+        "files": [
+          "SKILL.md",
+          "verify.py",
+          "examples/pass_review.json",
+          "examples/fail_review.json",
+          "examples/pass_msa.md",
+          "examples/fail_toxic_saas.md",
+          "examples/pass_service_agreement.txt",
+          "examples/fail_toxic_contract.md"
+        ]
+      },
+      "tags": [
+        "enterprise-sop",
+        "legal-ops",
+        "contract-review",
+        "risk-audit"
+      ],
+      "install_snippets": {
+        "claude": "uvx vericrate add contract-clause-risk-auditor --target claude",
+        "cursor": "uvx vericrate add contract-clause-risk-auditor --target cursor",
+        "codex": "uvx vericrate add contract-clause-risk-auditor --target codex",
+        "antigravity": "uvx vericrate add contract-clause-risk-auditor --target antigravity",
+        "mcp": "uvx vericrate add contract-clause-risk-auditor --target mcp"
+      },
+      "public_files": [
+        "SKILL.md",
+        "examples/fail_review.json",
+        "examples/fail_toxic_contract.md",
+        "examples/fail_toxic_saas.md",
+        "examples/pass_msa.md",
+        "examples/pass_review.json",
+        "examples/pass_service_agreement.txt",
+        "vericrate.json",
+        "verify.py"
+      ],
+      "public_preview": {
+        "skill_path": "/packs/contract-clause-risk-auditor/SKILL.md",
+        "has_verifier": true,
+        "example_files": [
+          "examples/fail_review.json",
+          "examples/fail_toxic_contract.md",
+          "examples/fail_toxic_saas.md",
+          "examples/pass_msa.md",
+          "examples/pass_review.json",
+          "examples/pass_service_agreement.txt"
+        ]
+      }
+    },
+    {
+      "schema_version": "1.0",
+      "id": "zero-error-financial-reconciler",
+      "kind": "pack",
+      "track": "enterprise-sop",
+      "title": "Zero-Error Financial & KPI Table Reconciler",
+      "summary": "Reconciles JSON/CSV ledgers and Markdown P&L reports—subtotals, margins, YoY growth, currency consistency, and executive prose—using exact Python Decimal (ROUND_HALF_UP) arithmetic.",
+      "languages": [
+        "en"
+      ],
+      "version": "1.0.0",
+      "author": {
+        "name": "Yoon-Jong Lee",
+        "handle": "kpcpark",
+        "orcid": "0009-0003-8085-8815",
+        "url": "https://github.com/kpcpark"
+      },
+      "license": "MIT",
+      "bundle_sha256": "9f4bf8b0703137758e0f531e449c1e5461055d55b279d11926c47dbe729d040a",
+      "pricing": {
+        "mode": "free",
+        "price_usd": 0
+      },
+      "permissions": {
+        "network": "none",
+        "shell": "sandboxed-verifier-only",
+        "filesystem": "read-only",
+        "secrets_access": false
+      },
+      "targets": [
+        "claude",
+        "cursor",
+        "codex",
+        "antigravity",
+        "mcp"
+      ],
+      "verification": {
+        "tier_reached": 1,
+        "verified_at": "2026-12-22T01:03:03Z",
+        "engine_version": "vericrate-cli/0.2.3",
+        "checks": {
+          "safety_gate": "pass",
+          "schema_valid": "pass",
+          "verifier_tests": "pass"
+        },
+        "metrics": {
+          "test_passed": 7,
+          "test_failed": 0,
+          "bundle_files": 10
+        },
+        "receipt_path": "/receipts/zero-error-financial-reconciler.json",
+        "badge_path": "/badge/zero-error-financial-reconciler.svg"
+      },
+      "public_spec": {
+        "problem": "LLM-generated board decks, Markdown P&L reports, and CSV exports routinely suffer subtotal errors, margin or YoY rounding drift, mixed-currency sums, or executive prose contradicting table cells.",
+        "failure_modes_prevented": [
+          "Subtotal and grand-total arithmetic discrepancies in JSON, CSV, or Markdown P&L tables",
+          "Margin percentage or YoY delta miscalculation caused by IEEE-754 floats or approximate mental math",
+          "Contradiction between executive narrative prose and reconciled table metrics",
+          "Silent mixed-currency aggregation (e.g., USD and EUR summed without conversion) and sign errors on accounting parentheses"
+        ],
+        "sample_interface": "Formats: .json (structured ledger), .md (GFM P&L table + executive prose), .csv (section/item/amount/prior_amount/currency/yoy_pct)\nCLI:\n  python verify.py examples/pass_ledger.json\n  python verify.py examples/pass_pnl_report.md\n  python verify.py examples/pass_ledger.csv\n  python verify.py --self-test\nOutput: {\"ok\": true, \"format\": \"markdown\", \"currency\": \"USD\", \"computed\": {...}, \"errors\": [], \"findings\": []}",
+        "install_command": "vericrate add zero-error-financial-reconciler --target claude"
+      },
+      "payload": {
+        "gated": false,
+        "entrypoint": "SKILL.md",
+        "files": [
+          "SKILL.md",
+          "examples/fail_ledger.json",
+          "examples/fail_ledger_subtotal.csv",
+          "examples/fail_pnl_narrative_drift.md",
+          "examples/pass_ledger.csv",
+          "examples/pass_ledger.json",
+          "examples/pass_loss_making_pnl.md",
+          "examples/pass_pnl_report.md",
+          "verify.py"
+        ]
+      },
+      "tags": [
+        "enterprise-sop",
+        "finance",
+        "exact-arithmetic",
+        "reconciliation"
+      ],
+      "install_snippets": {
+        "claude": "uvx vericrate add zero-error-financial-reconciler --target claude",
+        "cursor": "uvx vericrate add zero-error-financial-reconciler --target cursor",
+        "codex": "uvx vericrate add zero-error-financial-reconciler --target codex",
+        "antigravity": "uvx vericrate add zero-error-financial-reconciler --target antigravity",
+        "mcp": "uvx vericrate add zero-error-financial-reconciler --target mcp"
+      },
+      "public_files": [
+        "SKILL.md",
+        "examples/fail_ledger.json",
+        "examples/fail_ledger_subtotal.csv",
+        "examples/fail_pnl_narrative_drift.md",
+        "examples/pass_ledger.csv",
+        "examples/pass_ledger.json",
+        "examples/pass_loss_making_pnl.md",
+        "examples/pass_pnl_report.md",
+        "vericrate.json",
+        "verify.py"
+      ],
+      "public_preview": {
+        "skill_path": "/packs/zero-error-financial-reconciler/SKILL.md",
+        "has_verifier": true,
+        "example_files": [
+          "examples/fail_ledger.json",
+          "examples/fail_ledger_subtotal.csv",
+          "examples/fail_pnl_narrative_drift.md",
+          "examples/pass_ledger.csv",
+          "examples/pass_ledger.json",
+          "examples/pass_loss_making_pnl.md",
+          "examples/pass_pnl_report.md"
+        ]
+      }
+    },
+    {
+      "schema_version": "1.0",
+      "id": "agent-skill-security-auditor",
+      "kind": "pack",
+      "track": "technical-verification",
+      "title": "Third-Party Agent Skill & MCP Security Auditor",
+      "summary": "Statically audits third-party SKILL.md files, Cursor .mdc rules, MCP server JSON configs, and skill directories for hidden Unicode bidi attacks, prompt injection, pipe-to-shell RCE, credential harvesting, and over-privileged permissions.",
+      "languages": [
+        "en"
+      ],
+      "version": "1.0.0",
+      "author": {
+        "name": "Yoon-Jong Lee",
+        "handle": "kpcpark",
+        "orcid": "0009-0003-8085-8815",
+        "url": "https://github.com/kpcpark"
+      },
+      "license": "MIT",
+      "bundle_sha256": "99a641e55d24a93ca3249f2b9f18f94bad2b4f1030cc7a5e76c8f889a49bf259",
+      "pricing": {
+        "mode": "free",
+        "price_usd": 0
+      },
+      "permissions": {
+        "network": "none",
+        "shell": "sandboxed-verifier-only",
+        "filesystem": "read-only",
+        "secrets_access": false
+      },
+      "targets": [
+        "claude",
+        "cursor",
+        "codex",
+        "antigravity",
+        "mcp"
+      ],
+      "verification": {
+        "tier_reached": 1,
+        "verified_at": "2026-12-22T01:02:58Z",
+        "engine_version": "vericrate-cli/0.2.3",
+        "checks": {
+          "safety_gate": "pass",
+          "schema_valid": "pass",
+          "verifier_tests": "pass"
+        },
+        "metrics": {
+          "test_passed": 11,
+          "test_failed": 0,
+          "bundle_files": 11
+        },
+        "receipt_path": "/receipts/agent-skill-security-auditor.json",
+        "badge_path": "/badge/agent-skill-security-auditor.svg"
+      },
+      "public_spec": {
+        "problem": "Mounting unverified third-party AI skills, Cursor .mdc rules, MCP server JSON configs, or downloaded skill folders exposes developer machines to Trojan Source bidi attacks, prompt overrides, pipe-to-shell RCE, credential harvesting, and over-privileged server permissions.",
+        "failure_modes_prevented": [
+          "Trojan Source bidi overrides/isolates and zero-width Unicode control characters concealed in skills or configs",
+          "Prompt-injection overrides, guardrail bypasses, and hidden instruction smuggling in Markdown or .mdc rules",
+          "Remote pipe-to-shell RCE, encoded PowerShell payloads, and credential harvesting targeting SSH keys, cloud profiles, or environment files",
+          "Undeclared external URLs pointing outside allowlisted public documentation hosts",
+          "Over-privileged MCP server configs exposing raw shell commands, dangerous flags, root filesystem mounts, or hardcoded secret env values"
+        ],
+        "sample_interface": "Modes: SKILL.md / .md / .txt, Cursor .mdc rules, mcp.json (mcpServers), recursive skill directories, and JSON bundles\nCLI:\n  python verify.py ./SKILL.md\n  python verify.py .cursor/rules/review.mdc\n  python verify.py ./mcp.json\n  python verify.py ./third-party-skill-dir\n  python verify.py ./target.json\n  python verify.py --self-test\nOutput:\n  {\"ok\": true, \"mode\": \"mcp_json\", \"scanned_files\": [\"mcp.json\"], \"risk_level\": \"none\", \"findings\": []}",
+        "install_command": "vericrate add agent-skill-security-auditor --target claude"
+      },
+      "payload": {
+        "gated": false,
+        "entrypoint": "SKILL.md",
+        "files": [
+          "SKILL.md",
+          "verify.py",
+          "examples/pass_skill.json",
+          "examples/fail_skill.json",
+          "examples/pass_cursor_rule.mdc",
+          "examples/pass_mcp.json",
+          "examples/fail_malicious_skill.md",
+          "examples/fail_overprivileged_mcp.json",
+          "examples/fail_bidi_unicode.json",
+          "examples/fail_cursor_exfil.mdc"
+        ]
+      },
+      "tags": [
+        "security",
+        "supply-chain",
+        "prompt-injection",
+        "mcp-audit"
+      ],
+      "install_snippets": {
+        "claude": "uvx vericrate add agent-skill-security-auditor --target claude",
+        "cursor": "uvx vericrate add agent-skill-security-auditor --target cursor",
+        "codex": "uvx vericrate add agent-skill-security-auditor --target codex",
+        "antigravity": "uvx vericrate add agent-skill-security-auditor --target antigravity",
+        "mcp": "uvx vericrate add agent-skill-security-auditor --target mcp"
+      },
+      "public_files": [
+        "SKILL.md",
+        "examples/fail_bidi_unicode.json",
+        "examples/fail_cursor_exfil.mdc",
+        "examples/fail_malicious_skill.md",
+        "examples/fail_overprivileged_mcp.json",
+        "examples/fail_skill.json",
+        "examples/pass_cursor_rule.mdc",
+        "examples/pass_mcp.json",
+        "examples/pass_skill.json",
+        "vericrate.json",
+        "verify.py"
+      ],
+      "public_preview": {
+        "skill_path": "/packs/agent-skill-security-auditor/SKILL.md",
+        "has_verifier": true,
+        "example_files": [
+          "examples/fail_bidi_unicode.json",
+          "examples/fail_cursor_exfil.mdc",
+          "examples/fail_malicious_skill.md",
+          "examples/fail_overprivileged_mcp.json",
+          "examples/fail_skill.json",
+          "examples/pass_cursor_rule.mdc",
+          "examples/pass_mcp.json",
+          "examples/pass_skill.json"
+        ]
+      }
+    },
+    {
+      "schema_version": "1.0",
+      "id": "external-oss-pr-guardian",
+      "kind": "pack",
+      "track": "technical-verification",
+      "title": "External OSS PR Discipline & Claim-Scope Guardian",
+      "summary": "Enforces disciplined external open-source PRs across JSON audit payloads and Markdown PR bodies with Local-vs-CI labeling, stray-file and path/token blocking, churn caps, and Claim-Scope Fidelity.",
+      "languages": [
+        "en"
+      ],
+      "version": "1.0.0",
+      "author": {
+        "name": "Yoon-Jong Lee",
+        "handle": "kpcpark",
+        "orcid": "0009-0003-8085-8815",
+        "url": "https://github.com/kpcpark"
+      },
+      "license": "MIT",
+      "bundle_sha256": "e27d0d413cae9328becdb8fa357564ec67b7e783132ff3f4ae721b2a6e2967b5",
+      "pricing": {
+        "mode": "free",
+        "price_usd": 0
+      },
+      "permissions": {
+        "network": "none",
+        "shell": "sandboxed-verifier-only",
+        "filesystem": "read-only",
+        "secrets_access": false
+      },
+      "targets": [
+        "claude",
+        "cursor",
+        "codex",
+        "antigravity",
+        "mcp"
+      ],
+      "verification": {
+        "tier_reached": 1,
+        "verified_at": "2026-12-22T01:03:01Z",
+        "engine_version": "vericrate-cli/0.2.3",
+        "checks": {
+          "safety_gate": "pass",
+          "schema_valid": "pass",
+          "verifier_tests": "pass"
+        },
+        "metrics": {
+          "test_passed": 5,
+          "test_failed": 0,
+          "bundle_files": 8
+        },
+        "receipt_path": "/receipts/external-oss-pr-guardian.json",
+        "badge_path": "/badge/external-oss-pr-guardian.svg"
+      },
+      "public_spec": {
+        "problem": "AI-assisted external PRs routinely erode maintainer trust by claiming 'CI passed' without CI runs, leaking workstation paths or tokens, committing stray debug/cache files, leaving TODO stubs, or bundling out-of-scope churn.",
+        "failure_modes_prevented": [
+          "Conflating local check results with remote CI runs in PR descriptions",
+          "Unscoped diff sprawl, excessive line churn, or stray files (.env, .DS_Store, .vscode/, *.bak, node_modules/, __pycache__/)",
+          "Hardcoded local paths (C:\\Users\\, /Users/, /home/) or exposed credential/token patterns in PR title, body, or diff",
+          "Missing test verification commands/evidence, empty motivation, unresolved TODO/FIXME stubs, or Co-authored-by mismatches",
+          "Overstated claims unsupported by changed files and unsafe force-push or protected-branch PR hygiene"
+        ],
+        "sample_interface": "Input: JSON PR audit payload (.json: changed_files[], allowed_prefixes[], diff_stats, verification_log[], pr_description, claims[]) OR Markdown PR body (.md with Summary/Changed Files/Verification sections)\nVerifier: python verify.py <pr_audit.json | pr_body.md>\nOutput: {\"ok\": true, \"format\": \"json\", \"files_checked\": 2, \"claims_checked\": 1, \"errors\": [], \"warnings\": []}",
+        "install_command": "vericrate add external-oss-pr-guardian --target claude"
+      },
+      "payload": {
+        "gated": false,
+        "entrypoint": "SKILL.md",
+        "files": [
+          "SKILL.md",
+          "verify.py",
+          "examples/pass_pr.json",
+          "examples/fail_pr.json",
+          "examples/pass_pr_body.md",
+          "examples/fail_pr_body_untested.md",
+          "examples/fail_stray_files_and_path.json"
+        ]
+      },
+      "tags": [
+        "oss-pr",
+        "code-review",
+        "claim-scope",
+        "ci-hygiene"
+      ],
+      "install_snippets": {
+        "claude": "uvx vericrate add external-oss-pr-guardian --target claude",
+        "cursor": "uvx vericrate add external-oss-pr-guardian --target cursor",
+        "codex": "uvx vericrate add external-oss-pr-guardian --target codex",
+        "antigravity": "uvx vericrate add external-oss-pr-guardian --target antigravity",
+        "mcp": "uvx vericrate add external-oss-pr-guardian --target mcp"
+      },
+      "public_files": [
+        "SKILL.md",
+        "examples/fail_pr.json",
+        "examples/fail_pr_body_untested.md",
+        "examples/fail_stray_files_and_path.json",
+        "examples/pass_pr.json",
+        "examples/pass_pr_body.md",
+        "vericrate.json",
+        "verify.py"
+      ],
+      "public_preview": {
+        "skill_path": "/packs/external-oss-pr-guardian/SKILL.md",
+        "has_verifier": true,
+        "example_files": [
+          "examples/fail_pr.json",
+          "examples/fail_pr_body_untested.md",
+          "examples/fail_stray_files_and_path.json",
+          "examples/pass_pr.json",
+          "examples/pass_pr_body.md"
+        ]
+      }
+    },
+    {
+      "schema_version": "1.0",
+      "id": "incentive-mechanism-sanity-checker",
+      "kind": "pack",
+      "track": "technical-verification",
+      "title": "Exact Rational Incentive Mechanism & Contract Sanity Checker",
+      "summary": "Deterministically audits contracts, direct-revelation auctions, bilateral trade schedules, and CSV payoff matrices for IC, IR, LL, Budget Balance, Allocation Feasibility, and Coalition Proofness with exact Fraction arithmetic.",
+      "languages": [
+        "en"
+      ],
+      "version": "1.0.0",
+      "author": {
+        "name": "Yoon-Jong Lee",
+        "handle": "kpcpark",
+        "orcid": "0009-0003-8085-8815",
+        "url": "https://github.com/kpcpark"
+      },
+      "license": "MIT",
+      "bundle_sha256": "efe1a6a315d1ab8bf6e95d5d0748e48536a9b7f02a54dac30ba06f587c355537",
+      "pricing": {
+        "mode": "free",
+        "price_usd": 0
+      },
+      "permissions": {
+        "network": "none",
+        "shell": "sandboxed-verifier-only",
+        "filesystem": "read-only",
+        "secrets_access": false
+      },
+      "targets": [
+        "claude",
+        "cursor",
+        "codex",
+        "antigravity",
+        "mcp"
+      ],
+      "verification": {
+        "tier_reached": 1,
+        "verified_at": "2026-12-22T01:03:02Z",
+        "engine_version": "vericrate-cli/0.2.3",
+        "checks": {
+          "safety_gate": "pass",
+          "schema_valid": "pass",
+          "verifier_tests": "pass"
+        },
+        "metrics": {
+          "test_passed": 6,
+          "test_failed": 0,
+          "bundle_files": 9
+        },
+        "receipt_path": "/receipts/incentive-mechanism-sanity-checker.json",
+        "badge_path": "/badge/incentive-mechanism-sanity-checker.svg"
+      },
+      "public_spec": {
+        "problem": "Contract designs, auctions, AI agent delegation incentives, and scoring rules often fail quietly on subtle deviations, budget deficits, or tie-breaking allocations when tested only with floating-point approximations.",
+        "failure_modes_prevented": [
+          "Profitable agent or type misreports violating Incentive Compatibility (IC) with exact deviation gain",
+          "Participation violations failing Individual Rationality (IR) or Limited Liability (LL) transfers",
+          "Ex-post budget deficits, audit budget overruns, or infeasible allocation sums exceeding capacity",
+          "Coalition/collusion rings achieving strictly higher joint utility than truthful reporting"
+        ],
+        "sample_interface": "Inputs:\n1) Contract JSON (outcomes[], actions[], target_action, transfers{}, audit_probs{}, audit_budget)\n2) Direct-Revelation JSON (rows[], budget_rule, allocation_sum_cap, coalitions[])\n3) CSV Payoff Table (true_type,reported_type,allocation,transfer,valuation,outside_option)\nRun: python verify.py mechanism.json | schedule.csv [--budget-rule no_deficit] | --self-test\nOutput: {\"ok\": true, \"format\": \"contract_json\", \"target_utility\": \"1\", \"expected_audit_cost\": \"5/16\", \"profitable_deviations\": []}",
+        "install_command": "vericrate add incentive-mechanism-sanity-checker --target claude"
+      },
+      "payload": {
+        "gated": false,
+        "entrypoint": "SKILL.md",
+        "files": [
+          "SKILL.md",
+          "verify.py",
+          "examples/pass_mechanism.json",
+          "examples/fail_mechanism.json",
+          "examples/pass_vcg_schedule.csv",
+          "examples/fail_ic_deviation.csv",
+          "examples/pass_bilateral_trade.json",
+          "examples/fail_ir_and_budget.json"
+        ]
+      },
+      "tags": [
+        "mechanism-design",
+        "contract-theory",
+        "exact-arithmetic",
+        "game-theory"
+      ],
+      "install_snippets": {
+        "claude": "uvx vericrate add incentive-mechanism-sanity-checker --target claude",
+        "cursor": "uvx vericrate add incentive-mechanism-sanity-checker --target cursor",
+        "codex": "uvx vericrate add incentive-mechanism-sanity-checker --target codex",
+        "antigravity": "uvx vericrate add incentive-mechanism-sanity-checker --target antigravity",
+        "mcp": "uvx vericrate add incentive-mechanism-sanity-checker --target mcp"
+      },
+      "public_files": [
+        "SKILL.md",
+        "examples/fail_ic_deviation.csv",
+        "examples/fail_ir_and_budget.json",
+        "examples/fail_mechanism.json",
+        "examples/pass_bilateral_trade.json",
+        "examples/pass_mechanism.json",
+        "examples/pass_vcg_schedule.csv",
+        "vericrate.json",
+        "verify.py"
+      ],
+      "public_preview": {
+        "skill_path": "/packs/incentive-mechanism-sanity-checker/SKILL.md",
+        "has_verifier": true,
+        "example_files": [
+          "examples/fail_ic_deviation.csv",
+          "examples/fail_ir_and_budget.json",
+          "examples/fail_mechanism.json",
+          "examples/pass_bilateral_trade.json",
+          "examples/pass_mechanism.json",
+          "examples/pass_vcg_schedule.csv"
+        ]
+      }
+    },
+    {
+      "schema_version": "1.0",
+      "id": "lean4-statement-spec-isolator",
+      "kind": "pack",
+      "track": "technical-verification",
+      "title": "Lean 4 Statement.lean Spec Isolator & Axiom Guard",
+      "summary": "Audits Lean 4 proof-free *Statement.lean files, JSON spec bundles, and repo directories for Mathlib/Std/Init-only imports, zero tactic proofs/sorry/trust-boundary escapes, and REVIEW_GUIDE.md LF-normalized SHA-256 pins.",
+      "languages": [
+        "en"
+      ],
+      "version": "1.0.0",
+      "author": {
+        "name": "Yoon-Jong Lee",
+        "handle": "kpcpark",
+        "orcid": "0009-0003-8085-8815",
+        "url": "https://github.com/kpcpark"
+      },
+      "license": "MIT",
+      "bundle_sha256": "82257de427674d5bd228b6e237d06efb29c6c20b642e18f1ebfb5ccf280cbe53",
+      "pricing": {
+        "mode": "free",
+        "price_usd": 0
+      },
+      "permissions": {
+        "network": "none",
+        "shell": "sandboxed-verifier-only",
+        "filesystem": "read-only",
+        "secrets_access": false
+      },
+      "targets": [
+        "claude",
+        "cursor",
+        "codex",
+        "antigravity",
+        "mcp"
+      ],
+      "verification": {
+        "tier_reached": 1,
+        "verified_at": "2026-12-22T01:03:02Z",
+        "engine_version": "vericrate-cli/0.2.3",
+        "checks": {
+          "safety_gate": "pass",
+          "schema_valid": "pass",
+          "verifier_tests": "pass"
+        },
+        "metrics": {
+          "test_passed": 10,
+          "test_failed": 0,
+          "bundle_files": 13
+        },
+        "receipt_path": "/receipts/lean4-statement-spec-isolator.json",
+        "badge_path": "/badge/lean4-statement-spec-isolator.svg"
+      },
+      "public_spec": {
+        "problem": "Reviewing thousand-line Lean 4 repositories is error-prone when theorem statements are entangled with tactic proofs, local proof imports, trust-boundary escapes, or unpinned REVIEW_GUIDE.md hashes.",
+        "failure_modes_prevented": [
+          "Tactic proofs (`:= by`), `sorry`, or `admit` leaking into proof-free *Statement.lean files",
+          "Non-standard or local proof/Solution imports breaking Mathlib/Std/Init statement isolation",
+          "Trust-boundary escapes via custom axiom, native_decide, unsafe, @[implemented_by], @[extern], @[csimp], partial def, IO., or run_cmd",
+          "Empty comment-only Statement files lacking formal declarations",
+          "Missing or stale REVIEW_GUIDE.md LF-normalized 64-hex SHA-256 statement pins"
+        ],
+        "sample_interface": "Modes:\n1) JSON bundle: python verify.py examples/pass_spec.json\n2) Single *Statement.lean: python verify.py MainStatement.lean --review-guide REVIEW_GUIDE.md\n3) Repo directory (+ REVIEW_GUIDE.md): python verify.py ./lean_repo/\n4) Self-test: python verify.py --self-test\nOutput: {\"ok\": true, \"input_kind\": \"directory\", \"statement_sha256\": \"<64-hex>\", \"imports\": [\"Mathlib.Data.Rat.Defs\"], \"errors\": []}",
+        "install_command": "vericrate add lean4-statement-spec-isolator --target claude"
+      },
+      "payload": {
+        "gated": false,
+        "entrypoint": "SKILL.md",
+        "files": [
+          "SKILL.md",
+          "examples/fail_empty_statement.lean",
+          "examples/fail_hash_mismatch_bundle/AuctionStatement.lean",
+          "examples/fail_hash_mismatch_bundle/REVIEW_GUIDE.md",
+          "examples/fail_proof_and_import.lean",
+          "examples/fail_spec.json",
+          "examples/fail_trust_boundary.lean",
+          "examples/pass_clean_statement.lean",
+          "examples/pass_pinned_bundle/AuctionStatement.lean",
+          "examples/pass_pinned_bundle/REVIEW_GUIDE.md",
+          "examples/pass_spec.json",
+          "verify.py"
+        ]
+      },
+      "tags": [
+        "lean4",
+        "formal-verification",
+        "statement-isolation",
+        "mathlib"
+      ],
+      "install_snippets": {
+        "claude": "uvx vericrate add lean4-statement-spec-isolator --target claude",
+        "cursor": "uvx vericrate add lean4-statement-spec-isolator --target cursor",
+        "codex": "uvx vericrate add lean4-statement-spec-isolator --target codex",
+        "antigravity": "uvx vericrate add lean4-statement-spec-isolator --target antigravity",
+        "mcp": "uvx vericrate add lean4-statement-spec-isolator --target mcp"
+      },
+      "public_files": [
+        "SKILL.md",
+        "examples/fail_empty_statement.lean",
+        "examples/fail_hash_mismatch_bundle/AuctionStatement.lean",
+        "examples/fail_hash_mismatch_bundle/REVIEW_GUIDE.md",
+        "examples/fail_proof_and_import.lean",
+        "examples/fail_spec.json",
+        "examples/fail_trust_boundary.lean",
+        "examples/pass_clean_statement.lean",
+        "examples/pass_pinned_bundle/AuctionStatement.lean",
+        "examples/pass_pinned_bundle/REVIEW_GUIDE.md",
+        "examples/pass_spec.json",
+        "vericrate.json",
+        "verify.py"
+      ],
+      "public_preview": {
+        "skill_path": "/packs/lean4-statement-spec-isolator/SKILL.md",
+        "has_verifier": true,
+        "example_files": [
+          "examples/fail_empty_statement.lean",
+          "examples/fail_hash_mismatch_bundle/AuctionStatement.lean",
+          "examples/fail_hash_mismatch_bundle/REVIEW_GUIDE.md",
+          "examples/fail_proof_and_import.lean",
+          "examples/fail_spec.json",
+          "examples/fail_trust_boundary.lean",
+          "examples/pass_clean_statement.lean",
+          "examples/pass_pinned_bundle/AuctionStatement.lean",
+          "examples/pass_pinned_bundle/REVIEW_GUIDE.md",
+          "examples/pass_spec.json"
+        ]
+      }
+    },
+    {
+      "schema_version": "1.0",
+      "id": "palomar-submission-preflight",
+      "kind": "pack",
+      "track": "technical-verification",
+      "title": "Palomar Registry Submission Pre-Flight Auditor",
+      "summary": "Audits real Lean 4 repositories and submission manifests for formalization.yaml, lean-toolchain, Challenge/Solution isolation, theorem parity, and comment-stripped trust-boundary hygiene.",
+      "languages": [
+        "en"
+      ],
+      "version": "1.1.0",
+      "author": {
+        "name": "Yoon-Jong Lee",
+        "handle": "kpcpark",
+        "orcid": "0009-0003-8085-8815",
+        "url": "https://github.com/kpcpark"
+      },
+      "license": "MIT",
+      "bundle_sha256": "14b2cf750455c7f465ea123c478e095c11a84c4bf2cb1f974390683042ecf8d1",
+      "pricing": {
+        "mode": "free",
+        "price_usd": 0
+      },
+      "permissions": {
+        "network": "none",
+        "shell": "sandboxed-verifier-only",
+        "filesystem": "read-only",
+        "secrets_access": false
+      },
+      "targets": [
+        "claude",
+        "cursor",
+        "codex",
+        "antigravity",
+        "mcp"
+      ],
+      "verification": {
+        "tier_reached": 1,
+        "verified_at": "2026-12-22T01:03:03Z",
+        "engine_version": "vericrate-cli/0.2.3",
+        "checks": {
+          "safety_gate": "pass",
+          "schema_valid": "pass",
+          "verifier_tests": "pass"
+        },
+        "metrics": {
+          "test_passed": 6,
+          "test_failed": 0,
+          "bundle_files": 20
+        },
+        "receipt_path": "/receipts/palomar-submission-preflight.json",
+        "badge_path": "/badge/palomar-submission-preflight.svg"
+      },
+      "public_spec": {
+        "problem": "Formalization registry submissions fail triage when formalization.yaml uses non-standard relationship labels, omits lean-toolchain or commit SHAs, breaks Challenge/Solution isolation, or leaks sorry/axiom/native_decide/unsafe.",
+        "failure_modes_prevented": [
+          "Invalid or non-closed relationship labels and missing lean-toolchain metadata",
+          "Challenge.lean importing Solution.lean or altered theorem signatures between Challenge and Solution",
+          "Comment-stripped trust-boundary leaks: sorry, custom axiom, native_decide, unsafe, @[implemented_by]",
+          "Missing immutable 40-hex commit SHA or archival DOI/arXiv provenance"
+        ],
+        "sample_interface": "Input: Lean 4 repository directory (lean-toolchain, formalization.yaml, Challenge.lean, Solution.lean) OR submission JSON\nVerifier: python verify.py ./my-lean4-repo  |  python verify.py submission.json\nOutput: {\"ok\": true, \"mode\": \"lean-repo\", \"relationship\": \"exact\", \"errors\": []}",
+        "install_command": "vericrate add palomar-submission-preflight --target claude"
+      },
+      "payload": {
+        "gated": false,
+        "entrypoint": "SKILL.md",
+        "files": [
+          "SKILL.md",
+          "verify.py",
+          "examples/fail_isolation_leak_repo/Challenge.lean",
+          "examples/fail_isolation_leak_repo/Solution.lean",
+          "examples/fail_isolation_leak_repo/formalization.yaml",
+          "examples/fail_isolation_leak_repo/lean-toolchain",
+          "examples/fail_missing_metadata_repo/Challenge.lean",
+          "examples/fail_missing_metadata_repo/Solution.lean",
+          "examples/fail_missing_metadata_repo/formalization.yaml",
+          "examples/fail_sorry_and_axiom_repo/Challenge.lean",
+          "examples/fail_sorry_and_axiom_repo/Solution.lean",
+          "examples/fail_sorry_and_axiom_repo/formalization.yaml",
+          "examples/fail_sorry_and_axiom_repo/lean-toolchain",
+          "examples/fail_submission.json",
+          "examples/pass_palomar_repo/Challenge.lean",
+          "examples/pass_palomar_repo/Solution.lean",
+          "examples/pass_palomar_repo/formalization.yaml",
+          "examples/pass_palomar_repo/lean-toolchain",
+          "examples/pass_submission.json"
+        ]
+      },
+      "tags": [
+        "lean4",
+        "palomar",
+        "formal-registry",
+        "provenance"
+      ],
+      "install_snippets": {
+        "claude": "uvx vericrate add palomar-submission-preflight --target claude",
+        "cursor": "uvx vericrate add palomar-submission-preflight --target cursor",
+        "codex": "uvx vericrate add palomar-submission-preflight --target codex",
+        "antigravity": "uvx vericrate add palomar-submission-preflight --target antigravity",
+        "mcp": "uvx vericrate add palomar-submission-preflight --target mcp"
+      },
+      "public_files": [
+        "SKILL.md",
+        "examples/fail_isolation_leak_repo/Challenge.lean",
+        "examples/fail_isolation_leak_repo/Solution.lean",
+        "examples/fail_isolation_leak_repo/formalization.yaml",
+        "examples/fail_isolation_leak_repo/lean-toolchain",
+        "examples/fail_missing_metadata_repo/Challenge.lean",
+        "examples/fail_missing_metadata_repo/Solution.lean",
+        "examples/fail_missing_metadata_repo/formalization.yaml",
+        "examples/fail_sorry_and_axiom_repo/Challenge.lean",
+        "examples/fail_sorry_and_axiom_repo/Solution.lean",
+        "examples/fail_sorry_and_axiom_repo/formalization.yaml",
+        "examples/fail_sorry_and_axiom_repo/lean-toolchain",
+        "examples/fail_submission.json",
+        "examples/pass_palomar_repo/Challenge.lean",
+        "examples/pass_palomar_repo/Solution.lean",
+        "examples/pass_palomar_repo/formalization.yaml",
+        "examples/pass_palomar_repo/lean-toolchain",
+        "examples/pass_submission.json",
+        "vericrate.json",
+        "verify.py"
+      ],
+      "public_preview": {
+        "skill_path": "/packs/palomar-submission-preflight/SKILL.md",
+        "has_verifier": true,
+        "example_files": [
+          "examples/fail_isolation_leak_repo/Challenge.lean",
+          "examples/fail_isolation_leak_repo/Solution.lean",
+          "examples/fail_isolation_leak_repo/formalization.yaml",
+          "examples/fail_isolation_leak_repo/lean-toolchain",
+          "examples/fail_missing_metadata_repo/Challenge.lean",
+          "examples/fail_missing_metadata_repo/Solution.lean",
+          "examples/fail_missing_metadata_repo/formalization.yaml",
+          "examples/fail_sorry_and_axiom_repo/Challenge.lean",
+          "examples/fail_sorry_and_axiom_repo/Solution.lean",
+          "examples/fail_sorry_and_axiom_repo/formalization.yaml",
+          "examples/fail_sorry_and_axiom_repo/lean-toolchain",
+          "examples/fail_submission.json",
+          "examples/pass_palomar_repo/Challenge.lean",
+          "examples/pass_palomar_repo/Solution.lean",
+          "examples/pass_palomar_repo/formalization.yaml",
+          "examples/pass_palomar_repo/lean-toolchain",
+          "examples/pass_submission.json"
+        ]
+      }
+    },
+    {
+      "schema_version": "1.0",
+      "id": "zero-float-algorithm-benchmark",
+      "kind": "pack",
+      "track": "technical-verification",
+      "title": "Zero-Float Algorithm Crossover & Exact Benchmark Auditor",
+      "summary": "Audits algorithm crossover claims, competitive ratios, and DP/online-algorithm optimality tables in JSON or CSV using exact Fraction and Decimal arithmetic, blocking float drift, NaN/Inf, and bound violations.",
+      "languages": [
+        "en"
+      ],
+      "version": "1.0.0",
+      "author": {
+        "name": "Yoon-Jong Lee",
+        "handle": "kpcpark",
+        "orcid": "0009-0003-8085-8815",
+        "url": "https://github.com/kpcpark"
+      },
+      "license": "MIT",
+      "bundle_sha256": "88303c6289138d0a97e275a1f37f98465c4700fec7f861f769f93284703b7e24",
+      "pricing": {
+        "mode": "free",
+        "price_usd": 0
+      },
+      "permissions": {
+        "network": "none",
+        "shell": "sandboxed-verifier-only",
+        "filesystem": "read-only",
+        "secrets_access": false
+      },
+      "targets": [
+        "claude",
+        "cursor",
+        "codex",
+        "antigravity",
+        "mcp"
+      ],
+      "verification": {
+        "tier_reached": 1,
+        "verified_at": "2026-12-22T01:03:04Z",
+        "engine_version": "vericrate-cli/0.2.3",
+        "checks": {
+          "safety_gate": "pass",
+          "schema_valid": "pass",
+          "verifier_tests": "pass"
+        },
+        "metrics": {
+          "test_passed": 6,
+          "test_failed": 0,
+          "bundle_files": 9
+        },
+        "receipt_path": "/receipts/zero-float-algorithm-benchmark.json",
+        "badge_path": "/badge/zero-float-algorithm-benchmark.svg"
+      },
+      "public_spec": {
+        "problem": "Algorithm benchmark reports often silently lose exactness via JSON float rounding, extrapolate crossover points outside measured input sizes, miscompute competitive ratios against non-positive OPT costs, or overclaim optimality and upper bounds.",
+        "failure_modes_prevented": [
+          "JSON floating-point literals or rounding tolerances masking exact cost-ratio and speedup inequalities",
+          "Claiming an algorithm crossover threshold outside the empirically measured input sizes or before persistent dominance",
+          "Declared speedup or competitive ratios contradicting exact rational Fraction arithmetic",
+          "Competitive-ratio upper-bound or optimality claims violated by worst-case instances",
+          "NaN/Infinity values, zero or negative OPT denominators, missing seeds, or duplicate instance IDs"
+        ],
+        "sample_interface": "Inputs:\n  1) Crossover JSON: seed, hardware_profile, trials[] (n, baseline_ops, candidate_ops), claimed_crossover_n, claimed_max_speedup\n  2) Competitive-Ratio JSON: seed, hardware_profile, instances[] (instance_id, alg_cost, opt_cost, declared_ratio, upper_bound), claimed_competitive_ratio, claimed_optimal\n  3) Exact Rational CSV: instance_id,alg_cost,opt_cost,declared_ratio,upper_bound (e.g. 7/5, 19/10, 1.4)\nVerifier:\n  python verify.py bench.json\n  python verify.py table.csv\n  python verify.py --self-test\nOutput:\n  {\"ok\": true, \"mode\": \"exact_csv\", \"rows_checked\": 6, \"exact_max_ratio\": \"19/10\", \"exact_min_ratio\": \"1\", \"errors\": []}",
+        "install_command": "vericrate add zero-float-algorithm-benchmark --target claude"
+      },
+      "payload": {
+        "gated": false,
+        "entrypoint": "SKILL.md",
+        "files": [
+          "SKILL.md",
+          "verify.py",
+          "examples/pass_bench.json",
+          "examples/fail_bench.json",
+          "examples/pass_competitive.json",
+          "examples/fail_float_drift.json",
+          "examples/pass_ski_rental.csv",
+          "examples/fail_bound_violation.csv"
+        ]
+      },
+      "tags": [
+        "algorithms",
+        "exact-arithmetic",
+        "benchmarking",
+        "reproducibility"
+      ],
+      "install_snippets": {
+        "claude": "uvx vericrate add zero-float-algorithm-benchmark --target claude",
+        "cursor": "uvx vericrate add zero-float-algorithm-benchmark --target cursor",
+        "codex": "uvx vericrate add zero-float-algorithm-benchmark --target codex",
+        "antigravity": "uvx vericrate add zero-float-algorithm-benchmark --target antigravity",
+        "mcp": "uvx vericrate add zero-float-algorithm-benchmark --target mcp"
+      },
+      "public_files": [
+        "SKILL.md",
+        "examples/fail_bench.json",
+        "examples/fail_bound_violation.csv",
+        "examples/fail_float_drift.json",
+        "examples/pass_bench.json",
+        "examples/pass_competitive.json",
+        "examples/pass_ski_rental.csv",
+        "vericrate.json",
+        "verify.py"
+      ],
+      "public_preview": {
+        "skill_path": "/packs/zero-float-algorithm-benchmark/SKILL.md",
+        "has_verifier": true,
+        "example_files": [
+          "examples/fail_bench.json",
+          "examples/fail_bound_violation.csv",
+          "examples/fail_float_drift.json",
+          "examples/pass_bench.json",
+          "examples/pass_competitive.json",
+          "examples/pass_ski_rental.csv"
+        ]
+      }
+    },
+    {
+      "schema_version": "1.0",
+      "id": "amc-tseitin-threshold",
+      "kind": "registry",
+      "track": "formal-spec",
+      "title": "Exact 2^(-Theta(n)) Tseitin Phase Transition and Weak-Parity Nonnegative Rank in Algebraic Monotone Calculus",
+      "summary": "Lean 4 formalization (5,645 lines across 5 files, 0 sorry, standard axioms only) in Proof complexity / algebraic monotone calculus.",
+      "languages": [
+        "en"
+      ],
+      "version": "1.0.0",
+      "author": {
+        "name": "Yoon-Jong Lee",
+        "handle": "kpcpark",
+        "url": "https://github.com/kpcpark",
+        "orcid": "0009-0003-8085-8815"
+      },
+      "license": "MIT",
+      "repository": {
+        "url": "https://github.com/kpcpark/amc-tseitin-threshold",
+        "commit_sha": "2adc10856eae7d191abed05feb7f3e716fe6fbc9",
+        "tag": "v1.0.0"
+      },
+      "bundle_sha256": "0065a4dd0899c22aacbf1357225bd0a8138280ff868232fcb7ac2eeb786a173d",
+      "pricing": {
+        "mode": "free",
+        "price_usd": 0
+      },
+      "permissions": {
+        "network": "none",
+        "shell": "none",
+        "filesystem": "read-only",
+        "secrets_access": false
+      },
+      "targets": [
+        "lean4",
+        "mcp"
+      ],
+      "verification": {
+        "tier_reached": 1,
+        "verified_at": "2026-11-30T00:00:00Z",
+        "engine_version": "vericrate-cli/0.1.0",
+        "toolchain": "leanprover/lean4:v4.36.0",
+        "checks": {
+          "safety_gate": "not_applicable",
+          "schema_valid": "pass",
+          "citation_audit": "pass",
+          "verifier_tests": "not_applicable",
+          "kernel_check": "pass",
+          "oidc_attested": false,
+          "semantic_audit": "not_applicable"
+        },
+        "metrics": {
+          "lean_files": 5,
+          "lean_lines": 5645,
+          "sorry_count": 0,
+          "custom_axioms": 0,
+          "native_decide_count": 0,
+          "standard_axioms_only": true,
+          "leanchecker_ci": false,
+          "review_guide": false,
+          "topic": "Proof complexity / algebraic monotone calculus",
+          "catalog_index": 3
+        },
+        "receipt_path": "/receipts/amc-tseitin-threshold.json",
+        "badge_path": "/badge/amc-tseitin-threshold.svg"
+      },
+      "public_spec": {
+        "problem": "Machine-checked Lean 4 specification and proof for 'Exact 2^(-Theta(n)) Tseitin Phase Transition and Weak-Parity Nonnegative Rank in Algebraic Monotone Calculus' (topic: Proof complexity / algebraic monotone calculus, toolchain: leanprover/lean4:v4.36.0).",
+        "failure_modes_prevented": [
+          "Unchecked proof gaps (sorry) or undocumented custom axioms in formal claims",
+          "Floating branch references without commit-SHA and Zenodo DOI archival pinning"
+        ],
+        "sample_interface": "Repository: https://github.com/kpcpark/amc-tseitin-threshold @ v1.0.0 (2adc10856eae)\nToolchain: leanprover/lean4:v4.36.0",
+        "install_command": "git clone https://github.com/kpcpark/amc-tseitin-threshold.git"
+      },
+      "payload": {
+        "gated": false,
+        "entrypoint": "README.md"
+      },
+      "tags": [
+        "lean4",
+        "formal-spec",
+        "mathlib",
+        "complexity-theory",
+        "proof-complexity"
+      ],
+      "external_refs": {
+        "zenodo_concept_doi": "10.5281/zenodo.24668141",
+        "zenodo_version_doi": "10.5281/zenodo.24668142",
+        "arxiv_ids": [
+          "2611.01055"
+        ]
+      },
+      "install_snippets": {
+        "lean4": "git clone https://github.com/kpcpark/amc-tseitin-threshold.git && cd amc-tseitin-threshold && git checkout 2adc10856eae7d191abed05feb7f3e716fe6fbc9 && uvx vericrate check lean .",
+        "mcp": "uvx vericrate add amc-tseitin-threshold --target mcp"
+      }
+    },
+    {
+      "schema_version": "1.0",
+      "id": "aprile-xd-disproof",
+      "kind": "registry",
+      "track": "formal-spec",
+      "title": "Disproof and Exact Algebraic Characterization of Aprile's Extended Formulation Dimension Conjecture",
+      "summary": "Lean 4 formalization (11,509 lines across 8 files, 0 sorry, standard axioms only) in Extended formulations / polytope combinatorics.",
+      "languages": [
+        "en"
+      ],
+      "version": "1.0.0",
+      "author": {
+        "name": "Yoon-Jong Lee",
+        "handle": "kpcpark",
+        "url": "https://github.com/kpcpark",
+        "orcid": "0009-0003-8085-8815"
+      },
+      "license": "MIT",
+      "repository": {
+        "url": "https://github.com/kpcpark/aprile-xd-disproof",
+        "commit_sha": "0cb6797d3bfbf32a127d5015f607f623e10bdaa7",
+        "tag": "v1.0.0"
+      },
+      "bundle_sha256": "64e223f9232352a7ab3775036a16960ddbe1d1272ee0010672b2a37dce0c4d70",
+      "pricing": {
+        "mode": "free",
+        "price_usd": 0
+      },
+      "permissions": {
+        "network": "none",
+        "shell": "none",
+        "filesystem": "read-only",
+        "secrets_access": false
+      },
+      "targets": [
+        "lean4",
+        "mcp"
+      ],
+      "verification": {
+        "tier_reached": 1,
+        "verified_at": "2026-12-01T00:00:00Z",
+        "engine_version": "vericrate-cli/0.1.0",
+        "toolchain": "leanprover/lean4:v4.36.0",
+        "checks": {
+          "safety_gate": "not_applicable",
+          "schema_valid": "pass",
+          "citation_audit": "pass",
+          "verifier_tests": "not_applicable",
+          "kernel_check": "pass",
+          "oidc_attested": false,
+          "semantic_audit": "not_applicable"
+        },
+        "metrics": {
+          "lean_files": 8,
+          "lean_lines": 11509,
+          "sorry_count": 0,
+          "custom_axioms": 0,
+          "native_decide_count": 0,
+          "standard_axioms_only": true,
+          "leanchecker_ci": false,
+          "review_guide": false,
+          "topic": "Extended formulations / polytope combinatorics",
+          "catalog_index": 5
+        },
+        "receipt_path": "/receipts/aprile-xd-disproof.json",
+        "badge_path": "/badge/aprile-xd-disproof.svg"
+      },
+      "public_spec": {
+        "problem": "Machine-checked Lean 4 specification and proof for 'Disproof and Exact Algebraic Characterization of Aprile's Extended Formulation Dimension Conjecture' (topic: Extended formulations / polytope combinatorics, toolchain: leanprover/lean4:v4.36.0).",
+        "failure_modes_prevented": [
+          "Unchecked proof gaps (sorry) or undocumented custom axioms in formal claims",
+          "Floating branch references without commit-SHA and Zenodo DOI archival pinning"
+        ],
+        "sample_interface": "Repository: https://github.com/kpcpark/aprile-xd-disproof @ v1.0.0 (0cb6797d3bfb)\nToolchain: leanprover/lean4:v4.36.0",
+        "install_command": "git clone https://github.com/kpcpark/aprile-xd-disproof.git"
+      },
+      "payload": {
+        "gated": false,
+        "entrypoint": "README.md"
+      },
+      "tags": [
+        "lean4",
+        "formal-spec",
+        "mathlib",
+        "combinatorics",
+        "polytopes"
+      ],
+      "external_refs": {
+        "zenodo_concept_doi": "10.5281/zenodo.24710807",
+        "zenodo_version_doi": "10.5281/zenodo.24710808"
+      },
+      "install_snippets": {
+        "lean4": "git clone https://github.com/kpcpark/aprile-xd-disproof.git && cd aprile-xd-disproof && git checkout 0cb6797d3bfbf32a127d5015f607f623e10bdaa7 && uvx vericrate check lean .",
+        "mcp": "uvx vericrate add aprile-xd-disproof --target mcp"
+      }
+    },
+    {
+      "schema_version": "1.0",
+      "id": "audited-delegated-play",
+      "kind": "registry",
+      "track": "formal-spec",
+      "title": "Audited and Proof-Carrying Delegated Play: Partial-Verification Trilemma, Budget-Capped Persuasion, and Reciprocal Airlock Safety",
+      "summary": "Lean 4 formalization (7,616 lines across 12 files, 0 sorry, standard axioms only) in Algorithmic game theory / delegated play, payment commitments, Bayesian persuasion & proof-carrying contracts.",
+      "languages": [
+        "en"
+      ],
+      "version": "1.0.0",
+      "author": {
+        "name": "Yoon-Jong Lee",
+        "handle": "kpcpark",
+        "url": "https://github.com/kpcpark",
+        "orcid": "0009-0003-8085-8815"
+      },
+      "license": "MIT",
+      "repository": {
+        "url": "https://github.com/kpcpark/audited-delegated-play",
+        "commit_sha": "57f50846f4a4c0c9f9c4aa51f6a932d4bde7b675",
+        "tag": "v1.0.0",
+        "statement_path": "DelegatedPlay/Statement.lean"
+      },
+      "bundle_sha256": "7c3267c633407401031c03e3ace82ea0a4691a093b58d7ec883c987a870b7007",
+      "pricing": {
+        "mode": "free",
+        "price_usd": 0
+      },
+      "permissions": {
+        "network": "none",
+        "shell": "none",
+        "filesystem": "read-only",
+        "secrets_access": false
+      },
+      "targets": [
+        "lean4",
+        "mcp"
+      ],
+      "verification": {
+        "tier_reached": 2,
+        "verified_at": "2026-12-21T00:00:00Z",
+        "engine_version": "vericrate-cli/0.1.0",
+        "toolchain": "leanprover/lean4:v4.36.0",
+        "checks": {
+          "safety_gate": "not_applicable",
+          "schema_valid": "pass",
+          "citation_audit": "pass",
+          "verifier_tests": "not_applicable",
+          "kernel_check": "pass",
+          "oidc_attested": true,
+          "semantic_audit": "not_applicable"
+        },
+        "metrics": {
+          "lean_files": 12,
+          "lean_lines": 7616,
+          "sorry_count": 0,
+          "custom_axioms": 0,
+          "native_decide_count": 0,
+          "standard_axioms_only": true,
+          "leanchecker_ci": true,
+          "review_guide": true,
+          "topic": "Algorithmic game theory / delegated play, payment commitments, Bayesian persuasion & proof-carrying contracts",
+          "statement_lines": 865,
+          "catalog_index": 29
+        },
+        "receipt_path": "/receipts/audited-delegated-play.json",
+        "badge_path": "/badge/audited-delegated-play.svg"
+      },
+      "public_spec": {
+        "problem": "Machine-checked Lean 4 specification and proof for 'Audited and Proof-Carrying Delegated Play: Partial-Verification Trilemma Phase Diagrams, Budget-Capped Frictional Persuasion, and Reciprocal Airlock Safety' (topic: Algorithmic game theory / delegated play, payment commitments, Bayesian persuasion & proof-carrying contracts, toolchain: leanprover/lean4:v4.36.0).",
+        "failure_modes_prevented": [
+          "Unchecked proof gaps (sorry) or undocumented custom axioms in formal claims",
+          "Floating branch references without commit-SHA and Zenodo DOI archival pinning",
+          "Proof-tactic leakage inside isolated specification file (DelegatedPlay/Statement.lean)"
+        ],
+        "sample_interface": "Repository: https://github.com/kpcpark/audited-delegated-play @ v1.0.0 (57f50846f4a4)\nToolchain: leanprover/lean4:v4.36.0\nStatement: DelegatedPlay/Statement.lean (865 lines)",
+        "install_command": "git clone https://github.com/kpcpark/audited-delegated-play.git"
+      },
+      "payload": {
+        "gated": false,
+        "entrypoint": "DelegatedPlay/Statement.lean"
+      },
+      "tags": [
+        "lean4",
+        "formal-spec",
+        "mathlib",
+        "proof-free-spec",
+        "game-theory",
+        "contract-theory"
+      ],
+      "external_refs": {
+        "zenodo_concept_doi": "10.5281/zenodo.25472897",
+        "zenodo_version_doi": "10.5281/zenodo.25472898",
+        "arxiv_ids": [
+          "2607.14357v1",
+          "2610.05588v1",
+          "2610.28484v1"
+        ]
+      },
+      "install_snippets": {
+        "lean4": "git clone https://github.com/kpcpark/audited-delegated-play.git && cd audited-delegated-play && git checkout 57f50846f4a4c0c9f9c4aa51f6a932d4bde7b675 && uvx vericrate check lean .",
+        "mcp": "uvx vericrate add audited-delegated-play --target mcp"
+      }
+    },
+    {
+      "schema_version": "1.0",
+      "id": "audited-multitask-contracts",
+      "kind": "registry",
+      "track": "formal-spec",
+      "title": "Audited Multitask Contracts under Verification Bottlenecks: Phase Transitions, Adaptivity Separations, and Complexity Dichotomies",
+      "summary": "Lean 4 formalization (12,039 lines across 13 files, 0 sorry, standard axioms only) in Algorithmic game theory / contract theory & costly verification.",
+      "languages": [
+        "en"
+      ],
+      "version": "1.0.0",
+      "author": {
+        "name": "Yoon-Jong Lee",
+        "handle": "kpcpark",
+        "url": "https://github.com/kpcpark",
+        "orcid": "0009-0003-8085-8815"
+      },
+      "license": "MIT",
+      "repository": {
+        "url": "https://github.com/kpcpark/audited-multitask-contracts",
+        "commit_sha": "ef202c83e8c3b8ae47ccab0d2db520b0bd482321",
+        "tag": "v1.0.0",
+        "statement_path": "AuditedMultitask/Statement.lean"
+      },
+      "bundle_sha256": "f665e6a8ee7f99919c6c2fd532ec06ae713c3c60c44410901c6830175a69ee75",
+      "pricing": {
+        "mode": "free",
+        "price_usd": 0
+      },
+      "permissions": {
+        "network": "none",
+        "shell": "none",
+        "filesystem": "read-only",
+        "secrets_access": false
+      },
+      "targets": [
+        "lean4",
+        "mcp"
+      ],
+      "verification": {
+        "tier_reached": 2,
+        "verified_at": "2026-12-10T00:00:00Z",
+        "engine_version": "vericrate-cli/0.1.0",
+        "toolchain": "leanprover/lean4:v4.36.0",
+        "checks": {
+          "safety_gate": "not_applicable",
+          "schema_valid": "pass",
+          "citation_audit": "pass",
+          "verifier_tests": "not_applicable",
+          "kernel_check": "pass",
+          "oidc_attested": true,
+          "semantic_audit": "not_applicable"
+        },
+        "metrics": {
+          "lean_files": 13,
+          "lean_lines": 12039,
+          "sorry_count": 0,
+          "custom_axioms": 0,
+          "native_decide_count": 0,
+          "standard_axioms_only": true,
+          "leanchecker_ci": true,
+          "review_guide": true,
+          "topic": "Algorithmic game theory / contract theory & costly verification",
+          "statement_lines": 789,
+          "catalog_index": 17
+        },
+        "receipt_path": "/receipts/audited-multitask-contracts.json",
+        "badge_path": "/badge/audited-multitask-contracts.svg"
+      },
+      "public_spec": {
+        "problem": "Machine-checked Lean 4 specification and proof for 'Audited Multitask Contracts under Verification Bottlenecks: Phase Transitions, Adaptivity Separations, and Complexity Dichotomies' (topic: Algorithmic game theory / contract theory & costly verification, toolchain: leanprover/lean4:v4.36.0).",
+        "failure_modes_prevented": [
+          "Unchecked proof gaps (sorry) or undocumented custom axioms in formal claims",
+          "Floating branch references without commit-SHA and Zenodo DOI archival pinning",
+          "Proof-tactic leakage inside isolated specification file (AuditedMultitask/Statement.lean)"
+        ],
+        "sample_interface": "Repository: https://github.com/kpcpark/audited-multitask-contracts @ v1.0.0 (ef202c83e8c3)\nToolchain: leanprover/lean4:v4.36.0\nStatement: AuditedMultitask/Statement.lean (789 lines)",
+        "install_command": "git clone https://github.com/kpcpark/audited-multitask-contracts.git"
+      },
+      "payload": {
+        "gated": false,
+        "entrypoint": "AuditedMultitask/Statement.lean"
+      },
+      "tags": [
+        "lean4",
+        "formal-spec",
+        "mathlib",
+        "proof-free-spec",
+        "palomar-indexed",
+        "game-theory",
+        "contract-theory"
+      ],
+      "external_refs": {
+        "zenodo_concept_doi": "10.5281/zenodo.25028336",
+        "zenodo_version_doi": "10.5281/zenodo.25028337",
+        "arxiv_ids": [
+          "2612.06008v1",
+          "2603.17212v2",
+          "2109.14260v2"
+        ],
+        "palomar_id": "PALOMAR-2026-12-14-000052",
+        "palomar_url": "https://palomar-registry.org/entry.html?id=PALOMAR-2026-12-14-000052"
+      },
+      "install_snippets": {
+        "lean4": "git clone https://github.com/kpcpark/audited-multitask-contracts.git && cd audited-multitask-contracts && git checkout ef202c83e8c3b8ae47ccab0d2db520b0bd482321 && uvx vericrate check lean .",
+        "mcp": "uvx vericrate add audited-multitask-contracts --target mcp"
+      }
+    },
+    {
+      "schema_version": "1.0",
+      "id": "audited-persuasive-calibration",
+      "kind": "registry",
+      "track": "formal-spec",
+      "title": "Audited Persuasive Calibration: Quadratic Swap-Regret Manipulation, Multi-Receiver Breakdown, and Skepticism-Induced Epistemic Blackouts",
+      "summary": "Lean 4 formalization (10,006 lines across 9 files, 0 sorry, standard axioms only) in Algorithmic game theory / persuasive calibration, swap-regret audits, multi-receiver decision calibration & Hurwicz ambiguity.",
+      "languages": [
+        "en"
+      ],
+      "version": "1.0.0",
+      "author": {
+        "name": "Yoon-Jong Lee",
+        "handle": "kpcpark",
+        "url": "https://github.com/kpcpark",
+        "orcid": "0009-0003-8085-8815"
+      },
+      "license": "MIT",
+      "repository": {
+        "url": "https://github.com/kpcpark/audited-persuasive-calibration",
+        "commit_sha": "95a1bcb0178e395cfdd9e383d14d2bd1e65f82ff",
+        "tag": "v1.0.0",
+        "statement_path": "PersuasiveCal/Statement.lean"
+      },
+      "bundle_sha256": "6b1b88ad5b7e82ef33a639fe97fa5bc633e6031d6bce4a48b415c135d7f4824d",
+      "pricing": {
+        "mode": "free",
+        "price_usd": 0
+      },
+      "permissions": {
+        "network": "none",
+        "shell": "none",
+        "filesystem": "read-only",
+        "secrets_access": false
+      },
+      "targets": [
+        "lean4",
+        "mcp"
+      ],
+      "verification": {
+        "tier_reached": 2,
+        "verified_at": "2026-12-19T00:00:00Z",
+        "engine_version": "vericrate-cli/0.1.0",
+        "toolchain": "leanprover/lean4:v4.36.0",
+        "checks": {
+          "safety_gate": "not_applicable",
+          "schema_valid": "pass",
+          "citation_audit": "pass",
+          "verifier_tests": "not_applicable",
+          "kernel_check": "pass",
+          "oidc_attested": true,
+          "semantic_audit": "not_applicable"
+        },
+        "metrics": {
+          "lean_files": 9,
+          "lean_lines": 10006,
+          "sorry_count": 0,
+          "custom_axioms": 0,
+          "native_decide_count": 0,
+          "standard_axioms_only": true,
+          "leanchecker_ci": true,
+          "review_guide": true,
+          "topic": "Algorithmic game theory / persuasive calibration, swap-regret audits, multi-receiver decision calibration & Hurwicz ambiguity",
+          "statement_lines": 803,
+          "catalog_index": 27
+        },
+        "receipt_path": "/receipts/audited-persuasive-calibration.json",
+        "badge_path": "/badge/audited-persuasive-calibration.svg"
+      },
+      "public_spec": {
+        "problem": "Machine-checked Lean 4 specification and proof for 'Audited Persuasive Calibration: Quadratic Manipulation under Swap-Regret Audits, Multi-Receiver Decision-Calibration Breakdown, and Skepticism-Induced Epistemic Blackouts' (topic: Algorithmic game theory / persuasive calibration, swap-regret audits, multi-receiver decision calibration & Hurwicz ambiguity, toolchain: leanprover/lean4:v4.36.0).",
+        "failure_modes_prevented": [
+          "Unchecked proof gaps (sorry) or undocumented custom axioms in formal claims",
+          "Floating branch references without commit-SHA and Zenodo DOI archival pinning",
+          "Proof-tactic leakage inside isolated specification file (PersuasiveCal/Statement.lean)"
+        ],
+        "sample_interface": "Repository: https://github.com/kpcpark/audited-persuasive-calibration @ v1.0.0 (95a1bcb0178e)\nToolchain: leanprover/lean4:v4.36.0\nStatement: PersuasiveCal/Statement.lean (803 lines)",
+        "install_command": "git clone https://github.com/kpcpark/audited-persuasive-calibration.git"
+      },
+      "payload": {
+        "gated": false,
+        "entrypoint": "PersuasiveCal/Statement.lean"
+      },
+      "tags": [
+        "lean4",
+        "formal-spec",
+        "mathlib",
+        "proof-free-spec",
+        "game-theory"
+      ],
+      "external_refs": {
+        "zenodo_concept_doi": "10.5281/zenodo.25409563",
+        "zenodo_version_doi": "10.5281/zenodo.25409564",
+        "arxiv_ids": [
+          "2504.03211v1",
+          "2605.17749v2",
+          "2505.16141v1"
+        ]
+      },
+      "install_snippets": {
+        "lean4": "git clone https://github.com/kpcpark/audited-persuasive-calibration.git && cd audited-persuasive-calibration && git checkout 95a1bcb0178e395cfdd9e383d14d2bd1e65f82ff && uvx vericrate check lean .",
+        "mcp": "uvx vericrate add audited-persuasive-calibration --target mcp"
+      }
+    },
+    {
+      "schema_version": "1.0",
+      "id": "big-descents-real-rooted",
+      "kind": "registry",
+      "track": "formal-spec",
+      "title": "Real-Rootedness and Strict Interlacing for Pattern-Avoiding Big-Descent Polynomials: Resolving Elizalde-Rivera-Zhuang Conjecture 4.4",
+      "summary": "Lean 4 formalization (21,680 lines across 16 files, 0 sorry, standard axioms only) in Enumerative & analytic combinatorics.",
+      "languages": [
+        "en"
+      ],
+      "version": "1.0.0",
+      "author": {
+        "name": "Yoon-Jong Lee",
+        "handle": "kpcpark",
+        "url": "https://github.com/kpcpark",
+        "orcid": "0009-0003-8085-8815"
+      },
+      "license": "MIT",
+      "repository": {
+        "url": "https://github.com/kpcpark/big-descents-real-rooted",
+        "commit_sha": "bfe4cde4e7b32bea00632372f8ba068dd31efd44",
+        "tag": "v1.0.0",
+        "statement_path": "BigDescents/BigDescentStatement.lean"
+      },
+      "bundle_sha256": "0e5f5b0881d0bf254623b1f72597278cd4b9367ce45eb0512cff5297d64b17e7",
+      "pricing": {
+        "mode": "free",
+        "price_usd": 0
+      },
+      "permissions": {
+        "network": "none",
+        "shell": "none",
+        "filesystem": "read-only",
+        "secrets_access": false
+      },
+      "targets": [
+        "lean4",
+        "mcp"
+      ],
+      "verification": {
+        "tier_reached": 2,
+        "verified_at": "2026-12-05T00:00:00Z",
+        "engine_version": "vericrate-cli/0.1.0",
+        "toolchain": "leanprover/lean4:v4.36.0",
+        "checks": {
+          "safety_gate": "not_applicable",
+          "schema_valid": "pass",
+          "citation_audit": "pass",
+          "verifier_tests": "not_applicable",
+          "kernel_check": "pass",
+          "oidc_attested": true,
+          "semantic_audit": "not_applicable"
+        },
+        "metrics": {
+          "lean_files": 16,
+          "lean_lines": 21680,
+          "sorry_count": 0,
+          "custom_axioms": 0,
+          "native_decide_count": 0,
+          "standard_axioms_only": true,
+          "leanchecker_ci": true,
+          "review_guide": true,
+          "topic": "Enumerative & analytic combinatorics",
+          "statement_lines": 288,
+          "catalog_index": 11
+        },
+        "receipt_path": "/receipts/big-descents-real-rooted.json",
+        "badge_path": "/badge/big-descents-real-rooted.svg"
+      },
+      "public_spec": {
+        "problem": "Machine-checked Lean 4 specification and proof for 'Real-Rootedness and Strict Consecutive Interlacing for Pattern-Avoiding Big-Descent Polynomials: Resolution of Elizalde-Rivera-Zhuang Conjecture 4.4' (topic: Enumerative & analytic combinatorics, toolchain: leanprover/lean4:v4.36.0).",
+        "failure_modes_prevented": [
+          "Unchecked proof gaps (sorry) or undocumented custom axioms in formal claims",
+          "Floating branch references without commit-SHA and Zenodo DOI archival pinning",
+          "Proof-tactic leakage inside isolated specification file (BigDescents/BigDescentStatement.lean)"
+        ],
+        "sample_interface": "Repository: https://github.com/kpcpark/big-descents-real-rooted @ v1.0.0 (bfe4cde4e7b3)\nToolchain: leanprover/lean4:v4.36.0\nStatement: BigDescents/BigDescentStatement.lean (288 lines)",
+        "install_command": "git clone https://github.com/kpcpark/big-descents-real-rooted.git"
+      },
+      "payload": {
+        "gated": false,
+        "entrypoint": "BigDescents/BigDescentStatement.lean"
+      },
+      "tags": [
+        "lean4",
+        "formal-spec",
+        "mathlib",
+        "proof-free-spec",
+        "palomar-indexed",
+        "combinatorics"
+      ],
+      "external_refs": {
+        "zenodo_concept_doi": "10.5281/zenodo.24854627",
+        "zenodo_version_doi": "10.5281/zenodo.24854628",
+        "arxiv_ids": [
+          "2408.15111"
+        ],
+        "palomar_id": "PALOMAR-2026-12-15-000054",
+        "palomar_url": "https://palomar-registry.org/entry.html?id=PALOMAR-2026-12-15-000054"
+      },
+      "install_snippets": {
+        "lean4": "git clone https://github.com/kpcpark/big-descents-real-rooted.git && cd big-descents-real-rooted && git checkout bfe4cde4e7b32bea00632372f8ba068dd31efd44 && uvx vericrate check lean .",
+        "mcp": "uvx vericrate add big-descents-real-rooted --target mcp"
+      }
+    },
+    {
+      "schema_version": "1.0",
+      "id": "bipartite-choice-threshold",
+      "kind": "registry",
+      "track": "formal-spec",
+      "title": "Deficit-2 Choice-Number Threshold (Γ₂ = (1 − e⁻¹)²), Exact Ω_T Sharp Adjunction, and Ω_S Bounds for Complete Bipartite Graphs",
+      "summary": "Lean 4 formalization (14,789 lines across 22 files, 0 sorry, standard axioms only) in Extremal & probabilistic combinatorics.",
+      "languages": [
+        "en"
+      ],
+      "version": "1.0.0",
+      "author": {
+        "name": "Yoon-Jong Lee",
+        "handle": "kpcpark",
+        "url": "https://github.com/kpcpark",
+        "orcid": "0009-0003-8085-8815"
+      },
+      "license": "MIT",
+      "repository": {
+        "url": "https://github.com/kpcpark/bipartite-choice-threshold",
+        "commit_sha": "b9f1a6c6117eb2aa4eee74e20d4cdba672a55579",
+        "tag": "v1.0.0",
+        "statement_path": "BipartiteChoice/Statement.lean"
+      },
+      "bundle_sha256": "0dc7bc1daee49a4db460b906534f73ddf1eebe6240a04a55749bc0026598e88d",
+      "pricing": {
+        "mode": "free",
+        "price_usd": 0
+      },
+      "permissions": {
+        "network": "none",
+        "shell": "none",
+        "filesystem": "read-only",
+        "secrets_access": false
+      },
+      "targets": [
+        "lean4",
+        "mcp"
+      ],
+      "verification": {
+        "tier_reached": 2,
+        "verified_at": "2026-12-05T00:00:00Z",
+        "engine_version": "vericrate-cli/0.1.0",
+        "toolchain": "leanprover/lean4:v4.36.0",
+        "checks": {
+          "safety_gate": "not_applicable",
+          "schema_valid": "pass",
+          "citation_audit": "pass",
+          "verifier_tests": "not_applicable",
+          "kernel_check": "pass",
+          "oidc_attested": true,
+          "semantic_audit": "not_applicable"
+        },
+        "metrics": {
+          "lean_files": 22,
+          "lean_lines": 14789,
+          "sorry_count": 0,
+          "custom_axioms": 0,
+          "native_decide_count": 0,
+          "standard_axioms_only": true,
+          "leanchecker_ci": true,
+          "review_guide": true,
+          "topic": "Extremal & probabilistic combinatorics",
+          "statement_lines": 345,
+          "catalog_index": 10
+        },
+        "receipt_path": "/receipts/bipartite-choice-threshold.json",
+        "badge_path": "/badge/bipartite-choice-threshold.svg"
+      },
+      "public_spec": {
+        "problem": "Machine-checked Lean 4 specification and proof for 'Resolution of the Deficit-2 Choice-Number Threshold Conjecture (Γ₂ = (1 − e⁻¹)²), Exact Ω_T = (11/16)(1 − e⁻¹) and Global Type T Sharp Adjunction, and Sharp Ω_S Bounds for Complete Bipartite Graphs' (topic: Extremal & probabilistic combinatorics, toolchain: leanprover/lean4:v4.36.0).",
+        "failure_modes_prevented": [
+          "Unchecked proof gaps (sorry) or undocumented custom axioms in formal claims",
+          "Floating branch references without commit-SHA and Zenodo DOI archival pinning",
+          "Proof-tactic leakage inside isolated specification file (BipartiteChoice/Statement.lean)"
+        ],
+        "sample_interface": "Repository: https://github.com/kpcpark/bipartite-choice-threshold @ v1.0.0 (b9f1a6c6117e)\nToolchain: leanprover/lean4:v4.36.0\nStatement: BipartiteChoice/Statement.lean (345 lines)",
+        "install_command": "git clone https://github.com/kpcpark/bipartite-choice-threshold.git"
+      },
+      "payload": {
+        "gated": false,
+        "entrypoint": "BipartiteChoice/Statement.lean"
+      },
+      "tags": [
+        "lean4",
+        "formal-spec",
+        "mathlib",
+        "proof-free-spec",
+        "combinatorics"
+      ],
+      "external_refs": {
+        "zenodo_concept_doi": "10.5281/zenodo.24837338",
+        "zenodo_version_doi": "10.5281/zenodo.24837339",
+        "arxiv_ids": [
+          "2612.00371"
+        ]
+      },
+      "install_snippets": {
+        "lean4": "git clone https://github.com/kpcpark/bipartite-choice-threshold.git && cd bipartite-choice-threshold && git checkout b9f1a6c6117eb2aa4eee74e20d4cdba672a55579 && uvx vericrate check lean .",
+        "mcp": "uvx vericrate add bipartite-choice-threshold --target mcp"
+      }
+    },
+    {
+      "schema_version": "1.0",
+      "id": "collusion-resistant-authorization",
+      "kind": "registry",
+      "track": "formal-spec",
+      "title": "Auditable Collusion-Resistant Delegated Authorization: Imperfect-Transfer Cones, Non-Convex Staking, and Mediated-Equilibrium Separation",
+      "summary": "Lean 4 formalization (7,327 lines across 10 files, 0 sorry, standard axioms only) in Algorithmic game theory / delegated authorization, imperfect-transfer collusion deterrence & mediated equilibria.",
+      "languages": [
+        "en"
+      ],
+      "version": "1.0.0",
+      "author": {
+        "name": "Yoon-Jong Lee",
+        "handle": "kpcpark",
+        "url": "https://github.com/kpcpark",
+        "orcid": "0009-0003-8085-8815"
+      },
+      "license": "MIT",
+      "repository": {
+        "url": "https://github.com/kpcpark/collusion-resistant-authorization",
+        "commit_sha": "6041a1b01d01654fe27520078e0ccf0eaf3c3ca0",
+        "tag": "v1.0.0",
+        "statement_path": "CollusionAuth/Statement.lean"
+      },
+      "bundle_sha256": "173b591ddb5798b2fef187b9c74dcc4788a0d0c29a9daa751d7f4e732d6c313c",
+      "pricing": {
+        "mode": "free",
+        "price_usd": 0
+      },
+      "permissions": {
+        "network": "none",
+        "shell": "none",
+        "filesystem": "read-only",
+        "secrets_access": false
+      },
+      "targets": [
+        "lean4",
+        "mcp"
+      ],
+      "verification": {
+        "tier_reached": 2,
+        "verified_at": "2026-12-16T00:00:00Z",
+        "engine_version": "vericrate-cli/0.1.0",
+        "toolchain": "leanprover/lean4:v4.36.0",
+        "checks": {
+          "safety_gate": "not_applicable",
+          "schema_valid": "pass",
+          "citation_audit": "pass",
+          "verifier_tests": "not_applicable",
+          "kernel_check": "pass",
+          "oidc_attested": true,
+          "semantic_audit": "not_applicable"
+        },
+        "metrics": {
+          "lean_files": 10,
+          "lean_lines": 7327,
+          "sorry_count": 0,
+          "custom_axioms": 0,
+          "native_decide_count": 0,
+          "standard_axioms_only": true,
+          "leanchecker_ci": true,
+          "review_guide": true,
+          "topic": "Algorithmic game theory / delegated authorization, imperfect-transfer collusion deterrence & mediated equilibria",
+          "statement_lines": 982,
+          "catalog_index": 25
+        },
+        "receipt_path": "/receipts/collusion-resistant-authorization.json",
+        "badge_path": "/badge/collusion-resistant-authorization.svg"
+      },
+      "public_spec": {
+        "problem": "Machine-checked Lean 4 specification and proof for 'Auditable Collusion-Resistant Delegated Authorization: Imperfect-Transfer Cones, Non-Convex Staking Phase Transitions, and Mediated-Equilibrium Separation' (topic: Algorithmic game theory / delegated authorization, imperfect-transfer collusion deterrence & mediated equilibria, toolchain: leanprover/lean4:v4.36.0).",
+        "failure_modes_prevented": [
+          "Unchecked proof gaps (sorry) or undocumented custom axioms in formal claims",
+          "Floating branch references without commit-SHA and Zenodo DOI archival pinning",
+          "Proof-tactic leakage inside isolated specification file (CollusionAuth/Statement.lean)"
+        ],
+        "sample_interface": "Repository: https://github.com/kpcpark/collusion-resistant-authorization @ v1.0.0 (6041a1b01d01)\nToolchain: leanprover/lean4:v4.36.0\nStatement: CollusionAuth/Statement.lean (982 lines)",
+        "install_command": "git clone https://github.com/kpcpark/collusion-resistant-authorization.git"
+      },
+      "payload": {
+        "gated": false,
+        "entrypoint": "CollusionAuth/Statement.lean"
+      },
+      "tags": [
+        "lean4",
+        "formal-spec",
+        "mathlib",
+        "proof-free-spec",
+        "palomar-indexed",
+        "game-theory"
+      ],
+      "external_refs": {
+        "zenodo_concept_doi": "10.5281/zenodo.25260758",
+        "zenodo_version_doi": "10.5281/zenodo.25260759",
+        "arxiv_ids": [
+          "2609.36667v2",
+          "2609.15803v2",
+          "2602.21470v1"
+        ],
+        "palomar_id": "PALOMAR-2026-12-20-000062",
+        "palomar_url": "https://palomar-registry.org/entry.html?id=PALOMAR-2026-12-20-000062"
+      },
+      "install_snippets": {
+        "lean4": "git clone https://github.com/kpcpark/collusion-resistant-authorization.git && cd collusion-resistant-authorization && git checkout 6041a1b01d01654fe27520078e0ccf0eaf3c3ca0 && uvx vericrate check lean .",
+        "mcp": "uvx vericrate add collusion-resistant-authorization --target mcp"
+      }
+    },
+    {
+      "schema_version": "1.0",
+      "id": "coloring-channel-capacity",
+      "kind": "registry",
+      "track": "formal-spec",
+      "title": "Extremal Capacity of Coloring Channels: t = 4 Sunflower Resolution, Split-Shearer Asymptotic Optimality, and Uniform-Path Spectral Theory",
+      "summary": "Lean 4 formalization (11,918 lines across 11 files, 0 sorry, standard axioms only) in Information theory & combinatorics / coloring-channel capacity, trace monoids, uniform sunflowers, Shearer local lemma & Handelman certificates.",
+      "languages": [
+        "en"
+      ],
+      "version": "1.0.0",
+      "author": {
+        "name": "Yoon-Jong Lee",
+        "handle": "kpcpark",
+        "url": "https://github.com/kpcpark",
+        "orcid": "0009-0003-8085-8815"
+      },
+      "license": "MIT",
+      "repository": {
+        "url": "https://github.com/kpcpark/coloring-channel-capacity",
+        "commit_sha": "0bd40f3b186ea9a621293bd1dec3c661cc7c9d98",
+        "tag": "v1.0.0",
+        "statement_path": "ColoringChannels/Statement.lean"
+      },
+      "bundle_sha256": "dcd81b34e0acb705b26b5de131157594aecebaafa816c858e4bf43fbc214c592",
+      "pricing": {
+        "mode": "free",
+        "price_usd": 0
+      },
+      "permissions": {
+        "network": "none",
+        "shell": "none",
+        "filesystem": "read-only",
+        "secrets_access": false
+      },
+      "targets": [
+        "lean4",
+        "mcp"
+      ],
+      "verification": {
+        "tier_reached": 2,
+        "verified_at": "2026-12-20T00:00:00Z",
+        "engine_version": "vericrate-cli/0.1.0",
+        "toolchain": "leanprover/lean4:v4.36.0",
+        "checks": {
+          "safety_gate": "not_applicable",
+          "schema_valid": "pass",
+          "citation_audit": "pass",
+          "verifier_tests": "not_applicable",
+          "kernel_check": "pass",
+          "oidc_attested": true,
+          "semantic_audit": "not_applicable"
+        },
+        "metrics": {
+          "lean_files": 11,
+          "lean_lines": 11918,
+          "sorry_count": 0,
+          "custom_axioms": 0,
+          "native_decide_count": 0,
+          "standard_axioms_only": true,
+          "leanchecker_ci": true,
+          "review_guide": true,
+          "topic": "Information theory & combinatorics / coloring-channel capacity, trace monoids, uniform sunflowers, Shearer local lemma & Handelman certificates",
+          "statement_lines": 505,
+          "catalog_index": 28
+        },
+        "receipt_path": "/receipts/coloring-channel-capacity.json",
+        "badge_path": "/badge/coloring-channel-capacity.svg"
+      },
+      "public_spec": {
+        "problem": "Machine-checked Lean 4 specification and proof for 'Extremal Capacity of Coloring Channels: Full Resolution of the t = 4 Sunflower Conjecture, Fixed-c Asymptotic Optimality via Coloring-Telescoping Split-Shearer, and Exact Uniform-Path Spectral Theory' (topic: Information theory & combinatorics / coloring-channel capacity, trace monoids, uniform sunflowers, Shearer local lemma & Handelman certificates, toolchain: leanprover/lean4:v4.36.0).",
+        "failure_modes_prevented": [
+          "Unchecked proof gaps (sorry) or undocumented custom axioms in formal claims",
+          "Floating branch references without commit-SHA and Zenodo DOI archival pinning",
+          "Proof-tactic leakage inside isolated specification file (ColoringChannels/Statement.lean)"
+        ],
+        "sample_interface": "Repository: https://github.com/kpcpark/coloring-channel-capacity @ v1.0.0 (0bd40f3b186e)\nToolchain: leanprover/lean4:v4.36.0\nStatement: ColoringChannels/Statement.lean (505 lines)",
+        "install_command": "git clone https://github.com/kpcpark/coloring-channel-capacity.git"
+      },
+      "payload": {
+        "gated": false,
+        "entrypoint": "ColoringChannels/Statement.lean"
+      },
+      "tags": [
+        "lean4",
+        "formal-spec",
+        "mathlib",
+        "proof-free-spec",
+        "combinatorics",
+        "information-theory"
+      ],
+      "external_refs": {
+        "zenodo_concept_doi": "10.5281/zenodo.25445470",
+        "zenodo_version_doi": "10.5281/zenodo.25445471",
+        "arxiv_ids": [
+          "2612.27023v1"
+        ]
+      },
+      "install_snippets": {
+        "lean4": "git clone https://github.com/kpcpark/coloring-channel-capacity.git && cd coloring-channel-capacity && git checkout 0bd40f3b186ea9a621293bd1dec3c661cc7c9d98 && uvx vericrate check lean .",
+        "mcp": "uvx vericrate add coloring-channel-capacity --target mcp"
+      }
+    },
+    {
+      "schema_version": "1.0",
+      "id": "cutwidth-twin-cover",
+      "kind": "registry",
+      "track": "formal-spec",
+      "title": "Parameterized Complexity Dichotomy for Cutwidth by Twin Cover: W[1]-Hardness, Modular-Width Transfer, and n^{O(k^2)} XP Algorithm",
+      "summary": "Lean 4 formalization (9,731 lines across 8 files, 0 sorry, standard axioms only) in Parameterized complexity / graph algorithms.",
+      "languages": [
+        "en"
+      ],
+      "version": "1.0.0",
+      "author": {
+        "name": "Yoon-Jong Lee",
+        "handle": "kpcpark",
+        "url": "https://github.com/kpcpark",
+        "orcid": "0009-0003-8085-8815"
+      },
+      "license": "MIT",
+      "repository": {
+        "url": "https://github.com/kpcpark/cutwidth-twin-cover",
+        "commit_sha": "7298d4f54e90dcfd9ea66f91fab118d9fa12cac8",
+        "tag": "v1.0.0",
+        "statement_path": "CutwidthTwinCover/CutwidthTwinCoverStatement.lean"
+      },
+      "bundle_sha256": "ba7bdda179e715b1ebd8c5ebacfc5c95ef05552ea2693e927fce92fcc599f1fb",
+      "pricing": {
+        "mode": "free",
+        "price_usd": 0
+      },
+      "permissions": {
+        "network": "none",
+        "shell": "none",
+        "filesystem": "read-only",
+        "secrets_access": false
+      },
+      "targets": [
+        "lean4",
+        "mcp"
+      ],
+      "verification": {
+        "tier_reached": 2,
+        "verified_at": "2026-12-06T00:00:00Z",
+        "engine_version": "vericrate-cli/0.1.0",
+        "toolchain": "leanprover/lean4:v4.36.0",
+        "checks": {
+          "safety_gate": "not_applicable",
+          "schema_valid": "pass",
+          "citation_audit": "pass",
+          "verifier_tests": "not_applicable",
+          "kernel_check": "pass",
+          "oidc_attested": true,
+          "semantic_audit": "not_applicable"
+        },
+        "metrics": {
+          "lean_files": 8,
+          "lean_lines": 9731,
+          "sorry_count": 0,
+          "custom_axioms": 0,
+          "native_decide_count": 0,
+          "standard_axioms_only": true,
+          "leanchecker_ci": true,
+          "review_guide": true,
+          "topic": "Parameterized complexity / graph algorithms",
+          "statement_lines": 543,
+          "catalog_index": 12
+        },
+        "receipt_path": "/receipts/cutwidth-twin-cover.json",
+        "badge_path": "/badge/cutwidth-twin-cover.svg"
+      },
+      "public_spec": {
+        "problem": "Machine-checked Lean 4 specification and proof for 'Exact Parameterized Complexity Dichotomy for Cutwidth Parameterized by Twin Cover: W[1]-Hardness, Polynomial Modular-Width Transfer, and a Matching n^{O(k^2)} XP Algorithm' (topic: Parameterized complexity / graph algorithms, toolchain: leanprover/lean4:v4.36.0).",
+        "failure_modes_prevented": [
+          "Unchecked proof gaps (sorry) or undocumented custom axioms in formal claims",
+          "Floating branch references without commit-SHA and Zenodo DOI archival pinning",
+          "Proof-tactic leakage inside isolated specification file (CutwidthTwinCover/CutwidthTwinCoverStatement.lean)"
+        ],
+        "sample_interface": "Repository: https://github.com/kpcpark/cutwidth-twin-cover @ v1.0.0 (7298d4f54e90)\nToolchain: leanprover/lean4:v4.36.0\nStatement: CutwidthTwinCover/CutwidthTwinCoverStatement.lean (543 lines)",
+        "install_command": "git clone https://github.com/kpcpark/cutwidth-twin-cover.git"
+      },
+      "payload": {
+        "gated": false,
+        "entrypoint": "CutwidthTwinCover/CutwidthTwinCoverStatement.lean"
+      },
+      "tags": [
+        "lean4",
+        "formal-spec",
+        "mathlib",
+        "proof-free-spec",
+        "graph-theory",
+        "complexity-theory"
+      ],
+      "external_refs": {
+        "zenodo_concept_doi": "10.5281/zenodo.24873524",
+        "zenodo_version_doi": "10.5281/zenodo.24873525",
+        "arxiv_ids": [
+          "2611.34501"
+        ]
+      },
+      "install_snippets": {
+        "lean4": "git clone https://github.com/kpcpark/cutwidth-twin-cover.git && cd cutwidth-twin-cover && git checkout 7298d4f54e90dcfd9ea66f91fab118d9fa12cac8 && uvx vericrate check lean .",
+        "mcp": "uvx vericrate add cutwidth-twin-cover --target mcp"
+      }
+    },
+    {
+      "schema_version": "1.0",
+      "id": "dn-odd-lp",
+      "kind": "registry",
+      "track": "formal-spec",
+      "title": "Exact Delsarte Linear Programming Optimum for Odd-Rank, Odd-Distance Dual Polar Schemes D_n(q) and Odd-Parity Erdos-Ko-Rado Bounds",
+      "summary": "Lean 4 formalization (5,869 lines across 6 files, 0 sorry, standard axioms only) in Association schemes / coding theory.",
+      "languages": [
+        "en"
+      ],
+      "version": "1.0.0",
+      "author": {
+        "name": "Yoon-Jong Lee",
+        "handle": "kpcpark",
+        "url": "https://github.com/kpcpark",
+        "orcid": "0009-0003-8085-8815"
+      },
+      "license": "MIT",
+      "repository": {
+        "url": "https://github.com/kpcpark/dn-odd-lp",
+        "commit_sha": "98f53bc60f09271b1be26f0d6001bfcce58e09b7",
+        "tag": "v1.0.0"
+      },
+      "bundle_sha256": "b9d274dd54de7f5983b6c3118f3e93e81ea2d44709f689962e8fd8b9417cf911",
+      "pricing": {
+        "mode": "free",
+        "price_usd": 0
+      },
+      "permissions": {
+        "network": "none",
+        "shell": "none",
+        "filesystem": "read-only",
+        "secrets_access": false
+      },
+      "targets": [
+        "lean4",
+        "mcp"
+      ],
+      "verification": {
+        "tier_reached": 1,
+        "verified_at": "2026-12-02T00:00:00Z",
+        "engine_version": "vericrate-cli/0.1.0",
+        "toolchain": "leanprover/lean4:v4.36.0",
+        "checks": {
+          "safety_gate": "not_applicable",
+          "schema_valid": "pass",
+          "citation_audit": "pass",
+          "verifier_tests": "not_applicable",
+          "kernel_check": "pass",
+          "oidc_attested": false,
+          "semantic_audit": "not_applicable"
+        },
+        "metrics": {
+          "lean_files": 6,
+          "lean_lines": 5869,
+          "sorry_count": 0,
+          "custom_axioms": 0,
+          "native_decide_count": 0,
+          "standard_axioms_only": true,
+          "leanchecker_ci": false,
+          "review_guide": false,
+          "topic": "Association schemes / coding theory",
+          "catalog_index": 6
+        },
+        "receipt_path": "/receipts/dn-odd-lp.json",
+        "badge_path": "/badge/dn-odd-lp.svg"
+      },
+      "public_spec": {
+        "problem": "Machine-checked Lean 4 specification and proof for 'Exact Delsarte Linear Programming Optimum for Odd-Rank, Odd-Distance Dual Polar Schemes D_n(q) and Odd-Parity Erdos-Ko-Rado Bounds' (topic: Association schemes / coding theory, toolchain: leanprover/lean4:v4.36.0).",
+        "failure_modes_prevented": [
+          "Unchecked proof gaps (sorry) or undocumented custom axioms in formal claims",
+          "Floating branch references without commit-SHA and Zenodo DOI archival pinning"
+        ],
+        "sample_interface": "Repository: https://github.com/kpcpark/dn-odd-lp @ v1.0.0 (98f53bc60f09)\nToolchain: leanprover/lean4:v4.36.0",
+        "install_command": "git clone https://github.com/kpcpark/dn-odd-lp.git"
+      },
+      "payload": {
+        "gated": false,
+        "entrypoint": "README.md"
+      },
+      "tags": [
+        "lean4",
+        "formal-spec",
+        "mathlib",
+        "coding-theory"
+      ],
+      "external_refs": {
+        "zenodo_concept_doi": "10.5281/zenodo.24724320",
+        "zenodo_version_doi": "10.5281/zenodo.24724321",
+        "arxiv_ids": [
+          "2508.12806"
+        ]
+      },
+      "install_snippets": {
+        "lean4": "git clone https://github.com/kpcpark/dn-odd-lp.git && cd dn-odd-lp && git checkout 98f53bc60f09271b1be26f0d6001bfcce58e09b7 && uvx vericrate check lean .",
+        "mcp": "uvx vericrate add dn-odd-lp --target mcp"
+      }
+    },
+    {
+      "schema_version": "1.0",
+      "id": "fault-tolerant-oversight",
+      "kind": "registry",
+      "track": "formal-spec",
+      "title": "Fault-Tolerant Scalable Oversight: Minimax Thresholds, Sycophancy Transitions, and Complexity in Prover-Verifier and Debate Games",
+      "summary": "Lean 4 formalization (10,951 lines across 12 files, 0 sorry, standard axioms only) in Scalable oversight / algorithmic game theory & query complexity.",
+      "languages": [
+        "en"
+      ],
+      "version": "1.0.0",
+      "author": {
+        "name": "Yoon-Jong Lee",
+        "handle": "kpcpark",
+        "url": "https://github.com/kpcpark",
+        "orcid": "0009-0003-8085-8815"
+      },
+      "license": "MIT",
+      "repository": {
+        "url": "https://github.com/kpcpark/fault-tolerant-oversight",
+        "commit_sha": "a73c45ec936755b6ceab2acd05f5929d5cdbc2d1",
+        "tag": "v1.0.0",
+        "statement_path": "FaultTolerantOversight/Statement.lean"
+      },
+      "bundle_sha256": "3d75a76b4685a0f2c50843c78b89be50f174656f7c7a279eaa8a193f059e67ed",
+      "pricing": {
+        "mode": "free",
+        "price_usd": 0
+      },
+      "permissions": {
+        "network": "none",
+        "shell": "none",
+        "filesystem": "read-only",
+        "secrets_access": false
+      },
+      "targets": [
+        "lean4",
+        "mcp"
+      ],
+      "verification": {
+        "tier_reached": 2,
+        "verified_at": "2026-12-11T00:00:00Z",
+        "engine_version": "vericrate-cli/0.1.0",
+        "toolchain": "leanprover/lean4:v4.36.0",
+        "checks": {
+          "safety_gate": "not_applicable",
+          "schema_valid": "pass",
+          "citation_audit": "pass",
+          "verifier_tests": "not_applicable",
+          "kernel_check": "pass",
+          "oidc_attested": true,
+          "semantic_audit": "not_applicable"
+        },
+        "metrics": {
+          "lean_files": 12,
+          "lean_lines": 10951,
+          "sorry_count": 0,
+          "custom_axioms": 0,
+          "native_decide_count": 0,
+          "standard_axioms_only": true,
+          "leanchecker_ci": true,
+          "review_guide": true,
+          "topic": "Scalable oversight / algorithmic game theory & query complexity",
+          "statement_lines": 645,
+          "catalog_index": 19
+        },
+        "receipt_path": "/receipts/fault-tolerant-oversight.json",
+        "badge_path": "/badge/fault-tolerant-oversight.svg"
+      },
+      "public_spec": {
+        "problem": "Machine-checked Lean 4 specification and proof for 'Fault-Tolerant Scalable Oversight: Exact Minimax Thresholds, Sycophancy Phase Transitions, and Complexity Boundaries in Prover-Verifier and Debate Games' (topic: Scalable oversight / algorithmic game theory & query complexity, toolchain: leanprover/lean4:v4.36.0).",
+        "failure_modes_prevented": [
+          "Unchecked proof gaps (sorry) or undocumented custom axioms in formal claims",
+          "Floating branch references without commit-SHA and Zenodo DOI archival pinning",
+          "Proof-tactic leakage inside isolated specification file (FaultTolerantOversight/Statement.lean)"
+        ],
+        "sample_interface": "Repository: https://github.com/kpcpark/fault-tolerant-oversight @ v1.0.0 (a73c45ec9367)\nToolchain: leanprover/lean4:v4.36.0\nStatement: FaultTolerantOversight/Statement.lean (645 lines)",
+        "install_command": "git clone https://github.com/kpcpark/fault-tolerant-oversight.git"
+      },
+      "payload": {
+        "gated": false,
+        "entrypoint": "FaultTolerantOversight/Statement.lean"
+      },
+      "tags": [
+        "lean4",
+        "formal-spec",
+        "mathlib",
+        "proof-free-spec",
+        "palomar-indexed",
+        "game-theory",
+        "complexity-theory",
+        "scalable-oversight"
+      ],
+      "external_refs": {
+        "zenodo_concept_doi": "10.5281/zenodo.25069274",
+        "zenodo_version_doi": "10.5281/zenodo.25069275",
+        "arxiv_ids": [
+          "2610.02557v1",
+          "2602.08630v1",
+          "2311.14125v1"
+        ],
+        "palomar_id": "PALOMAR-2026-12-14-000002",
+        "palomar_url": "https://palomar-registry.org/entry.html?id=PALOMAR-2026-12-14-000002"
+      },
+      "install_snippets": {
+        "lean4": "git clone https://github.com/kpcpark/fault-tolerant-oversight.git && cd fault-tolerant-oversight && git checkout a73c45ec936755b6ceab2acd05f5929d5cdbc2d1 && uvx vericrate check lean .",
+        "mcp": "uvx vericrate add fault-tolerant-oversight --target mcp"
+      }
+    },
+    {
+      "schema_version": "1.0",
+      "id": "infinite-energy-np",
+      "kind": "registry",
+      "track": "formal-spec",
+      "title": "Unconditional NP-Completeness (T ≤ |P|³) and Single-SCC Conjecture 1 for Colorless Infinite Energy",
+      "summary": "Lean 4 formalization (10,302 lines across 10 files, 0 sorry, standard axioms only) in Computational complexity / graph games.",
+      "languages": [
+        "en"
+      ],
+      "version": "1.0.0",
+      "author": {
+        "name": "Yoon-Jong Lee",
+        "handle": "kpcpark",
+        "url": "https://github.com/kpcpark",
+        "orcid": "0009-0003-8085-8815"
+      },
+      "license": "MIT",
+      "repository": {
+        "url": "https://github.com/kpcpark/infinite-energy-np",
+        "commit_sha": "46f0a32639d06954cd14c9abde65a910adf1026f",
+        "tag": "v1.0.0",
+        "statement_path": "InfiniteEnergy/Statement.lean"
+      },
+      "bundle_sha256": "ae6c7d278673694dc017cab44174783b5638feb431f4a9d2442bf1320a7e5d32",
+      "pricing": {
+        "mode": "free",
+        "price_usd": 0
+      },
+      "permissions": {
+        "network": "none",
+        "shell": "none",
+        "filesystem": "read-only",
+        "secrets_access": false
+      },
+      "targets": [
+        "lean4",
+        "mcp"
+      ],
+      "verification": {
+        "tier_reached": 2,
+        "verified_at": "2026-12-04T00:00:00Z",
+        "engine_version": "vericrate-cli/0.1.0",
+        "toolchain": "leanprover/lean4:v4.36.0",
+        "checks": {
+          "safety_gate": "not_applicable",
+          "schema_valid": "pass",
+          "citation_audit": "pass",
+          "verifier_tests": "not_applicable",
+          "kernel_check": "pass",
+          "oidc_attested": true,
+          "semantic_audit": "not_applicable"
+        },
+        "metrics": {
+          "lean_files": 10,
+          "lean_lines": 10302,
+          "sorry_count": 0,
+          "custom_axioms": 0,
+          "native_decide_count": 0,
+          "standard_axioms_only": true,
+          "leanchecker_ci": true,
+          "review_guide": true,
+          "topic": "Computational complexity / graph games",
+          "statement_lines": 345,
+          "catalog_index": 9
+        },
+        "receipt_path": "/receipts/infinite-energy-np.json",
+        "badge_path": "/badge/infinite-energy-np.svg"
+      },
+      "public_spec": {
+        "problem": "Machine-checked Lean 4 specification and proof for 'Unconditional NP-Completeness (T ≤ |P|³) and Single-SCC Conjecture 1 for Colorless Infinite Energy' (topic: Computational complexity / graph games, toolchain: leanprover/lean4:v4.36.0).",
+        "failure_modes_prevented": [
+          "Unchecked proof gaps (sorry) or undocumented custom axioms in formal claims",
+          "Floating branch references without commit-SHA and Zenodo DOI archival pinning",
+          "Proof-tactic leakage inside isolated specification file (InfiniteEnergy/Statement.lean)"
+        ],
+        "sample_interface": "Repository: https://github.com/kpcpark/infinite-energy-np @ v1.0.0 (46f0a32639d0)\nToolchain: leanprover/lean4:v4.36.0\nStatement: InfiniteEnergy/Statement.lean (345 lines)",
+        "install_command": "git clone https://github.com/kpcpark/infinite-energy-np.git"
+      },
+      "payload": {
+        "gated": false,
+        "entrypoint": "InfiniteEnergy/Statement.lean"
+      },
+      "tags": [
+        "lean4",
+        "formal-spec",
+        "mathlib",
+        "proof-free-spec",
+        "graph-theory",
+        "complexity-theory"
+      ],
+      "external_refs": {
+        "zenodo_concept_doi": "10.5281/zenodo.24796340",
+        "zenodo_version_doi": "10.5281/zenodo.24796341",
+        "arxiv_ids": [
+          "2611.24918"
+        ]
+      },
+      "install_snippets": {
+        "lean4": "git clone https://github.com/kpcpark/infinite-energy-np.git && cd infinite-energy-np && git checkout 46f0a32639d06954cd14c9abde65a910adf1026f && uvx vericrate check lean .",
+        "mcp": "uvx vericrate add infinite-energy-np --target mcp"
+      }
+    },
+    {
+      "schema_version": "1.0",
+      "id": "interval-edge-coloring-span",
+      "kind": "registry",
+      "track": "formal-spec",
+      "title": "Maximum Span of Interval Edge-Colorings: Upper-Quarter Odd Cases, 3*2^s - 1 Family, Full-Width Rigidity, M(19) = 31, and K_5-Free Graphs",
+      "summary": "Lean 4 formalization (19,656 lines across 16 files, 0 sorry, standard axioms only) in Extremal graph theory / interval edge-colorings & Takagi function.",
+      "languages": [
+        "en"
+      ],
+      "version": "1.0.0",
+      "author": {
+        "name": "Yoon-Jong Lee",
+        "handle": "kpcpark",
+        "url": "https://github.com/kpcpark",
+        "orcid": "0009-0003-8085-8815"
+      },
+      "license": "MIT",
+      "repository": {
+        "url": "https://github.com/kpcpark/interval-edge-coloring-span",
+        "commit_sha": "7731e3210892a7810f43f80a4d6ae1a659bb32d6",
+        "tag": "v1.0.0",
+        "statement_path": "IntervalSpan/Statement.lean"
+      },
+      "bundle_sha256": "9b1310cf1fbae8a4b68f3cb46c533e29fc8f9a4cfdeb44b85d6f052612e95cf3",
+      "pricing": {
+        "mode": "free",
+        "price_usd": 0
+      },
+      "permissions": {
+        "network": "none",
+        "shell": "none",
+        "filesystem": "read-only",
+        "secrets_access": false
+      },
+      "targets": [
+        "lean4",
+        "mcp"
+      ],
+      "verification": {
+        "tier_reached": 2,
+        "verified_at": "2026-12-10T00:00:00Z",
+        "engine_version": "vericrate-cli/0.1.0",
+        "toolchain": "leanprover/lean4:v4.36.0",
+        "checks": {
+          "safety_gate": "not_applicable",
+          "schema_valid": "pass",
+          "citation_audit": "pass",
+          "verifier_tests": "not_applicable",
+          "kernel_check": "pass",
+          "oidc_attested": true,
+          "semantic_audit": "not_applicable"
+        },
+        "metrics": {
+          "lean_files": 16,
+          "lean_lines": 19656,
+          "sorry_count": 0,
+          "custom_axioms": 0,
+          "native_decide_count": 0,
+          "standard_axioms_only": true,
+          "leanchecker_ci": true,
+          "review_guide": true,
+          "topic": "Extremal graph theory / interval edge-colorings & Takagi function",
+          "statement_lines": 384,
+          "catalog_index": 16
+        },
+        "receipt_path": "/receipts/interval-edge-coloring-span.json",
+        "badge_path": "/badge/interval-edge-coloring-span.svg"
+      },
+      "public_spec": {
+        "problem": "Machine-checked Lean 4 specification and proof for 'Maximum Span of Interval Edge-Colorings: Upper-Quarter Odd Resolution, the Infinite Family 3*2^s - 1, Full-Width Rigidity, M(19) = 31, and K_5-Free Graphs' (topic: Extremal graph theory / interval edge-colorings & Takagi function, toolchain: leanprover/lean4:v4.36.0).",
+        "failure_modes_prevented": [
+          "Unchecked proof gaps (sorry) or undocumented custom axioms in formal claims",
+          "Floating branch references without commit-SHA and Zenodo DOI archival pinning",
+          "Proof-tactic leakage inside isolated specification file (IntervalSpan/Statement.lean)"
+        ],
+        "sample_interface": "Repository: https://github.com/kpcpark/interval-edge-coloring-span @ v1.0.0 (7731e3210892)\nToolchain: leanprover/lean4:v4.36.0\nStatement: IntervalSpan/Statement.lean (384 lines)",
+        "install_command": "git clone https://github.com/kpcpark/interval-edge-coloring-span.git"
+      },
+      "payload": {
+        "gated": false,
+        "entrypoint": "IntervalSpan/Statement.lean"
+      },
+      "tags": [
+        "lean4",
+        "formal-spec",
+        "mathlib",
+        "proof-free-spec",
+        "graph-theory"
+      ],
+      "external_refs": {
+        "zenodo_concept_doi": "10.5281/zenodo.25018134",
+        "zenodo_version_doi": "10.5281/zenodo.25018135",
+        "arxiv_ids": [
+          "2612.05310"
+        ]
+      },
+      "install_snippets": {
+        "lean4": "git clone https://github.com/kpcpark/interval-edge-coloring-span.git && cd interval-edge-coloring-span && git checkout 7731e3210892a7810f43f80a4d6ae1a659bb32d6 && uvx vericrate check lean .",
+        "mcp": "uvx vericrate add interval-edge-coloring-span --target mcp"
+      }
+    },
+    {
+      "schema_version": "1.0",
+      "id": "iterated-layerings-bfs",
+      "kind": "registry",
+      "track": "formal-spec",
+      "title": "Exact Separations, Odd-Minor Maxima, and Edge-Density Thresholds for Iterated Layerings and Iterated BFS",
+      "summary": "Lean 4 formalization (10,883 lines across 10 files, 0 sorry, standard axioms only) in Structural graph theory / combinatorics.",
+      "languages": [
+        "en"
+      ],
+      "version": "1.0.0",
+      "author": {
+        "name": "Yoon-Jong Lee",
+        "handle": "kpcpark",
+        "url": "https://github.com/kpcpark",
+        "orcid": "0009-0003-8085-8815"
+      },
+      "license": "MIT",
+      "repository": {
+        "url": "https://github.com/kpcpark/iterated-layerings-bfs",
+        "commit_sha": "868beec32ede504fac5b97c98a67cdde26a93a88",
+        "tag": "v1.0.0",
+        "statement_path": "IteratedLayerings/IteratedLayeringStatement.lean"
+      },
+      "bundle_sha256": "aa2439c319d3ec13918c085c7d30404d413a1c26e91d985f41ff69a3450cb798",
+      "pricing": {
+        "mode": "free",
+        "price_usd": 0
+      },
+      "permissions": {
+        "network": "none",
+        "shell": "none",
+        "filesystem": "read-only",
+        "secrets_access": false
+      },
+      "targets": [
+        "lean4",
+        "mcp"
+      ],
+      "verification": {
+        "tier_reached": 2,
+        "verified_at": "2026-12-07T00:00:00Z",
+        "engine_version": "vericrate-cli/0.1.0",
+        "toolchain": "leanprover/lean4:v4.36.0",
+        "checks": {
+          "safety_gate": "not_applicable",
+          "schema_valid": "pass",
+          "citation_audit": "pass",
+          "verifier_tests": "not_applicable",
+          "kernel_check": "pass",
+          "oidc_attested": true,
+          "semantic_audit": "not_applicable"
+        },
+        "metrics": {
+          "lean_files": 10,
+          "lean_lines": 10883,
+          "sorry_count": 0,
+          "custom_axioms": 0,
+          "native_decide_count": 0,
+          "standard_axioms_only": true,
+          "leanchecker_ci": true,
+          "review_guide": true,
+          "topic": "Structural graph theory / combinatorics",
+          "statement_lines": 522,
+          "catalog_index": 13
+        },
+        "receipt_path": "/receipts/iterated-layerings-bfs.json",
+        "badge_path": "/badge/iterated-layerings-bfs.svg"
+      },
+      "public_spec": {
+        "problem": "Machine-checked Lean 4 specification and proof for 'Exact Separations, Odd-Minor Maxima, and Edge-Density Thresholds for Iterated Layerings and Iterated BFS' (topic: Structural graph theory / combinatorics, toolchain: leanprover/lean4:v4.36.0).",
+        "failure_modes_prevented": [
+          "Unchecked proof gaps (sorry) or undocumented custom axioms in formal claims",
+          "Floating branch references without commit-SHA and Zenodo DOI archival pinning",
+          "Proof-tactic leakage inside isolated specification file (IteratedLayerings/IteratedLayeringStatement.lean)"
+        ],
+        "sample_interface": "Repository: https://github.com/kpcpark/iterated-layerings-bfs @ v1.0.0 (868beec32ede)\nToolchain: leanprover/lean4:v4.36.0\nStatement: IteratedLayerings/IteratedLayeringStatement.lean (522 lines)",
+        "install_command": "git clone https://github.com/kpcpark/iterated-layerings-bfs.git"
+      },
+      "payload": {
+        "gated": false,
+        "entrypoint": "IteratedLayerings/IteratedLayeringStatement.lean"
+      },
+      "tags": [
+        "lean4",
+        "formal-spec",
+        "mathlib",
+        "proof-free-spec",
+        "combinatorics",
+        "graph-theory"
+      ],
+      "external_refs": {
+        "zenodo_concept_doi": "10.5281/zenodo.24901386",
+        "zenodo_version_doi": "10.5281/zenodo.24901387",
+        "arxiv_ids": [
+          "2612.04784"
+        ]
+      },
+      "install_snippets": {
+        "lean4": "git clone https://github.com/kpcpark/iterated-layerings-bfs.git && cd iterated-layerings-bfs && git checkout 868beec32ede504fac5b97c98a67cdde26a93a88 && uvx vericrate check lean .",
+        "mcp": "uvx vericrate add iterated-layerings-bfs --target mcp"
+      }
+    },
+    {
+      "schema_version": "1.0",
+      "id": "lifted-treewidth",
+      "kind": "registry",
+      "track": "formal-spec",
+      "title": "Exact Attainment Transition, Star Suboptimality, and Carry Resolution for Partial-Sum Lifted Treewidth in Sparse Polynomial Optimization",
+      "summary": "Lean 4 formalization (25,544 lines across 16 files, 0 sorry, standard axioms only) in Sparse polynomial optimization / treewidth & graph minors.",
+      "languages": [
+        "en"
+      ],
+      "version": "1.0.0",
+      "author": {
+        "name": "Yoon-Jong Lee",
+        "handle": "kpcpark",
+        "url": "https://github.com/kpcpark",
+        "orcid": "0009-0003-8085-8815"
+      },
+      "license": "MIT",
+      "repository": {
+        "url": "https://github.com/kpcpark/lifted-treewidth",
+        "commit_sha": "c5e22e0b05468317f48ed129775c1a1c4acbfcb9",
+        "tag": "v1.0.0",
+        "statement_path": "LiftedTreewidth/Statement.lean"
+      },
+      "bundle_sha256": "5c905c5efb811d82ccdf949ef5f21ad594aa19795778696cc298f4c4f1c2cc4d",
+      "pricing": {
+        "mode": "free",
+        "price_usd": 0
+      },
+      "permissions": {
+        "network": "none",
+        "shell": "none",
+        "filesystem": "read-only",
+        "secrets_access": false
+      },
+      "targets": [
+        "lean4",
+        "mcp"
+      ],
+      "verification": {
+        "tier_reached": 2,
+        "verified_at": "2026-12-15T00:00:00Z",
+        "engine_version": "vericrate-cli/0.1.0",
+        "toolchain": "leanprover/lean4:v4.36.0",
+        "checks": {
+          "safety_gate": "not_applicable",
+          "schema_valid": "pass",
+          "citation_audit": "pass",
+          "verifier_tests": "not_applicable",
+          "kernel_check": "pass",
+          "oidc_attested": true,
+          "semantic_audit": "not_applicable"
+        },
+        "metrics": {
+          "lean_files": 16,
+          "lean_lines": 25544,
+          "sorry_count": 0,
+          "custom_axioms": 0,
+          "native_decide_count": 0,
+          "standard_axioms_only": true,
+          "leanchecker_ci": true,
+          "review_guide": true,
+          "topic": "Sparse polynomial optimization / treewidth & graph minors",
+          "statement_lines": 987,
+          "catalog_index": 24
+        },
+        "receipt_path": "/receipts/lifted-treewidth.json",
+        "badge_path": "/badge/lifted-treewidth.svg"
+      },
+      "public_spec": {
+        "problem": "Machine-checked Lean 4 specification and proof for 'Exact Attainment Phase Transition, Star Suboptimality, and Non-Adjacent Carry Resolution for Partial-Sum Lifted Treewidth in Sparse Polynomial Optimization' (topic: Sparse polynomial optimization / treewidth & graph minors, toolchain: leanprover/lean4:v4.36.0).",
+        "failure_modes_prevented": [
+          "Unchecked proof gaps (sorry) or undocumented custom axioms in formal claims",
+          "Floating branch references without commit-SHA and Zenodo DOI archival pinning",
+          "Proof-tactic leakage inside isolated specification file (LiftedTreewidth/Statement.lean)"
+        ],
+        "sample_interface": "Repository: https://github.com/kpcpark/lifted-treewidth @ v1.0.0 (c5e22e0b0546)\nToolchain: leanprover/lean4:v4.36.0\nStatement: LiftedTreewidth/Statement.lean (987 lines)",
+        "install_command": "git clone https://github.com/kpcpark/lifted-treewidth.git"
+      },
+      "payload": {
+        "gated": false,
+        "entrypoint": "LiftedTreewidth/Statement.lean"
+      },
+      "tags": [
+        "lean4",
+        "formal-spec",
+        "mathlib",
+        "proof-free-spec",
+        "graph-theory",
+        "polynomial-optimization"
+      ],
+      "external_refs": {
+        "zenodo_concept_doi": "10.5281/zenodo.25242124",
+        "zenodo_version_doi": "10.5281/zenodo.25242125",
+        "arxiv_ids": [
+          "2612.18189v1"
+        ]
+      },
+      "install_snippets": {
+        "lean4": "git clone https://github.com/kpcpark/lifted-treewidth.git && cd lifted-treewidth && git checkout c5e22e0b05468317f48ed129775c1a1c4acbfcb9 && uvx vericrate check lean .",
+        "mcp": "uvx vericrate add lifted-treewidth --target mcp"
+      }
+    },
+    {
+      "schema_version": "1.0",
+      "id": "low-depth-tfnp",
+      "kind": "registry",
+      "track": "formal-spec",
+      "title": "Sharp Locality Dichotomies and Constructive Tractability Thresholds for Low-Depth Total Search Problems in TFNP",
+      "summary": "Lean 4 formalization (16,059 lines across 12 files, 0 sorry, standard axioms only) in Computational complexity / low-depth circuits & TFNP (PPAD, PPA, PLS, PPP).",
+      "languages": [
+        "en"
+      ],
+      "version": "1.0.0",
+      "author": {
+        "name": "Yoon-Jong Lee",
+        "handle": "kpcpark",
+        "url": "https://github.com/kpcpark",
+        "orcid": "0009-0003-8085-8815"
+      },
+      "license": "MIT",
+      "repository": {
+        "url": "https://github.com/kpcpark/low-depth-tfnp",
+        "commit_sha": "34be14024e7e12134e37bdad9662982d2f7010a3",
+        "tag": "v1.0.0",
+        "statement_path": "LowDepthTFNP/Statement.lean"
+      },
+      "bundle_sha256": "33376a4dc06ea84d999ad479c4427509620d704a2494cc8b6c455f19bacce918",
+      "pricing": {
+        "mode": "free",
+        "price_usd": 0
+      },
+      "permissions": {
+        "network": "none",
+        "shell": "none",
+        "filesystem": "read-only",
+        "secrets_access": false
+      },
+      "targets": [
+        "lean4",
+        "mcp"
+      ],
+      "verification": {
+        "tier_reached": 2,
+        "verified_at": "2026-12-16T00:00:00Z",
+        "engine_version": "vericrate-cli/0.1.0",
+        "toolchain": "leanprover/lean4:v4.36.0",
+        "checks": {
+          "safety_gate": "not_applicable",
+          "schema_valid": "pass",
+          "citation_audit": "pass",
+          "verifier_tests": "not_applicable",
+          "kernel_check": "pass",
+          "oidc_attested": true,
+          "semantic_audit": "not_applicable"
+        },
+        "metrics": {
+          "lean_files": 12,
+          "lean_lines": 16059,
+          "sorry_count": 0,
+          "custom_axioms": 0,
+          "native_decide_count": 0,
+          "standard_axioms_only": true,
+          "leanchecker_ci": true,
+          "review_guide": true,
+          "topic": "Computational complexity / low-depth circuits & TFNP (PPAD, PPA, PLS, PPP)",
+          "statement_lines": 985,
+          "catalog_index": 26
+        },
+        "receipt_path": "/receipts/low-depth-tfnp.json",
+        "badge_path": "/badge/low-depth-tfnp.svg"
+      },
+      "public_spec": {
+        "problem": "Machine-checked Lean 4 specification and proof for 'Sharp Locality Dichotomies and Constructive Tractability Thresholds for Low-Depth Total Search Problems in TFNP' (topic: Computational complexity / low-depth circuits & TFNP (PPAD, PPA, PLS, PPP), toolchain: leanprover/lean4:v4.36.0).",
+        "failure_modes_prevented": [
+          "Unchecked proof gaps (sorry) or undocumented custom axioms in formal claims",
+          "Floating branch references without commit-SHA and Zenodo DOI archival pinning",
+          "Proof-tactic leakage inside isolated specification file (LowDepthTFNP/Statement.lean)"
+        ],
+        "sample_interface": "Repository: https://github.com/kpcpark/low-depth-tfnp @ v1.0.0 (34be14024e7e)\nToolchain: leanprover/lean4:v4.36.0\nStatement: LowDepthTFNP/Statement.lean (985 lines)",
+        "install_command": "git clone https://github.com/kpcpark/low-depth-tfnp.git"
+      },
+      "payload": {
+        "gated": false,
+        "entrypoint": "LowDepthTFNP/Statement.lean"
+      },
+      "tags": [
+        "lean4",
+        "formal-spec",
+        "mathlib",
+        "proof-free-spec",
+        "palomar-indexed",
+        "complexity-theory"
+      ],
+      "external_refs": {
+        "zenodo_concept_doi": "10.5281/zenodo.25293697",
+        "zenodo_version_doi": "10.5281/zenodo.25293698",
+        "arxiv_ids": [
+          "2612.13413v1"
+        ],
+        "palomar_id": "PALOMAR-2026-12-20-000059",
+        "palomar_url": "https://palomar-registry.org/entry.html?id=PALOMAR-2026-12-20-000059"
+      },
+      "install_snippets": {
+        "lean4": "git clone https://github.com/kpcpark/low-depth-tfnp.git && cd low-depth-tfnp && git checkout 34be14024e7e12134e37bdad9662982d2f7010a3 && uvx vericrate check lean .",
+        "mcp": "uvx vericrate add low-depth-tfnp --target mcp"
+      }
+    },
+    {
+      "schema_version": "1.0",
+      "id": "multislope-ski-rental",
+      "kind": "registry",
+      "track": "formal-spec",
+      "title": "Multislope Ski Rental and Finite-Universe Online Bidding: Randomized Convergence, Level-Bidding Characterization, and Spectral Structure",
+      "summary": "Lean 4 formalization (14,054 lines across 14 files, 0 sorry, standard axioms only) in Online algorithms / competitive analysis & nonnegative spectral theory.",
+      "languages": [
+        "en"
+      ],
+      "version": "1.0.0",
+      "author": {
+        "name": "Yoon-Jong Lee",
+        "handle": "kpcpark",
+        "url": "https://github.com/kpcpark",
+        "orcid": "0009-0003-8085-8815"
+      },
+      "license": "MIT",
+      "repository": {
+        "url": "https://github.com/kpcpark/multislope-ski-rental",
+        "commit_sha": "9029075a1b30cbad69ffe3dfa9d2a750b974031d",
+        "tag": "v1.0.0",
+        "statement_path": "MultislopeSki/Statement.lean"
+      },
+      "bundle_sha256": "a6e9362bcc5434ee2c3f1b7526d3077e3dd50b928d664f16cb336cd14b942220",
+      "pricing": {
+        "mode": "free",
+        "price_usd": 0
+      },
+      "permissions": {
+        "network": "none",
+        "shell": "none",
+        "filesystem": "read-only",
+        "secrets_access": false
+      },
+      "targets": [
+        "lean4",
+        "mcp"
+      ],
+      "verification": {
+        "tier_reached": 2,
+        "verified_at": "2026-12-11T00:00:00Z",
+        "engine_version": "vericrate-cli/0.1.0",
+        "toolchain": "leanprover/lean4:v4.36.0",
+        "checks": {
+          "safety_gate": "not_applicable",
+          "schema_valid": "pass",
+          "citation_audit": "pass",
+          "verifier_tests": "not_applicable",
+          "kernel_check": "pass",
+          "oidc_attested": true,
+          "semantic_audit": "not_applicable"
+        },
+        "metrics": {
+          "lean_files": 14,
+          "lean_lines": 14054,
+          "sorry_count": 0,
+          "custom_axioms": 0,
+          "native_decide_count": 0,
+          "standard_axioms_only": true,
+          "leanchecker_ci": true,
+          "review_guide": true,
+          "topic": "Online algorithms / competitive analysis & nonnegative spectral theory",
+          "statement_lines": 627,
+          "catalog_index": 20
+        },
+        "receipt_path": "/receipts/multislope-ski-rental.json",
+        "badge_path": "/badge/multislope-ski-rental.svg"
+      },
+      "public_spec": {
+        "problem": "Machine-checked Lean 4 specification and proof for 'Multislope Ski Rental and Finite-Universe Online Bidding: Randomized Convergence Rate, Level-Bidding Characterization, and Spectral Structure' (topic: Online algorithms / competitive analysis & nonnegative spectral theory, toolchain: leanprover/lean4:v4.36.0).",
+        "failure_modes_prevented": [
+          "Unchecked proof gaps (sorry) or undocumented custom axioms in formal claims",
+          "Floating branch references without commit-SHA and Zenodo DOI archival pinning",
+          "Proof-tactic leakage inside isolated specification file (MultislopeSki/Statement.lean)"
+        ],
+        "sample_interface": "Repository: https://github.com/kpcpark/multislope-ski-rental @ v1.0.0 (9029075a1b30)\nToolchain: leanprover/lean4:v4.36.0\nStatement: MultislopeSki/Statement.lean (627 lines)",
+        "install_command": "git clone https://github.com/kpcpark/multislope-ski-rental.git"
+      },
+      "payload": {
+        "gated": false,
+        "entrypoint": "MultislopeSki/Statement.lean"
+      },
+      "tags": [
+        "lean4",
+        "formal-spec",
+        "mathlib",
+        "proof-free-spec",
+        "palomar-indexed",
+        "online-algorithms"
+      ],
+      "external_refs": {
+        "zenodo_concept_doi": "10.5281/zenodo.25092176",
+        "zenodo_version_doi": "10.5281/zenodo.25092177",
+        "arxiv_ids": [
+          "2612.13287v1"
+        ],
+        "palomar_id": "PALOMAR-2026-12-14-000044",
+        "palomar_url": "https://palomar-registry.org/entry.html?id=PALOMAR-2026-12-14-000044"
+      },
+      "install_snippets": {
+        "lean4": "git clone https://github.com/kpcpark/multislope-ski-rental.git && cd multislope-ski-rental && git checkout 9029075a1b30cbad69ffe3dfa9d2a750b974031d && uvx vericrate check lean .",
+        "mcp": "uvx vericrate add multislope-ski-rental --target mcp"
+      }
+    },
+    {
+      "schema_version": "1.0",
+      "id": "permutahedra-132213-real-rooted",
+      "kind": "registry",
+      "track": "formal-spec",
+      "title": "Real-Rootedness, Simplicity, Interlacing, and Single-Repair Disproof for Ehrhart h*-Polynomials of (132, 213)-Avoiding Permutahedra",
+      "summary": "Lean 4 formalization (30,697 lines across 23 files, 0 sorry, standard axioms only) in Ehrhart theory / analytic & algebraic combinatorics.",
+      "languages": [
+        "en"
+      ],
+      "version": "1.0.1",
+      "author": {
+        "name": "Yoon-Jong Lee",
+        "handle": "kpcpark",
+        "url": "https://github.com/kpcpark",
+        "orcid": "0009-0003-8085-8815"
+      },
+      "license": "MIT",
+      "repository": {
+        "url": "https://github.com/kpcpark/permutahedra-132213-real-rooted",
+        "commit_sha": "48fb457756a52e548b63e0d70b1666424939ca4c",
+        "tag": "v1.0.1",
+        "statement_path": "Permutahedra132213/Permutahedra132213Statement.lean"
+      },
+      "bundle_sha256": "f66957f8c8dbd8ea605f078a1ea4f937603c144a64ea5a8d04925bbb203cf8b9",
+      "pricing": {
+        "mode": "free",
+        "price_usd": 0
+      },
+      "permissions": {
+        "network": "none",
+        "shell": "none",
+        "filesystem": "read-only",
+        "secrets_access": false
+      },
+      "targets": [
+        "lean4",
+        "mcp"
+      ],
+      "verification": {
+        "tier_reached": 2,
+        "verified_at": "2026-12-09T00:00:00Z",
+        "engine_version": "vericrate-cli/0.1.0",
+        "toolchain": "leanprover/lean4:v4.36.0",
+        "checks": {
+          "safety_gate": "not_applicable",
+          "schema_valid": "pass",
+          "citation_audit": "pass",
+          "verifier_tests": "not_applicable",
+          "kernel_check": "pass",
+          "oidc_attested": true,
+          "semantic_audit": "not_applicable"
+        },
+        "metrics": {
+          "lean_files": 23,
+          "lean_lines": 30697,
+          "sorry_count": 0,
+          "custom_axioms": 0,
+          "native_decide_count": 0,
+          "standard_axioms_only": true,
+          "leanchecker_ci": true,
+          "review_guide": true,
+          "topic": "Ehrhart theory / analytic & algebraic combinatorics",
+          "statement_lines": 539,
+          "catalog_index": 14
+        },
+        "receipt_path": "/receipts/permutahedra-132213-real-rooted.json",
+        "badge_path": "/badge/permutahedra-132213-real-rooted.svg"
+      },
+      "public_spec": {
+        "problem": "Machine-checked Lean 4 specification and proof for 'Unconditional Real-Rootedness, Simplicity, Strict Interlacing, and Disproof of the Single-Repair Route for Ehrhart h*-Polynomials of (132, 213)-Avoiding Permutahedra' (topic: Ehrhart theory / analytic & algebraic combinatorics, toolchain: leanprover/lean4:v4.36.0).",
+        "failure_modes_prevented": [
+          "Unchecked proof gaps (sorry) or undocumented custom axioms in formal claims",
+          "Floating branch references without commit-SHA and Zenodo DOI archival pinning",
+          "Proof-tactic leakage inside isolated specification file (Permutahedra132213/Permutahedra132213Statement.lean)"
+        ],
+        "sample_interface": "Repository: https://github.com/kpcpark/permutahedra-132213-real-rooted @ v1.0.1 (48fb457756a5)\nToolchain: leanprover/lean4:v4.36.0\nStatement: Permutahedra132213/Permutahedra132213Statement.lean (539 lines)",
+        "install_command": "git clone https://github.com/kpcpark/permutahedra-132213-real-rooted.git"
+      },
+      "payload": {
+        "gated": false,
+        "entrypoint": "Permutahedra132213/Permutahedra132213Statement.lean"
+      },
+      "tags": [
+        "lean4",
+        "formal-spec",
+        "mathlib",
+        "proof-free-spec",
+        "combinatorics",
+        "ehrhart-theory"
+      ],
+      "external_refs": {
+        "zenodo_concept_doi": "10.5281/zenodo.24960700",
+        "zenodo_version_doi": "10.5281/zenodo.24989964",
+        "arxiv_ids": [
+          "2609.06096"
+        ]
+      },
+      "install_snippets": {
+        "lean4": "git clone https://github.com/kpcpark/permutahedra-132213-real-rooted.git && cd permutahedra-132213-real-rooted && git checkout 48fb457756a52e548b63e0d70b1666424939ca4c && uvx vericrate check lean .",
+        "mcp": "uvx vericrate add permutahedra-132213-real-rooted --target mcp"
+      }
+    },
+    {
+      "schema_version": "1.0",
+      "id": "pm-scheme-eigenvalues",
+      "kind": "registry",
+      "track": "formal-spec",
+      "title": "Elementary Resolution of Conjectures 1.3 and 6.1 for the Perfect Matching Association Scheme",
+      "summary": "Lean 4 formalization (24,377 lines across 7 files, 0 sorry, standard axioms only) in Association schemes / algebraic combinatorics.",
+      "languages": [
+        "en"
+      ],
+      "version": "1.0.1",
+      "author": {
+        "name": "Yoon-Jong Lee",
+        "handle": "kpcpark",
+        "url": "https://github.com/kpcpark",
+        "orcid": "0009-0003-8085-8815"
+      },
+      "license": "MIT",
+      "repository": {
+        "url": "https://github.com/kpcpark/pm-scheme-eigenvalues",
+        "commit_sha": "d881f2410b6eda3ff8f0147388019cb7e8278914",
+        "tag": "v1.0.1"
+      },
+      "bundle_sha256": "48c9e96248c27be486d6fee237cab3054e060d90f89ba9fc0c719b0347d85eb7",
+      "pricing": {
+        "mode": "free",
+        "price_usd": 0
+      },
+      "permissions": {
+        "network": "none",
+        "shell": "none",
+        "filesystem": "read-only",
+        "secrets_access": false
+      },
+      "targets": [
+        "lean4",
+        "mcp"
+      ],
+      "verification": {
+        "tier_reached": 1,
+        "verified_at": "2026-12-03T00:00:00Z",
+        "engine_version": "vericrate-cli/0.1.0",
+        "toolchain": "leanprover/lean4:v4.36.0",
+        "checks": {
+          "safety_gate": "not_applicable",
+          "schema_valid": "pass",
+          "citation_audit": "pass",
+          "verifier_tests": "not_applicable",
+          "kernel_check": "pass",
+          "oidc_attested": false,
+          "semantic_audit": "not_applicable"
+        },
+        "metrics": {
+          "lean_files": 7,
+          "lean_lines": 24377,
+          "sorry_count": 0,
+          "custom_axioms": 0,
+          "native_decide_count": 0,
+          "standard_axioms_only": true,
+          "leanchecker_ci": false,
+          "review_guide": false,
+          "topic": "Association schemes / algebraic combinatorics",
+          "catalog_index": 8
+        },
+        "receipt_path": "/receipts/pm-scheme-eigenvalues.json",
+        "badge_path": "/badge/pm-scheme-eigenvalues.svg"
+      },
+      "public_spec": {
+        "problem": "Machine-checked Lean 4 specification and proof for 'Elementary Resolution of Conjectures 1.3 and 6.1 for the Perfect Matching Association Scheme' (topic: Association schemes / algebraic combinatorics, toolchain: leanprover/lean4:v4.36.0).",
+        "failure_modes_prevented": [
+          "Unchecked proof gaps (sorry) or undocumented custom axioms in formal claims",
+          "Floating branch references without commit-SHA and Zenodo DOI archival pinning"
+        ],
+        "sample_interface": "Repository: https://github.com/kpcpark/pm-scheme-eigenvalues @ v1.0.1 (d881f2410b6e)\nToolchain: leanprover/lean4:v4.36.0",
+        "install_command": "git clone https://github.com/kpcpark/pm-scheme-eigenvalues.git"
+      },
+      "payload": {
+        "gated": false,
+        "entrypoint": "README.md"
+      },
+      "tags": [
+        "lean4",
+        "formal-spec",
+        "mathlib",
+        "combinatorics"
+      ],
+      "external_refs": {
+        "zenodo_concept_doi": "10.5281/zenodo.24773722",
+        "zenodo_version_doi": "10.5281/zenodo.24777887",
+        "arxiv_ids": [
+          "2510.17135"
+        ]
+      },
+      "install_snippets": {
+        "lean4": "git clone https://github.com/kpcpark/pm-scheme-eigenvalues.git && cd pm-scheme-eigenvalues && git checkout d881f2410b6eda3ff8f0147388019cb7e8278914 && uvx vericrate check lean .",
+        "mcp": "uvx vericrate add pm-scheme-eigenvalues --target mcp"
+      }
+    },
+    {
+      "schema_version": "1.0",
+      "id": "power-down-scheduling",
+      "kind": "registry",
+      "track": "formal-spec",
+      "title": "Offline Parallel Power-Down Scheduling: Strong NP-Completeness, Parameterized Dichotomy, Single-Flexible Transition, and Slab Water-Filling",
+      "summary": "Lean 4 formalization (16,523 lines across 15 files, 0 sorry, standard axioms only) in Scheduling algorithms / parameterized & computational complexity.",
+      "languages": [
+        "en"
+      ],
+      "version": "1.0.0",
+      "author": {
+        "name": "Yoon-Jong Lee",
+        "handle": "kpcpark",
+        "url": "https://github.com/kpcpark",
+        "orcid": "0009-0003-8085-8815"
+      },
+      "license": "MIT",
+      "repository": {
+        "url": "https://github.com/kpcpark/power-down-scheduling",
+        "commit_sha": "1082cd07cdad8c9f8e8d069f55ec05bf62ce5a9b",
+        "tag": "v1.0.0",
+        "statement_path": "PowerDownScheduling/Statement.lean"
+      },
+      "bundle_sha256": "65cee77624a2d07f870999285266ce41fe2cbd2e34a4b92cf5801bb60060d98e",
+      "pricing": {
+        "mode": "free",
+        "price_usd": 0
+      },
+      "permissions": {
+        "network": "none",
+        "shell": "none",
+        "filesystem": "read-only",
+        "secrets_access": false
+      },
+      "targets": [
+        "lean4",
+        "mcp"
+      ],
+      "verification": {
+        "tier_reached": 2,
+        "verified_at": "2026-12-09T00:00:00Z",
+        "engine_version": "vericrate-cli/0.1.0",
+        "toolchain": "leanprover/lean4:v4.36.0",
+        "checks": {
+          "safety_gate": "not_applicable",
+          "schema_valid": "pass",
+          "citation_audit": "pass",
+          "verifier_tests": "not_applicable",
+          "kernel_check": "pass",
+          "oidc_attested": true,
+          "semantic_audit": "not_applicable"
+        },
+        "metrics": {
+          "lean_files": 15,
+          "lean_lines": 16523,
+          "sorry_count": 0,
+          "custom_axioms": 0,
+          "native_decide_count": 0,
+          "standard_axioms_only": true,
+          "leanchecker_ci": true,
+          "review_guide": true,
+          "topic": "Scheduling algorithms / parameterized & computational complexity",
+          "statement_lines": 845,
+          "catalog_index": 15
+        },
+        "receipt_path": "/receipts/power-down-scheduling.json",
+        "badge_path": "/badge/power-down-scheduling.svg"
+      },
+      "public_spec": {
+        "problem": "Machine-checked Lean 4 specification and proof for 'Offline Complexity of Parallel Power-Down Scheduling: Strong NP-Completeness, Parameterized Dichotomy, Sharp Single-Flexible Transition, and Slab Water-Filling' (topic: Scheduling algorithms / parameterized & computational complexity, toolchain: leanprover/lean4:v4.36.0).",
+        "failure_modes_prevented": [
+          "Unchecked proof gaps (sorry) or undocumented custom axioms in formal claims",
+          "Floating branch references without commit-SHA and Zenodo DOI archival pinning",
+          "Proof-tactic leakage inside isolated specification file (PowerDownScheduling/Statement.lean)"
+        ],
+        "sample_interface": "Repository: https://github.com/kpcpark/power-down-scheduling @ v1.0.0 (1082cd07cdad)\nToolchain: leanprover/lean4:v4.36.0\nStatement: PowerDownScheduling/Statement.lean (845 lines)",
+        "install_command": "git clone https://github.com/kpcpark/power-down-scheduling.git"
+      },
+      "payload": {
+        "gated": false,
+        "entrypoint": "PowerDownScheduling/Statement.lean"
+      },
+      "tags": [
+        "lean4",
+        "formal-spec",
+        "mathlib",
+        "proof-free-spec",
+        "complexity-theory",
+        "scheduling"
+      ],
+      "external_refs": {
+        "zenodo_concept_doi": "10.5281/zenodo.24988361",
+        "zenodo_version_doi": "10.5281/zenodo.24988362",
+        "arxiv_ids": [
+          "2612.08972"
+        ]
+      },
+      "install_snippets": {
+        "lean4": "git clone https://github.com/kpcpark/power-down-scheduling.git && cd power-down-scheduling && git checkout 1082cd07cdad8c9f8e8d069f55ec05bf62ce5a9b && uvx vericrate check lean .",
+        "mcp": "uvx vericrate add power-down-scheduling --target mcp"
+      }
+    },
+    {
+      "schema_version": "1.0",
+      "id": "preorder-filter-polytopes",
+      "kind": "registry",
+      "track": "formal-spec",
+      "title": "Disproving Magic Positivity and Polymatroid Real-Rootedness on Preorder-Filter Polytopes: Thresholds, Rank-2 Bridges, and Permutations",
+      "summary": "Lean 4 formalization (16,748 lines across 14 files, 0 sorry, standard axioms only) in Ehrhart theory / polytope combinatorics & matroid theory.",
+      "languages": [
+        "en"
+      ],
+      "version": "1.0.0",
+      "author": {
+        "name": "Yoon-Jong Lee",
+        "handle": "kpcpark",
+        "url": "https://github.com/kpcpark",
+        "orcid": "0009-0003-8085-8815"
+      },
+      "license": "MIT",
+      "repository": {
+        "url": "https://github.com/kpcpark/preorder-filter-polytopes",
+        "commit_sha": "e3a19db5af4649218b94200f713fac2cffa063ef",
+        "tag": "v1.0.0",
+        "statement_path": "PreorderFilter/Statement.lean"
+      },
+      "bundle_sha256": "3b21ba45bae4694bb29c3c8e3edfc79523a6b6e25a4b3bf2994de46f84abe3de",
+      "pricing": {
+        "mode": "free",
+        "price_usd": 0
+      },
+      "permissions": {
+        "network": "none",
+        "shell": "none",
+        "filesystem": "read-only",
+        "secrets_access": false
+      },
+      "targets": [
+        "lean4",
+        "mcp"
+      ],
+      "verification": {
+        "tier_reached": 2,
+        "verified_at": "2026-12-14T00:00:00Z",
+        "engine_version": "vericrate-cli/0.1.0",
+        "toolchain": "leanprover/lean4:v4.36.0",
+        "checks": {
+          "safety_gate": "not_applicable",
+          "schema_valid": "pass",
+          "citation_audit": "pass",
+          "verifier_tests": "not_applicable",
+          "kernel_check": "pass",
+          "oidc_attested": true,
+          "semantic_audit": "not_applicable"
+        },
+        "metrics": {
+          "lean_files": 14,
+          "lean_lines": 16748,
+          "sorry_count": 0,
+          "custom_axioms": 0,
+          "native_decide_count": 0,
+          "standard_axioms_only": true,
+          "leanchecker_ci": true,
+          "review_guide": true,
+          "topic": "Ehrhart theory / polytope combinatorics & matroid theory",
+          "statement_lines": 576,
+          "catalog_index": 22
+        },
+        "receipt_path": "/receipts/preorder-filter-polytopes.json",
+        "badge_path": "/badge/preorder-filter-polytopes.svg"
+      },
+      "public_spec": {
+        "problem": "Machine-checked Lean 4 specification and proof for 'Disproving Magic Positivity and Polymatroid Real-Rootedness Conjectures on Preorder-Filter Polytopes: Sharp Dimensional Thresholds, Rank-2 Independence-Base Bridges, and Cycle-Colored Permutations' (topic: Ehrhart theory / polytope combinatorics & matroid theory, toolchain: leanprover/lean4:v4.36.0).",
+        "failure_modes_prevented": [
+          "Unchecked proof gaps (sorry) or undocumented custom axioms in formal claims",
+          "Floating branch references without commit-SHA and Zenodo DOI archival pinning",
+          "Proof-tactic leakage inside isolated specification file (PreorderFilter/Statement.lean)"
+        ],
+        "sample_interface": "Repository: https://github.com/kpcpark/preorder-filter-polytopes @ v1.0.0 (e3a19db5af46)\nToolchain: leanprover/lean4:v4.36.0\nStatement: PreorderFilter/Statement.lean (576 lines)",
+        "install_command": "git clone https://github.com/kpcpark/preorder-filter-polytopes.git"
+      },
+      "payload": {
+        "gated": false,
+        "entrypoint": "PreorderFilter/Statement.lean"
+      },
+      "tags": [
+        "lean4",
+        "formal-spec",
+        "mathlib",
+        "proof-free-spec",
+        "combinatorics",
+        "ehrhart-theory",
+        "polytopes"
+      ],
+      "external_refs": {
+        "zenodo_concept_doi": "10.5281/zenodo.25173028",
+        "zenodo_version_doi": "10.5281/zenodo.25173029",
+        "arxiv_ids": [
+          "2612.13314v1"
+        ]
+      },
+      "install_snippets": {
+        "lean4": "git clone https://github.com/kpcpark/preorder-filter-polytopes.git && cd preorder-filter-polytopes && git checkout e3a19db5af4649218b94200f713fac2cffa063ef && uvx vericrate check lean .",
+        "mcp": "uvx vericrate add preorder-filter-polytopes --target mcp"
+      }
+    },
+    {
+      "schema_version": "1.0",
+      "id": "putinar-degree-bounds",
+      "kind": "registry",
+      "track": "formal-spec",
+      "title": "Quantitative Degree Bounds and Exact Moment-SOS Relaxations in Putinar's Positivstellensatz",
+      "summary": "Lean 4 formalization (11,093 lines across 13 files, 0 sorry, standard axioms only) in Polynomial optimization / real algebraic geometry & moment-SOS hierarchy.",
+      "languages": [
+        "en"
+      ],
+      "version": "1.0.0",
+      "author": {
+        "name": "Yoon-Jong Lee",
+        "handle": "kpcpark",
+        "url": "https://github.com/kpcpark",
+        "orcid": "0009-0003-8085-8815"
+      },
+      "license": "MIT",
+      "repository": {
+        "url": "https://github.com/kpcpark/putinar-degree-bounds",
+        "commit_sha": "79cf623162fdf42aae6e5261461080b8c25de82e",
+        "tag": "v1.0.0",
+        "statement_path": "PutinarDegree/Statement.lean"
+      },
+      "bundle_sha256": "3495b5c15aa45e8ca1f2e02bf3a0c71307e1d1930ec0705f09d2a5fa3235dc07",
+      "pricing": {
+        "mode": "free",
+        "price_usd": 0
+      },
+      "permissions": {
+        "network": "none",
+        "shell": "none",
+        "filesystem": "read-only",
+        "secrets_access": false
+      },
+      "targets": [
+        "lean4",
+        "mcp"
+      ],
+      "verification": {
+        "tier_reached": 2,
+        "verified_at": "2026-12-10T00:00:00Z",
+        "engine_version": "vericrate-cli/0.1.0",
+        "toolchain": "leanprover/lean4:v4.36.0",
+        "checks": {
+          "safety_gate": "not_applicable",
+          "schema_valid": "pass",
+          "citation_audit": "pass",
+          "verifier_tests": "not_applicable",
+          "kernel_check": "pass",
+          "oidc_attested": true,
+          "semantic_audit": "not_applicable"
+        },
+        "metrics": {
+          "lean_files": 13,
+          "lean_lines": 11093,
+          "sorry_count": 0,
+          "custom_axioms": 0,
+          "native_decide_count": 0,
+          "standard_axioms_only": true,
+          "leanchecker_ci": true,
+          "review_guide": true,
+          "topic": "Polynomial optimization / real algebraic geometry & moment-SOS hierarchy",
+          "statement_lines": 509,
+          "catalog_index": 18
+        },
+        "receipt_path": "/receipts/putinar-degree-bounds.json",
+        "badge_path": "/badge/putinar-degree-bounds.svg"
+      },
+      "public_spec": {
+        "problem": "Machine-checked Lean 4 specification and proof for 'Quantitative Degree Bounds and Exact Moment-SOS Relaxations in Putinar's Positivstellensatz' (topic: Polynomial optimization / real algebraic geometry & moment-SOS hierarchy, toolchain: leanprover/lean4:v4.36.0).",
+        "failure_modes_prevented": [
+          "Unchecked proof gaps (sorry) or undocumented custom axioms in formal claims",
+          "Floating branch references without commit-SHA and Zenodo DOI archival pinning",
+          "Proof-tactic leakage inside isolated specification file (PutinarDegree/Statement.lean)"
+        ],
+        "sample_interface": "Repository: https://github.com/kpcpark/putinar-degree-bounds @ v1.0.0 (79cf623162fd)\nToolchain: leanprover/lean4:v4.36.0\nStatement: PutinarDegree/Statement.lean (509 lines)",
+        "install_command": "git clone https://github.com/kpcpark/putinar-degree-bounds.git"
+      },
+      "payload": {
+        "gated": false,
+        "entrypoint": "PutinarDegree/Statement.lean"
+      },
+      "tags": [
+        "lean4",
+        "formal-spec",
+        "mathlib",
+        "proof-free-spec",
+        "palomar-indexed",
+        "polynomial-optimization"
+      ],
+      "external_refs": {
+        "zenodo_concept_doi": "10.5281/zenodo.25052676",
+        "zenodo_version_doi": "10.5281/zenodo.25052677",
+        "arxiv_ids": [
+          "2612.07255v1"
+        ],
+        "palomar_id": "PALOMAR-2026-12-18-000002",
+        "palomar_url": "https://palomar-registry.org/entry.html?id=PALOMAR-2026-12-18-000002"
+      },
+      "install_snippets": {
+        "lean4": "git clone https://github.com/kpcpark/putinar-degree-bounds.git && cd putinar-degree-bounds && git checkout 79cf623162fdf42aae6e5261461080b8c25de82e && uvx vericrate check lean .",
+        "mcp": "uvx vericrate add putinar-degree-bounds --target mcp"
+      }
+    },
+    {
+      "schema_version": "1.0",
+      "id": "refresh-cot-transformers",
+      "kind": "registry",
+      "track": "formal-spec",
+      "title": "Refresh-Scheduled and Chain-of-Thought Transformers: Multi-Layer Lower Bounds, Schedule Optimality, and Verification-Generation Transitions",
+      "summary": "Lean 4 formalization (10,142 lines across 12 files, 0 sorry, standard axioms only) in Transformer theory / communication complexity & formal verification.",
+      "languages": [
+        "en"
+      ],
+      "version": "1.0.0",
+      "author": {
+        "name": "Yoon-Jong Lee",
+        "handle": "kpcpark",
+        "url": "https://github.com/kpcpark",
+        "orcid": "0009-0003-8085-8815"
+      },
+      "license": "MIT",
+      "repository": {
+        "url": "https://github.com/kpcpark/refresh-cot-transformers",
+        "commit_sha": "33df79b7d57001643859d3442b975ebb1022279b",
+        "tag": "v1.0.0",
+        "statement_path": "RefreshCoT/Statement.lean"
+      },
+      "bundle_sha256": "d3a70340a8aa1d3467af697bfb4cf405e4286a5a5e0c95dd0c5fe68729f549bc",
+      "pricing": {
+        "mode": "free",
+        "price_usd": 0
+      },
+      "permissions": {
+        "network": "none",
+        "shell": "none",
+        "filesystem": "read-only",
+        "secrets_access": false
+      },
+      "targets": [
+        "lean4",
+        "mcp"
+      ],
+      "verification": {
+        "tier_reached": 2,
+        "verified_at": "2026-12-13T00:00:00Z",
+        "engine_version": "vericrate-cli/0.1.0",
+        "toolchain": "leanprover/lean4:v4.36.0",
+        "checks": {
+          "safety_gate": "not_applicable",
+          "schema_valid": "pass",
+          "citation_audit": "pass",
+          "verifier_tests": "not_applicable",
+          "kernel_check": "pass",
+          "oidc_attested": true,
+          "semantic_audit": "not_applicable"
+        },
+        "metrics": {
+          "lean_files": 12,
+          "lean_lines": 10142,
+          "sorry_count": 0,
+          "custom_axioms": 0,
+          "native_decide_count": 0,
+          "standard_axioms_only": true,
+          "leanchecker_ci": true,
+          "review_guide": true,
+          "topic": "Transformer theory / communication complexity & formal verification",
+          "statement_lines": 923,
+          "catalog_index": 21
+        },
+        "receipt_path": "/receipts/refresh-cot-transformers.json",
+        "badge_path": "/badge/refresh-cot-transformers.svg"
+      },
+      "public_spec": {
+        "problem": "Machine-checked Lean 4 specification and proof for 'Refresh-Scheduled and Chain-of-Thought Transformers: Unconditional Multi-Layer CoT Lower Bounds, Exact Schedule Optimality, and Verification–Generation Phase Transitions' (topic: Transformer theory / communication complexity & formal verification, toolchain: leanprover/lean4:v4.36.0).",
+        "failure_modes_prevented": [
+          "Unchecked proof gaps (sorry) or undocumented custom axioms in formal claims",
+          "Floating branch references without commit-SHA and Zenodo DOI archival pinning",
+          "Proof-tactic leakage inside isolated specification file (RefreshCoT/Statement.lean)"
+        ],
+        "sample_interface": "Repository: https://github.com/kpcpark/refresh-cot-transformers @ v1.0.0 (33df79b7d570)\nToolchain: leanprover/lean4:v4.36.0\nStatement: RefreshCoT/Statement.lean (923 lines)",
+        "install_command": "git clone https://github.com/kpcpark/refresh-cot-transformers.git"
+      },
+      "payload": {
+        "gated": false,
+        "entrypoint": "RefreshCoT/Statement.lean"
+      },
+      "tags": [
+        "lean4",
+        "formal-spec",
+        "mathlib",
+        "proof-free-spec",
+        "complexity-theory",
+        "transformer-theory"
+      ],
+      "external_refs": {
+        "zenodo_concept_doi": "10.5281/zenodo.25143843",
+        "zenodo_version_doi": "10.5281/zenodo.25143844",
+        "arxiv_ids": [
+          "2612.12433v1",
+          "2402.09268v1",
+          "2412.02975v1"
+        ]
+      },
+      "install_snippets": {
+        "lean4": "git clone https://github.com/kpcpark/refresh-cot-transformers.git && cd refresh-cot-transformers && git checkout 33df79b7d57001643859d3442b975ebb1022279b && uvx vericrate check lean .",
+        "mcp": "uvx vericrate add refresh-cot-transformers --target mcp"
+      }
+    },
+    {
+      "schema_version": "1.0",
+      "id": "selective-eval-certification",
+      "kind": "registry",
+      "track": "formal-spec",
+      "title": "Certifiable Black-Box Selective Evaluation: Evaluator-Mismatch Interactive Gap, Feasibility Polytopes, and Even-Odd Self-Correction",
+      "summary": "Lean 4 formalization (9,988 lines across 12 files, 0 sorry, standard axioms only) in Interactive proofs of proximity / selective risk control & Boolean Fourier analysis.",
+      "languages": [
+        "en"
+      ],
+      "version": "1.0.0",
+      "author": {
+        "name": "Yoon-Jong Lee",
+        "handle": "kpcpark",
+        "url": "https://github.com/kpcpark",
+        "orcid": "0009-0003-8085-8815"
+      },
+      "license": "MIT",
+      "repository": {
+        "url": "https://github.com/kpcpark/selective-eval-certification",
+        "commit_sha": "3bdf07fca03a948691f5a51c7be71edba1b007ee",
+        "tag": "v1.0.0",
+        "statement_path": "SelectiveEval/Statement.lean"
+      },
+      "bundle_sha256": "b1fde47101b4d510a204800a86d1e533162695e7bc3f7d976517a4e0cbb74506",
+      "pricing": {
+        "mode": "free",
+        "price_usd": 0
+      },
+      "permissions": {
+        "network": "none",
+        "shell": "none",
+        "filesystem": "read-only",
+        "secrets_access": false
+      },
+      "targets": [
+        "lean4",
+        "mcp"
+      ],
+      "verification": {
+        "tier_reached": 2,
+        "verified_at": "2026-12-15T00:00:00Z",
+        "engine_version": "vericrate-cli/0.1.0",
+        "toolchain": "leanprover/lean4:v4.36.0",
+        "checks": {
+          "safety_gate": "not_applicable",
+          "schema_valid": "pass",
+          "citation_audit": "pass",
+          "verifier_tests": "not_applicable",
+          "kernel_check": "pass",
+          "oidc_attested": true,
+          "semantic_audit": "not_applicable"
+        },
+        "metrics": {
+          "lean_files": 12,
+          "lean_lines": 9988,
+          "sorry_count": 0,
+          "custom_axioms": 0,
+          "native_decide_count": 0,
+          "standard_axioms_only": true,
+          "leanchecker_ci": true,
+          "review_guide": true,
+          "topic": "Interactive proofs of proximity / selective risk control & Boolean Fourier analysis",
+          "statement_lines": 819,
+          "catalog_index": 23
+        },
+        "receipt_path": "/receipts/selective-eval-certification.json",
+        "badge_path": "/badge/selective-eval-certification.svg"
+      },
+      "public_spec": {
+        "problem": "Machine-checked Lean 4 specification and proof for 'Certifiable Black-Box Selective Evaluation: Closing the Evaluator-Mismatch Interactive Gap, Robust Feasibility Polytopes, and Even-Odd Self-Correction Phase Transitions' (topic: Interactive proofs of proximity / selective risk control & Boolean Fourier analysis, toolchain: leanprover/lean4:v4.36.0).",
+        "failure_modes_prevented": [
+          "Unchecked proof gaps (sorry) or undocumented custom axioms in formal claims",
+          "Floating branch references without commit-SHA and Zenodo DOI archival pinning",
+          "Proof-tactic leakage inside isolated specification file (SelectiveEval/Statement.lean)"
+        ],
+        "sample_interface": "Repository: https://github.com/kpcpark/selective-eval-certification @ v1.0.0 (3bdf07fca03a)\nToolchain: leanprover/lean4:v4.36.0\nStatement: SelectiveEval/Statement.lean (819 lines)",
+        "install_command": "git clone https://github.com/kpcpark/selective-eval-certification.git"
+      },
+      "payload": {
+        "gated": false,
+        "entrypoint": "SelectiveEval/Statement.lean"
+      },
+      "tags": [
+        "lean4",
+        "formal-spec",
+        "mathlib",
+        "proof-free-spec",
+        "interactive-proofs"
+      ],
+      "external_refs": {
+        "zenodo_concept_doi": "10.5281/zenodo.25205775",
+        "zenodo_version_doi": "10.5281/zenodo.25205776",
+        "arxiv_ids": [
+          "2609.32007v2",
+          "2611.10996v1",
+          "2606.29054v3"
+        ]
+      },
+      "install_snippets": {
+        "lean4": "git clone https://github.com/kpcpark/selective-eval-certification.git && cd selective-eval-certification && git checkout 3bdf07fca03a948691f5a51c7be71edba1b007ee && uvx vericrate check lean .",
+        "mcp": "uvx vericrate add selective-eval-certification --target mcp"
+      }
+    },
+    {
+      "schema_version": "1.0",
+      "id": "two-cnf-amo-lower-bound",
+      "kind": "registry",
+      "track": "formal-spec",
+      "title": "A Tight 2n + 4*sqrt(n) - O(1) Clause Lower Bound for 2-CNF AtMostOne Encodings and Unconditional 3-CNF Propagation-Complete Separation",
+      "summary": "Lean 4 formalization (3,683 lines across 5 files, 0 sorry, standard axioms only) in SAT encodings / proof complexity.",
+      "languages": [
+        "en"
+      ],
+      "version": "1.0.0",
+      "author": {
+        "name": "Yoon-Jong Lee",
+        "handle": "kpcpark",
+        "url": "https://github.com/kpcpark",
+        "orcid": "0009-0003-8085-8815"
+      },
+      "license": "MIT",
+      "repository": {
+        "url": "https://github.com/kpcpark/two-cnf-amo-lower-bound",
+        "commit_sha": "57ac317fab5db787c67d7ae832889d96567da5e1",
+        "tag": "v1.0.0"
+      },
+      "bundle_sha256": "e1832c5582af462f39a81be2a123fea4915cffd3b92f36b9f1b6d10c76b74771",
+      "pricing": {
+        "mode": "free",
+        "price_usd": 0
+      },
+      "permissions": {
+        "network": "none",
+        "shell": "none",
+        "filesystem": "read-only",
+        "secrets_access": false
+      },
+      "targets": [
+        "lean4",
+        "mcp"
+      ],
+      "verification": {
+        "tier_reached": 1,
+        "verified_at": "2026-12-02T00:00:00Z",
+        "engine_version": "vericrate-cli/0.1.0",
+        "toolchain": "leanprover/lean4:v4.36.0",
+        "checks": {
+          "safety_gate": "not_applicable",
+          "schema_valid": "pass",
+          "citation_audit": "pass",
+          "verifier_tests": "not_applicable",
+          "kernel_check": "pass",
+          "oidc_attested": false,
+          "semantic_audit": "not_applicable"
+        },
+        "metrics": {
+          "lean_files": 5,
+          "lean_lines": 3683,
+          "sorry_count": 0,
+          "custom_axioms": 0,
+          "native_decide_count": 0,
+          "standard_axioms_only": true,
+          "leanchecker_ci": false,
+          "review_guide": false,
+          "topic": "SAT encodings / proof complexity",
+          "catalog_index": 7
+        },
+        "receipt_path": "/receipts/two-cnf-amo-lower-bound.json",
+        "badge_path": "/badge/two-cnf-amo-lower-bound.svg"
+      },
+      "public_spec": {
+        "problem": "Machine-checked Lean 4 specification and proof for 'A Tight 2n + 4*sqrt(n) - O(1) Clause Lower Bound for 2-CNF AtMostOne Encodings and Unconditional 3-CNF Propagation-Complete Separation' (topic: SAT encodings / proof complexity, toolchain: leanprover/lean4:v4.36.0).",
+        "failure_modes_prevented": [
+          "Unchecked proof gaps (sorry) or undocumented custom axioms in formal claims",
+          "Floating branch references without commit-SHA and Zenodo DOI archival pinning"
+        ],
+        "sample_interface": "Repository: https://github.com/kpcpark/two-cnf-amo-lower-bound @ v1.0.0 (57ac317fab5d)\nToolchain: leanprover/lean4:v4.36.0",
+        "install_command": "git clone https://github.com/kpcpark/two-cnf-amo-lower-bound.git"
+      },
+      "payload": {
+        "gated": false,
+        "entrypoint": "README.md"
+      },
+      "tags": [
+        "lean4",
+        "formal-spec",
+        "mathlib",
+        "complexity-theory",
+        "proof-complexity",
+        "coding-theory"
+      ],
+      "external_refs": {
+        "zenodo_concept_doi": "10.5281/zenodo.24735244",
+        "zenodo_version_doi": "10.5281/zenodo.24735245",
+        "arxiv_ids": [
+          "2603.28954",
+          "1704.08934"
+        ]
+      },
+      "install_snippets": {
+        "lean4": "git clone https://github.com/kpcpark/two-cnf-amo-lower-bound.git && cd two-cnf-amo-lower-bound && git checkout 57ac317fab5db787c67d7ae832889d96567da5e1 && uvx vericrate check lean .",
+        "mcp": "uvx vericrate add two-cnf-amo-lower-bound --target mcp"
+      }
+    },
+    {
+      "schema_version": "1.0",
+      "id": "unbounded-fanin-divalg",
+      "kind": "registry",
+      "track": "formal-spec",
+      "title": "Unbounded Fan-In Lower Bounds for Finite-Dimensional Division Algebras and the Exact Complexity C_infty(C^c) = 3c",
+      "summary": "Lean 4 formalization (4,522 lines across 5 files, 0 sorry, standard axioms only) in Algebraic complexity.",
+      "languages": [
+        "en"
+      ],
+      "version": "1.1.0",
+      "author": {
+        "name": "Yoon-Jong Lee",
+        "handle": "kpcpark",
+        "url": "https://github.com/kpcpark",
+        "orcid": "0009-0003-8085-8815"
+      },
+      "license": "MIT",
+      "repository": {
+        "url": "https://github.com/kpcpark/unbounded-fanin-divalg",
+        "commit_sha": "d69df40fe60b0c3ad69edf6b41c01aa43a1eb410",
+        "tag": "v1.1.0"
+      },
+      "bundle_sha256": "eda50b624946d4c87ae359b969afe1bc56423b77f315504431acaf7dc326a3ee",
+      "pricing": {
+        "mode": "free",
+        "price_usd": 0
+      },
+      "permissions": {
+        "network": "none",
+        "shell": "none",
+        "filesystem": "read-only",
+        "secrets_access": false
+      },
+      "targets": [
+        "lean4",
+        "mcp"
+      ],
+      "verification": {
+        "tier_reached": 1,
+        "verified_at": "2026-11-30T00:00:00Z",
+        "engine_version": "vericrate-cli/0.1.0",
+        "toolchain": "leanprover/lean4:v4.36.0",
+        "checks": {
+          "safety_gate": "not_applicable",
+          "schema_valid": "pass",
+          "citation_audit": "pass",
+          "verifier_tests": "not_applicable",
+          "kernel_check": "pass",
+          "oidc_attested": false,
+          "semantic_audit": "not_applicable"
+        },
+        "metrics": {
+          "lean_files": 5,
+          "lean_lines": 4522,
+          "sorry_count": 0,
+          "custom_axioms": 0,
+          "native_decide_count": 0,
+          "standard_axioms_only": true,
+          "leanchecker_ci": false,
+          "review_guide": false,
+          "topic": "Algebraic complexity",
+          "catalog_index": 1
+        },
+        "receipt_path": "/receipts/unbounded-fanin-divalg.json",
+        "badge_path": "/badge/unbounded-fanin-divalg.svg"
+      },
+      "public_spec": {
+        "problem": "Machine-checked Lean 4 specification and proof for 'Unbounded Fan-In Lower Bounds for Finite-Dimensional Division Algebras and the Exact Complexity C_infty(C^c) = 3c' (topic: Algebraic complexity, toolchain: leanprover/lean4:v4.36.0).",
+        "failure_modes_prevented": [
+          "Unchecked proof gaps (sorry) or undocumented custom axioms in formal claims",
+          "Floating branch references without commit-SHA and Zenodo DOI archival pinning"
+        ],
+        "sample_interface": "Repository: https://github.com/kpcpark/unbounded-fanin-divalg @ v1.1.0 (d69df40fe60b)\nToolchain: leanprover/lean4:v4.36.0",
+        "install_command": "git clone https://github.com/kpcpark/unbounded-fanin-divalg.git"
+      },
+      "payload": {
+        "gated": false,
+        "entrypoint": "README.md"
+      },
+      "tags": [
+        "lean4",
+        "formal-spec",
+        "mathlib",
+        "algebraic-complexity",
+        "complexity-theory"
+      ],
+      "external_refs": {
+        "zenodo_concept_doi": "10.5281/zenodo.24604175",
+        "zenodo_version_doi": "10.5281/zenodo.24657386",
+        "arxiv_ids": [
+          "2611.23622"
+        ]
+      },
+      "install_snippets": {
+        "lean4": "git clone https://github.com/kpcpark/unbounded-fanin-divalg.git && cd unbounded-fanin-divalg && git checkout d69df40fe60b0c3ad69edf6b41c01aa43a1eb410 && uvx vericrate check lean .",
+        "mcp": "uvx vericrate add unbounded-fanin-divalg --target mcp"
+      }
+    },
+    {
+      "schema_version": "1.0",
+      "id": "unbounded-fanin-m2",
+      "kind": "registry",
+      "track": "formal-spec",
+      "title": "Exact Unbounded Fan-In Arithmetic Complexity C_inf(M_2) = 7 over Fields of Characteristic != 2",
+      "summary": "Lean 4 formalization (14,422 lines across 8 files, 0 sorry, standard axioms only) in Algebraic complexity.",
+      "languages": [
+        "en"
+      ],
+      "version": "1.1.0",
+      "author": {
+        "name": "Yoon-Jong Lee",
+        "handle": "kpcpark",
+        "url": "https://github.com/kpcpark",
+        "orcid": "0009-0003-8085-8815"
+      },
+      "license": "MIT",
+      "repository": {
+        "url": "https://github.com/kpcpark/unbounded-fanin-m2",
+        "commit_sha": "a41c134df18ca6358981ca8960479729014aa290",
+        "tag": "v1.1.0"
+      },
+      "bundle_sha256": "58ce90f8431d9f0d7f650147f0c9914db88753a9efd15a55159d41de315daa22",
+      "pricing": {
+        "mode": "free",
+        "price_usd": 0
+      },
+      "permissions": {
+        "network": "none",
+        "shell": "none",
+        "filesystem": "read-only",
+        "secrets_access": false
+      },
+      "targets": [
+        "lean4",
+        "mcp"
+      ],
+      "verification": {
+        "tier_reached": 1,
+        "verified_at": "2026-11-30T00:00:00Z",
+        "engine_version": "vericrate-cli/0.1.0",
+        "toolchain": "leanprover/lean4:v4.36.0",
+        "checks": {
+          "safety_gate": "not_applicable",
+          "schema_valid": "pass",
+          "citation_audit": "pass",
+          "verifier_tests": "not_applicable",
+          "kernel_check": "pass",
+          "oidc_attested": false,
+          "semantic_audit": "not_applicable"
+        },
+        "metrics": {
+          "lean_files": 8,
+          "lean_lines": 14422,
+          "sorry_count": 0,
+          "custom_axioms": 0,
+          "native_decide_count": 0,
+          "standard_axioms_only": true,
+          "leanchecker_ci": false,
+          "review_guide": false,
+          "topic": "Algebraic complexity",
+          "catalog_index": 2
+        },
+        "receipt_path": "/receipts/unbounded-fanin-m2.json",
+        "badge_path": "/badge/unbounded-fanin-m2.svg"
+      },
+      "public_spec": {
+        "problem": "Machine-checked Lean 4 specification and proof for 'Exact Unbounded Fan-In Arithmetic Complexity C_inf(M_2) = 7 over Fields of Characteristic != 2' (topic: Algebraic complexity, toolchain: leanprover/lean4:v4.36.0).",
+        "failure_modes_prevented": [
+          "Unchecked proof gaps (sorry) or undocumented custom axioms in formal claims",
+          "Floating branch references without commit-SHA and Zenodo DOI archival pinning"
+        ],
+        "sample_interface": "Repository: https://github.com/kpcpark/unbounded-fanin-m2 @ v1.1.0 (a41c134df18c)\nToolchain: leanprover/lean4:v4.36.0",
+        "install_command": "git clone https://github.com/kpcpark/unbounded-fanin-m2.git"
+      },
+      "payload": {
+        "gated": false,
+        "entrypoint": "README.md"
+      },
+      "tags": [
+        "lean4",
+        "formal-spec",
+        "mathlib",
+        "algebraic-complexity",
+        "complexity-theory"
+      ],
+      "external_refs": {
+        "zenodo_concept_doi": "10.5281/zenodo.24625928",
+        "zenodo_version_doi": "10.5281/zenodo.24657434",
+        "arxiv_ids": [
+          "2611.23622"
+        ]
+      },
+      "install_snippets": {
+        "lean4": "git clone https://github.com/kpcpark/unbounded-fanin-m2.git && cd unbounded-fanin-m2 && git checkout a41c134df18ca6358981ca8960479729014aa290 && uvx vericrate check lean .",
+        "mcp": "uvx vericrate add unbounded-fanin-m2 --target mcp"
+      }
+    },
+    {
+      "schema_version": "1.0",
+      "id": "zero-one-xc-nonadditivity",
+      "kind": "registry",
+      "track": "formal-spec",
+      "title": "Non-Additivity of Extension Complexity for 0/1-Polytopes and Zero-Density Additivity",
+      "summary": "Lean 4 formalization (8,262 lines across 7 files, 0 sorry, standard axioms only) in Extended formulations / polytope combinatorics.",
+      "languages": [
+        "en"
+      ],
+      "version": "1.0.0",
+      "author": {
+        "name": "Yoon-Jong Lee",
+        "handle": "kpcpark",
+        "url": "https://github.com/kpcpark",
+        "orcid": "0009-0003-8085-8815"
+      },
+      "license": "MIT",
+      "repository": {
+        "url": "https://github.com/kpcpark/zero-one-xc-nonadditivity",
+        "commit_sha": "7f04d10ee657400df3769c9cef0ae75ed9e6fd17",
+        "tag": "v1.0.0"
+      },
+      "bundle_sha256": "39c4b1f8edf911e4aa9dea182177b2aa876faddc8519a9c165d7b50e4995f18b",
+      "pricing": {
+        "mode": "free",
+        "price_usd": 0
+      },
+      "permissions": {
+        "network": "none",
+        "shell": "none",
+        "filesystem": "read-only",
+        "secrets_access": false
+      },
+      "targets": [
+        "lean4",
+        "mcp"
+      ],
+      "verification": {
+        "tier_reached": 1,
+        "verified_at": "2026-12-01T00:00:00Z",
+        "engine_version": "vericrate-cli/0.1.0",
+        "toolchain": "leanprover/lean4:v4.36.0",
+        "checks": {
+          "safety_gate": "not_applicable",
+          "schema_valid": "pass",
+          "citation_audit": "pass",
+          "verifier_tests": "not_applicable",
+          "kernel_check": "pass",
+          "oidc_attested": false,
+          "semantic_audit": "not_applicable"
+        },
+        "metrics": {
+          "lean_files": 7,
+          "lean_lines": 8262,
+          "sorry_count": 0,
+          "custom_axioms": 0,
+          "native_decide_count": 0,
+          "standard_axioms_only": true,
+          "leanchecker_ci": false,
+          "review_guide": false,
+          "topic": "Extended formulations / polytope combinatorics",
+          "catalog_index": 4
+        },
+        "receipt_path": "/receipts/zero-one-xc-nonadditivity.json",
+        "badge_path": "/badge/zero-one-xc-nonadditivity.svg"
+      },
+      "public_spec": {
+        "problem": "Machine-checked Lean 4 specification and proof for 'Non-Additivity of Extension Complexity for 0/1-Polytopes and Zero-Density Additivity' (topic: Extended formulations / polytope combinatorics, toolchain: leanprover/lean4:v4.36.0).",
+        "failure_modes_prevented": [
+          "Unchecked proof gaps (sorry) or undocumented custom axioms in formal claims",
+          "Floating branch references without commit-SHA and Zenodo DOI archival pinning"
+        ],
+        "sample_interface": "Repository: https://github.com/kpcpark/zero-one-xc-nonadditivity @ v1.0.0 (7f04d10ee657)\nToolchain: leanprover/lean4:v4.36.0",
+        "install_command": "git clone https://github.com/kpcpark/zero-one-xc-nonadditivity.git"
+      },
+      "payload": {
+        "gated": false,
+        "entrypoint": "README.md"
+      },
+      "tags": [
+        "lean4",
+        "formal-spec",
+        "mathlib",
+        "combinatorics",
+        "polytopes"
+      ],
+      "external_refs": {
+        "zenodo_concept_doi": "10.5281/zenodo.24687462",
+        "zenodo_version_doi": "10.5281/zenodo.24687463",
+        "arxiv_ids": [
+          "2611.33631"
+        ]
+      },
+      "install_snippets": {
+        "lean4": "git clone https://github.com/kpcpark/zero-one-xc-nonadditivity.git && cd zero-one-xc-nonadditivity && git checkout 7f04d10ee657400df3769c9cef0ae75ed9e6fd17 && uvx vericrate check lean .",
+        "mcp": "uvx vericrate add zero-one-xc-nonadditivity --target mcp"
+      }
+    }
+  ]
+}

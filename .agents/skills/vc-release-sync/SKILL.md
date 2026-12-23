@@ -4,9 +4,9 @@ description: >-
   Synchronize the 6-file / 7-field release version manifests, runtime/doc version
   references, MCP fallback catalog parity, dry-run PyPI and npm packaging,
   4-channel OIDC pre-flight checks, single-conditional-approval 2-stage Linux CI
-  tag gate, schedule-based post-push remote verification, and 5-stage E2E release
-  status table matching .github/workflows/release.yml. Use whenever bumping the
-  VeriCrate version or preparing a v* Git release tag.
+  tag gate, schedule-based post-push remote verification, and 7-stage E2E release
+  status table matching .github/workflows/release.yml and hosted web sync. Use
+  whenever bumping the VeriCrate version or preparing a v* Git release tag.
 ---
 
 # VeriCrate Release Sync & 4-Channel Pre-Flight (`vc-release-sync`)
@@ -109,7 +109,7 @@ Confirm readiness across all 4 automated jobs in `.github/workflows/release.yml`
    - **Never ask the user to manually check** GitHub Actions runs, copy/paste failure logs, inspect GitHub Releases, or verify PyPI/npm/MCP Registry pages. The agent performs 100% of verification directly via tools (`browser` subagent, CLI/API queries, etc.).
    - Ask the user **only** for irreversible external write approval (`git commit`, `git push`, conditional `git tag`) and actions impossible to automate (OAuth login, external account/payment clicks, CAPTCHA).
 4. **Single Conditional Approval — 2-Stage Tag Gate (Never Push `main` and `vX.Y.Z` Simultaneously):**
-   - Present the current **5-Stage E2E Release Status Table** (Step 8) with Stage 1 verified and Stages 2–5 `PENDING`, and request **one single conditional approval**:
+   - Present the current **7-Stage E2E Release Status Table** (Step 8) with Stage 1 verified and Stages 2–7 `PENDING`, and request **one single conditional approval**:
      - *"Approve `git commit` + `git push origin main`, and **only after** all remote Ubuntu Linux CI jobs (`VeriCrate CI` + `VeriCrate Tier 2 Lean 4 & OIDC Showcase` when triggered) are directly verified `success`, automatically execute `git tag vX.Y.Z` + `git push origin vX.Y.Z` without a second approval?"*
    - **Stage A (Main Push Only):** Once approved, run `git commit` and `git push origin main` ONLY — do **not** create or push `vX.Y.Z` yet.
    - **Stage B (Conditional Tag Gate):** After confirming remote Ubuntu Linux CI on `main` is 100% green via Step 7, immediately run `git tag vX.Y.Z` (or annotated tag) and `git push origin vX.Y.Z` under the same conditional approval.
@@ -134,12 +134,14 @@ Never report a push as "done" before remote workflows finish, and never use shel
      - **PyPI:** `https://pypi.org/pypi/vericrate/json` reports `X.Y.Z` (or verify explicit `SKIPPED` summary if neither OIDC nor token is configured).
      - **npm:** `https://registry.npmjs.org/vericrate/X.Y.Z` and `https://registry.npmjs.org/@vericrate%2Fmcp/X.Y.Z` report `X.Y.Z` (or explicit `SKIPPED`).
      - **Official MCP Registry:** `https://registry.modelcontextprotocol.io/v0/servers?search=io.github.kpcpark/vericrate` reflects `X.Y.Z` (or explicit `SKIPPED` if npm was skipped).
+     - **Hosted Web Sync (Stage 6):** Query `https://vericrate.pages.dev/catalog.json` (`engine_version == vericrate-cli/X.Y.Z` & semantic parity with `packages/mcp/catalog.fallback.json`) and `https://vericrate.pages.dev/og-card.png` (HTTP `200`, `1200x630`). If still on an older version, mark Stage 6 `PENDING` and follow the Step 8 Fail-Closed handoff rule.
+     - **Live Smoke & Docs Closure (Stage 7):** Once Stage 6 is `LIVE`, run clean `%TEMP%` smoke tests (`uvx --refresh vericrate`, `npx -y vericrate@X.Y.Z`, `npx -y @vericrate/mcp@X.Y.Z`) and close `docs/LAUNCH_KIT.md` §6 as `[PASS]`.
 
 ---
 
-## Step 8 — Mandatory 5-Stage E2E Release Status Table
+## Step 8 — Mandatory 7-Stage E2E Release Status Table
 
-Include this exact **5-Stage E2E Release Status Table** in every release readiness, in-progress, abort, and completion report. Populate every cell only with directly verified evidence (exact test counts, commit SHA, Actions run/job URLs, and queried live registry versions — never assumptions):
+Include this exact **7-Stage E2E Release Status Table** in every release readiness, in-progress, abort, and completion report. Populate every cell only with directly verified evidence (exact test counts, commit SHA, Actions run/job URLs, queried live registry/hosting responses, and live smoke outputs — never assumptions):
 
 | Stage | Verification / Distribution Gate | Status | Verified Evidence (Observed / Link) |
 | :---: | :--- | :---: | :--- |
@@ -147,4 +149,8 @@ Include this exact **5-Stage E2E Release Status Table** in every release readine
 | **Stage 2** | `main` push & remote Ubuntu Linux CI (`VeriCrate CI` + `Tier 2 Showcase` when triggered) | `PASS / FAIL / PENDING` | Commit SHA, GitHub Actions run/job links & outcomes |
 | **Stage 3** | `vX.Y.Z` tag push & `VeriCrate Release` (`build-and-release` + GitHub Release assets & `SHA256SUMS.txt`) | `PASS / FAIL / PENDING / BLOCKED` | Tag ref, Release URL, 4 archives + checksum verification |
 | **Stage 4** | Package registries (**PyPI** `vericrate` + **npm** `vericrate` & `@vericrate/mcp`) | `LIVE / SKIPPED / FAIL / PENDING` | Live queried versions & publish mode (OIDC / token / skip) |
-| **Stage 5** | **Official MCP Registry** (`io.github.kpcpark/vericrate`) + live E2E sign-off | `LIVE / SKIPPED / FAIL / PENDING` | Live queried MCP Registry version & final E2E verdict |
+| **Stage 5** | **Official MCP Registry** (`io.github.kpcpark/vericrate`) | `LIVE / SKIPPED / FAIL / PENDING` | Live queried MCP Registry version |
+| **Stage 6** | Hosted web sync (`vericrate.pages.dev/catalog.json` `engine_version == vericrate-cli/X.Y.Z` & `og-card.png` HTTP `200`) | `LIVE / FAIL / PENDING` | Live `engine_version`, fallback semantic parity, `og-card.png` HTTP `200` & `1200x630` |
+| **Stage 7** | Live smoke tests (`uvx` / `npx` / `@vericrate/mcp`) & docs §6 `[PASS]` closure | `PASS / FAIL / PENDING` | Clean `%TEMP%` smoke outputs, `docs/LAUNCH_KIT.md` §6 `[PASS]`, final E2E verdict |
+
+- **Fail-Closed Stage 6 Gate:** When Stage 5 finishes and Stage 6 is `PENDING`, **never** close the release as E2E complete. Read-only inspect sibling workspace folders at chat response time (never record private repo names or personal local absolute paths in tracked files) and automatically output the hosting repository folder name and Stage 6 starting prompt in `[다음 단계 안내]`.

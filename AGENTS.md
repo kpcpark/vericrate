@@ -59,17 +59,20 @@
 ### 4.2 1-Task-Per-Chat & 종료 핸드오프
 
 - **1채팅 = 1완료 작업 단위:** 독립 후속 작업은 **새 대화방**으로 분리하고, 같은 작업의 즉각적 보완·재시도만 **현재 대화방 유지**한다(장기 대화 시 `/compact` 권장).
+- **단일 확정 안내:** `[다음 단계 안내]`의 **대화방 · 모델 선택기 · 슬래시 명령**은 `'또는'`/`|` 병기 없이 작업 성격에 맞는 **단일 권장값 1개만 확정** 제시한다.
+- **타 저장소 전환 안내 (클린룸 준수):** 별도 호스팅 저장소 등 타 저장소 전환이 필요할 때는 **채팅 응답 시점에만** 형제 워크스페이스 폴더를 읽기 전용으로 확인해 사용자가 열어야 할 폴더명을 채팅 `[다음 단계 안내]`에 명시한다(추적 파일·커밋에는 비공개 저장소명·로컬 절대경로 기록 금지).
 - 완료 시 변경·검증 요약을 간결히 보고한 뒤 아래 블록으로 마감한다(**대화방 · 모델 선택기 · 슬래시 명령 · 스킬을 절대 한 칸에 합치지 않는다**):
 
 ```markdown
 ### [다음 단계 안내]
 - **추천 다음 작업:** <1문장>
-- **대화방:** <새 대화방 | 현재 대화방 유지> *(이유 1구절)*
-- **모델 선택기:** <Standalone (권장 사고 수준: Low/Medium/High/Extra) | Orchestrator>
-- **슬래시 명령:** <없음 (일반 입력) | /boost | /plan | /compact | /goal>
+- **대상 워크스페이스:** <현재 워크스페이스 유지 또는 채팅 시점 읽기 전용으로 확인한 형제 폴더명>
+- **대화방:** <새 대화방 / 현재 대화방 유지 중 1개 확정> *(이유 1구절)*
+- **모델 선택기:** <Standalone (사고 수준 1개) / Orchestrator 중 1개 확정 — 병기 금지>
+- **슬래시 명령:** <없음 (일반 입력) / /boost / /plan / /compact / /goal 중 1개 확정 — 병기 금지>
 - **활용 스킬 / 에이전트:** <없음 또는 `스킬/에이전트명`>
 - **시작 프롬프트:** `<슬래시 명령 포함 시 그대로 복사-붙여넣기 가능한 1~3문장>`
-- **사용자 승인 / 외부 액션 필요:** <없음 | 커밋·푸시·조건부 태그 승인 | OAuth·결제 등 외부 클릭> *(수동 확인·로그 복사 요청 금지)*
+- **사용자 승인 / 외부 액션 필요:** <없음 / 커밋·푸시·조건부 태그 승인 / OAuth·결제 등 외부 클릭 중 해당 항목> *(수동 확인·로그 복사 요청 금지)*
 ```
 
 ### 4.3 15분 1:1 서브에이전트 워치독 & 4-Retry Anti-Loop
@@ -87,8 +90,8 @@
 2. **`schedule` 기반 푸시 후 원격 완료 확인:**
    - `git push origin main` 또는 `git push origin vX.Y.Z` 실행 직후 셸 `sleep` 폴링 대신 **`schedule` 도구(1회성 타이머: `main` CI 90~180초, 릴리스 4채널 180~300초)**를 예약하고 턴을 종료한다.
    - 타이머 기상 시 에이전트가 직접 원격 GitHub Actions 결과(`browser` 서브에이전트 등) 및 릴리스 채널 실반영(GitHub Release · PyPI · npm · Official MCP Registry)을 조회한다. `queued`/`in_progress`이면 짧은 추가 `schedule`로 재확인(최대 4회)하며, 실패 시 즉시 `browser` 서브에이전트로 실패 로그 원문을 확보해 원인을 진단한다.
-3. **릴리스 5단계 E2E 배포 현황표 (필수 보고 형식):**
-   - 모든 릴리스 준비·진행·완료 보고에는 아래 5단계 표를 필수 포함하고, 에이전트가 직접 확인한 실측 근거(테스트 수 · 커밋 SHA · Actions Run/Job 결과 · 공개 레지스트리 조회 버전)만 기록한다(미확인 추측 금지):
+3. **릴리스 7단계 E2E 배포 현황표 (필수 보고 형식):**
+   - 모든 릴리스 준비·진행·완료 보고에는 아래 7단계 표를 필수 포함하고, 에이전트가 직접 확인한 실측 근거(테스트 수 · 커밋 SHA · Actions Run/Job 결과 · 공개 레지스트리 및 웹 호스팅 조회 결과 · 라이브 스모크 결과)만 기록한다(미확인 추측 금지):
 
 | 단계 | 검증 · 배포 게이트 | 상태 | 확인 근거 (실측 / 링크) |
 | :---: | :--- | :---: | :--- |
@@ -96,7 +99,11 @@
 | **2단계** | `main` 푸시 & 원격 Ubuntu Linux CI (`VeriCrate CI` + 해당 시 `Tier 2 Showcase`) | `PASS / FAIL / PENDING` | 커밋 SHA · Actions 잡 결과 |
 | **3단계** | `vX.Y.Z` 태그 푸시 & `VeriCrate Release` (`build-and-release` · GitHub Release) | `PASS / FAIL / PENDING / BLOCKED` | 태그 · Release URL · 4아카이브+SHA256SUMS |
 | **4단계** | 패키지 레지스트리 배포 (**PyPI** `vericrate` + **npm** `vericrate`, `@vericrate/mcp`) | `LIVE / SKIPPED / FAIL / PENDING` | PyPI/npm 실조회 버전 (OIDC/토큰 모드) |
-| **5단계** | **Official MCP Registry** (`io.github.kpcpark/vericrate`) + 실환경 최종 확인 | `LIVE / SKIPPED / FAIL / PENDING` | MCP Registry 실조회 버전 · E2E 결론 |
+| **5단계** | **Official MCP Registry** (`io.github.kpcpark/vericrate`) | `LIVE / SKIPPED / FAIL / PENDING` | MCP Registry 실조회 버전 |
+| **6단계** | 웹 호스팅 동기화 (`vericrate.pages.dev/catalog.json` `engine_version == vericrate-cli/X.Y.Z` & `og-card.png` HTTP 200) | `LIVE / FAIL / PENDING` | 실조회 `engine_version` · fallback 의미 패리티 · `og-card.png` 해상도 |
+| **7단계** | 라이브 스모크 (`uvx` · `npx` · `@vericrate/mcp`) & 문서 §6 `[PASS]` 마감 | `PASS / FAIL / PENDING` | 클린 `%TEMP%` 실측 결과 · `LAUNCH_KIT.md` §6 마감 · E2E 결론 |
+
+   - **6단계 미완료 시 E2E 종료 금지 (Fail-Closed):** 5단계가 완료되어도 **6단계가 `PENDING`이면 절대 E2E 완료로 닫지 않는다.** 이 경우 채팅 응답 시점에 형제 워크스페이스 폴더를 읽기 전용으로 확인해 `[다음 단계 안내]`에 호스팅 저장소 폴더명과 6단계 시작 프롬프트를 자동 출력한다.
 
 ---
 

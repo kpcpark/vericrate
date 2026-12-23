@@ -25,7 +25,7 @@ This minimal 0-Mathlib Lean 4 project separates pure mathematical statements fro
 PYTHONPATH=packages/cli python3 -m vericrate_cli check lean examples/lean-tier2-showcase --json
 
 # 2. Tier 2 Lean 4 kernel build + #print axioms audit
-#    (Lake `srcDir` support ships on `main` / next release v0.2.4+; after release, `uvx vericrate` works directly)
+#    (Or run directly via `uvx vericrate` on v0.2.4)
 PYTHONPATH=packages/cli python3 -m vericrate_cli check lean-kernel examples/lean-tier2-showcase --receipt-out tier2-lean-kernel-receipt.json --json
 
 # 3. Verify a CI-attested receipt via GitHub OIDC / Sigstore

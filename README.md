@@ -13,16 +13,16 @@ VeriCrate is **100% free and open-source (MIT)**, built on a single `VerifiedIte
 
 ### 1. Run Verification Diagnostics (5 Check Modes — CLI or GitHub Action)
 
-Drop the zero-dependency composite GitHub Action into any repository (posts a structured audit summary to `$GITHUB_STEP_SUMMARY` and outputs `ok`, `tier-reached`, `bundle-sha256`, `receipt-json`, and `receipt-path` on `@v0.2.3`; `receipt-file-sha256`, `receipt-digest-sha256`, Lake `srcDir` resolution, `metrics.src_dirs`, `metrics.audited_modules`, and the extended OIDC Step Summary ship on `main` / upcoming `v0.2.4+`):
+Drop the zero-dependency composite GitHub Action into any repository (posts a structured audit summary to `$GITHUB_STEP_SUMMARY` and outputs `ok`, `tier-reached`, `bundle-sha256`, `receipt-json`, `receipt-path`, `receipt-file-sha256`, and `receipt-digest-sha256`, with Lake `srcDir` resolution, `metrics.src_dirs`, `metrics.audited_modules`, and the extended OIDC Step Summary on `@v0.2.4`):
 
 ```yaml
-- uses: kpcpark/vericrate@v0.2.3
+- uses: kpcpark/vericrate@v0.2.4
   with:
     mode: pack # pack | citations | lean | lean-kernel | semantic
     target: ./my-pack
 ```
 
-For **Tier 2 Lean 4 Kernel + GitHub OIDC Provenance** (zero-secret Sigstore attestation backed by `actions/attest-build-provenance@v2` and verified via `gh attestation verify`), see the runnable 0-Mathlib fixture in [`examples/lean-tier2-showcase/`](examples/lean-tier2-showcase/) and [`.github/workflows/tier2-oidc-showcase.yml`](.github/workflows/tier2-oidc-showcase.yml). In OIDC-privileged jobs (`id-token: write`, `attestations: write`), pin `kpcpark/vericrate@<commit-sha>` (or `@v0.2.4+` once released) rather than mutable `@main`, and verify `elan-init.sh` by commit SHA + SHA-256 checksum before executing it:
+For **Tier 2 Lean 4 Kernel + GitHub OIDC Provenance** (zero-secret Sigstore attestation backed by `actions/attest-build-provenance@v2` and verified via `gh attestation verify`), see the runnable 0-Mathlib fixture in [`examples/lean-tier2-showcase/`](examples/lean-tier2-showcase/) and [`.github/workflows/tier2-oidc-showcase.yml`](.github/workflows/tier2-oidc-showcase.yml). In OIDC-privileged jobs (`id-token: write`, `attestations: write`), pin `kpcpark/vericrate@<commit-sha>` (or release tag `@v0.2.4`) rather than mutable `@main`, and verify `elan-init.sh` by commit SHA + SHA-256 checksum before executing it:
 
 ```yaml
 permissions:
@@ -49,7 +49,7 @@ steps:
       elan toolchain install "$(tr -d '\r\n' < examples/lean-tier2-showcase/lean-toolchain)"
       (cd examples/lean-tier2-showcase && lake build)
   - id: vericrate
-    uses: kpcpark/vericrate@<commit-sha-or-v0.2.4+> # pin to commit SHA (or @v0.2.4+ once released) in OIDC jobs
+    uses: kpcpark/vericrate@v0.2.4 # pin to a commit SHA in production OIDC jobs
     with:
       mode: lean-kernel
       target: ./examples/lean-tier2-showcase
@@ -187,7 +187,7 @@ AI agent packs and Lean 4 formal specifications use purpose-built verification g
 ```text
 vericrate/
 ├── AGENTS.md                         # Standalone clean-room rules & safety invariants
-├── action.yml                        # Reusable composite GitHub Action (kpcpark/vericrate@v0.2.3)
+├── action.yml                        # Reusable composite GitHub Action (kpcpark/vericrate@v0.2.4)
 ├── server.json                       # Official MCP Registry manifest (io.github.kpcpark/vericrate)
 ├── glama.json                        # Glama MCP directory ownership manifest
 ├── smithery.yaml                     # Smithery stdio MCP manifest

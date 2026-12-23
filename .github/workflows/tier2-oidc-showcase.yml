@@ -76,7 +76,7 @@ jobs:
           lake --version
           lake build
 
-      # External repositories should pin `uses: kpcpark/vericrate@<commit-sha>` (or `@v0.2.4+` once released)
+      # External repositories should pin `uses: kpcpark/vericrate@<commit-sha>` (or `@v0.2.4`)
       # for Lake `srcDir` resolution, `receipt-file-sha256`, `receipt-digest-sha256`, and the OIDC Step Summary;
       # inside this repository, `uses: ./` exercises the current commit's action.yml & CLI.
       - name: Run VeriCrate Tier 2 lean-kernel gate (kpcpark/vericrate)

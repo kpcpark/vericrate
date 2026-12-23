@@ -1,6 +1,6 @@
 # VeriCrate Phase 1A — Distribution & Free Inbound Magnets Checklist
 
-> **Release Target:** `v0.2.3` | **Live Site:** https://vericrate.pages.dev | **Repository:** https://github.com/kpcpark/vericrate
+> **Release Target:** `v0.2.4` | **Live Site:** https://vericrate.pages.dev | **Repository:** https://github.com/kpcpark/vericrate
 
 ---
 
@@ -8,11 +8,11 @@
 
 | Channel | Artifact / Entrypoint | Automated Status | Remaining One-Time Manual Auth / Click |
 | :--- | :--- | :--- | :--- |
-| **GitHub Action (5-Mode)** | [`action.yml`](../action.yml) (`uses: kpcpark/vericrate@v0.2.3`) | Live on `v0.2.3` tag; tested in CI across `pack`, `citations`, `lean`, `lean-kernel`, `semantic` | Optional: check **"Publish this Action to the GitHub Marketplace"** in the `v0.2.3` GitHub Release edit page |
-| **GitHub Release (`v0.2.3`)** | [`.github/workflows/release.yml`](../.github/workflows/release.yml) | Auto-publishes Python wheel/sdist, npm `.tgz` tarballs, and `SHA256SUMS.txt` on `v*` tag push | None (automated via `GITHUB_TOKEN`) |
-| **PyPI (`vericrate`)** | [`packages/cli/pyproject.toml`](../packages/cli/pyproject.toml) | Wheel & sdist verified locally; release job supports OIDC Trusted Publishing & `PYPI_API_TOKEN` | Add Pending Publisher on PyPI (`kpcpark/vericrate`, `release.yml`) + set repo variable `ENABLE_PYPI_TRUSTED_PUBLISHING=true` (or set `PYPI_API_TOKEN` secret) |
-| **npm (`vericrate` & `@vericrate/mcp`)** | [`packages/cli/package.json`](../packages/cli/package.json), [`packages/mcp/package.json`](../packages/mcp/package.json) | `npm pack --dry-run` verified; `mcpName` set for MCP Registry ownership | Create `@vericrate` npm org (free public scope) & add `NPM_TOKEN` repo secret (or run `npm publish --access public`) |
-| **Official MCP Registry** | [`server.json`](../server.json) (`io.github.kpcpark/vericrate`) | Schema-aligned (`2025-12-11/server.schema.json`) + `mcpName` matched | After `@vericrate/mcp` is on npm: run `mcp-publisher login github && mcp-publisher publish` |
+| **GitHub Action (5-Mode)** | [`action.yml`](../action.yml) (`uses: kpcpark/vericrate@v0.2.4`) | Ready for `v0.2.4` tag; tested in CI across `pack`, `citations`, `lean`, `lean-kernel`, `semantic` | Optional: check **"Publish this Action to the GitHub Marketplace"** in the `v0.2.4` GitHub Release edit page |
+| **GitHub Release (`v0.2.4`)** | [`.github/workflows/release.yml`](../.github/workflows/release.yml) | Auto-publishes Python wheel/sdist, npm `.tgz` tarballs, and `SHA256SUMS.txt` on `v*` tag push | None (automated via `GITHUB_TOKEN`) |
+| **PyPI (`vericrate`)** | [`packages/cli/pyproject.toml`](../packages/cli/pyproject.toml) | Wheel & sdist verified locally; `release.yml` publishes via zero-secret PyPI OIDC Trusted Publishing (`vars.ENABLE_PYPI_TRUSTED_PUBLISHING=true`) on `v*` tag push | None (OIDC Trusted Publishing automated; optional `PYPI_API_TOKEN` fallback) |
+| **npm (`vericrate` & `@vericrate/mcp`)** | [`packages/cli/package.json`](../packages/cli/package.json), [`packages/mcp/package.json`](../packages/mcp/package.json) | `npm pack --dry-run` verified; `release.yml` publishes both packages with `--access public --provenance` via zero-secret npm OIDC (`vars.ENABLE_NPM_TRUSTED_PUBLISHING=true`) on `v*` tag push | None (OIDC + SLSA provenance automated; optional `NPM_TOKEN` fallback) |
+| **Official MCP Registry** | [`server.json`](../server.json) (`io.github.kpcpark/vericrate`) | Schema-aligned (`2025-12-11/server.schema.json`) + `mcpName` matched; `release.yml` polls npm, validates `server.json`, and runs `mcp-publisher login github-oidc` + `publish` on `v*` tag push | None (automated via GitHub OIDC after `publish-npm`) |
 | **Glama MCP Directory** | [`glama.json`](../glama.json) | Maintainer `kpcpark` declared at repo root | Submit `https://github.com/kpcpark/vericrate` at https://glama.ai/mcp/servers and click **Claim Ownership** |
 | **Smithery MCP Directory** | [`smithery.yaml`](../smithery.yaml) | `stdio` config calling `npx -y @vericrate/mcp --catalog-url https://vericrate.pages.dev/catalog.json` | Submit `https://github.com/kpcpark/vericrate` at https://smithery.ai |
 
@@ -30,17 +30,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: kpcpark/vericrate@v0.2.3
+      - uses: kpcpark/vericrate@v0.2.4
         with:
           mode: lean # pack | citations | lean | lean-kernel | semantic
           target: .
 ```
 
-Outputs exposed to downstream steps on `@v0.2.3`: `ok`, `tier-reached`, `bundle-sha256`, `receipt-json`, and `receipt-path` (plus an audit summary in `$GITHUB_STEP_SUMMARY`). Additional Tier 2 outputs and features (`receipt-file-sha256`, `receipt-digest-sha256`, Lake `srcDir` resolution, `metrics.src_dirs`, `metrics.audited_modules`, and the extended OIDC provenance summary) ship on `main` / upcoming `v0.2.4+`.
+Outputs exposed to downstream steps on `@v0.2.4`: `ok`, `tier-reached`, `bundle-sha256`, `receipt-json`, `receipt-path`, `receipt-file-sha256`, and `receipt-digest-sha256` (plus an audit summary in `$GITHUB_STEP_SUMMARY`, Lake `srcDir` resolution, `metrics.src_dirs`, `metrics.audited_modules`, and the extended OIDC provenance summary).
 
 ### 2.1 Tier 2 Lean 4 Kernel + GitHub OIDC Attestation Workflow
 
-For Lean 4 repositories (including Lake projects with `srcDir` in `lakefile.toml` or `lakefile.lean`), pair `mode: lean-kernel` with `actions/attest-build-provenance@v2` and verify cryptographically via `gh attestation verify`. See the runnable 0-Mathlib fixture in [`examples/lean-tier2-showcase/`](../examples/lean-tier2-showcase/) and the SHA-pinned live reference workflow [`.github/workflows/tier2-oidc-showcase.yml`](../.github/workflows/tier2-oidc-showcase.yml). In OIDC-privileged jobs (`id-token: write`, `attestations: write`), pin `kpcpark/vericrate@<commit-sha>` (or `@v0.2.4+` once released) instead of mutable `@main`, and pin + checksum-verify `elan-init.sh` before running `sh`:
+For Lean 4 repositories (including Lake projects with `srcDir` in `lakefile.toml` or `lakefile.lean`), pair `mode: lean-kernel` with `actions/attest-build-provenance@v2` and verify cryptographically via `gh attestation verify`. See the runnable 0-Mathlib fixture in [`examples/lean-tier2-showcase/`](../examples/lean-tier2-showcase/) and the SHA-pinned live reference workflow [`.github/workflows/tier2-oidc-showcase.yml`](../.github/workflows/tier2-oidc-showcase.yml). In OIDC-privileged jobs (`id-token: write`, `attestations: write`), pin `kpcpark/vericrate@<commit-sha>` (or release tag `@v0.2.4`) instead of mutable `@main`, and pin + checksum-verify `elan-init.sh` before running `sh`:
 
 ```yaml
 name: VeriCrate Tier 2 Lean 4 & OIDC Provenance
@@ -74,7 +74,7 @@ jobs:
           lake build
       - name: Run VeriCrate Tier 2 lean-kernel gate
         id: vericrate
-        uses: kpcpark/vericrate@<commit-sha-or-v0.2.4+> # pin to commit SHA (or @v0.2.4+ once released) in OIDC jobs
+        uses: kpcpark/vericrate@v0.2.4 # pin to a commit SHA in production OIDC jobs
         with:
           mode: lean-kernel
           target: .

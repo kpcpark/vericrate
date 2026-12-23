@@ -21,8 +21,8 @@ Public milestones across distribution (**Phase 1A**), optional non-custodial mon
 ## 2. Phase Milestones (Completed vs Remaining)
 
 ### Phase 1A — Distribution & Free Inbound Magnets
-- **Completed:** Zero-secret OIDC 4-channel release (`release.yml`), 5-mode composite GitHub Action (`action.yml` with `receipt-file-sha256` & `receipt-digest-sha256` outputs), read-only PR auto-verifier (`pr-submission-verify.yml`), 3-tier verification + `docs/CANONICALIZATION.md`, client-side browser quick linter (`FileReader`, 512 KB cap, 0 bytes uploaded), `glama.json` / `smithery.yaml`, 29-repo badge rollout script.
-- **Remaining:** One-time external directory actions (GitHub Action Marketplace toggle, Glama claim, Smithery submission), remaining 29-repo README badges (`docs/PHASE1A_DISTRIBUTION.md`), maintainer-approved async launch posts (`docs/LAUNCH_KIT.md`).
+- **Completed:** Zero-secret OIDC 4-channel release (`release.yml`), 5-mode composite GitHub Action (`action.yml` with `receipt-file-sha256` & `receipt-digest-sha256` outputs) published on GitHub Action Marketplace (`v0.2.4`), Glama MCP directory listing & maintainer verification (`kpcpark`), read-only PR auto-verifier (`pr-submission-verify.yml`), 3-tier verification + `docs/CANONICALIZATION.md`, client-side browser quick linter (`FileReader`, 512 KB cap, 0 bytes uploaded), 29/29 `/registry` repo README badge rollout (`scripts/rollout_registry_badges.py`, live-verified `29/29` exact Markdown + SVG `200`), and live `v0.2.4` pre-posting verification (`vericrate.pages.dev`, `og-card.png`, GitHub Issue chooser, `uvx`/`npx`/`@vericrate/mcp` smoke tests). Legacy `smithery.yaml` manifest is retained in-repo (Smithery discontinued self-serve MCP Proxy/submissions on `2026-10-31` after joining Arcade).
+- **Remaining:** Maintainer-approved async launch posts (`docs/LAUNCH_KIT.md`).
 
 ### Phase 1B — Non-Custodial MoR Payment & License Gate (`$0/month`)
 - **Completed:** Slimmed `kpcpark/vericrate` to a minimal MIT open-core monorepo (CLI, read-only `@vericrate/mcp` with bundled `catalog.fallback.json`, `schemas/`, `action.yml`, 29 `/registry` + 12 `/library` seed items, 6-file/7-field release parity guard & CI/release fallback sync); added version-pinned fail-closed SHA-256 installs (`vericrate add --license-token`), full-asset bundling, and repeatable `build-catalog --extra-packs-dir`; separated the hosted Cloudflare Pages web app (`https://vericrate.pages.dev`) and hardened non-custodial License Gate Worker (`https://vericrate-gate.kpcpark.workers.dev`) into a dedicated hosting repository.
@@ -34,13 +34,12 @@ Public milestones across distribution (**Phase 1A**), optional non-custodial mon
 
 ---
 
-## 3. Top 5 Next Priorities
+## 3. Next Priorities
 
-1. **Finish Phase 1A listings:** Enable GitHub Action Marketplace, claim Glama, submit Smithery, and complete 29-repo README badges.
-2. **Ship approved async launch:** Publish `docs/LAUNCH_KIT.md` drafts after maintainer review and triage community feedback/PRs.
-3. **Expand community multilingual packs & Tier 0 coverage:** Onboard community `/library` packs across the 7 canonical Tier 0 languages (`en`, `ko`, `ja`, `zh`, `es`, `fr`, `de`) and extend the canonical JSON ruleset as additional languages arrive.
-4. **Adopt Tier 2 OIDC across `/registry` repos:** Roll out `kpcpark/vericrate@v0.2.4` (`mode: lean-kernel`) + `actions/attest-build-provenance@v2` beyond `examples/lean-tier2-showcase/` to external public MIT Lean 4 repositories.
-5. **Run Phase 1B sandbox smoke test:** Verify Polar.sh webhook → License Gate (`https://vericrate-gate.kpcpark.workers.dev`) → `vc1.*` token → `vericrate add --license-token` end to end.
+1. **Ship approved async launch:** Publish `docs/LAUNCH_KIT.md` drafts after maintainer review (all §6 technical & UI pre-posting gates passed on `2026-12-23`) and triage community feedback/PRs.
+2. **Expand community multilingual packs & Tier 0 coverage:** Onboard community `/library` packs across the 7 canonical Tier 0 languages (`en`, `ko`, `ja`, `zh`, `es`, `fr`, `de`) and extend the canonical JSON ruleset as additional languages arrive.
+3. **Adopt Tier 2 OIDC across `/registry` repos:** Roll out `kpcpark/vericrate@v0.2.4` (`mode: lean-kernel`) + `actions/attest-build-provenance@v2` beyond `examples/lean-tier2-showcase/` to external public MIT Lean 4 repositories.
+4. **Run Phase 1B sandbox smoke test:** Verify Polar.sh webhook → License Gate (`https://vericrate-gate.kpcpark.workers.dev`) → `vc1.*` token → `vericrate add --license-token` end to end.
 
 ---
 

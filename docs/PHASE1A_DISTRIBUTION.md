@@ -6,15 +6,15 @@
 
 ## 1. Distribution Channels & Readiness Checklist
 
-| Channel | Artifact / Entrypoint | Automated Status | Remaining One-Time Manual Auth / Click |
+| Channel | Artifact / Entrypoint | Live / Automated Status (`v0.2.4`, verified `2026-12-23`) | Remaining Manual Auth / Click |
 | :--- | :--- | :--- | :--- |
-| **GitHub Action (5-Mode)** | [`action.yml`](../action.yml) (`uses: kpcpark/vericrate@v0.2.4`) | Ready for `v0.2.4` tag; tested in CI across `pack`, `citations`, `lean`, `lean-kernel`, `semantic` | Optional: check **"Publish this Action to the GitHub Marketplace"** in the `v0.2.4` GitHub Release edit page |
-| **GitHub Release (`v0.2.4`)** | [`.github/workflows/release.yml`](../.github/workflows/release.yml) | Auto-publishes Python wheel/sdist, npm `.tgz` tarballs, and `SHA256SUMS.txt` on `v*` tag push | None (automated via `GITHUB_TOKEN`) |
-| **PyPI (`vericrate`)** | [`packages/cli/pyproject.toml`](../packages/cli/pyproject.toml) | Wheel & sdist verified locally; `release.yml` publishes via zero-secret PyPI OIDC Trusted Publishing (`vars.ENABLE_PYPI_TRUSTED_PUBLISHING=true`) on `v*` tag push | None (OIDC Trusted Publishing automated; optional `PYPI_API_TOKEN` fallback) |
-| **npm (`vericrate` & `@vericrate/mcp`)** | [`packages/cli/package.json`](../packages/cli/package.json), [`packages/mcp/package.json`](../packages/mcp/package.json) | `npm pack --dry-run` verified; `release.yml` publishes both packages with `--access public --provenance` via zero-secret npm OIDC (`vars.ENABLE_NPM_TRUSTED_PUBLISHING=true`) on `v*` tag push | None (OIDC + SLSA provenance automated; optional `NPM_TOKEN` fallback) |
-| **Official MCP Registry** | [`server.json`](../server.json) (`io.github.kpcpark/vericrate`) | Schema-aligned (`2025-12-11/server.schema.json`) + `mcpName` matched; `release.yml` polls npm, validates `server.json`, and runs `mcp-publisher login github-oidc` + `publish` on `v*` tag push | None (automated via GitHub OIDC after `publish-npm`) |
-| **Glama MCP Directory** | [`glama.json`](../glama.json) | Maintainer `kpcpark` declared at repo root | Submit `https://github.com/kpcpark/vericrate` at https://glama.ai/mcp/servers and click **Claim Ownership** |
-| **Smithery MCP Directory** | [`smithery.yaml`](../smithery.yaml) | `stdio` config calling `npx -y @vericrate/mcp --catalog-url https://vericrate.pages.dev/catalog.json` | Submit `https://github.com/kpcpark/vericrate` at https://smithery.ai |
+| **GitHub Action (5-Mode)** | [`action.yml`](../action.yml) (`uses: kpcpark/vericrate@v0.2.4`) | Live on GitHub Action Marketplace (https://github.com/marketplace/actions/vericrate-3-in-1-pre-flight-gate, `v0.2.4`); tested in CI across `pack`, `citations`, `lean`, `lean-kernel`, `semantic` | None (published on GitHub Marketplace) |
+| **GitHub Release (`v0.2.4`)** | [`.github/workflows/release.yml`](../.github/workflows/release.yml) | Live (`v0.2.4`, 5 release assets: 4 package archives + flat `SHA256SUMS.txt`, automated via `GITHUB_TOKEN`) | None |
+| **PyPI (`vericrate`)** | [`packages/cli/pyproject.toml`](../packages/cli/pyproject.toml) | Live (`vericrate==0.2.4`, zero-secret PyPI OIDC Trusted Publishing; `uvx vericrate add`/`remove` live smoke verified) | None |
+| **npm (`vericrate` & `@vericrate/mcp`)** | [`packages/cli/package.json`](../packages/cli/package.json), [`packages/mcp/package.json`](../packages/mcp/package.json) | Live (`vericrate@0.2.4` & `@vericrate/mcp@0.2.4` with SLSA provenance via npm OIDC; `npx vericrate info` & `@vericrate/mcp` live smoke verified) | None |
+| **Official MCP Registry** | [`server.json`](../server.json) (`io.github.kpcpark/vericrate`) | Live (`0.2.4`, `isLatest: true`, schema `2025-12-11/server.schema.json`, automated via GitHub OIDC) | None |
+| **Glama MCP Directory** | [`glama.json`](../glama.json) | Live & verified (https://glama.ai/mcp/servers/kpcpark/vericrate — maintainer `kpcpark` verified by Glama, all 3 tools & `0.2.4` README synced) | None (claimed & verified) |
+| **Smithery MCP Directory** | [`smithery.yaml`](../smithery.yaml) | Legacy `stdio` manifest retained in-repo (`@vericrate/mcp` + `--catalog-url`) | N/A — Smithery (now part of Arcade) discontinued its self-serve MCP Proxy, accounts, API, and `/new` server submission flow on `2026-10-31` |
 
 ---
 
@@ -105,6 +105,8 @@ jobs:
 ---
 
 ## 3. Ready-to-Paste Verification Badge Table — 29 Public MIT `/registry` Repos
+
+> **Rollout Status (`2026-12-23`):** **29/29** public MIT repositories live-verified on `main` (`29/29` exact VeriCrate badge Markdown present in `README.md` + `29/29` `/badge/<slug>.svg` endpoints returning HTTP `200`). Re-runnable idempotently via [`scripts/rollout_registry_badges.py`](../scripts/rollout_registry_badges.py).
 
 Every badge below links directly to its immutable commit-SHA-pinned Verification Receipt on `https://vericrate.pages.dev/registry/<slug>`. Paste the Markdown cell into the top badge row of each repository's `README.md`.
 

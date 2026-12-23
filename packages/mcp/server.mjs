@@ -15,6 +15,7 @@
  * Supports stdio JSON-RPC 2.0 (default) and optional HTTP mode (`--http [port]`).
  */
 
+import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -25,23 +26,23 @@ import { fileURLToPath } from "node:url";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-export const DEFAULT_CATALOG_PATH = path.resolve(
-  __dirname,
-  "..",
-  "web",
-  "public",
-  "catalog.json"
-);
 export const DEFAULT_FALLBACK_CATALOG_PATH = path.resolve(
   __dirname,
   "catalog.fallback.json"
 );
+export const DEFAULT_CATALOG_PATH = DEFAULT_FALLBACK_CATALOG_PATH;
 export const DEFAULT_CATALOG_URL = "https://vericrate.pages.dev/catalog.json";
+export const DEFAULT_CACHE_DIR = path.join(os.tmpdir(), "vericrate-mcp");
 export const DEFAULT_CACHE_PATH = path.join(
-  os.tmpdir(),
-  "vericrate-mcp",
+  DEFAULT_CACHE_DIR,
   "catalog-cache.json"
 );
+
+export function defaultCachePathForUrl(catalogUrl, cacheDir = DEFAULT_CACHE_DIR) {
+  const normalized = normalizeCatalogUrl(nonEmptyStr(catalogUrl) || DEFAULT_CATALOG_URL);
+  const digest = crypto.createHash("sha256").update(normalized).digest("hex").slice(0, 16);
+  return path.join(cacheDir, `catalog-cache-${digest}.json`);
+}
 
 export const SERVER_INFO = {
   name: "vericrate-mcp",
@@ -87,14 +88,23 @@ function readCachedCatalog(cachePath) {
 
 function writeCachedCatalog(cachePath, catalogDoc) {
   if (!cachePath) return;
+  let tmpPath = null;
   try {
     const resolved = path.resolve(cachePath);
     fs.mkdirSync(path.dirname(resolved), { recursive: true });
-    const tmpPath = `${resolved}.${process.pid}.${Date.now()}.tmp`;
+    const suffix = crypto.randomBytes(4).toString("hex");
+    tmpPath = `${resolved}.${process.pid}.${Date.now()}.${suffix}.tmp`;
     fs.writeFileSync(tmpPath, JSON.stringify(catalogDoc), "utf-8");
     fs.renameSync(tmpPath, resolved);
   } catch {
     // Cache write is best-effort (e.g., read-only container filesystems).
+    if (tmpPath) {
+      try {
+        fs.rmSync(tmpPath, { force: true });
+      } catch {
+        // Ignore cleanup failure
+      }
+    }
   }
 }
 
@@ -158,8 +168,8 @@ export async function resolveCatalog(options = {}) {
   const env = options.env || process.env;
   const explicitPath = nonEmptyStr(options.catalogPath) ?? nonEmptyStr(env.VERICRATE_CATALOG_PATH);
   const explicitUrl = nonEmptyStr(options.catalogUrl) ?? nonEmptyStr(env.VERICRATE_CATALOG_URL);
-  const cachePath =
-    nonEmptyStr(options.cachePath) ?? nonEmptyStr(env.VERICRATE_CATALOG_CACHE_PATH) ?? DEFAULT_CACHE_PATH;
+  const explicitCachePath =
+    nonEmptyStr(options.cachePath) ?? nonEmptyStr(env.VERICRATE_CATALOG_CACHE_PATH);
   const explicitFallbackPath =
     nonEmptyStr(options.fallbackPath) ?? nonEmptyStr(env.VERICRATE_CATALOG_FALLBACK_PATH);
   const bundledFallbackPath = nonEmptyStr(options.bundledFallbackPath) ?? DEFAULT_FALLBACK_CATALOG_PATH;
@@ -172,6 +182,7 @@ export async function resolveCatalog(options = {}) {
   }
 
   const targetUrl = explicitUrl || DEFAULT_CATALOG_URL;
+  const cachePath = explicitCachePath ?? defaultCachePathForUrl(targetUrl);
 
   try {
     const catalog = await fetchRemoteCatalog(targetUrl, { fetchImpl, timeoutMs });

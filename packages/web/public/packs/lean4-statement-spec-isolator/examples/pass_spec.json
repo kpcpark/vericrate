@@ -1,5 +1,0 @@
-{
-  "statement_source": "import Mathlib.Data.Nat.Basic\n\ndef MainTheoremStatement : Prop := ∀ n : Nat, n + 0 = n\n",
-  "proof_source": "import Demo.Statement\n\ntheorem main_theorem : MainTheoremStatement := by\n  intro n\n  exact Nat.add_zero n\n",
-  "review_guide_md": "# Review Guide\n\nStatement SHA-256: `09b26f98579035e09924a6526717fce2a87229ef36a6acfa5e9f1f9478111b3b`\n"
-}

@@ -1,9 +1,0 @@
-Subject: Incident #204 Resolution Summary (Async Update)
-
-Status: Resolved at 2026-12-21T14:20:00Z.
-
-Summary:
-- Root Cause: A stale cache key in `services/router/cache.py` caused HTTP 503 responses for 6 minutes.
-- Verification: Deployed fix commit `9f8e7d6` and confirmed 0 error responses across 10,000 synthetic health checks.
-- Redaction Note: Diagnostic headers in attached logs use `[REDACTED]` placeholders and repo-relative file paths only.
-- Follow-Up (Async): Reply directly in this ticket thread if additional metrics or build logs are needed.

@@ -18,9 +18,10 @@ WORKDIR /app
 # Copy only the zero-dependency MCP server and bundled fallback catalog snapshot
 COPY packages/mcp/package.json packages/mcp/server.mjs packages/mcp/catalog.fallback.json ./packages/mcp/
 
-ENV NODE_ENV=production \
-    VERICRATE_CATALOG_FALLBACK_PATH=/app/packages/mcp/catalog.fallback.json \
-    VERICRATE_CATALOG_CACHE_PATH=/tmp/vericrate-mcp/catalog-cache.json
+# Uses bundled /app/packages/mcp/catalog.fallback.json automatically for DEFAULT_CATALOG_URL
+# and URL-keyed cache under /tmp/vericrate-mcp/ (writable by USER node), while remaining
+# strictly fail-closed when a custom VERICRATE_CATALOG_URL is supplied.
+ENV NODE_ENV=production
 
 USER node
 

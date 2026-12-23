@@ -14,6 +14,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import tempfile
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -53,7 +54,92 @@ def _validate_version(version: str, label: str = "pack") -> str:
 
 
 def _is_link_or_junction(path: Path) -> bool:
-    return path.is_symlink() or (hasattr(path, "is_junction") and path.is_junction())
+    try:
+        if path.is_symlink():
+            return True
+    except OSError:
+        pass
+    if hasattr(path, "is_junction"):
+        try:
+            if path.is_junction():
+                return True
+        except OSError:
+            pass
+    reparse_flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+    if reparse_flag:
+        try:
+            st = os.lstat(path)
+            if getattr(st, "st_file_attributes", 0) & reparse_flag:
+                return True
+        except OSError:
+            return False
+    return False
+
+
+def _unlink_or_rmdir_link(path: Path) -> None:
+    """Remove a symlink or Windows NTFS junction itself without touching its target."""
+    if os.name == "nt":
+        try:
+            path.rmdir()
+            return
+        except OSError:
+            pass
+    try:
+        path.unlink()
+    except OSError:
+        path.rmdir()
+
+
+def _safe_remove_path(path: Path) -> None:
+    """Remove a file, symlink, junction, or directory tree without ever following links."""
+    if _is_link_or_junction(path):
+        _unlink_or_rmdir_link(path)
+        return
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return
+    if stat.S_ISDIR(st.st_mode):
+        if not (st.st_mode & stat.S_IWUSR) and not _is_link_or_junction(path):
+            try:
+                os.chmod(path, st.st_mode | stat.S_IWUSR | stat.S_IXUSR)
+            except OSError:
+                pass
+        for child in sorted(path.iterdir(), key=lambda p: p.name):
+            _safe_remove_path(child)
+        try:
+            path.rmdir()
+        except PermissionError:
+            if not _is_link_or_junction(path):
+                os.chmod(path, stat.S_IWRITE | stat.S_IREAD | stat.S_IEXEC)
+                path.rmdir()
+            else:
+                raise
+    else:
+        try:
+            path.unlink()
+        except PermissionError:
+            if not _is_link_or_junction(path):
+                os.chmod(path, stat.S_IWRITE)
+                path.unlink()
+            else:
+                raise
+
+
+def _guard_managed_path(dest: Path, target_path: Path, *, label: str = "target path") -> None:
+    """Reject symlinks or NTFS junctions on target_path or any managed parent below dest."""
+    try:
+        rel = target_path.relative_to(dest)
+    except ValueError:
+        rel = None
+    if rel is not None:
+        cur = dest
+        for part in rel.parts[:-1]:
+            cur = cur / part
+            if _is_link_or_junction(cur):
+                raise ValueError(f"Refusing to traverse symlink or junction directory: {cur}")
+    if _is_link_or_junction(target_path):
+        raise ValueError(f"Refusing to modify symlink or junction {label}: {target_path}")
 
 
 def _validate_http_url(url: str, label: str) -> str:
@@ -555,6 +641,8 @@ def build_mcp_config_snippet(
 
 
 def _upsert_managed_block(agents_md: Path, slug: str, snippet: str) -> None:
+    if _is_link_or_junction(agents_md):
+        raise ValueError(f"Refusing to modify symlink or junction target file: {agents_md}")
     start_marker = f"<!-- vericrate:start:{slug} -->"
     end_marker = f"<!-- vericrate:end:{slug} -->"
     if agents_md.is_file():
@@ -575,6 +663,8 @@ def _remove_managed_block(agents_md: Path, slug: str) -> tuple[bool, bool]:
 
     Returns (block_removed, file_deleted).
     """
+    if _is_link_or_junction(agents_md):
+        raise ValueError(f"Refusing to modify symlink or junction target file: {agents_md}")
     if not agents_md.is_file():
         return False, False
     start_marker = f"<!-- vericrate:start:{slug} -->"
@@ -662,12 +752,9 @@ def _collect_pack_assets(
 def _clean_stale_dir(target_dir: Path) -> None:
     """Remove an existing target directory cleanly before writing fresh pack assets."""
     if _is_link_or_junction(target_dir):
-        raise ValueError(f"Refusing to overwrite symlink target directory: {target_dir}")
+        raise ValueError(f"Refusing to overwrite symlink or junction target directory: {target_dir}")
     if target_dir.exists():
-        if target_dir.is_dir():
-            shutil.rmtree(target_dir)
-        else:
-            target_dir.unlink()
+        _safe_remove_path(target_dir)
 
 
 def _copy_pack_assets(
@@ -813,6 +900,7 @@ def install_pack(
             snippet = build_mcp_config_snippet(slug, manifest, catalog_url=effective_catalog_url)
             out_file = dest / ".vericrate" / "mcp-config.json"
             if not dry_run:
+                _guard_managed_path(dest, out_file, label="target file")
                 out_file.parent.mkdir(parents=True, exist_ok=True)
                 out_file.write_text(
                     json.dumps(snippet, indent=2, ensure_ascii=False) + "\n",
@@ -877,6 +965,7 @@ def install_pack(
                 has_examples=has_examples,
             )
             if not dry_run:
+                _guard_managed_path(dest, out_dir, label="target directory")
                 _clean_stale_dir(out_dir)
                 out_dir.mkdir(parents=True, exist_ok=True)
                 skill_dst.write_text(claude_content, encoding="utf-8")
@@ -903,8 +992,8 @@ def install_pack(
                 has_examples=has_examples,
             )
             if not dry_run:
-                if _is_link_or_junction(mdc_dst):
-                    raise ValueError(f"Refusing to overwrite symlink target file: {mdc_dst}")
+                _guard_managed_path(dest, mdc_dst, label="target file")
+                _guard_managed_path(dest, assets_dir, label="target directory")
                 _clean_stale_dir(assets_dir)
                 rules_dir.mkdir(parents=True, exist_ok=True)
                 mdc_dst.write_text(mdc_content, encoding="utf-8")
@@ -933,8 +1022,8 @@ def install_pack(
             )
             snippet = _render_codex_agents_snippet(manifest)
             if not dry_run:
-                if _is_link_or_junction(agents_md):
-                    raise ValueError(f"Refusing to overwrite symlink target file: {agents_md}")
+                _guard_managed_path(dest, agents_md, label="target file")
+                _guard_managed_path(dest, out_dir, label="target directory")
                 _clean_stale_dir(out_dir)
                 out_dir.mkdir(parents=True, exist_ok=True)
                 skill_dst.write_text(codex_content, encoding="utf-8")
@@ -962,6 +1051,7 @@ def install_pack(
                 has_examples=has_examples,
             )
             if not dry_run:
+                _guard_managed_path(dest, out_dir, label="target directory")
                 _clean_stale_dir(out_dir)
                 out_dir.mkdir(parents=True, exist_ok=True)
                 skill_dst.write_text(ag_content, encoding="utf-8")
@@ -1009,27 +1099,32 @@ def remove_pack(
 
     if target == "claude":
         out_dir = dest / ".claude" / "skills" / slug
+        _guard_managed_path(dest, out_dir, label="target directory")
         if out_dir.exists():
-            shutil.rmtree(out_dir)
+            _safe_remove_path(out_dir)
             removed_paths.append(str(out_dir))
 
     elif target == "cursor":
         rules_dir = dest / ".cursor" / "rules"
         mdc_dst = rules_dir / f"{slug}.mdc"
         assets_dir = rules_dir / slug
+        _guard_managed_path(dest, mdc_dst, label="target file")
+        _guard_managed_path(dest, assets_dir, label="target directory")
         if mdc_dst.is_file():
             mdc_dst.unlink()
             removed_paths.append(str(mdc_dst))
         if assets_dir.exists():
-            shutil.rmtree(assets_dir)
+            _safe_remove_path(assets_dir)
             removed_paths.append(str(assets_dir))
 
     elif target == "codex":
         out_dir = dest / ".codex" / "skills" / slug
-        if out_dir.exists():
-            shutil.rmtree(out_dir)
-            removed_paths.append(str(out_dir))
         agents_md = dest / "AGENTS.md"
+        _guard_managed_path(dest, out_dir, label="target directory")
+        _guard_managed_path(dest, agents_md, label="target file")
+        if out_dir.exists():
+            _safe_remove_path(out_dir)
+            removed_paths.append(str(out_dir))
         block_removed, file_deleted = _remove_managed_block(agents_md, slug)
         if file_deleted:
             removed_paths.append(str(agents_md))
@@ -1038,12 +1133,14 @@ def remove_pack(
 
     elif target == "antigravity":
         out_dir = dest / ".agents" / "skills" / slug
+        _guard_managed_path(dest, out_dir, label="target directory")
         if out_dir.exists():
-            shutil.rmtree(out_dir)
+            _safe_remove_path(out_dir)
             removed_paths.append(str(out_dir))
 
     elif target == "mcp":
         cfg_file = dest / ".vericrate" / "mcp-config.json"
+        _guard_managed_path(dest, cfg_file, label="target file")
         if cfg_file.is_file():
             cfg_file.unlink()
             removed_paths.append(str(cfg_file))

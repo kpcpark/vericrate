@@ -25,8 +25,8 @@ Public milestones across distribution (**Phase 1A**), optional non-custodial mon
 - **Remaining:** One-time external directory actions (GitHub Action Marketplace toggle, Glama claim, Smithery submission), remaining 29-repo README badges (`docs/PHASE1A_DISTRIBUTION.md`), maintainer-approved async launch posts (`docs/LAUNCH_KIT.md`).
 
 ### Phase 1B — Non-Custodial MoR Payment & License Gate (`$0/month`)
-- **Completed:** Cloudflare Worker (`packages/worker`, `vericrate-gate`) with Polar.sh / Paddle / Lemon Squeezy HMAC adapters, stateless HMAC-SHA256 `vc1.*` tokens, KV revocation & zero-card bundle storage + R2 packager (`package-bundle.mjs`), fail-closed CLI SHA-256 install (`vericrate add --license-token`), e2e tests (`tests/test_worker.mjs`).
-- **Remaining:** Live Polar.sh webhook setup + Wrangler secrets (`LICENSE_SIGNING_SECRET`, `POLAR_WEBHOOK_SECRET`), optional R2 bucket (`vericrate-gated-bundles`) if bundle sizes exceed KV limits, and an optional commercial pack pilot only after validated demand (41 core items stay free MIT; Zero Pay-to-Win).
+- **Completed:** Public open-core CLI support for version-pinned fail-closed SHA-256 gated installs (`vericrate add --license-token`), full-asset bundling, and repeatable `build-catalog --extra-packs-dir`; hosted Cloudflare Pages web app (`https://vericrate.pages.dev`) and hardened non-custodial License Gate Worker (`https://vericrate-gate.kpcpark.workers.dev`) deployed from a separate hosting repository.
+- **Remaining:** Live Polar.sh webhook setup + production secrets, optional R2 bucket (`vericrate-gated-bundles`) if bundle sizes exceed KV limits, and an optional commercial pack pilot only after validated demand (41 core items stay free MIT; Zero Pay-to-Win).
 
 ### Phase 1C — Community Ecosystem & Deeper Verification
 - **Completed:** BCP-47 multilingual catalog filtering, read-only PR auto-verifier, Tier 2 Lean kernel OIDC receipt format, model-neutral Tier 3 Open Rubric v1.
@@ -40,7 +40,7 @@ Public milestones across distribution (**Phase 1A**), optional non-custodial mon
 2. **Ship approved async launch:** Publish `docs/LAUNCH_KIT.md` drafts after maintainer review and triage community feedback/PRs.
 3. **Broaden multilingual Tier 0 rules:** Add non-English prompt-injection patterns while keeping structural Tier 0 checks 100% deterministic.
 4. **Publish Tier 2 OIDC showcase:** Run `check lean-kernel` + `actions/attest-build-provenance@v2` on a public MIT Lean 4 repository.
-5. **Run Phase 1B sandbox smoke test:** Verify Polar.sh webhook → `vericrate-gate` → `vc1.*` token → `vericrate add --license-token` end to end.
+5. **Run Phase 1B sandbox smoke test:** Verify Polar.sh webhook → License Gate (`https://vericrate-gate.kpcpark.workers.dev`) → `vc1.*` token → `vericrate add --license-token` end to end.
 
 ---
 

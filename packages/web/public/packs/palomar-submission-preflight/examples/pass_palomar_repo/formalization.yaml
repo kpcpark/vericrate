@@ -1,7 +1,0 @@
-id: add-zero-identity-demo
-title: Additive Identity Formalization Pre-Flight Example
-theorem_name: add_zero_identity
-lean_toolchain: leanprover/lean4:v4.36.0
-relationship: exact
-commit_sha: bfe4cde4e7b32bea00632372f8ba068dd31efd44
-source_ref: 10.5281/zenodo.24854628

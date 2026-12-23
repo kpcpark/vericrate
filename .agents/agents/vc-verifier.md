@@ -2,9 +2,9 @@
 name: vc-verifier
 description: >-
   Independent read-and-run verifier for VeriCrate with zero write tools. Executes
-  Python unittest suites, /registry schema validations, /library pack checks, Node
-  guard/MCP/worker/web security tests, static web builds, and 8-file / 9-field release
-  version parity checks without ability to edit source code or weaken tests.
+  Python unittest suites, /registry schema validations, /library pack checks,
+  build-catalog fallback catalog parity, Node guard/MCP tests, and 6-file / 7-field
+  release version parity checks without ability to edit source code or weaken tests.
 subagent: true
 model: inherit
 tools: [read_file, run_command]
@@ -30,20 +30,18 @@ Run the requested scope (or the full local CI parity suite when asked to verify 
    Validate every `registry/*.json` via `vericrate_cli.schema_validator.validate_verified_item`.
 3. **`/library` Tier 0 + Tier 1 pack verification:**
    Run `uv run --no-project python -m vericrate_cli check pack packs/<slug>` on every pack directory.
-4. **Node test suites:**
+4. **Catalog build & MCP fallback semantic parity:**
+   Run `uv run --no-project python -m vericrate_cli build-catalog --root . --out tmp/verify-catalog` (gitignored `tmp/`), verify `catalog.json`, `llms.txt`, `sitemap.xml`, and `.well-known/vericrate.json` exist and are non-empty, and assert exact JSON semantic equality (ignoring top-level `generated_at`) against committed `packages/mcp/catalog.fallback.json`.
+5. **Node test suites:**
    - `node --test tests/test_agent_guard.mjs`
    - `node --test tests/test_mcp_server.mjs`
-   - `node --test tests/test_worker.mjs`
-   - `node --test tests/test_web_security.mjs`
-5. **Static web build & `dist/` endpoint check:**
-   `Push-Location packages\web; npm.cmd run build; $c = $LASTEXITCODE; Pop-Location` and verify all 10 required endpoints in `packages/web/dist/` (`index.html`, `catalog.json`, `llms.txt`, `sitemap.xml`, `robots.txt`, `og-card.png`, `og-card.svg`, `.well-known/vericrate.json`, `_redirects`, `_headers`).
-6. **8-file / 9-field version parity check:**
-   Verify parity across `packages/cli/pyproject.toml`, `packages/cli/vericrate_cli/__init__.py`, `packages/cli/package.json`, `packages/mcp/package.json`, `packages/mcp/server.mjs`, `packages/web/package.json`, `packages/worker/package.json`, and `server.json` (`version` & `packages[0].version`).
+6. **6-file / 7-field version parity check:**
+   Verify parity across `packages/cli/pyproject.toml`, `packages/cli/vericrate_cli/__init__.py`, `packages/cli/package.json`, `packages/mcp/package.json`, `packages/mcp/server.mjs`, and `server.json` (`version` & `packages[0].version`).
 7. **Git hygiene check:**
    Confirm `git config --get user.email` equals `362097895+kpcpark@users.noreply.github.com` and `git status --porcelain` shows zero `.agents/local/` files.
 
 ## Required Output Format
 
 - **Verdict:** `VERIFIED` or `FAILED`
-- **Command Ledger:** Table of each check run, exit code, and key metric (e.g., test counts, validated records/packs, dist endpoints).
+- **Command Ledger:** Table of each check run, exit code, and key metric (e.g., test counts, validated records/packs, fallback parity).
 - **Failures / Anomalies:** Exact stderr/stdout excerpt for any non-zero exit or unexpected dirty file.

@@ -11,7 +11,7 @@
   - **Wing 1 (`/registry`):** Lean 4 · 형식 명세 · 라이브 인용 검증 레지스트리(기계 검증 + GitHub OIDC + Palomar 사전진단).
   - **Wing 2 (`/library`):** 즉시 장착형 검증 AI 매뉴얼·스킬 팩 — **Track A (기업 SOP 50%) + Track B (기술·검증 50%)**, 영어 시드 + 기여자 언어 자유(BCP-47).
   - **공통 진입 자석 (5-Mode CLI/Action):** ① AI 팩 보안·결정론적 검증(`pack`), ② 라이브 arXiv/CrossRef/DataCite 인용 감사(`citations`), ③ Lean/Palomar 정적 사전진단(`lean`), ④ Tier 2 커널·공리·OIDC(`lean-kernel`), ⑤ Tier 3 BYOK 의미 감사(`semantic`).
-- **초저비용 스택 (`$0/월` 시작):** Cloudflare Pages + Workers(`vericrate-gate`) + R2/KV(무카드 무료 계층 지원).
+- **공개 최소 오픈코어 범위:** 본 저장소(`kpcpark/vericrate`, MIT)는 CLI(`packages/cli`), 읽기 전용 MCP 서버(`packages/mcp` + `catalog.fallback.json`), `schemas/`, GitHub Action(`action.yml`), 공개 29개 `/registry` + 12개 무료 `/library` 시드 팩을 포함한다. 호스팅 웹 앱(`https://vericrate.pages.dev`) 및 License Gate Worker(`https://vericrate-gate.kpcpark.workers.dev`)는 별도 배포 저장소에서 관리한다.
 
 ---
 
@@ -26,7 +26,7 @@
    - AST/정규식으로 `subprocess`, `os.system`, `eval`, `exec`, 리플렉션(`getattr`/`__builtins__`/`importlib`), `.env`/SSH 읽기, 미선언 네트워크, 비허용 확장자(`.sh`/`.ps1`/`.js`/바이너리) 차단.
    - `SKILL.md` 숨은 유니코드(Bidi, Tag Block `U+E0000–E007F`, Variation Selectors) 및 NFKC 인젝션/유출 패턴 차단 + `permissions`(`network`, `shell`, `filesystem`, `secrets_access: false`) 공개.
 3. **Public Spec / Gated Payload 분리:**
-   - 문제 정의·방지 실패 유형·권한 카드·검증 영수증·설치 명령은 항상 공개하고, 유료 번들(`tmp/*-bundle.json`, R2/KV 페이로드)은 절대 `packages/web/public/packs/`에 복사·커밋 금지.
+   - 문제 정의·방지 실패 유형·권한 카드·검증 영수증·설치 명령은 항상 공개하며, 본 오픈코어 저장소 및 공개 정적 출력에는 유료 번들(`tmp/*-bundle.json`, `"gated": true` 페이로드)을 절대 복사·커밋 금지한다(`vericrate_guard.mjs` Rule (b) 방어 유지).
 4. **Zero Pay-to-Win & 스냅샷 영수증 불변:**
    - 유료 기능은 검증 합격 기준을 완화하지 않으며, 모든 배지·영수증은 `commit_sha`/`bundle_sha256` · `verified_at` · `engine_version`을 고정.
 5. **시크릿·개인정보 위생:**
@@ -54,7 +54,7 @@
 | :--- | :---: | :--- | :---: | :--- |
 | 단일 파일 수정, 문서 정리, 단순 질의 | 상황에 따라 | **Standalone** *(단일 모델 직접 선택, Low/Medium)* | 없음 | 직접 처리 |
 | 다중 패키지 기능, 신규 팩, 릴리스 동기화 | **새 대화방** | **Orchestrator** *(Planner + Executor 자동 협업)* | 없음 | `vc-verify-all` / `vc-pack-author` / `vc-release-sync` + `vc-verifier` + `vc-sentinel` |
-| 보안 경계 변경, Worker/결제 아키텍처, 대규모 감사 | **새 대화방** | **Standalone** *(상위 단일 모델 High/Extra 권장; 속도·토큰 우선 시 Orchestrator)* | **`/boost`** *(권장)* | `vc-sentinel` + `vc-verifier` + 글로벌 `egm-*` 병렬 감사 |
+| 보안 경계 변경, Tier 0/AST·OIDC·릴리스 아키텍처, 대규모 감사 | **새 대화방** | **Standalone** *(상위 단일 모델 High/Extra 권장; 속도·토큰 우선 시 Orchestrator)* | **`/boost`** *(권장)* | `vc-sentinel` + `vc-verifier` + 글로벌 `egm-*` 병렬 감사 |
 
 ### 4.2 1-Task-Per-Chat & 종료 핸드오프
 
@@ -85,13 +85,11 @@
 
 | 변경 영역 | 필수 로컬 검증 / 스킬 | 독립 실행 | 이중 감사 조합 |
 | :--- | :--- | :--- | :--- |
-| `packages/cli/`, `schemas/`, `action.yml` | `vc-verify-all` (Python unittest + schema + `build-catalog`) | `vc-verifier` | `vc-sentinel` + `egm-codebase-details` |
+| `packages/cli/`, `schemas/`, `action.yml` | `vc-verify-all` (Python unittest + schema + `build-catalog` ↔ `catalog.fallback.json` parity) | `vc-verifier` | `vc-sentinel` + `egm-codebase-details` |
 | `packs/<slug>/` | `vc-pack-author` + `check pack` + adversarial test | `vc-verifier` | `vc-sentinel` + `egm-codebase-details` |
-| `registry/*.json` | schema 검증 + `build-catalog` + clean-room 점검 | `vc-verifier` | `vc-sentinel` |
-| `packages/web/` | `npm.cmd run build` + `tests/test_web_security.mjs` | `vc-verifier` | `vc-sentinel` + `egm-zoom-out` |
-| `packages/worker/` | `node --test tests/test_worker.mjs` | `vc-verifier` | `vc-sentinel` + `egm-design` |
-| `packages/mcp/`, `server.json` | `node --test tests/test_mcp_server.mjs` | `vc-verifier` | `vc-sentinel` + `egm-codebase-details` |
-| 릴리스 / 버전 / `.github/workflows/` | `vc-release-sync` (8파일/9필드 + dry-run) | `vc-verifier` | `vc-sentinel` + `egm-codebase-details` |
+| `registry/*.json` | schema 검증 + `build-catalog` ↔ `catalog.fallback.json` parity + clean-room 점검 | `vc-verifier` | `vc-sentinel` |
+| `packages/mcp/`, `server.json`, `Dockerfile` | `node --test tests/test_mcp_server.mjs` + `npm.cmd pack --dry-run` | `vc-verifier` | `vc-sentinel` + `egm-codebase-details` |
+| 릴리스 / 버전 / `.github/workflows/` | `vc-release-sync` (6파일/7필드 + fallback parity + dry-run) | `vc-verifier` | `vc-sentinel` + `egm-codebase-details` |
 | 문서 / `.agents/` 커스터마이징 | `node --test tests/test_agent_guard.mjs` + clean-room | `vc-verifier` | `egm-codebase-details` (+ `egm-zoom-out`) |
 
 ---
@@ -104,7 +102,6 @@
 | 초기 아키텍처 & Dual-Wing 설계 정본 | [`docs/PHASE0_BLUEPRINT.md`](docs/PHASE0_BLUEPRINT.md) |
 | `bundle_sha256` 정규화 & Tier 0 규격 | [`docs/CANONICALIZATION.md`](docs/CANONICALIZATION.md) |
 | 배포 체크리스트 & 29개 `/registry` 배지 | [`docs/PHASE1A_DISTRIBUTION.md`](docs/PHASE1A_DISTRIBUTION.md) |
-| 비수탁 MoR 웹훅 & Worker/R2/KV 게이트 | [`docs/PHASE1B_MONETIZATION.md`](docs/PHASE1B_MONETIZATION.md) |
 | 비동기 런치 초안 & 실측 수치 스냅샷 | [`docs/LAUNCH_KIT.md`](docs/LAUNCH_KIT.md) |
 | 워크스페이스 스킬 (CI / 릴리스 / 팩 제작) | [`.agents/skills/vc-verify-all/SKILL.md`](.agents/skills/vc-verify-all/SKILL.md), [`.agents/skills/vc-release-sync/SKILL.md`](.agents/skills/vc-release-sync/SKILL.md), [`.agents/skills/vc-pack-author/SKILL.md`](.agents/skills/vc-pack-author/SKILL.md) |
 | PreToolUse 가드 & 전용 서브에이전트 | [`.agents/hooks.json`](.agents/hooks.json), [`.agents/scripts/vericrate_guard.mjs`](.agents/scripts/vericrate_guard.mjs), [`.agents/agents/vc-sentinel.md`](.agents/agents/vc-sentinel.md), [`.agents/agents/vc-verifier.md`](.agents/agents/vc-verifier.md) |

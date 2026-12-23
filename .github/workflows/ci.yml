@@ -25,8 +25,6 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "22"
-          cache: "npm"
-          cache-dependency-path: packages/web/package-lock.json
 
       - name: Run CLI unit & integration tests
         env:
@@ -60,41 +58,39 @@ jobs:
             python -m vericrate_cli check pack "$pack_dir"
           done
 
-      - name: Rebuild static catalog, badges, receipts, and llms.txt
+      - name: Build static catalog & verify MCP fallback catalog semantic parity
         env:
           PYTHONPATH: packages/cli
-        run: python -m vericrate_cli build-catalog --root . --out packages/web/public
+        run: |
+          rm -rf /tmp/vericrate-ci-catalog
+          python -m vericrate_cli build-catalog --root . --out /tmp/vericrate-ci-catalog
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          out_dir = Path("/tmp/vericrate-ci-catalog")
+          for rel in ("catalog.json", "llms.txt", "sitemap.xml", ".well-known/vericrate.json"):
+              p = out_dir / rel
+              assert p.is_file() and p.stat().st_size > 0, f"Missing or empty build-catalog artifact: {p}"
+
+          fresh = json.loads((out_dir / "catalog.json").read_text(encoding="utf-8-sig"))
+          fallback = json.loads(Path("packages/mcp/catalog.fallback.json").read_text(encoding="utf-8-sig"))
+          assert isinstance(fresh.get("generated_at"), str) and fresh["generated_at"], "fresh catalog missing generated_at"
+          assert isinstance(fallback.get("generated_at"), str) and fallback["generated_at"], "fallback catalog missing generated_at"
+          fresh.pop("generated_at", None)
+          fallback.pop("generated_at", None)
+          assert fresh == fallback, (
+              "Committed packages/mcp/catalog.fallback.json is out of sync with fresh build-catalog output. "
+              "Refresh packages/mcp/catalog.fallback.json via vericrate build-catalog."
+          )
+          print(f"Verified build-catalog outputs and semantic parity with packages/mcp/catalog.fallback.json ({fresh['counts']['total']} items).")
+          PY
 
       - name: Run PreToolUse agent guard & clean-room boundary tests
         run: node --test tests/test_agent_guard.mjs
 
       - name: Run MCP discovery server stdio & boundary tests
         run: node --test tests/test_mcp_server.mjs
-
-      - name: Run MoR webhook & License Gate Worker end-to-end tests
-        run: node --test tests/test_worker.mjs
-
-      - name: Install and build Cloudflare Pages static app (packages/web)
-        working-directory: packages/web
-        run: |
-          npm ci
-          npm run build
-
-      - name: Run web linter, markdown security & local file-loader tests
-        run: node --test tests/test_web_security.mjs
-
-      - name: Verify required static endpoints exist in dist/
-        run: |
-          test -f packages/web/dist/index.html
-          test -f packages/web/dist/catalog.json
-          test -f packages/web/dist/llms.txt
-          test -f packages/web/dist/sitemap.xml
-          test -f packages/web/dist/robots.txt
-          test -f packages/web/dist/og-card.png
-          test -f packages/web/dist/og-card.svg
-          test -f packages/web/dist/.well-known/vericrate.json
-          test -f packages/web/dist/_redirects
-          test -f packages/web/dist/_headers
 
       - name: Test reusable 3-in-1 GitHub Action against pack (zero-error-financial-reconciler)
         id: action-pack

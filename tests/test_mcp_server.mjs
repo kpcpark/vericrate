@@ -7,10 +7,12 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  DEFAULT_CACHE_PATH,
   DEFAULT_CATALOG_PATH,
   DEFAULT_CATALOG_URL,
   DEFAULT_FALLBACK_CATALOG_PATH,
   SERVER_INFO,
+  defaultCachePathForUrl,
   handleToolCall,
   loadCatalog,
   parseCliArgs,
@@ -20,7 +22,7 @@ import {
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, "..");
 const serverPath = path.join(repoRoot, "packages", "mcp", "server.mjs");
-const catalogPath = path.join(repoRoot, "packages", "web", "public", "catalog.json");
+const catalogPath = DEFAULT_FALLBACK_CATALOG_PATH;
 
 function runStdioSession(messages, { args = [], env = { VERICRATE_CATALOG_PATH: catalogPath } } = {}) {
   return new Promise((resolve, reject) => {
@@ -28,6 +30,7 @@ function runStdioSession(messages, { args = [], env = { VERICRATE_CATALOG_PATH: 
     delete childEnv.VERICRATE_CATALOG_PATH;
     delete childEnv.VERICRATE_CATALOG_URL;
     delete childEnv.VERICRATE_CATALOG_CACHE_PATH;
+    delete childEnv.VERICRATE_CATALOG_FALLBACK_PATH;
     Object.assign(childEnv, env);
 
     const child = spawn(process.execPath, [serverPath, ...args], {
@@ -294,13 +297,26 @@ test("MCP discovery manifests (server.json, glama.json, smithery.yaml) match @ve
   const dockerfile = fs.readFileSync(path.join(repoRoot, "Dockerfile"), "utf-8");
   assert.match(dockerfile, /USER node/);
   assert.match(dockerfile, /ENTRYPOINT \["node", "\/app\/packages\/mcp\/server\.mjs"\]/);
-  assert.match(dockerfile, /packages\/mcp\/catalog\.fallback\.json/);
-  assert.match(dockerfile, /VERICRATE_CATALOG_FALLBACK_PATH=\/app\/packages\/mcp\/catalog\.fallback\.json/);
-  assert.match(dockerfile, /VERICRATE_CATALOG_CACHE_PATH=\/tmp\/vericrate-mcp\/catalog-cache\.json/);
+  assert.match(dockerfile, /COPY[^\n]*packages\/mcp\/catalog\.fallback\.json/);
+  assert.match(dockerfile, /ENV\s+NODE_ENV=production/);
+  assert.doesNotMatch(dockerfile, /VERICRATE_CATALOG_FALLBACK_PATH/);
+  assert.doesNotMatch(dockerfile, /VERICRATE_CATALOG_CACHE_PATH/);
 
+  assert.ok(typeof DEFAULT_CACHE_PATH === "string" && DEFAULT_CACHE_PATH.endsWith("catalog-cache.json"));
   assert.ok(Array.isArray(pkg.files) && pkg.files.includes("catalog.fallback.json"));
-  assert.equal(typeof DEFAULT_CATALOG_PATH, "string");
+  assert.equal(DEFAULT_CATALOG_PATH, DEFAULT_FALLBACK_CATALOG_PATH);
+  assert.equal(fs.existsSync(DEFAULT_CATALOG_PATH), true);
   assert.equal(fs.existsSync(DEFAULT_FALLBACK_CATALOG_PATH), true);
+  const prevCatalogEnv = process.env.VERICRATE_CATALOG_PATH;
+  delete process.env.VERICRATE_CATALOG_PATH;
+  try {
+    const defaultCatalog = loadCatalog();
+    assert.equal(defaultCatalog.counts.total, 41);
+  } finally {
+    if (prevCatalogEnv !== undefined) {
+      process.env.VERICRATE_CATALOG_PATH = prevCatalogEnv;
+    }
+  }
   assert.match(SERVER_INFO.version, /^\d+\.\d+\.\d+/);
 });
 
@@ -387,7 +403,7 @@ test("MCP resolveCatalog enforces remote-first -> writable cache -> bundled fall
     assert.equal(cliOpts.fallbackPath, "/app/packages/mcp/catalog.fallback.json");
 
     // 7. Empty-string env vars: VERICRATE_CATALOG_FALLBACK_PATH="" disables explicit override (fail-closed on custom URL),
-    //    and VERICRATE_CATALOG_CACHE_PATH="" falls back cleanly to DEFAULT_CACHE_PATH rather than cwd
+    //    and VERICRATE_CATALOG_CACHE_PATH="" falls back cleanly to URL-keyed default cache rather than cwd
     await assert.rejects(
       () =>
         resolveCatalog({
@@ -400,14 +416,156 @@ test("MCP resolveCatalog enforces remote-first -> writable cache -> bundled fall
         }),
       /no valid cache exists/
     );
-    const liveWithEmptyCacheEnv = await resolveCatalog({
-      fetchImpl: okFetch,
-      env: { VERICRATE_CATALOG_CACHE_PATH: "" },
-    });
-    assert.equal(liveWithEmptyCacheEnv.source, "remote");
-    assert.notEqual(liveWithEmptyCacheEnv.cachePath, process.cwd());
+    const defaultUrlCacheFile = defaultCachePathForUrl(DEFAULT_CATALOG_URL);
+    const existedBefore = fs.existsSync(defaultUrlCacheFile);
+    const prevBytes = existedBefore ? fs.readFileSync(defaultUrlCacheFile) : null;
+    try {
+      const liveWithEmptyCacheEnv = await resolveCatalog({
+        fetchImpl: okFetch,
+        env: { VERICRATE_CATALOG_CACHE_PATH: "" },
+      });
+      assert.equal(liveWithEmptyCacheEnv.source, "remote");
+      assert.notEqual(liveWithEmptyCacheEnv.cachePath, process.cwd());
+      assert.equal(liveWithEmptyCacheEnv.cachePath, path.resolve(defaultUrlCacheFile));
+      assert.match(path.basename(liveWithEmptyCacheEnv.cachePath), /^catalog-cache-[0-9a-f]{16}\.json$/);
+    } finally {
+      if (existedBefore && prevBytes !== null) {
+        fs.writeFileSync(defaultUrlCacheFile, prevBytes);
+      } else {
+        fs.rmSync(defaultUrlCacheFile, { force: true });
+      }
+    }
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("MCP default cache is URL-keyed (no cross-URL cache leakage) and container ENV stays fail-closed for custom URLs", async () => {
+  const fallbackDoc = loadCatalog(DEFAULT_FALLBACK_CATALOG_PATH);
+  const urlA = "https://catalog-a.test.invalid/catalog.json";
+  const urlANormalizedEquivalent = "https://CATALOG-A.TEST.INVALID:443/catalog.json";
+  const urlB = "https://catalog-b.test.invalid/catalog.json";
+  const cachePathA = defaultCachePathForUrl(urlA);
+  const cachePathB = defaultCachePathForUrl(urlB);
+  const cachePathDefault = defaultCachePathForUrl(DEFAULT_CATALOG_URL);
+
+  assert.notEqual(cachePathA, cachePathB);
+  assert.equal(cachePathA, defaultCachePathForUrl(urlANormalizedEquivalent));
+  assert.equal(cachePathDefault, defaultCachePathForUrl(""));
+  assert.equal(cachePathDefault, defaultCachePathForUrl("   "));
+  assert.match(path.basename(cachePathA), /^catalog-cache-[0-9a-f]{16}\.json$/);
+
+  const prevDefault = fs.existsSync(cachePathDefault) ? fs.readFileSync(cachePathDefault) : null;
+  fs.rmSync(cachePathA, { force: true });
+  fs.rmSync(cachePathB, { force: true });
+  fs.rmSync(cachePathDefault, { force: true });
+
+  const catalogA = {
+    ...fallbackDoc,
+    generated_at: "2026-12-23T01:02:03Z",
+  };
+  const failingFetch = async () => {
+    throw new Error("simulated unreachable endpoint");
+  };
+
+  try {
+    // 1. Populate default URL-keyed cache for URL A (no explicit --cache-path / env)
+    const liveA = await resolveCatalog({
+      catalogUrl: urlA,
+      fetchImpl: async (url) => {
+        assert.equal(url, urlA);
+        return { ok: true, status: 200, async json() { return catalogA; } };
+      },
+      env: { NODE_ENV: "production" },
+    });
+    assert.equal(liveA.source, "remote");
+    assert.equal(liveA.cachePath, path.resolve(cachePathA));
+    assert.equal(fs.existsSync(cachePathA), true);
+
+    // 2. Normalized-equivalent URL A hits URL A's cache when offline
+    const cachedA = await resolveCatalog({
+      catalogUrl: urlANormalizedEquivalent,
+      fetchImpl: failingFetch,
+      env: { NODE_ENV: "production" },
+    });
+    assert.equal(cachedA.source, "cache");
+    assert.equal(cachedA.catalog.generated_at, "2026-12-23T01:02:03Z");
+
+    // 3. Unreachable custom URL B MUST NOT read URL A's cache or bundled fallback -> FAIL-CLOSED
+    await assert.rejects(
+      () =>
+        resolveCatalog({
+          catalogUrl: urlB,
+          fetchImpl: failingFetch,
+          env: { NODE_ENV: "production" },
+        }),
+      /no valid cache exists/
+    );
+
+    // 4. Container-like ENV (NODE_ENV=production only, no baked fallback/cache env):
+    //    - Default URL offline + uncached -> automatically uses bundled catalog.fallback.json
+    const defaultOffline = await resolveCatalog({
+      fetchImpl: failingFetch,
+      env: { NODE_ENV: "production" },
+    });
+    assert.equal(defaultOffline.source, "bundled-fallback");
+    assert.equal(defaultOffline.location, path.resolve(DEFAULT_FALLBACK_CATALOG_PATH));
+
+    //    - Populating default URL cache still does NOT leak into unreachable custom VERICRATE_CATALOG_URL
+    await resolveCatalog({
+      fetchImpl: async () => ({ ok: true, status: 200, async json() { return catalogA; } }),
+      env: { NODE_ENV: "production" },
+    });
+    assert.equal(fs.existsSync(cachePathDefault), true);
+    await assert.rejects(
+      () =>
+        resolveCatalog({
+          fetchImpl: failingFetch,
+          env: {
+            NODE_ENV: "production",
+            VERICRATE_CATALOG_URL: urlB,
+          },
+        }),
+      /no valid cache exists/
+    );
+
+    // 5. Real CLI stdio subprocess with container-like ENV (NODE_ENV=production, no --cache-path / fallback env):
+    //    Populating URL-keyed default cache from live mock A does NOT leak into failing mock B
+    const liveMockA = await startCatalogMockServer(JSON.stringify(catalogA), 200);
+    const failMockB = await startCatalogMockServer("{}", 503);
+    const cliCacheA = defaultCachePathForUrl(liveMockA.url);
+    const cliCacheB = defaultCachePathForUrl(failMockB.url);
+    try {
+      const { responses } = await runStdioSession(
+        [{ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "search_vericrate", arguments: { limit: 1 } } }],
+        { env: { NODE_ENV: "production", VERICRATE_CATALOG_URL: liveMockA.url } }
+      );
+      assert.equal(responses.length, 1);
+      assert.equal(fs.existsSync(cliCacheA), true);
+      assert.equal(fs.existsSync(cliCacheB), false);
+
+      await assert.rejects(
+        () =>
+          runStdioSession(
+            [{ jsonrpc: "2.0", id: 1, method: "ping" }],
+            { env: { NODE_ENV: "production", VERICRATE_CATALOG_URL: failMockB.url } }
+          ),
+        /no valid cache exists/
+      );
+    } finally {
+      await liveMockA.close();
+      await failMockB.close();
+      fs.rmSync(cliCacheA, { force: true });
+      fs.rmSync(cliCacheB, { force: true });
+    }
+  } finally {
+    fs.rmSync(cachePathA, { force: true });
+    fs.rmSync(cachePathB, { force: true });
+    if (prevDefault !== null) {
+      fs.writeFileSync(cachePathDefault, prevDefault);
+    } else {
+      fs.rmSync(cachePathDefault, { force: true });
+    }
   }
 });
 

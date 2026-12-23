@@ -131,15 +131,17 @@ Target mount layouts:
 - **Antigravity:** `.agents/skills/<slug>/SKILL.md` + `verify.py` + `examples/`
 - **MCP:** `.vericrate/mcp-config.json` (ready to paste into `.mcp.json` or `.cursor/mcp.json`)
 
-### 3. Build Catalog & Static Web App (`$0/month` Cloudflare Pages)
+### 3. Build Static Catalog & Machine Endpoints (`vericrate build-catalog`)
 
 ```bash
-# Rebuild catalog.json, receipts/*.json, badge/*.svg, llms.txt, sitemap.xml, .well-known/vericrate.json
-PYTHONPATH=packages/cli python -m vericrate_cli build-catalog --root . --out packages/web/public
+# Build catalog.json, receipts/*.json, badge/*.svg, llms.txt, sitemap.xml, .well-known/vericrate.json -> dist/public/
+PYTHONPATH=packages/cli python -m vericrate_cli build-catalog --root . --out dist/public
 
-# Build static web bundle -> packages/web/dist/
-cd packages/web && npm run build
+# Optional: merge additional local pack directories via repeatable --extra-packs-dir
+PYTHONPATH=packages/cli python -m vericrate_cli build-catalog --root . --extra-packs-dir ./my-extra-packs --out dist/public
 ```
+
+The hosted web catalog & browser Tier 0 linter is served at https://vericrate.pages.dev (deployed separately from this minimal MIT open-core repository). After updating `/registry` or `/library`, refresh the bundled offline snapshot at `packages/mcp/catalog.fallback.json` from `dist/public/catalog.json` so CI semantic parity checks stay green.
 
 ### 4. Connect the Read-Only MCP Discovery Server (`@vericrate/mcp`)
 
@@ -198,7 +200,7 @@ vericrate/
 ├── .github/
 │   ├── ISSUE_TEMPLATE/               # Structured forms for /library, /registry, and /wanted
 │   └── workflows/
-│       ├── ci.yml                    # Automated CI verification, Action test & web build pipeline
+│       ├── ci.yml                    # Automated CI verification, Action test & fallback catalog parity
 │       ├── pr-submission-verify.yml  # Safe read-only PR auto-verifier for /packs and /registry
 │       ├── release.yml               # Zero-secret 4-channel v* release (GitHub, PyPI, npm, MCP Registry)
 │       └── tier2-oidc-showcase.yml   # Live Tier 2 Lean 4 kernel + GitHub OIDC attestation showcase
@@ -207,14 +209,11 @@ vericrate/
 ├── schemas/verified-item.schema.json # VerifiedItem v1 JSON Schema (Draft 2020-12)
 ├── packages/
 │   ├── cli/                          # 5-mode checker, list/info/add/remove manager, PR verifier, catalog builder
-│   ├── mcp/                          # Zero-dependency read-only MCP discovery server (@vericrate/mcp)
-│   ├── web/                          # Static catalog & workbench web app (Vite + TypeScript -> Cloudflare Pages)
-│   └── worker/                       # Optional non-custodial Cloudflare Worker reference implementation
+│   └── mcp/                          # Zero-dependency read-only MCP discovery server (@vericrate/mcp + catalog.fallback.json)
 ├── registry/                         # 29 commit-pinned public MIT Lean 4 formalizations
 ├── packs/                            # 12 production audit-ready AI packs (English seed catalog; community packs in any language welcome via PR)
 ├── scripts/                          # Clean-room distribution & badge automation scripts
-├── tests/                            # Python CLI, adversarial security, Action, Node MCP & Worker tests
-└── wrangler.toml                     # Cloudflare Pages build configuration ($0/month)
+└── tests/                            # Python CLI, adversarial security, Action, guard & Node MCP tests
 ```
 
 ---

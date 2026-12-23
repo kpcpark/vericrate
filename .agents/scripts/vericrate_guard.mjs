@@ -13,10 +13,11 @@
  *       signing secret assignments). Synthetic fixtures in tests/test_adversarial_security.py and
  *       packs/<slug>/examples/fail_* are exempt from non-token-prefix checks only (real token
  *       prefixes are never allowlisted).
- *   (b) Block writing/copying/staging gated bundle artifacts (tmp/*-bundle.json or gated payloads)
- *       into packages/web/public/packs/.
+ *   (b) Block writing/copying/staging gated bundle artifacts (tmp/*-bundle.json, latest.json,
+ *       "gated": true, or packaged R2 envelopes) into packs/, dist/public/packs/, or
+ *       packages/web/public/packs/.
  *   (c) Block destructive recursive deletion of packages/, packs/, registry/, schemas/, tests/, docs/.
- *   (d) Block `git tag v*` if the 9 version fields across the 8 release.yml files do not match
+ *   (d) Block `git tag v*` if the 7 version fields across the 6 release.yml files do not match
  *       each other and the tag.
  *   (e) Block `git commit` if repo user.email differs from 362097895+kpcpark@users.noreply.github.com.
  *   (f) Block force-staging/committing .agents/local/.
@@ -114,7 +115,7 @@ function resolveRepoRoot(payload) {
   for (const cand of candidates) {
     const abs = path.resolve(cand);
     if (fs.existsSync(abs)) {
-      // If cand is a subdirectory inside a git repo (e.g. packages/web), walk up up to 4 levels.
+      // If cand is a subdirectory inside a git repo (e.g. packages/cli), walk up up to 4 levels.
       let cur = abs;
       for (let i = 0; i < 4; i += 1) {
         if (
@@ -161,6 +162,28 @@ function isSensitiveFilePath(filePath) {
   if (ALLOWED_ENV_TEMPLATES.has(base)) return false;
   if (base === ".env" || base.startsWith(".env.")) return true;
   if (base.endsWith(".pem") || base.endsWith(".key") || base.endsWith(".p12")) return true;
+  return false;
+}
+
+function isPublicPackOrExportPath(relLower) {
+  const norm = String(relLower || "").replace(/^\.\//, "");
+  return (
+    norm.startsWith("packs/") ||
+    norm.startsWith("dist/public/packs/") ||
+    norm.startsWith("packages/web/public/packs/")
+  );
+}
+
+function isGatedBundleArtifactPath(relLower) {
+  const norm = String(relLower || "").replace(/^\.\//, "");
+  const base = path.posix.basename(norm);
+  if (norm.startsWith("tmp/") && base.endsWith("-bundle.json")) return true;
+  if (
+    isPublicPackOrExportPath(norm) &&
+    (base.endsWith("-bundle.json") || base === "latest.json")
+  ) {
+    return true;
+  }
   return false;
 }
 
@@ -454,16 +477,6 @@ export function readReleaseVersions(repoRoot) {
       extract: (txt) => /version:\s*"([^"]+)"/.exec(txt)?.[1] ?? null,
     },
     {
-      key: "packages/web/package.json",
-      file: "packages/web/package.json",
-      extract: (txt) => JSON.parse(txt.replace(/^\uFEFF/, "")).version ?? null,
-    },
-    {
-      key: "packages/worker/package.json",
-      file: "packages/worker/package.json",
-      extract: (txt) => JSON.parse(txt.replace(/^\uFEFF/, "")).version ?? null,
-    },
-    {
       key: "server.json (version)",
       file: "server.json",
       extract: (txt) => JSON.parse(txt.replace(/^\uFEFF/, "")).version ?? null,
@@ -519,18 +532,26 @@ function checkGitTagVersionParity(subArgs, gitDir) {
     "--format",
   ]);
 
+  const combinedValueShortFlagRe = /^-[A-EG-Za-ln-tv-z]*[mFu]$/;
+  let endOfOpts = false;
   let positional = [];
   for (let i = 0; i < subArgs.length; i += 1) {
     const arg = subArgs[i];
-    if (nonCreatingFlags.has(arg)) return null;
-    if (arg.startsWith("--list") || arg.startsWith("--sort=") || arg.startsWith("--delete")) {
-      return null;
+    if (!endOfOpts) {
+      if (arg === "--") {
+        endOfOpts = true;
+        continue;
+      }
+      if (nonCreatingFlags.has(arg)) return null;
+      if (arg.startsWith("--list") || arg.startsWith("--sort=") || arg.startsWith("--delete")) {
+        return null;
+      }
+      if (valueFlags.has(arg) || combinedValueShortFlagRe.test(arg)) {
+        i += 1;
+        continue;
+      }
+      if (arg.startsWith("-")) continue;
     }
-    if (valueFlags.has(arg)) {
-      i += 1;
-      continue;
-    }
-    if (arg.startsWith("-")) continue;
     positional.push(arg);
   }
 
@@ -549,7 +570,7 @@ function checkGitTagVersionParity(subArgs, gitDir) {
     .map(([k, v]) => `${k}=${v}`);
 
   if (mismatched.length > 0) {
-    return `[version-parity] Refusing git tag ${tagName}: expected all 9 fields across 8 files to equal ${expectedVer}, mismatches: ${mismatched.join(", ")}.`;
+    return `[version-parity] Refusing git tag ${tagName}: expected all 7 fields across 6 files to equal ${expectedVer}, mismatches: ${mismatched.join(", ")}.`;
   }
   return null;
 }
@@ -570,7 +591,7 @@ function getStagedFiles(gitDir) {
   }
 }
 
-function extractGitCommitPathspecs(subArgs) {
+function extractGitCommitArgs(subArgs) {
   const valueFlags = new Set([
     "-m",
     "--message",
@@ -588,8 +609,15 @@ function extractGitCommitPathspecs(subArgs) {
     "--template",
     "--cleanup",
     "--trailer",
+    "--pathspec-from-file",
   ]);
+  const fileValueFlags = new Set(["-F", "--file", "-t", "--template", "--pathspec-from-file"]);
+  // Only actual `git commit` boolean short flags may precede value-taking [mFCct]
+  // so attached optional-value flags like `-S<keyid>` or `-u<mode>` never swallow pathspecs.
+  const combinedValueShortFlagRe = /^-[aeinopqsvz]*([mFCct])$/;
+  const attachedFileShortFlagRe = /^-[aeinopqsvz]*[Ft](.+)$/;
   const pathspecs = [];
+  const fileValues = [];
   let afterDoubleDash = false;
   for (let i = 0; i < subArgs.length; i += 1) {
     const arg = subArgs[i];
@@ -601,14 +629,39 @@ function extractGitCommitPathspecs(subArgs) {
       afterDoubleDash = true;
       continue;
     }
-    if (valueFlags.has(arg)) {
+    const combMatch = combinedValueShortFlagRe.exec(arg);
+    if (valueFlags.has(arg) || combMatch) {
+      const nextVal = i + 1 < subArgs.length ? subArgs[i + 1] : null;
+      if (
+        nextVal !== null &&
+        (fileValueFlags.has(arg) || (combMatch && (combMatch[1] === "F" || combMatch[1] === "t")))
+      ) {
+        fileValues.push(nextVal);
+      }
       i += 1;
+      continue;
+    }
+    if (arg.startsWith("--file=")) {
+      fileValues.push(arg.slice("--file=".length));
+      continue;
+    }
+    if (arg.startsWith("--template=")) {
+      fileValues.push(arg.slice("--template=".length));
+      continue;
+    }
+    if (arg.startsWith("--pathspec-from-file=")) {
+      fileValues.push(arg.slice("--pathspec-from-file=".length));
+      continue;
+    }
+    const attachedFileMatch = attachedFileShortFlagRe.exec(arg);
+    if (attachedFileMatch) {
+      fileValues.push(attachedFileMatch[1]);
       continue;
     }
     if (arg.startsWith("-")) continue;
     pathspecs.push(arg);
   }
-  return pathspecs;
+  return { pathspecs, fileValues };
 }
 
 function checkGitCommitRules(gitCmd, repoRoot) {
@@ -657,15 +710,28 @@ function checkGitCommitRules(gitCmd, repoRoot) {
     return `[git-email] Refusing git commit: git user.email is '${emailToCheck}' (expected '${EXPECTED_GIT_EMAIL}').`;
   }
 
-  // 4. Inspect explicit pathspec arguments (skipping -m/--message values) and staged index
-  const pathspecs = extractGitCommitPathspecs(gitCmd.subArgs);
+  // 4. Inspect file-reading options (-F/--file/-t/--template/--pathspec-from-file), explicit pathspecs, and staged index
+  const { pathspecs, fileValues } = extractGitCommitArgs(gitCmd.subArgs);
+  for (const fileArg of fileValues) {
+    if (isSensitiveFilePath(fileArg)) {
+      return `[secrets-file] Refusing git commit reading sensitive file '${fileArg}'.`;
+    }
+  }
   for (const arg of pathspecs) {
-    const posix = toPosix(arg).toLowerCase();
-    if (posix.includes(".agents/local")) {
+    const posix = toPosix(arg).replace(/^(?:\.\/)+/, "").toLowerCase();
+    const relPosix = toRepoRelativePosix(arg, gitDir).replace(/^(?:\.\/)+/, "").toLowerCase();
+    if (
+      posix.includes(".agents/local") ||
+      relPosix === ".agents/local" ||
+      relPosix.startsWith(".agents/local/")
+    ) {
       return "[local-only-path] Refusing git commit referencing .agents/local/.";
     }
     if (isSensitiveFilePath(arg)) {
       return `[secrets-file] Refusing git commit referencing sensitive file '${arg}'.`;
+    }
+    if (isGatedBundleArtifactPath(posix) || isGatedBundleArtifactPath(relPosix)) {
+      return `[gated-payload] Refusing git commit referencing gated bundle artifact '${arg}'.`;
     }
   }
 
@@ -678,11 +744,7 @@ function checkGitCommitRules(gitCmd, repoRoot) {
     if (isSensitiveFilePath(rel)) {
       return `[secrets-file] Refusing git commit: staged file '${rel}' is a sensitive credential/key file.`;
     }
-    if (
-      (low.startsWith("packages/web/public/packs/") &&
-        (low.endsWith("-bundle.json") || path.posix.basename(low) === "latest.json")) ||
-      (low.startsWith("tmp/") && low.endsWith("-bundle.json"))
-    ) {
+    if (isGatedBundleArtifactPath(low)) {
       return `[gated-payload] Refusing git commit: staged file '${rel}' is a gated bundle artifact.`;
     }
   }
@@ -690,7 +752,10 @@ function checkGitCommitRules(gitCmd, repoRoot) {
   return null;
 }
 
-function checkGitAddRules(gitCmd) {
+function checkGitAddRules(gitCmd, repoRoot) {
+  const gitDir = gitCmd.gitDirOverride
+    ? path.resolve(repoRoot, gitCmd.gitDirOverride)
+    : repoRoot;
   const hasForce = gitCmd.subArgs.some((a) => {
     if (a === "--force") return true;
     return /^-[A-Za-z]*f[A-Za-z]*$/.test(a);
@@ -705,16 +770,26 @@ function checkGitAddRules(gitCmd) {
   }
 
   for (const arg of gitCmd.subArgs) {
-    const posix = toPosix(arg).replace(/^\.\//, "").replace(/\/+$/, "");
+    const posix = toPosix(arg).replace(/^(?:\.\/)+/, "").replace(/\/+$/, "");
     const low = posix.toLowerCase();
+    const relLow = arg.startsWith("-")
+      ? ""
+      : toRepoRelativePosix(arg, gitDir).replace(/^(?:\.\/)+/, "").replace(/\/+$/, "").toLowerCase();
 
-    if (low === ".agents/local" || low.startsWith(".agents/local/") || low.includes("/.agents/local")) {
+    if (
+      low === ".agents/local" ||
+      low.startsWith(".agents/local/") ||
+      low.includes("/.agents/local") ||
+      relLow === ".agents/local" ||
+      relLow.startsWith(".agents/local/")
+    ) {
       return "[local-only-path] Refusing git add targeting .agents/local/ (local-only, gitignored).";
     }
     if (
       hasForce &&
       (low === ".agents" ||
         low.startsWith(".agents/*") ||
+        relLow === ".agents" ||
         low === "." ||
         low === "-a" ||
         low === "--all" ||
@@ -725,11 +800,7 @@ function checkGitAddRules(gitCmd) {
     if (isSensitiveFilePath(arg)) {
       return `[secrets-file] Refusing git add targeting sensitive credential/key file '${arg}'.`;
     }
-    if (
-      (low.startsWith("packages/web/public/packs/") &&
-        (low.endsWith("-bundle.json") || path.posix.basename(low) === "latest.json")) ||
-      (low.startsWith("tmp/") && low.endsWith("-bundle.json"))
-    ) {
+    if (isGatedBundleArtifactPath(low) || (relLow && isGatedBundleArtifactPath(relLow))) {
       return `[gated-payload] Refusing git add targeting gated bundle artifact '${arg}'.`;
     }
   }
@@ -900,23 +971,112 @@ function checkSensitiveFileCommand(segment, tokens) {
   return null;
 }
 
-function checkGatedBundleCommand(segment) {
-  const posixSeg = toPosix(segment).toLowerCase();
-  const touchesPublicPacks = posixSeg.includes("packages/web/public/packs");
-  const touchesPublicDir = posixSeg.includes("packages/web/public");
-
+function checkGatedBundleCommand(segment, tokens = []) {
+  // Delegate git subcommands to dedicated Rule (b)/(d)/(e)/(f) handlers so commit/tag prose does not false-positive
+  const gitCmd = parseGitSubcommand(tokens);
   if (
-    touchesPublicPacks &&
-    (posixSeg.includes("-bundle.json") ||
-      posixSeg.includes("vericrate-gated-bundles") ||
-      posixSeg.includes("package-bundle.mjs") ||
-      posixSeg.includes("latest.json"))
+    gitCmd &&
+    (gitCmd.subcommand === "commit" ||
+      gitCmd.subcommand === "tag" ||
+      gitCmd.subcommand === "add" ||
+      gitCmd.subcommand === "stage")
   ) {
-    return "[gated-payload] Refusing shell command writing/copying gated bundle artifacts into packages/web/public/packs/.";
+    return null;
   }
 
-  if (posixSeg.includes("package-bundle.mjs") && touchesPublicDir) {
-    return "[gated-payload] Refusing package-bundle.mjs output targeting packages/web/public/.";
+  const posixSeg = toPosix(segment).toLowerCase();
+  const normTokens = tokens.map((t) =>
+    toPosix(t)
+      .trim()
+      .replace(/^["']|["']$/g, "")
+      .replace(/^[0-9]*[<>]+/, "")
+      .replace(/^\.\//, "")
+      .toLowerCase()
+  );
+
+  const pkgScriptIdx = normTokens.findIndex(
+    (t) => t === "package-bundle.mjs" || t.endsWith("/package-bundle.mjs")
+  );
+  if (pkgScriptIdx !== -1 || posixSeg.includes("package-bundle.mjs")) {
+    const after = pkgScriptIdx !== -1 ? normTokens.slice(pkgScriptIdx + 1) : normTokens;
+    const positionals = [];
+    const outputCandidates = [];
+    for (let i = 0; i < after.length; i += 1) {
+      const tok = after[i];
+      if (tok === "--out" || tok === "-o" || tok === "--output") {
+        if (i + 1 < after.length) {
+          outputCandidates.push(after[i + 1]);
+          i += 1;
+        }
+        continue;
+      }
+      if (
+        tok.startsWith("--out=") ||
+        tok.startsWith("--output=") ||
+        tok.startsWith("--out:") ||
+        tok.startsWith("--output:") ||
+        tok.startsWith("-o=") ||
+        tok.startsWith("-o:")
+      ) {
+        const sepIdx = Math.min(
+          tok.includes("=") ? tok.indexOf("=") : Infinity,
+          tok.includes(":") ? tok.indexOf(":") : Infinity
+        );
+        outputCandidates.push(tok.slice(sepIdx + 1));
+        continue;
+      }
+      if (tok.startsWith("-")) continue;
+      positionals.push(tok);
+    }
+    // In `package-bundle.mjs <packDir> <outPath>`, positionals[0] is input packDir; positionals[1+] are outputs
+    for (const p of positionals.slice(1)) {
+      outputCandidates.push(p);
+    }
+    for (const rawOutTok of outputCandidates) {
+      const outTok = rawOutTok.replace(/^(?:\.\/)+/, "").replace(/\/+$/, "");
+      if (
+        outTok.includes("packages/web/public") ||
+        outTok.includes("dist/public") ||
+        outTok === "packs" ||
+        outTok.startsWith("packs/") ||
+        outTok.includes("/packs/") ||
+        outTok.endsWith("/packs")
+      ) {
+        return "[gated-payload] Refusing package-bundle.mjs output targeting public pack or static export directories.";
+      }
+    }
+    return null;
+  }
+
+  const gatedTrueRe = /(?:^|[\s{,(\["'`\\])gated(?:\\|`)?["']?\s*:\s*true\b/i;
+  const hasBundleIndicator =
+    posixSeg.includes("-bundle.json") ||
+    posixSeg.includes("vericrate-gated-bundles") ||
+    posixSeg.includes("latest.json") ||
+    gatedTrueRe.test(segment) ||
+    gatedTrueRe.test(tokens.join(" "));
+  if (!hasBundleIndicator) return null;
+
+  const inlinePublicPacksRe = /(?:^|[\s"'`=(:<>\\/,\[])packs(?:[/\\]|$|[\s"'`),;>|&\]])/i;
+  const touchesPublicPacks =
+    posixSeg.includes("packages/web/public/packs") ||
+    posixSeg.includes("dist/public/packs") ||
+    inlinePublicPacksRe.test(segment) ||
+    normTokens.some((t) => {
+      const stripped = t
+        .replace(/^-[a-z0-9_-]+[:=]/, "")
+        .replace(/^(?:\.\/)+/, "")
+        .replace(/\/+$/, "");
+      return (
+        stripped === "packs" ||
+        stripped.startsWith("packs/") ||
+        stripped.includes("/packs/") ||
+        stripped.endsWith("/packs")
+      );
+    });
+
+  if (touchesPublicPacks) {
+    return "[gated-payload] Refusing shell command writing/copying gated bundle artifacts into public pack directories.";
   }
 
   return null;
@@ -933,12 +1093,12 @@ function evaluateFileEdit(args, repoRoot, blocklist) {
     return deny(`[secrets-file] Refusing to write or edit sensitive file '${rawTarget}'.`);
   }
 
-  // Rule (b): Block writing gated bundles or gated payloads into packages/web/public/packs/
-  if (normRelLower.startsWith("packages/web/public/packs/")) {
+  // Rule (b): Block writing gated bundles or gated payloads into packs/, dist/public/packs/, or packages/web/public/packs/
+  if (isPublicPackOrExportPath(normRelLower)) {
     const base = path.posix.basename(normRelLower);
     if (base.endsWith("-bundle.json") || base === "latest.json") {
       return deny(
-        `[gated-payload] Refusing to write gated bundle artifact '${relPosix}' into packages/web/public/packs/.`
+        `[gated-payload] Refusing to write gated bundle artifact '${relPosix}' into public pack directory.`
       );
     }
     for (const text of segments) {
@@ -1009,8 +1169,8 @@ function evaluateRunCommand(args, repoRoot, blocklist) {
     const sensErr = checkSensitiveFileCommand(seg, tokens);
     if (sensErr) return deny(sensErr);
 
-    // Rule (b): Gated bundle write/copy into packages/web/public/packs/
-    const gatedErr = checkGatedBundleCommand(seg);
+    // Rule (b): Gated bundle write/copy into packs/, dist/public/packs/, or packages/web/public/packs/
+    const gatedErr = checkGatedBundleCommand(seg, tokens);
     if (gatedErr) return deny(gatedErr);
 
     // Rule (c): Destructive recursive deletion of protected directories
@@ -1021,7 +1181,7 @@ function evaluateRunCommand(args, repoRoot, blocklist) {
     const gitCmd = parseGitSubcommand(tokens);
     if (gitCmd) {
       if (gitCmd.subcommand === "add" || gitCmd.subcommand === "stage") {
-        const addErr = checkGitAddRules(gitCmd);
+        const addErr = checkGitAddRules(gitCmd, repoRoot);
         if (addErr) return deny(addErr);
       } else if (gitCmd.subcommand === "commit") {
         const commitErr = checkGitCommitRules(gitCmd, repoRoot);

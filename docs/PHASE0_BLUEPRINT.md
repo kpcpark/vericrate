@@ -1,5 +1,7 @@
 # VeriCrate Phase 0 Technical Blueprint (`docs/PHASE0_BLUEPRINT.md`)
 
+> **Historical Architecture Archive:** This blueprint documents the original Phase 0 design. The public `kpcpark/vericrate` repository now focuses on the minimal MIT open-core (`packages/cli`, `packages/mcp`, `schemas/`, `action.yml`, 29 `/registry` specs, and 12 free `/library` packs), while the Cloudflare Pages web app (`https://vericrate.pages.dev`) and License Gate Worker (`https://vericrate-gate.kpcpark.workers.dev`) are deployed separately.
+>
 > **Goal:** Ship a live, `$0/month`, zero-friction **Phase 0** release of **VeriCrate** (`vericrate`) — combining a verified formal-spec registry (`/registry`), an audit-ready AI agent manual/skill pack library (`/library`), a 3-in-1 60-second pre-flight diagnostic CLI, a 5-target agent installer, and a read-only MCP discovery server — with minimal manual user actions.
 
 ---
@@ -119,6 +121,6 @@ Everything in Milestones 1–4 is automated by the agent. The user only performs
 
 | # | Timing | User Action | Why Manual |
 | :---: | :--- | :--- | :--- |
-| 1 | Start | Open `C:\Users\pc\Downloads\vericrate` in Antigravity and start a fresh conversation | Switches active workspace to load `vericrate/AGENTS.md` cleanly |
+| 1 | Start | Open the local `vericrate/` repository clone in Antigravity and start a fresh conversation | Switches active workspace to load `vericrate/AGENTS.md` cleanly |
 | 2 | Before Push | Create empty GitHub repo `kpcpark/vericrate` (1 click) | GitHub account authorization |
 | 3 | Live Deploy | Connect `kpcpark/vericrate` in Cloudflare Pages dashboard (1 OAuth click) | Cloudflare free-tier OAuth; subsequent `git push` deploys automatically |

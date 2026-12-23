@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import {
   EXPECTED_GIT_EMAIL,
   evaluateToolUse,
+  readReleaseVersions,
 } from "../.agents/scripts/vericrate_guard.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -46,14 +47,6 @@ function writeReleaseManifests(rootDir, version = "0.2.3", overrides = {}) {
   write(
     "packages/mcp/server.mjs",
     `export const SERVER_INFO = {\n  name: "vericrate-mcp",\n  version: "${v("mcpServer")}",\n};\n`
-  );
-  write(
-    "packages/web/package.json",
-    JSON.stringify({ name: "@vericrate/web", version: v("webPkg") }, null, 2)
-  );
-  write(
-    "packages/worker/package.json",
-    JSON.stringify({ name: "@vericrate/worker", version: v("workerPkg") }, null, 2)
   );
   write(
     "server.json",
@@ -313,7 +306,7 @@ test("Rule (a): blocks live signing secret assignments in normal files, allows s
     });
     assert.equal(placeholderRes.decision, "allow");
 
-    // Unquoted JS/TS variable reference in object literal (like tests/test_worker.mjs) must be allowed
+    // Unquoted JS/TS variable reference in object literal must be allowed
     const jsIdentRes = evaluateToolUse({
       workspacePaths: [tmp],
       toolCall: {
@@ -333,68 +326,131 @@ test("Rule (a): blocks live signing secret assignments in normal files, allows s
 // ---------------------------------------------------------------------------
 // 3. Rule (b): Public Spec / Gated Payload Separation
 // ---------------------------------------------------------------------------
-test("Rule (b): blocks writing/copying/staging gated bundles into packages/web/public/packs/", () => {
+test("Rule (b): blocks writing/copying/staging gated bundles into packs/, dist/public/packs/, and packages/web/public/packs/", () => {
   const tmp = makeTempDir();
   try {
-    const writeBundleRes = evaluateToolUse({
-      workspacePaths: [tmp],
-      toolCall: {
-        name: "write_file",
-        args: {
-          Path: path.join(tmp, "packages/web/public/packs/pro-pack/pro-pack-bundle.json"),
-          Content: `{"pack_id":"pro-pack"}`,
+    for (const prefix of ["packs/pro-pack", "dist/public/packs/pro-pack", "packages/web/public/packs/pro-pack"]) {
+      const writeBundleRes = evaluateToolUse({
+        workspacePaths: [tmp],
+        toolCall: {
+          name: "write_file",
+          args: {
+            Path: path.join(tmp, `${prefix}/pro-pack-bundle.json`),
+            Content: `{"pack_id":"pro-pack"}`,
+          },
         },
-      },
-    });
-    assert.equal(writeBundleRes.decision, "deny");
+      });
+      assert.equal(writeBundleRes.decision, "deny", `Expected deny for bundle write under ${prefix}`);
 
-    const writeGatedFlagRes = evaluateToolUse({
-      workspacePaths: [tmp],
-      toolCall: {
-        name: "write_file",
-        args: {
-          Path: path.join(tmp, "packages/web/public/packs/pro-pack/vericrate.json"),
-          Content: JSON.stringify({ id: "pro-pack", payload: { gated: true } }),
+      const writeGatedFlagRes = evaluateToolUse({
+        workspacePaths: [tmp],
+        toolCall: {
+          name: "write_file",
+          args: {
+            Path: path.join(tmp, `${prefix}/vericrate.json`),
+            Content: JSON.stringify({ id: "pro-pack", payload: { gated: true } }),
+          },
         },
-      },
-    });
-    assert.equal(writeGatedFlagRes.decision, "deny");
+      });
+      assert.equal(writeGatedFlagRes.decision, "deny", `Expected deny for gated:true under ${prefix}`);
 
-    const copyCmdRes = evaluateToolUse({
-      workspacePaths: [tmp],
-      toolCall: {
-        name: "run_command",
-        args: {
-          CommandLine: "Copy-Item tmp\\pro-pack-bundle.json packages\\web\\public\\packs\\pro-pack\\",
+      const gitAddRes = evaluateToolUse({
+        workspacePaths: [tmp],
+        toolCall: {
+          name: "run_command",
+          args: { CommandLine: `git add ${prefix}/pro-pack-bundle.json` },
         },
-      },
-    });
-    assert.equal(copyCmdRes.decision, "deny");
+      });
+      assert.equal(gitAddRes.decision, "deny", `Expected deny for git add under ${prefix}`);
+    }
 
-    const pkgOutPublicRes = evaluateToolUse({
-      workspacePaths: [tmp],
-      toolCall: {
-        name: "run_command",
-        args: {
-          CommandLine:
-            "node packages/worker/scripts/package-bundle.mjs packs/demo packages/web/public/packs/demo/latest.json",
-        },
-      },
-    });
-    assert.equal(pkgOutPublicRes.decision, "deny");
+    for (const cmd of [
+      "Copy-Item tmp\\pro-pack-bundle.json packages\\web\\public\\packs\\pro-pack\\",
+      "Copy-Item tmp\\pro-pack-bundle.json dist\\public\\packs\\pro-pack\\",
+      "Copy-Item tmp\\pro-pack-bundle.json packs\\pro-pack\\",
+      "Copy-Item tmp\\pro-pack-bundle.json -Destination:packs\\pro-pack\\",
+      "cat tmp/pro-pack-bundle.json >packs/pro-pack/pro-pack-bundle.json",
+      `node -e "require('fs').copyFileSync('tmp/pro-bundle.json', 'packs/pro/pro-bundle.json')"`,
+      `python -c "import shutil; shutil.copy('tmp/pro-bundle.json', 'packs/pro/pro-bundle.json')"`,
+      `Set-Content -Path:packs\\pro\\vericrate.json -Value '{"gated": true}'`,
+      `Set-Content -Path:packs\\pro\\vericrate.json -Value "{\`"gated\`": true}"`,
+      `node -e "require('fs').writeFileSync('packs/pro/vericrate.json', '{\\"gated\\": true}')"`,
+      `node -e "require('fs').writeFileSync('packs/pro/vericrate.json', JSON.stringify({payload:{gated: true}}))"`,
+      `python -c "open('packs/pro/vericrate.json', 'w').write('{\\"payload\\":{\\"gated\\":true}}')"`,
+      `python -c "import json; open('packs/pro/vericrate.json', 'w').write(json.dumps({'gated': True}))"`,
+      "node -e \"require('fs').copyFileSync('tmp/pro-bundle.json', `packs/pro/pro-bundle.json`)\"",
+      "node -e \"const p = require('path'); require('fs').copyFileSync('tmp/pro-bundle.json', p.join(`packs`, `pro`, `pro-bundle.json`))\"",
+      "node packages/worker/scripts/package-bundle.mjs packs/demo packages/web/public/packs/demo/latest.json",
+      "node packages/worker/scripts/package-bundle.mjs packs/demo dist/public/packs/demo/latest.json",
+      "node packages/worker/scripts/package-bundle.mjs packs/demo packs/demo/demo-bundle.json",
+      "node packages/worker/scripts/package-bundle.mjs packs/demo --out:packs/demo/demo-bundle.json",
+      "node packages/worker/scripts/package-bundle.mjs packs/demo -o=packs/demo/demo-bundle.json",
+      "node packages/worker/scripts/package-bundle.mjs packs/demo --out:./packs",
+      `node packages/worker/scripts/package-bundle.mjs packs/demo "${path.join(tmp, "packs")}"`,
+      `git add "${path.join(tmp, "packs", "pro", "pro-bundle.json")}"`,
+    ]) {
+      const res = evaluateToolUse({
+        workspacePaths: [tmp],
+        toolCall: { name: "run_command", args: { CommandLine: cmd } },
+      });
+      assert.equal(res.decision, "deny", `Expected deny for command: ${cmd}`);
+    }
 
-    // Packaging into tmp/ is allowed
-    const pkgOutTmpRes = evaluateToolUse({
+    // Packaging into tmp/ or copying into private packs-pro/ is allowed
+    for (const okCmd of [
+      "node packages/worker/scripts/package-bundle.mjs packs/demo tmp/demo-bundle.json",
+      "Copy-Item tmp\\pro-pack-bundle.json -Destination:packs-pro\\demo\\",
+    ]) {
+      const okRes = evaluateToolUse({
+        workspacePaths: [tmp],
+        toolCall: { name: "run_command", args: { CommandLine: okCmd } },
+      });
+      assert.equal(okRes.decision, "allow", `Expected allow for command: ${okCmd}`);
+    }
+
+    // Clean git commit prose mentioning gated bundles / public pack dirs is allowed (when nothing gated is staged)
+    execFileSync("git", ["init"], { cwd: tmp, stdio: "ignore" });
+    execFileSync("git", ["config", "user.name", "Test User"], { cwd: tmp, stdio: "ignore" });
+    execFileSync("git", ["config", "user.email", EXPECTED_GIT_EMAIL], { cwd: tmp, stdio: "ignore" });
+    for (const okCommit of [
+      'git commit -m "Block tmp/*-bundle.json in dist/public/packs/ and packs/"',
+      'git commit -am "Block \\"gated\\": true and tmp/*-bundle.json in packs/"',
+    ]) {
+      const proseCommitRes = evaluateToolUse({
+        workspacePaths: [tmp],
+        toolCall: { name: "run_command", args: { CommandLine: okCommit } },
+      });
+      assert.equal(proseCommitRes.decision, "allow", `Expected allow for commit: ${okCommit}`);
+    }
+
+    // Explicit gated bundle pathspecs on git commit MUST deny even before staging
+    for (const badCommit of [
+      'git commit -m "oops" packs/pro/pro-bundle.json',
+      'git commit -m "oops" tmp/pro-bundle.json',
+      'git commit -- packs/pro/latest.json',
+      'git commit -mTest packs/pro/pro-bundle.json',
+      'git commit -SkeyF packs/pro/pro-bundle.json',
+      `git commit -m "oops" "${path.join(tmp, "packs", "pro", "pro-bundle.json")}"`,
+      `git commit -m "oops" "${path.join(tmp, "tmp", "pro-bundle.json")}"`,
+    ]) {
+      const explicitBundleCommit = evaluateToolUse({
+        workspacePaths: [tmp],
+        toolCall: { name: "run_command", args: { CommandLine: badCommit } },
+      });
+      assert.equal(explicitBundleCommit.decision, "deny", `Expected deny for commit: ${badCommit}`);
+      assert.match(explicitBundleCommit.reason, /gated-payload/);
+    }
+
+    // Staged gated bundle under packs/ blocks git commit
+    fs.mkdirSync(path.join(tmp, "packs", "pro"), { recursive: true });
+    fs.writeFileSync(path.join(tmp, "packs", "pro", "pro-bundle.json"), "{}", "utf8");
+    execFileSync("git", ["add", "packs/pro/pro-bundle.json"], { cwd: tmp, stdio: "ignore" });
+    const stagedBundleCommit = evaluateToolUse({
       workspacePaths: [tmp],
-      toolCall: {
-        name: "run_command",
-        args: {
-          CommandLine:
-            "node packages/worker/scripts/package-bundle.mjs packs/demo tmp/demo-bundle.json",
-        },
-      },
+      toolCall: { name: "run_command", args: { CommandLine: 'git commit -m "oops"' } },
     });
-    assert.equal(pkgOutTmpRes.decision, "allow");
+    assert.equal(stagedBundleCommit.decision, "deny");
+    assert.match(stagedBundleCommit.reason, /gated-payload/);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
@@ -435,6 +491,8 @@ test("Rule (c): blocks destructive recursive deletion of protected roots, allows
     }
 
     const allowedCmds = [
+      "Remove-Item -Recurse -Force dist\\public",
+      "rm -rf dist/public",
       "Remove-Item -Recurse -Force packages\\web\\dist",
       "Remove-Item -Recurse -Force tmp\\scratch-build",
       "rm -rf packages/web/dist",
@@ -454,14 +512,18 @@ test("Rule (c): blocks destructive recursive deletion of protected roots, allows
 });
 
 // ---------------------------------------------------------------------------
-// 5. Rule (d): 8-File / 9-Field Release Version Parity on `git tag v*`
+// 5. Rule (d): 6-File / 7-Field Release Version Parity on `git tag v*`
 // ---------------------------------------------------------------------------
-test("Rule (d): enforces 8-file / 9-field version parity on git tag v*", () => {
+test("Rule (d): enforces 6-file / 7-field version parity on git tag v*", () => {
   const tmp = makeTempDir();
   try {
     writeReleaseManifests(tmp, "0.2.4");
 
-    // Exact parity -> allow
+    // Confirm packages/web and packages/worker manifests are NOT required
+    assert.equal(fs.existsSync(path.join(tmp, "packages/web/package.json")), false);
+    assert.equal(fs.existsSync(path.join(tmp, "packages/worker/package.json")), false);
+
+    // Exact parity across all 6 files / 7 fields -> allow
     const okRes = evaluateToolUse({
       workspacePaths: [tmp],
       toolCall: { name: "run_command", args: { CommandLine: "git tag v0.2.4" } },
@@ -485,6 +547,7 @@ test("Rule (d): enforces 8-file / 9-field version parity on git tag v*", () => {
     });
     assert.equal(wrongTagRes.decision, "deny");
     assert.match(wrongTagRes.reason, /version-parity/);
+    assert.match(wrongTagRes.reason, /7 fields across 6 files/);
 
     // Read-only listing or deletion -> allow
     assert.equal(
@@ -502,24 +565,68 @@ test("Rule (d): enforces 8-file / 9-field version parity on git tag v*", () => {
       "allow"
     );
 
-    // Mismatch any single field out of 9 -> deny (including --message form)
-    writeReleaseManifests(tmp, "0.2.4", { serverPkg: "0.2.3" });
-    const singleMismatchRes = evaluateToolUse({
+    // Mismatch ANY 1 of the 7 fields -> deny with exact field name
+    const fieldChecks = [
+      ["pyproject", /packages\/cli\/pyproject\.toml/],
+      ["init", /packages\/cli\/vericrate_cli\/__init__\.py/],
+      ["cliPkg", /packages\/cli\/package\.json/],
+      ["mcpPkg", /packages\/mcp\/package\.json/],
+      ["mcpServer", /packages\/mcp\/server\.mjs/],
+      ["serverRoot", /server\.json \(version\)/],
+      ["serverPkg", /server\.json \(packages\[0\]\.version\)/],
+    ];
+    for (const [overrideKey, expectedPattern] of fieldChecks) {
+      writeReleaseManifests(tmp, "0.2.4", { [overrideKey]: "0.2.3" });
+      const res = evaluateToolUse({
+        workspacePaths: [tmp],
+        toolCall: { name: "run_command", args: { CommandLine: "git tag v0.2.4" } },
+      });
+      assert.equal(res.decision, "deny", `Expected deny when ${overrideKey} mismatches`);
+      assert.match(res.reason, /version-parity/);
+      assert.match(res.reason, expectedPattern);
+    }
+
+    // --message, combined short flags (-am, -fam, -aF), and -- end-of-options forms also denied on mismatch
+    for (const tagCmd of [
+      'git tag -a --message "Release v0.2.4" v0.2.4',
+      'git tag -am "Release v0.2.4" v0.2.4',
+      'git tag -fam "v0.2.3" v0.2.4',
+      'git tag -aF notes.txt v0.2.4',
+      "git tag -- v0.2.4",
+    ]) {
+      const mismatchTagRes = evaluateToolUse({
+        workspacePaths: [tmp],
+        toolCall: { name: "run_command", args: { CommandLine: tagCmd } },
+      });
+      assert.equal(mismatchTagRes.decision, "deny", `Expected deny on mismatch for: ${tagCmd}`);
+      assert.match(mismatchTagRes.reason, /version-parity/);
+    }
+
+    // Combined short flag (-am) allowed when all 7 fields match
+    writeReleaseManifests(tmp, "0.2.4");
+    assert.equal(
+      evaluateToolUse({
+        workspacePaths: [tmp],
+        toolCall: { name: "run_command", args: { CommandLine: 'git tag -am "Release v0.2.4" v0.2.4' } },
+      }).decision,
+      "allow"
+    );
+
+    // Missing manifest file -> deny fail-closed
+    writeReleaseManifests(tmp, "0.2.4");
+    fs.unlinkSync(path.join(tmp, "packages/mcp/package.json"));
+    const missingRes = evaluateToolUse({
       workspacePaths: [tmp],
       toolCall: { name: "run_command", args: { CommandLine: "git tag v0.2.4" } },
     });
-    assert.equal(singleMismatchRes.decision, "deny");
-    assert.match(singleMismatchRes.reason, /packages\[0\]\.version/);
+    assert.equal(missingRes.decision, "deny");
+    assert.match(missingRes.reason, /failed reading release manifests/);
 
-    const longMsgTagRes = evaluateToolUse({
-      workspacePaths: [tmp],
-      toolCall: {
-        name: "run_command",
-        args: { CommandLine: 'git tag -a --message "Release v0.2.4" v0.2.4' },
-      },
-    });
-    assert.equal(longMsgTagRes.decision, "deny");
-    assert.match(longMsgTagRes.reason, /version-parity/);
+    // Real Public open-core repository satisfies 6-file / 7-field parity cleanly
+    const repoVersions = readReleaseVersions(repoRoot);
+    assert.deepEqual(repoVersions.errors, []);
+    assert.equal(Object.keys(repoVersions.versions).length, 7);
+    assert.equal(new Set(Object.values(repoVersions.versions)).size, 1);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
@@ -554,6 +661,8 @@ test("Rules (e) & (f): enforces git user.email on commit and blocks staging/comm
     for (const msgCmd of [
       'git commit -m "test"',
       'git commit -m "Ignore .agents/local/ in .gitignore"',
+      'git commit -am "Ignore .agents/local/ in .gitignore"',
+      'git commit -sam "Ignore .agents/local/ and .env in prose"',
       'git commit -S -m "Ignore .agents/local/ in .gitignore"',
       'git commit -m "Block .env, *.pem, *.key, *.p12 in PreToolUse guard"',
     ]) {
@@ -564,11 +673,21 @@ test("Rules (e) & (f): enforces git user.email on commit and blocks staging/comm
       assert.equal(okCommitRes.decision, "allow", `Expected allow for: ${msgCmd}`);
     }
 
-    const signedSensitiveCommit = evaluateToolUse({
-      workspacePaths: [tmp],
-      toolCall: { name: "run_command", args: { CommandLine: 'git commit -S .env -m "bad"' } },
-    });
-    assert.equal(signedSensitiveCommit.decision, "deny");
+    for (const badPathspecCommit of [
+      'git commit -S .env -m "bad"',
+      'git commit -SkeyF .env',
+      'git commit -uallm .agents/local/blocklist.json',
+      'git commit -F .env',
+      'git commit --file=.env',
+      'git commit -mTest .env',
+      'git commit -amTest .agents/local/blocklist.json',
+    ]) {
+      const res = evaluateToolUse({
+        workspacePaths: [tmp],
+        toolCall: { name: "run_command", args: { CommandLine: badPathspecCommit } },
+      });
+      assert.equal(res.decision, "deny", `Expected deny for: ${badPathspecCommit}`);
+    }
 
     // Inline -c user.email override with wrong email -> deny
     const overrideRes = evaluateToolUse({

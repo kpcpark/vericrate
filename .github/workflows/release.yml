@@ -27,10 +27,8 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "22"
-          cache: "npm"
-          cache-dependency-path: packages/web/package-lock.json
 
-      - name: Verify version parity across all packages and server.json
+      - name: Verify version parity across all 6 release files (7 fields)
         env:
           GITHUB_REF: ${{ github.ref }}
           GITHUB_REF_NAME: ${{ github.ref_name }}
@@ -44,8 +42,6 @@ jobs:
           init_ver = re.search(r'__version__\s*=\s*"([^"]+)"', init_text).group(1)
           cli_npm_ver = json.loads(Path("packages/cli/package.json").read_text(encoding="utf-8"))["version"]
           mcp_npm_ver = json.loads(Path("packages/mcp/package.json").read_text(encoding="utf-8"))["version"]
-          web_npm_ver = json.loads(Path("packages/web/package.json").read_text(encoding="utf-8"))["version"]
-          worker_npm_ver = json.loads(Path("packages/worker/package.json").read_text(encoding="utf-8"))["version"]
           mcp_srv_text = Path("packages/mcp/server.mjs").read_text(encoding="utf-8")
           mcp_srv_ver = re.search(r'version:\s*"([^"]+)"', mcp_srv_text).group(1)
           srv_json = json.loads(Path("server.json").read_text(encoding="utf-8"))
@@ -58,11 +54,10 @@ jobs:
               "packages/cli/package.json": cli_npm_ver,
               "packages/mcp/package.json": mcp_npm_ver,
               "packages/mcp/server.mjs": mcp_srv_ver,
-              "packages/web/package.json": web_npm_ver,
-              "packages/worker/package.json": worker_npm_ver,
               "server.json (version)": srv_ver,
               "server.json (packages[0].version)": srv_pkg_ver,
           }
+          assert len(versions) == 7, f"Expected 7 version fields across 6 files, got {len(versions)}"
           unique = set(versions.values())
           assert len(unique) == 1, f"Version mismatch across manifests: {versions}"
           ver = next(iter(unique))
@@ -70,26 +65,40 @@ jobs:
           ref = os.environ.get("GITHUB_REF", "")
           ref_name = os.environ.get("GITHUB_REF_NAME", "")
           if ref.startswith("refs/tags/v"):
-              tag_ver = ref_name.lstrip("v")
+              tag_ver = ref_name.removeprefix("v")
               assert ver == tag_ver, f"Git tag {ref_name} does not match manifest version {ver}"
-          print(f"Verified consistent release version: {ver}")
+          print(f"Verified consistent release version across 6 files / 7 fields: {ver}")
           PY
-
-      - name: Install web dependencies & build static app
-        working-directory: packages/web
-        run: |
-          npm ci
-          npm run build
 
       - name: Run full verification suite before packaging
         env:
           PYTHONPATH: packages/cli
         run: |
           python -m unittest discover -s tests -v
-          python -m vericrate_cli build-catalog --root . --out packages/web/public
+          rm -rf /tmp/vericrate-release-catalog
+          python -m vericrate_cli build-catalog --root . --out /tmp/vericrate-release-catalog
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          out_dir = Path("/tmp/vericrate-release-catalog")
+          for rel in ("catalog.json", "llms.txt", "sitemap.xml", ".well-known/vericrate.json"):
+              p = out_dir / rel
+              assert p.is_file() and p.stat().st_size > 0, f"Missing or empty build-catalog artifact: {p}"
+
+          fresh = json.loads((out_dir / "catalog.json").read_text(encoding="utf-8-sig"))
+          fallback = json.loads(Path("packages/mcp/catalog.fallback.json").read_text(encoding="utf-8-sig"))
+          assert isinstance(fresh.get("generated_at"), str) and fresh["generated_at"], "fresh catalog missing generated_at"
+          assert isinstance(fallback.get("generated_at"), str) and fallback["generated_at"], "fallback catalog missing generated_at"
+          fresh.pop("generated_at", None)
+          fallback.pop("generated_at", None)
+          assert fresh == fallback, (
+              "Committed packages/mcp/catalog.fallback.json is out of sync with fresh build-catalog output."
+          )
+          print(f"Verified release catalog fallback semantic parity ({fresh['counts']['total']} items).")
+          PY
+          node --test tests/test_agent_guard.mjs
           node --test tests/test_mcp_server.mjs
-          node --test tests/test_worker.mjs
-          node --test tests/test_web_security.mjs
 
       - name: Build Python sdist & wheel (vericrate)
         run: |
@@ -102,6 +111,19 @@ jobs:
           mkdir -p release-artifacts/npm
           (cd packages/cli && npm pack --pack-destination ../../release-artifacts/npm)
           (cd packages/mcp && npm pack --pack-destination ../../release-artifacts/npm)
+          python - <<'PY'
+          import tarfile
+          from pathlib import Path
+
+          mcp_tarballs = sorted(Path("release-artifacts/npm").glob("vericrate-mcp-*.tgz"))
+          assert len(mcp_tarballs) == 1, f"Expected 1 @vericrate/mcp tarball, found: {mcp_tarballs}"
+          with tarfile.open(mcp_tarballs[0], "r:gz") as tf:
+              members = set(tf.getnames())
+          assert "package/catalog.fallback.json" in members, (
+              f"Missing package/catalog.fallback.json in {mcp_tarballs[0].name}: {sorted(members)}"
+          )
+          print(f"Verified package/catalog.fallback.json inside {mcp_tarballs[0].name}.")
+          PY
 
       - name: Generate SHA256SUMS.txt
         run: |
@@ -243,7 +265,9 @@ jobs:
             (cd packages/cli && npm publish --access public --provenance)
             (cd packages/mcp && npm publish --access public --provenance)
           else
-            printf '//registry.npmjs.org/:_authToken=%s\n' "$FALLBACK_NPM_TOKEN" > ~/.npmrc
+            trap 'rm -f ~/.npmrc' EXIT
+            rm -f ~/.npmrc
+            (umask 077 && printf '//registry.npmjs.org/:_authToken=%s\n' "$FALLBACK_NPM_TOKEN" > ~/.npmrc)
             (cd packages/cli && npm publish --access public --provenance)
             (cd packages/mcp && npm publish --access public --provenance)
             rm -f ~/.npmrc
@@ -269,7 +293,7 @@ jobs:
           import json, os
           from pathlib import Path
 
-          tag_ver = os.environ["TAG_NAME"].lstrip("v")
+          tag_ver = os.environ["TAG_NAME"].removeprefix("v")
           pkg = json.loads(Path("packages/mcp/package.json").read_text(encoding="utf-8"))
           srv = json.loads(Path("server.json").read_text(encoding="utf-8"))
           assert pkg["version"] == tag_ver, f"packages/mcp/package.json ({pkg['version']}) != {tag_ver}"
@@ -285,7 +309,7 @@ jobs:
           python3 - <<'PY'
           import json, os, sys, time, urllib.request
 
-          ver = os.environ["TAG_NAME"].lstrip("v")
+          ver = os.environ["TAG_NAME"].removeprefix("v")
           url = "https://registry.npmjs.org/@vericrate%2Fmcp"
           for attempt in range(1, 61):
               try:

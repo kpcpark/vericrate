@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import html
 import json
+import os
 import shutil
 from datetime import datetime, timezone
 from pathlib import Path
@@ -12,6 +13,7 @@ from urllib.parse import urlparse
 
 from . import ENGINE_VERSION
 from .hashing import compute_bundle_sha256
+from .installer import _guard_managed_path, _is_link_or_junction, _safe_remove_path
 from .pack_checker import check_pack
 from .schema_validator import default_schema_path, validate_verified_item
 
@@ -201,6 +203,12 @@ def _validate_http_url(url: str, label: str) -> str:
     return cleaned
 
 
+def _write_text_guarded(path: Path, content: str) -> None:
+    if _is_link_or_junction(path):
+        raise ValueError(f"Refusing to write catalog output through symlink or junction: {path}")
+    path.write_text(content, encoding="utf-8")
+
+
 def build_catalog(
     repo_root: Path,
     *,
@@ -211,13 +219,27 @@ def build_catalog(
     schema_path: Path | None = None,
 ) -> dict[str, Any]:
     """Validate all registry/ and packs/ items and generate deterministic static artifacts."""
+    orig_repo_abs = Path(os.path.abspath(str(repo_root)))
     repo_root = repo_root.resolve()
     if out_dir is not None:
-        out_root = out_dir.resolve()
+        raw_out = Path(out_dir)
     elif (repo_root / "packages" / "web").is_dir():
-        out_root = (repo_root / "packages" / "web" / "public").resolve()
+        raw_out = repo_root / "packages" / "web" / "public"
     else:
-        out_root = (repo_root / "dist" / "public").resolve()
+        raw_out = repo_root / "dist" / "public"
+
+    # Guard raw_out and any intermediate components under repo_root BEFORE calling .resolve()
+    if _is_link_or_junction(raw_out):
+        raise ValueError(f"Refusing to write catalog output through symlink or junction: {raw_out}")
+    abs_raw_out = Path(os.path.abspath(str(raw_out)))
+    for base_root in (repo_root, orig_repo_abs):
+        try:
+            abs_raw_out.relative_to(base_root)
+        except ValueError:
+            continue
+        _guard_managed_path(base_root, abs_raw_out, label="catalog output directory")
+        break
+    out_root = raw_out.resolve()
     base_url = _validate_http_url(base_url, "base")
     gate_url = _validate_http_url(gate_url, "gate")
     now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -284,6 +306,14 @@ def build_catalog(
         for pack_dir in sorted(
             p for p in current_packs_dir.iterdir() if p.is_dir() and not p.name.startswith(".")
         ):
+            if _is_link_or_junction(pack_dir):
+                errors.append(
+                    {
+                        "pack": pack_dir.name,
+                        "error": f"Symlink or junction pack directory rejected: {pack_dir}",
+                    }
+                )
+                continue
             report = check_pack(pack_dir, schema_path=schema, update_hash=False, run_tests=True)
             if not report["ok"]:
                 errors.append(
@@ -354,13 +384,15 @@ def build_catalog(
     well_known_dir = out_root / ".well-known"
     public_packs_dir = out_root / "packs"
     for d in (out_root, badge_dir, receipts_dir, well_known_dir, public_packs_dir):
+        if _is_link_or_junction(d):
+            raise ValueError(f"Refusing to write catalog output through symlink or junction: {d}")
         d.mkdir(parents=True, exist_ok=True)
 
     # Write per-item SVG badges, Verification Receipts, and free public pack assets
     exported_public_slugs: set[str] = set()
     for item in catalog_items:
         slug = item["id"]
-        (badge_dir / f"{slug}.svg").write_text(render_badge_svg(item), encoding="utf-8")
+        _write_text_guarded(badge_dir / f"{slug}.svg", render_badge_svg(item))
 
         receipt = {
             "schema_version": "1.0",
@@ -377,24 +409,25 @@ def build_catalog(
             "external_refs": item.get("external_refs"),
             "badge_url": f"{base_url}/badge/{slug}.svg",
         }
-        (receipts_dir / f"{slug}.json").write_text(
+        _write_text_guarded(
+            receipts_dir / f"{slug}.json",
             json.dumps(receipt, indent=2, ensure_ascii=False) + "\n",
-            encoding="utf-8",
         )
 
         # Export ALL canonical bundle_sha256 files for non-gated free packs (including examples/)
         if slug in pack_sources and not item["payload"]["gated"]:
             src = pack_sources[slug]
             dst = public_packs_dir / slug
-            if dst.exists():
-                shutil.rmtree(dst)
+            _safe_remove_path(dst)
             dst.mkdir(parents=True, exist_ok=True)
             _, included_files = compute_bundle_sha256(src)
             for rel_posix in included_files:
                 src_file = src / rel_posix
+                if _is_link_or_junction(src_file):
+                    raise ValueError(f"Symlink or junction rejected in pack export: {src_file}")
                 dst_file = dst / rel_posix
                 dst_file.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(src_file, dst_file)
+                shutil.copy2(src_file, dst_file, follow_symlinks=False)
             exported_sha, _ = compute_bundle_sha256(dst)
             if exported_sha != item["bundle_sha256"]:
                 raise RuntimeError(
@@ -405,18 +438,12 @@ def build_catalog(
         elif slug in pack_sources and item["payload"]["gated"]:
             # Ensure no stale public directory exists for gated packs
             stale_dst = public_packs_dir / slug
-            if stale_dst.exists():
-                shutil.rmtree(stale_dst)
+            _safe_remove_path(stale_dst)
 
     # Prune any stale/removed/flipped directories or files left under out_root/packs/
     for existing in sorted(public_packs_dir.iterdir()):
         if existing.name not in exported_public_slugs:
-            if hasattr(existing, "is_junction") and existing.is_junction():
-                existing.rmdir()
-            elif existing.is_dir() and not existing.is_symlink():
-                shutil.rmtree(existing)
-            else:
-                existing.unlink()
+            _safe_remove_path(existing)
 
     counts = {
         "total": len(catalog_items),
@@ -438,19 +465,19 @@ def build_catalog(
         "counts": counts,
         "items": catalog_items,
     }
-    (out_root / "catalog.json").write_text(
+    _write_text_guarded(
+        out_root / "catalog.json",
         json.dumps(catalog_doc, indent=2, ensure_ascii=False) + "\n",
-        encoding="utf-8",
     )
 
-    (out_root / "llms.txt").write_text(
+    _write_text_guarded(
+        out_root / "llms.txt",
         _render_llms_txt(catalog_items, base_url, now_iso),
-        encoding="utf-8",
     )
 
-    (out_root / "sitemap.xml").write_text(
+    _write_text_guarded(
+        out_root / "sitemap.xml",
         _render_sitemap_xml(catalog_items, base_url, now_iso),
-        encoding="utf-8",
     )
 
     well_known = {
@@ -471,9 +498,9 @@ def build_catalog(
         "supported_targets": ["claude", "cursor", "codex", "antigravity", "mcp", "lean4"],
         "counts": counts,
     }
-    (well_known_dir / "vericrate.json").write_text(
+    _write_text_guarded(
+        well_known_dir / "vericrate.json",
         json.dumps(well_known, indent=2, ensure_ascii=False) + "\n",
-        encoding="utf-8",
     )
 
     return {

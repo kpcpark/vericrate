@@ -39,7 +39,7 @@ Works anywhere with Node.js 18+ without cloning the repository. Resolves the cat
   "mcpServers": {
     "vericrate": {
       "command": "node",
-      "args": ["packages/mcp/server.mjs", "--catalog-path", "packages/web/public/catalog.json"]
+      "args": ["packages/mcp/server.mjs", "--catalog-path", "packages/mcp/catalog.fallback.json"]
     }
   }
 }
@@ -51,7 +51,7 @@ Works anywhere with Node.js 18+ without cloning the repository. Resolves the cat
 | :--- | :--- | :--- | :--- |
 | `--catalog-url <url>` | `VERICRATE_CATALOG_URL` | `https://vericrate.pages.dev/catalog.json` | Remote VeriCrate `catalog.json` URL (fetched remote-first) |
 | `--catalog-path <path>` | `VERICRATE_CATALOG_PATH` | — | Explicit local `catalog.json` file (offline mode, skips network) |
-| `--cache-path <path>` | `VERICRATE_CATALOG_CACHE_PATH` | `<tmpdir>/vericrate-mcp/catalog-cache.json` | Writable local cache for remote fetches |
+| `--cache-path <path>` | `VERICRATE_CATALOG_CACHE_PATH` | `<tmpdir>/vericrate-mcp/catalog-cache-<sha256[:16]>.json` | Writable URL-keyed local cache for remote fetches |
 | `--fallback-path <path>` | `VERICRATE_CATALOG_FALLBACK_PATH` | Bundled `catalog.fallback.json` (for default URL only) | Explicit offline fallback catalog snapshot |
 | `--http [port]` | — | `8787` | Optional local HTTP JSON-RPC mode on `127.0.0.1` |
 

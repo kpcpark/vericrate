@@ -1,6 +1,0 @@
-control_id,domain,question,answer,evidence_ref,evidence_expires,risk_level,status
-CTRL-01,encryption,"Is customer data encrypted at rest and in transit?",yes,"SOC2-2024 Type II CC6.7",2025-06-30,high,verified
-CTRL-02,mfa_sso,"Are SSO and hardware MFA enforced for all production operators?",no,"","",critical,blocker
-CTRL-03,incident_sla,"Is a contractual 72-hour breach notification SLA included in the MSA/DPA?",yes,"","",high,verified
-CTRL-04,vulnerability_mgmt,"Was an annual independent penetration test completed within the past 12 months?",yes,"External Pentest Summary 2026","",high,verified
-CTRL-04,audit_logging,"Are immutable security audit logs retained for at least 365 days?",no,"","",medium,verified

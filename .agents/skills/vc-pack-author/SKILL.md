@@ -46,7 +46,7 @@ packs/<slug>/
    - `targets`: `["claude", "cursor", "codex", "antigravity", "mcp"]`.
    - `public_spec`: complete `problem`, `failure_modes_prevented`, `sample_interface`, `install_command`.
    - `payload`: `gated: false` (for free public packs), `entrypoint: "SKILL.md"`, sorted `files` array matching every non-manifest file in `packs/<slug>/`.
-   - **Public Spec / Gated Payload boundary:** If authoring a gated pack, never copy `tmp/<slug>-bundle.json` or `"gated": true` files into `packages/web/public/packs/`.
+   - **Public Spec / Gated Payload boundary:** This open-core repository hosts public MIT packs only; never commit gated payloads (`"gated": true`) or `tmp/<slug>-bundle.json` bundles into this repository or public static exports.
 3. **Tier 0 `SKILL.md` hygiene:**
    - Valid UTF-8 with zero hidden Unicode (Bidi `U+202A–202E`/`U+2066–2069`, zero-width `U+200B–200F`, Tag Block `U+E0000–E007F`, Variation Selectors `U+FE00–FE0F`/`U+E0100–E01EF`, mid-file `U+FEFF`).
    - Zero shell-exfil commands, prompt-override wording, or undeclared external URLs.
@@ -81,9 +81,10 @@ Confirm `"ok": true`, `"tier_reached": 1`, and `"checks"` containing `"schema_va
 ```powershell
 $env:PYTHONPATH = "$PWD\packages\cli;$PWD\tests"
 
-# Rebuild catalog.json, badges, receipts, llms.txt & public/packs/
-uv run --no-project python -m vericrate_cli build-catalog --root . --out packages/web/public
+# Build catalog into gitignored tmp/ and refresh committed MCP fallback catalog
+uv run --no-project python -m vericrate_cli build-catalog --root . --out tmp/pack-catalog
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+Copy-Item -Force tmp\pack-catalog\catalog.json packages\mcp\catalog.fallback.json
 
 # Run pack, adversarial security & PR verifier regression suites
 uv run --no-project python -m unittest test_pack_checker test_adversarial_security test_pr_verifier -v
@@ -98,5 +99,5 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 ## Step 5 — Final Verification & Dual Audit
 
-1. Run [`vc-verify-all`](../vc-verify-all/SKILL.md) (or invoke `vc-verifier`) so `packages/web` builds cleanly with the updated catalog.
+1. Run [`vc-verify-all`](../vc-verify-all/SKILL.md) (or invoke `vc-verifier`) so all tests pass and `packages/mcp/catalog.fallback.json` matches a fresh `build-catalog` run.
 2. Run `vc-sentinel` + `egm-codebase-details` to audit Tier 0 boundary compliance, clean-room hygiene, and manifest accuracy.

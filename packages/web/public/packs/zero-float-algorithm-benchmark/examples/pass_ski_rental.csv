@@ -1,7 +1,0 @@
-instance_id,alg_cost,opt_cost,declared_ratio,upper_bound
-ski-b10-d1,1,1,1,19/10
-ski-b10-d5,5,5,1,1.9
-ski-b10-d9,9,9,1,19/10
-ski-b10-d10-worst,19,10,19/10,1.9
-ski-b5-d5-worst,9,5,1.8,19/10
-ski-weighted-frac,7/2,5/2,7/5,1.9

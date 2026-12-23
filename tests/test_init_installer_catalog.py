@@ -7,10 +7,12 @@ import functools
 import io
 import json
 import os
+import stat
 import subprocess
 import sys
 import tempfile
 import threading
+import types
 import unittest
 from http.server import BaseHTTPRequestHandler, SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -20,12 +22,18 @@ from urllib.parse import parse_qs, urlparse
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "packages" / "cli"))
 
-from vericrate_cli.catalog_builder import build_catalog
+from vericrate_cli.catalog_builder import (
+    _is_link_or_junction as catalog_is_link_or_junction,
+    _safe_remove_path as catalog_safe_remove_path,
+    build_catalog,
+)
 from vericrate_cli.cli import main as cli_main
 from vericrate_cli.hashing import compute_bundle_sha256
 from vericrate_cli.init_cmd import init_manifest
 from vericrate_cli.installer import (
     SUPPORTED_TARGETS,
+    _is_link_or_junction as installer_is_link_or_junction,
+    _safe_remove_path as installer_safe_remove_path,
     build_mcp_config_snippet,
     get_item_info,
     install_pack,
@@ -1070,6 +1078,320 @@ class TestInitInstallerAndCatalog(unittest.TestCase):
                 with self.assertRaises(ValueError) as ctx_sym:
                     install_pack("guard-edge-pack", "claude", dest_dir=dest, source_root=fake_repo)
             self.assertIn("Symlink rejected", str(ctx_sym.exception))
+
+    def test_is_link_or_junction_detects_ntfs_reparse_point_and_handles_oserror(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            sample = Path(tmp) / "sample-dir"
+            sample.mkdir()
+            missing = Path(tmp) / "does-not-exist"
+            reparse_flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x0400)
+
+            for fn in (installer_is_link_or_junction, catalog_is_link_or_junction):
+                self.assertFalse(fn(sample))
+                self.assertFalse(fn(missing))
+
+                fake_reparse = types.SimpleNamespace(st_file_attributes=reparse_flag)
+                with (
+                    mock.patch.object(Path, "is_symlink", return_value=False),
+                    mock.patch.object(Path, "is_junction", return_value=False, create=True),
+                    mock.patch.object(stat, "FILE_ATTRIBUTE_REPARSE_POINT", reparse_flag, create=True),
+                    mock.patch("os.lstat", return_value=fake_reparse),
+                ):
+                    self.assertTrue(fn(sample))
+
+                with (
+                    mock.patch.object(Path, "is_symlink", return_value=False),
+                    mock.patch.object(Path, "is_junction", return_value=False, create=True),
+                    mock.patch.object(stat, "FILE_ATTRIBUTE_REPARSE_POINT", reparse_flag, create=True),
+                    mock.patch("os.lstat", side_effect=PermissionError("access denied")),
+                ):
+                    self.assertFalse(fn(sample))
+
+    def test_install_mcp_and_remove_pack_reject_symlinks_and_junctions(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            src_root = Path(tmp) / "src"
+            _create_clean_pack_with_examples(src_root, slug="guard-link-pack", gated=False)
+            dest = Path(tmp) / "workspace"
+            dest.mkdir()
+
+            # Install all 5 targets cleanly first
+            for target in SUPPORTED_TARGETS:
+                install_pack("guard-link-pack", target, dest_dir=dest, source_root=src_root)
+
+            # 1. install_pack(target="mcp") rejects symlink/junction on .vericrate dir and mcp-config.json
+            mcp_dir = dest / ".vericrate"
+            mcp_file = mcp_dir / "mcp-config.json"
+            orig_mcp_text = mcp_file.read_text(encoding="utf-8")
+
+            with mock.patch("vericrate_cli.installer._is_link_or_junction", side_effect=lambda p: p == mcp_dir):
+                with self.assertRaises(ValueError) as ctx_mcp_dir:
+                    install_pack("guard-link-pack", "mcp", dest_dir=dest, source_root=src_root)
+                self.assertIn("symlink or junction", str(ctx_mcp_dir.exception).lower())
+
+            with mock.patch("vericrate_cli.installer._is_link_or_junction", side_effect=lambda p: p == mcp_file):
+                with self.assertRaises(ValueError) as ctx_mcp_file:
+                    install_pack("guard-link-pack", "mcp", dest_dir=dest, source_root=src_root)
+                self.assertIn("symlink or junction", str(ctx_mcp_file.exception).lower())
+            self.assertEqual(mcp_file.read_text(encoding="utf-8"), orig_mcp_text)
+
+            # 2. remove_pack rejects symlink/junction on out_dir, assets_dir, mdc_dst, agents_md, and mcp targets
+            claude_dir = dest / ".claude" / "skills" / "guard-link-pack"
+            cursor_mdc = dest / ".cursor" / "rules" / "guard-link-pack.mdc"
+            cursor_assets = dest / ".cursor" / "rules" / "guard-link-pack"
+            codex_dir = dest / ".codex" / "skills" / "guard-link-pack"
+            agents_md = dest / "AGENTS.md"
+            ag_dir = dest / ".agents" / "skills" / "guard-link-pack"
+
+            for target_name, guarded_path in [
+                ("claude", claude_dir),
+                ("cursor", cursor_mdc),
+                ("cursor", cursor_assets),
+                ("codex", codex_dir),
+                ("codex", agents_md),
+                ("antigravity", ag_dir),
+                ("mcp", mcp_dir),
+                ("mcp", mcp_file),
+            ]:
+                with self.subTest(remove_target=target_name, guarded=str(guarded_path.name)):
+                    with mock.patch(
+                        "vericrate_cli.installer._is_link_or_junction",
+                        side_effect=lambda p, gp=guarded_path: p == gp,
+                    ):
+                        with self.assertRaises(ValueError) as ctx_rm:
+                            remove_pack("guard-link-pack", target_name, dest_dir=dest)
+                        self.assertIn("symlink or junction", str(ctx_rm.exception).lower())
+
+            # All installed files must remain intact after rejected removals (atomic fail-closed)
+            self.assertTrue(claude_dir.is_dir())
+            self.assertTrue(cursor_mdc.is_file())
+            self.assertTrue(cursor_assets.is_dir())
+            self.assertTrue(codex_dir.is_dir())
+            self.assertTrue(agents_md.is_file())
+            self.assertTrue(ag_dir.is_dir())
+            self.assertTrue(mcp_file.is_file())
+
+            # 3. Real OS directory junction / symlink check (also simulating Python 3.11 without Path.is_junction)
+            outside = Path(tmp) / "outside-target"
+            outside.mkdir()
+            outside_keep = outside / "do-not-delete.txt"
+            outside_keep.write_text("precious", encoding="utf-8")
+
+            link_dest = Path(tmp) / "real-link-dest"
+            (link_dest / ".claude" / "skills").mkdir(parents=True)
+            linked_out = link_dest / ".claude" / "skills" / "guard-link-pack"
+            linked_mcp_dir = link_dest / ".vericrate"
+
+            def _make_dir_link(link_p: Path, target_p: Path) -> bool:
+                try:
+                    os.symlink(target_p, link_p, target_is_directory=True)
+                    return True
+                except OSError:
+                    if os.name == "nt":
+                        proc = subprocess.run(
+                            ["cmd", "/c", "mklink", "/J", str(link_p), str(target_p)],
+                            capture_output=True,
+                            check=False,
+                        )
+                        return proc.returncode == 0
+                    return False
+
+            created_out = _make_dir_link(linked_out, outside)
+            created_mcp = _make_dir_link(linked_mcp_dir, outside)
+            try:
+                if created_out:
+                    with mock.patch.object(Path, "is_junction", return_value=False, create=True):
+                        with self.assertRaises(ValueError):
+                            remove_pack("guard-link-pack", "claude", dest_dir=link_dest)
+                    self.assertTrue(outside_keep.is_file())
+                if created_mcp:
+                    with mock.patch.object(Path, "is_junction", return_value=False, create=True):
+                        with self.assertRaises(ValueError):
+                            install_pack("guard-link-pack", "mcp", dest_dir=link_dest, source_root=src_root)
+                    self.assertFalse((outside / "mcp-config.json").exists())
+                    self.assertTrue(outside_keep.is_file())
+            finally:
+                for lp in (linked_out, linked_mcp_dir):
+                    if lp.is_symlink() or lp.exists():
+                        try:
+                            lp.rmdir()
+                        except OSError:
+                            lp.unlink(missing_ok=True)
+
+    def test_build_catalog_safe_removal_never_follows_symlinks_or_junctions(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_repo = Path(tmp) / "repo"
+            _create_clean_pack_with_examples(fake_repo / "packs", slug="free-safe-pack", gated=False)
+            _create_clean_pack_with_examples(fake_repo / "packs", slug="gated-safe-pack", gated=True)
+            out_dir = fake_repo / "public"
+            packs_out = out_dir / "packs"
+            packs_out.mkdir(parents=True)
+
+            outside_targets: list[tuple[Path, Path]] = []
+            for name in ("free", "gated", "prune", "nested"):
+                d = Path(tmp) / f"outside-{name}"
+                d.mkdir()
+                keep = d / f"keep_{name}.txt"
+                keep.write_text(f"protected-{name}", encoding="utf-8")
+                outside_targets.append((d, keep))
+
+            def _make_dir_link(link_p: Path, target_p: Path) -> bool:
+                try:
+                    os.symlink(target_p, link_p, target_is_directory=True)
+                    return True
+                except OSError:
+                    if os.name == "nt":
+                        proc = subprocess.run(
+                            ["cmd", "/c", "mklink", "/J", str(link_p), str(target_p)],
+                            capture_output=True,
+                            check=False,
+                        )
+                        return proc.returncode == 0
+                    return False
+
+            dst_link = packs_out / "free-safe-pack"
+            stale_gated_link = packs_out / "gated-safe-pack"
+            prune_link = packs_out / "stale-removed-pack"
+            nested_parent = packs_out / "stale-nested-parent"
+            nested_parent.mkdir()
+            nested_link = nested_parent / "inner-link"
+
+            created_all = (
+                _make_dir_link(dst_link, outside_targets[0][0])
+                and _make_dir_link(stale_gated_link, outside_targets[1][0])
+                and _make_dir_link(prune_link, outside_targets[2][0])
+                and _make_dir_link(nested_link, outside_targets[3][0])
+            )
+            if not created_all:
+                self.skipTest("OS environment does not permit creating directory symlinks or NTFS junctions")
+
+            # Simulate Python 3.11 Windows (no Path.is_junction): rely on os.lstat + FILE_ATTRIBUTE_REPARSE_POINT
+            with mock.patch.object(Path, "is_junction", return_value=False, create=True):
+                res = build_catalog(
+                    fake_repo,
+                    out_dir=out_dir,
+                    schema_path=ROOT / "schemas" / "verified-item.schema.json",
+                )
+            self.assertTrue(res["ok"], res)
+
+            # Outside targets MUST be completely untouched across dst, stale_dst, prune, and nested prune!
+            for _, keep_file in outside_targets:
+                self.assertTrue(keep_file.is_file(), f"External target file was deleted: {keep_file}")
+
+            # Free pack was exported cleanly into a real directory; gated & stale entries were pruned
+            self.assertFalse(catalog_is_link_or_junction(dst_link))
+            self.assertTrue((dst_link / "SKILL.md").is_file())
+            self.assertFalse(stale_gated_link.exists())
+            self.assertFalse(prune_link.exists())
+            self.assertFalse(nested_parent.exists())
+
+    def test_build_catalog_rejects_out_dir_and_output_file_links_and_removes_readonly_stale_files(self) -> None:
+        # Shared helper invariant: catalog_builder and installer share the exact same safe helpers
+        self.assertIs(catalog_is_link_or_junction, installer_is_link_or_junction)
+        self.assertIs(catalog_safe_remove_path, installer_safe_remove_path)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            fake_repo = t / "repo"
+            _create_clean_pack_with_examples(fake_repo / "packs", slug="safe-out-pack", gated=False)
+
+            def _make_dir_link(link_p: Path, target_p: Path) -> bool:
+                try:
+                    os.symlink(target_p, link_p, target_is_directory=True)
+                    return True
+                except OSError:
+                    if os.name == "nt":
+                        proc = subprocess.run(
+                            ["cmd", "/c", "mklink", "/J", str(link_p), str(target_p)],
+                            capture_output=True,
+                            check=False,
+                        )
+                        return proc.returncode == 0
+                    return False
+
+            # 1. Explicit out_dir being a symlink/junction MUST be rejected before .resolve()
+            victim = t / "victim-out"
+            (victim / "packs" / "precious").mkdir(parents=True)
+            precious = victim / "packs" / "precious" / "keep.txt"
+            precious.write_text("precious", encoding="utf-8")
+            out_link = t / "public-link"
+            if _make_dir_link(out_link, victim):
+                try:
+                    with mock.patch.object(Path, "is_junction", return_value=False, create=True):
+                        with self.assertRaises(ValueError):
+                            build_catalog(
+                                fake_repo,
+                                out_dir=out_link,
+                                schema_path=ROOT / "schemas" / "verified-item.schema.json",
+                            )
+                    self.assertTrue(precious.is_file())
+                    self.assertFalse((victim / "catalog.json").exists())
+                finally:
+                    catalog_safe_remove_path(out_link)
+
+            # 2. Intermediate default repo/dist junction MUST be rejected before .resolve()
+            victim_dist = t / "victim-dist"
+            (victim_dist / "public" / "packs" / "precious").mkdir(parents=True)
+            precious_dist = victim_dist / "public" / "packs" / "precious" / "keep.txt"
+            precious_dist.write_text("precious-dist", encoding="utf-8")
+            dist_link = fake_repo / "dist"
+            if _make_dir_link(dist_link, victim_dist):
+                try:
+                    with mock.patch.object(Path, "is_junction", return_value=False, create=True):
+                        with self.assertRaises(ValueError):
+                            build_catalog(
+                                fake_repo,
+                                schema_path=ROOT / "schemas" / "verified-item.schema.json",
+                            )
+                    self.assertTrue(precious_dist.is_file())
+                    self.assertFalse((victim_dist / "public" / "catalog.json").exists())
+                finally:
+                    catalog_safe_remove_path(dist_link)
+
+            # 3. Symlinked output file (catalog.json) MUST be rejected before writing
+            real_out = fake_repo / "public"
+            real_out.mkdir(parents=True)
+            cat_file = real_out / "catalog.json"
+            with mock.patch(
+                "vericrate_cli.catalog_builder._is_link_or_junction",
+                side_effect=lambda p: p == cat_file,
+            ):
+                with self.assertRaises(ValueError):
+                    build_catalog(
+                        fake_repo,
+                        out_dir=real_out,
+                        schema_path=ROOT / "schemas" / "verified-item.schema.json",
+                    )
+
+            # 4. Read-only file inside stale pack directory is cleaned safely by _safe_remove_path
+            stale_ro_dir = real_out / "packs" / "stale-readonly-pack"
+            stale_ro_dir.mkdir(parents=True)
+            ro_file = stale_ro_dir / "readonly.txt"
+            ro_file.write_text("locked", encoding="utf-8")
+            os.chmod(ro_file, stat.S_IREAD)
+            res = build_catalog(
+                fake_repo,
+                out_dir=real_out,
+                schema_path=ROOT / "schemas" / "verified-item.schema.json",
+            )
+            self.assertTrue(res["ok"], res)
+            self.assertFalse(stale_ro_dir.exists())
+
+            # 5. Broken NTFS junction / dir symlink on simulated Python 3.11 is detected & rejected by remove_pack
+            ephemeral = t / "ephemeral-target"
+            ephemeral.mkdir()
+            broken_dest = t / "broken-dest"
+            (broken_dest / ".claude" / "skills").mkdir(parents=True)
+            broken_link = broken_dest / ".claude" / "skills" / "safe-out-pack"
+            if _make_dir_link(broken_link, ephemeral):
+                ephemeral.rmdir()
+                try:
+                    with mock.patch.object(Path, "is_junction", return_value=False, create=True):
+                        self.assertTrue(installer_is_link_or_junction(broken_link))
+                        with self.assertRaises(ValueError):
+                            remove_pack("safe-out-pack", "claude", dest_dir=broken_dest)
+                finally:
+                    installer_safe_remove_path(broken_link)
+                    self.assertFalse(installer_is_link_or_junction(broken_link))
 
 
 if __name__ == "__main__":

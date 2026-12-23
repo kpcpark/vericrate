@@ -3,9 +3,9 @@ name: vc-verify-all
 description: >-
   Run the full 1:1 Windows PowerShell 5.1 local verification parity suite matching
   .github/workflows/ci.yml (Python unittest incl. 5-mode Action runner tests, 29
-  /registry schema checks, 12 /library check pack runs, build-catalog, Node
-  guard/MCP/worker/web security tests, web build, and dist endpoint checks). Use
-  before commits, PRs, releases, or after any multi-package change.
+  /registry schema checks, 12 /library check pack runs, build-catalog to temp dir
+  with packages/mcp/catalog.fallback.json semantic parity, and Node guard/MCP
+  tests). Use before commits, PRs, releases, or after any multi-package change.
 ---
 
 # VeriCrate Local CI Parity Runbook (`vc-verify-all`)
@@ -36,50 +36,23 @@ Get-ChildItem packs -Directory | Sort-Object Name | ForEach-Object {
   if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 
-# 4. Rebuild static catalog, badges, receipts, llms.txt, sitemap.xml & .well-known
-uv run --no-project python -m vericrate_cli build-catalog --root . --out packages/web/public
+# 4. Build static catalog into gitignored tmp/ & verify MCP fallback semantic parity + static endpoints
+if (Test-Path -LiteralPath tmp\ci-catalog) { Remove-Item -Recurse -Force tmp\ci-catalog }
+uv run --no-project python -m vericrate_cli build-catalog --root . --out tmp/ci-catalog
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+uv run --no-project python -c "import json; from pathlib import Path; out = Path('tmp/ci-catalog'); [(_ for _ in ()).throw(AssertionError(f'Missing {r}')) for r in ('catalog.json','llms.txt','sitemap.xml','.well-known/vericrate.json') if not ((out/r).is_file() and (out/r).stat().st_size > 0)]; fresh = json.loads((out/'catalog.json').read_text(encoding='utf-8-sig')); fb = json.loads(Path('packages/mcp/catalog.fallback.json').read_text(encoding='utf-8-sig')); assert fresh.pop('generated_at', None) and fb.pop('generated_at', None); assert fresh == fb, 'packages/mcp/catalog.fallback.json out of sync with build-catalog'; n = fresh['counts']['total']; print(f'Verified build-catalog outputs & MCP fallback semantic parity ({n} items).')"
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 ```
 
 ---
 
-## Step 2 — Node Guard, MCP, Worker & Web Build + Security Tests
+## Step 2 — Node Guard & MCP Discovery Tests
 
 ```powershell
-# 5. PreToolUse guard, MCP discovery server & MoR/License Gate Worker tests
+# 5. PreToolUse guard & MCP discovery server tests
 node --test tests/test_agent_guard.mjs; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 node --test tests/test_mcp_server.mjs; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-node --test tests/test_worker.mjs; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-# 6. Build Cloudflare Pages static app (run `npm.cmd ci` first if package-lock.json changed)
-Push-Location packages\web
-npm.cmd run build
-$webCode = $LASTEXITCODE
-Pop-Location
-if ($webCode -ne 0) { exit $webCode }
-
-# 7. Web linter, markdown XSS & local file-loader security tests
-node --test tests/test_web_security.mjs; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-# 8. Assert all 10 required static endpoints exist in packages/web/dist/
-$required = @(
-  "packages/web/dist/index.html",
-  "packages/web/dist/catalog.json",
-  "packages/web/dist/llms.txt",
-  "packages/web/dist/sitemap.xml",
-  "packages/web/dist/robots.txt",
-  "packages/web/dist/og-card.png",
-  "packages/web/dist/og-card.svg",
-  "packages/web/dist/.well-known/vericrate.json",
-  "packages/web/dist/_redirects",
-  "packages/web/dist/_headers"
-)
-foreach ($p in $required) {
-  if (-not (Test-Path -LiteralPath $p -PathType Leaf)) {
-    throw "Missing required dist endpoint: $p"
-  }
-}
-Write-Output "Verified all $($required.Count) required static dist/ endpoints."
 ```
 
 ---
@@ -113,5 +86,5 @@ If `.agents/local/blocklist.json` exists locally, run a runtime-read Node check 
 
 - Every Python and Node test suite exits `0` with zero failures.
 - All `/registry` records validate cleanly and all `/library` packs reach Tier 1.
-- `packages/web/dist/` builds cleanly with all 10 required endpoints present.
+- `build-catalog` generates `catalog.json`, `llms.txt`, `sitemap.xml`, and `.well-known/vericrate.json` and matches `packages/mcp/catalog.fallback.json` semantically (ignoring `generated_at`).
 - `git status --porcelain` shows zero `.agents/local/`, `.env`, or gated bundle leaks.

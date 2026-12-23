@@ -1,5 +1,0 @@
-{
-  "statement_source": "import InternalProofs.Helper\n\ntheorem leaked : True := by trivial\n",
-  "proof_source": "axiom shortcut : False\ntheorem bad : False := by sorry\n",
-  "review_guide_md": "# Review Guide\nSHA-256: 0000000000000000000000000000000000000000000000000000000000000000\n"
-}

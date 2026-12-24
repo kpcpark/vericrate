@@ -1,19 +1,19 @@
 # VeriCrate Phase 1A — Distribution & Free Inbound Magnets Checklist
 
-> **Release:** `v0.3.2` (Release Prep; `v0.3.1` Live) | **Live Site:** https://vericrate.pages.dev | **Repository:** https://github.com/kpcpark/vericrate
+> **Release:** `v0.3.2` (Live) | **Live Site:** https://vericrate.pages.dev | **Repository:** https://github.com/kpcpark/vericrate
 
 ---
 
 ## 1. Distribution Channels & Readiness Checklist
 
-| Channel | Artifact / Entrypoint | Live / Automated Status (`v0.3.1` live; `v0.3.2` prepared for 4-channel OIDC publish) | Remaining Manual Auth / Click |
+| Channel | Artifact / Entrypoint | Live / Automated Status (`v0.3.2` live across all channels) | Remaining Manual Auth / Click |
 | :--- | :--- | :--- | :--- |
-| **Hosted Web & Catalog** | https://vericrate.pages.dev (`/catalog.json`, `/og-card.png`, `/llms.txt`) | Live on Cloudflare Pages (`vericrate-cli/0.3.1`, 41 items; `/og-card.png` HTTP `200`, `1200×630` verified `2026-12-24 UTC`; `v0.3.2` web catalog sync pending after tag publish) | None (hosting repo sync after `v0.3.2` publish) |
-| **GitHub Action (5-Mode)** | [`action.yml`](../action.yml) (`uses: kpcpark/vericrate@v0.3.2`) | Live on GitHub Action Marketplace (https://github.com/marketplace/actions/vericrate-3-in-1-pre-flight-gate, `v0.3.1` live; `v0.3.2` adds Lean 4.35+ `leanexport` + `leanchecker --from-export` replay mitigating `#17082` & `#16690`); tested in CI across `pack`, `citations`, `lean`, `lean-kernel`, `semantic` | None (publish `v0.3.2` tag via Release workflow) |
-| **GitHub Release (`v0.3.2`)** | [`.github/workflows/release.yml`](../.github/workflows/release.yml) | Automated via `GITHUB_TOKEN` (`v0.3.1` live; `v0.3.2` tag pending `main` Linux CI gate — 5 release assets: 4 verified package archives + flat `SHA256SUMS.txt`) | None (automated on `v0.3.2` tag) |
-| **PyPI (`vericrate`)** | [`packages/cli/pyproject.toml`](../packages/cli/pyproject.toml) | Live (`vericrate==0.3.1` via zero-secret PyPI OIDC Trusted Publishing; `vericrate==0.3.2` automated on `v0.3.2` tag) | None (OIDC Trusted Publishing live) |
-| **npm (`vericrate` & `@vericrate/mcp`)** | [`packages/cli/package.json`](../packages/cli/package.json), [`packages/mcp/package.json`](../packages/mcp/package.json) | Live (`vericrate@0.3.1` & `@vericrate/mcp@0.3.1` via npm OIDC + SLSA provenance; `0.3.2` automated on `v0.3.2` tag) | None (OIDC + SLSA provenance live) |
-| **Official MCP Registry** | [`server.json`](../server.json) (`io.github.kpcpark/vericrate`) | Live (`io.github.kpcpark/vericrate` `0.3.1`, schema-aligned `2025-12-11/server.schema.json`; `0.3.2` automated via GitHub OIDC after `publish-npm`) | None (GitHub OIDC live) |
+| **Hosted Web & Catalog** | https://vericrate.pages.dev (`/catalog.json`, `/og-card.png`, `/llms.txt`) | Live on Cloudflare Pages (`vericrate-cli/0.3.2`, 41 items matching `packages/mcp/catalog.fallback.json` semantically; `/og-card.png` HTTP `200`, `image/png`, `1200×630`, `247,591` bytes with `v0.3.2` badge) | None (live & verified `2026-12-24 UTC`) |
+| **GitHub Action (5-Mode)** | [`action.yml`](../action.yml) (`uses: kpcpark/vericrate@v0.3.2`) | Live on GitHub Action Marketplace (https://github.com/marketplace/actions/vericrate-3-in-1-pre-flight-gate, `v0.3.2` live — adds Lean 4.35+ `leanexport` + `leanchecker --from-export` replay mitigating `#17082` & `#16690`); tested in CI across `pack`, `citations`, `lean`, `lean-kernel`, `semantic` | None (`v0.3.2` live on Marketplace) |
+| **GitHub Release (`v0.3.2`)** | [`.github/workflows/release.yml`](../.github/workflows/release.yml) | Live (https://github.com/kpcpark/vericrate/releases/tag/v0.3.2 — 5 release assets: 4 verified package archives + flat `SHA256SUMS.txt`, automated via `GITHUB_TOKEN`) | None (live & automated) |
+| **PyPI (`vericrate`)** | [`packages/cli/pyproject.toml`](../packages/cli/pyproject.toml) | Live (`vericrate==0.3.2` on https://pypi.org/project/vericrate/0.3.2/ via zero-secret PyPI OIDC Trusted Publishing; clean `%TEMP%` `uvx --refresh vericrate` add → `verify.py --self-test` → `vericrate verify --dest .` → remove verified) | None (OIDC Trusted Publishing live) |
+| **npm (`vericrate` & `@vericrate/mcp`)** | [`packages/cli/package.json`](../packages/cli/package.json), [`packages/mcp/package.json`](../packages/mcp/package.json) | Live (`vericrate@0.3.2` & `@vericrate/mcp@0.3.2` via npm OIDC + SLSA provenance; clean `%TEMP%` `npx -y vericrate@0.3.2` & `npx -y @vericrate/mcp@0.3.2` 3-tool live smoke verified) | None (OIDC + SLSA provenance live) |
+| **Official MCP Registry** | [`server.json`](../server.json) (`io.github.kpcpark/vericrate`) | Live (`io.github.kpcpark/vericrate` `0.3.2`, schema-aligned `2025-12-11/server.schema.json`, published via GitHub OIDC after `publish-npm`) | None (GitHub OIDC live) |
 | **Glama MCP Directory** | [`glama.json`](../glama.json) | Live & verified (https://glama.ai/mcp/servers/kpcpark/vericrate — HTTP `200`, maintainer `kpcpark` verified by Glama, all 3 tools synced) | None (claimed & verified) |
 | **Smithery MCP Directory** | [`smithery.yaml`](../smithery.yaml) | Legacy `stdio` manifest retained in-repo (`@vericrate/mcp` + `--catalog-url`) | N/A — Smithery (now part of Arcade) discontinued its self-serve MCP Proxy, accounts, API, and `/new` server submission flow on `2026-10-31` |
 

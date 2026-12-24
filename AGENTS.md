@@ -22,10 +22,11 @@
 3. **Public Spec / Gated Payload 분리:** 문제 정의·권한 카드·영수증·설치 명령은 항상 공개하며, 본 저장소 및 공개 정적 출력에는 유료 번들(`tmp/*-bundle.json`, `"gated": true` 페이로드) 복사·커밋 절대 금지(`vericrate_guard.mjs` Rule (b)).
 4. **Zero Pay-to-Win & 스냅샷 영수증 불변:** 유료 기능은 검증 기준을 완화하지 않으며 모든 배지·영수증은 `commit_sha`/`bundle_sha256` · `verified_at` · `engine_version`을 고정.
 5. **시크릿·개인정보 위생 & 무상태 가드:** `.env`, `*.pem`, `*.key`, `*.p12`, 라이브 API 토큰, 개인 이메일 커밋 금지. Git `user.email`은 항상 `362097895+kpcpark@users.noreply.github.com` 유지. `.agents/local/`은 로컬 전용(gitignored)이며 `git add -f`·커밋 금지. `vericrate_guard.mjs`는 100% 무상태(임시파일 추적 금지)로 Rule (a)~(g) 및 Rule (h) `packages/` 소스 안티-블로트(신규 >700줄, 기존 >300줄 전체 Overwrite/비축소 ≥60% 덮어쓰기, 1,500줄 초과 순증 차단 + 레거시 >1,500줄 허용목록 상한)를 강제한다.
-6. **무망각 불변식 (도메인 · 오픈코어 · 자동 감지):**
+6. **무망각 불변식 (도메인 · 오픈코어 · 자동 감지 · DEV.to 단일 채널):**
    - **신·구 도메인 병행 서빙 (301 금지):** `https://vericrate.dev`·`https://vericrate.pages.dev` 및 `https://gate.vericrate.dev`·`https://vericrate-gate.kpcpark.workers.dev`는 항상 HTTP 200 공존(301/302 리디렉션 절대 금지, `check_release_live.py` Stage 6 자동 검증).
    - **오픈코어 문서 경계:** 공개 `docs/`는 기술 규범(`CANONICALIZATION.md`)만 유지하며 마케팅·청사진·수익화 문서 반입 금지(`scripts/vc_audit.py` `open_core_boundary` 자동 차단).
    - **자동 감지 내장:** 릴리스·세션 점검 시 `scripts/check_release_live.py --check-registry-candidates`로 미등록 공개 Lean 4 후보를 자동 탐지하고, `scripts/vc_audit.py`의 `local_milestones` `WARN`(`.agents/local/milestones.json`, 도래 시점 알림)을 세션 보고에 반드시 표출한다.
+   - **DEV.to 단일 채널 고정 정책:** 대외 릴리스 발행은 **DEV.to 단일 채널**로 고정하며 **공개 오픈코어 전용(비공개 요소 0건)** 원칙을 준수한다. 마이너·패치 릴리스는 기존 글 수정, 마일스톤 릴리스는 새 글 발행 + 직전 글 상단 배너 추가 방식을 따른다. DEV.to 공개 API 댓글 점검은 `scripts/check_release_live.py`의 **8-호스트 화이트리스트를 건드리지 않고** 독립 절차로 수행한다. 모든 원고 작성·수정 후 읽기 전용 `vc-sentinel` 사후 감사를 **1회 고정** 실행하며, `FAIL` 시 출력을 차단하고 수정 후 재확인 통과 전까지 제시·발행하지 않는다.
 
 ---
 

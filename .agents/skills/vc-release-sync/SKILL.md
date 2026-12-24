@@ -169,3 +169,9 @@ Include this exact **7-Stage E2E Release Status Table** in every release readine
 1. **Workspace & `tmp/` hygiene:** Run `uv run --no-project python scripts/vc_audit.py --expected-version X.Y.Z --strict-docs` (and `--prune-tmp` if `tmp/` accumulated dry-run/catalog artifacts) to confirm zero drift and clean working tree.
 2. **Release friction capture (at most 1 item):** Note if any CI, guard, packaging, or OIDC step required unexpected retries; if clean, record "None" and move on without ceremony.
 3. **Branch/tag sanity:** Confirm `git status --short` is clean and no temporary test tags or stale local release artifacts remain tracked.
+4. **DEV.to single-channel release publishing & feedback policy (public open-core only):**
+   - **Channel & scope:** Pin external release publishing exclusively to **DEV.to**, covering **public open-core scope only with zero non-public elements**.
+   - **Minor vs. milestone cadence:** For **minor/patch releases**, edit the existing DEV.to article in place; for **milestone releases**, publish a new DEV.to article and add a top banner on the immediately preceding article pointing to the new milestone post.
+   - **Independent DEV.to public API comment check:** Inspect comments via the public DEV.to API as an independent read-only procedure — **never modify** `scripts/check_release_live.py` or its strict 8-host `ALLOWED_HOSTS` allowlist.
+   - **Mandatory post-draft `vc-sentinel` audit (fail-closed):** After drafting or revising any DEV.to article, run **1 fixed read-only `vc-sentinel` post-draft audit**; on `FAIL`, **block draft output immediately**, remediate every finding, and re-verify before presenting or publishing.
+   - **Local milestone reminder:** Track pending DEV.to publish or comment follow-ups in gitignored `.agents/local/milestones.json` (`status: "pending"` with `trigger_after_utc: "YYYY-MM-DD"`) so `scripts/vc_audit.py` surfaces due reminders as `WARN`.

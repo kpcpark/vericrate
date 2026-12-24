@@ -27,6 +27,32 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import ENGINE_VERSION
+from .lake_policy import (
+    LAKE_REQUIRE_HEAD_RE,
+    LAKEFILE_OTHER_DECL_RE,
+    LAKEFILE_RAW_INTERNAL_ATTR_RE,
+    LAKEFILE_SRCDIR_ASSIGN_RE,
+    LAKEFILE_TARGET_DECL_RE,
+    decode_lean_string_literal as _decode_lean_string_literal,
+    extract_lakefile_srcdir as _extract_lakefile_srcdir_canonical,
+    parse_static_string_literal_rhs as _parse_lakefile_srcdir_rhs,
+    split_target_blocks as _split_lakefile_target_blocks,
+)
+from .lean_common import (
+    ALLOWED_STANDARD_AXIOMS,
+    LAKE_NAME_RE as LAKE_PKG_NAME_RE,
+    LEAN_IDENT_FULL_RE,
+    LEAN_IDENT_PATTERN,
+    LEAN_IDENT_SEGMENT,
+    WINDOWS_DRIVE_RE,
+    is_variation_selector as _is_variation_selector,
+)
+from .lean_kernel_replay import (
+    VALID_LEAN4CHECKER_FRESH_POLICIES,
+    normalize_fresh_policy,
+    run_lean4checker_replay,
+)
+from .lean_meta_scripts import is_scripts_module_name, validate_library_build_targets
 from .lean_checker import (
     IGNORED_LEAN_DIRS,
     _LEAN_COMMAND_STARTERS,
@@ -41,17 +67,8 @@ from .lean_checker import (
     strip_lean_comments_and_strings,
 )
 
-ALLOWED_STANDARD_AXIOMS: frozenset[str] = frozenset(
-    {"propext", "Classical.choice", "Quot.sound"}
-)
-
 ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 HEX40_RE = re.compile(r"^[0-9a-f]{40}$")
-
-LEAN_IDENT_SEGMENT = r"[^\W\d][\w'!?]*"
-LEAN_IDENT_PATTERN = rf"{LEAN_IDENT_SEGMENT}(?:\.{LEAN_IDENT_SEGMENT})*"
-LEAN_IDENT_FULL_RE = re.compile(rf"^{LEAN_IDENT_PATTERN}$")
-LAKE_PKG_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]*$")
 
 # Matches `#print axioms` output lines from Lean 4 (including primed, Unicode, and multi-line wrapped lists):
 #   'Demo.main_thm' depends on axioms: [propext, Classical.choice, Quot.sound]
@@ -68,26 +85,6 @@ AXIOMS_ENTRY_RE = re.compile(
 CHALLENGE_DECL_SIG_RE = re.compile(
     rf"^\s*(?:@\[[^\]]*\]\s*)*(?:(?:protected|noncomputable)\s+)*(?:theorem|lemma|def)\s+({LEAN_IDENT_PATTERN})(?=$|[\s:({{\[⦃<]|\.\{{)([^:\n]*:[^\n:=]+)"
 )
-LAKEFILE_TARGET_DECL_RE = re.compile(
-    r"(?<![.\w'!?«`])(package|lean_lib|lean_exe)\b(?!\s*(?::=|:|,|\)|\]|\}|\.|=>))"
-)
-LAKEFILE_OTHER_DECL_RE = re.compile(
-    r"(?m)^([ \t]*)(?:@\[[^\]]*\]\s*)*(?:(?:private|protected|local|scoped|noncomputable|partial|unsafe)\s+)*"
-    r"(require|script|target|extern_lib|input_file|input_dir|"
-    r"module_facet|package_facet|library_facet|test_driver|lint_driver|post_update|"
-    r"def|abbrev|structure|inductive|class|instance|theorem|lemma|meta|macro|syntax|elab|"
-    r"open|import|namespace|section|end|variable|set_option)\b"
-)
-LAKEFILE_RAW_INTERNAL_ATTR_RE = re.compile(
-    r"(?:@|\battribute\s+)\[[^\]]*(?:«(?:package|lean_lib|lean_exe|target)»|\b(?:package|lean_lib|lean_exe|target)\b)"
-)
-LAKEFILE_SRCDIR_ASSIGN_RE = re.compile(r"(?:\bsrcDir\b|«srcDir»)\s*:=")
-WINDOWS_DRIVE_RE = re.compile(r"^[A-Za-z]:")
-
-
-def _is_variation_selector(ch: str) -> bool:
-    cp = ord(ch)
-    return (0xFE00 <= cp <= 0xFE0F) or (0xE0100 <= cp <= 0xE01EF)
 
 
 def _is_valid_lean_ident(name: str) -> bool:
@@ -123,9 +120,11 @@ def _is_valid_lake_target(target: str) -> bool:
         if len(pkg_parts) != 2:
             return False
         pkg_name, mod_target = pkg_parts
-        return bool(LAKE_PKG_NAME_RE.fullmatch(pkg_name)) and _is_valid_lean_ident(mod_target)
+        return bool(LAKE_PKG_NAME_RE.fullmatch(pkg_name)) and (
+            _is_valid_lean_ident(mod_target) or bool(LAKE_PKG_NAME_RE.fullmatch(mod_target))
+        )
 
-    return _is_valid_lean_ident(main_part)
+    return _is_valid_lean_ident(main_part) or bool(LAKE_PKG_NAME_RE.fullmatch(main_part))
 
 
 def _normalize_theorem_name(raw: str) -> str:
@@ -268,290 +267,11 @@ def detect_git_commit_sha(
     return None
 
 
-def _decode_lean_string_literal(raw_inner: str, *, is_raw: bool) -> str | None:
-    """Decode a Lean 4 string literal's escape sequences (returning None on malformed escapes)."""
-    if is_raw:
-        return raw_inner
-    out: list[str] = []
-    i = 0
-    n = len(raw_inner)
-    while i < n:
-        ch = raw_inner[i]
-        if ch != "\\":
-            out.append(ch)
-            i += 1
-            continue
-        if i + 1 >= n:
-            return None
-        esc = raw_inner[i + 1]
-        if esc in ("\\", '"', "'"):
-            out.append(esc)
-            i += 2
-        elif esc == "n":
-            out.append("\n")
-            i += 2
-        elif esc == "r":
-            out.append("\r")
-            i += 2
-        elif esc == "t":
-            out.append("\t")
-            i += 2
-        elif esc == "x" and i + 3 < n:
-            hex2 = raw_inner[i + 2 : i + 4]
-            if all(c in "0123456789abcdefABCDEF" for c in hex2):
-                out.append(chr(int(hex2, 16)))
-                i += 4
-            else:
-                return None
-        elif esc == "u" and i + 5 < n:
-            hex4 = raw_inner[i + 2 : i + 6]
-            if all(c in "0123456789abcdefABCDEF" for c in hex4):
-                out.append(chr(int(hex4, 16)))
-                i += 6
-            else:
-                return None
-        else:
-            return None
-    return "".join(out)
-
-
-def _parse_lakefile_srcdir_rhs(block: str, start_idx: int) -> str | None:
-    """Parse a static Lean 4 `srcDir` RHS expression (string/raw-string/`/`-joined literals).
-
-    Returns None on any dynamic expression, interpolated string, or invalid escape so callers fail closed.
-    """
-    n = len(block)
-    i = start_idx
-
-    def _skip_ws(pos: int, *, allow_nl: bool = False) -> int:
-        chars = " \t\r\n" if allow_nl else " \t"
-        while pos < n and block[pos] in chars:
-            pos += 1
-        return pos
-
-    i = _skip_ws(i, allow_nl=True)
-    paren_depth = 0
-    angle_depth = 0
-
-    def _consume_wrappers(pos: int) -> int:
-        nonlocal paren_depth, angle_depth
-        while pos < n:
-            pos = _skip_ws(pos)
-            if pos < n and block[pos] == "(":
-                paren_depth += 1
-                pos += 1
-                continue
-            if pos < n and block[pos] == "⟨":
-                angle_depth += 1
-                pos += 1
-                continue
-            mk_match = re.match(r"(?:System\.)?FilePath\.mk(?=\s|\(|⟨|\"|r#*\"|$)", block[pos:])
-            if mk_match:
-                pos += mk_match.end()
-                continue
-            break
-        return pos
-
-    segments: list[str] = []
-    while True:
-        i = _consume_wrappers(i)
-        if i >= n:
-            return None
-
-        # Parse either a Lean raw string `r#*"..."#*` or plain string `"..."`
-        decoded: str | None = None
-        if block[i] == "r":
-            j = i + 1
-            while j < n and block[j] == "#":
-                j += 1
-            if j >= n or block[j] != '"':
-                return None
-            hashes = j - (i + 1)
-            k = j + 1
-            found_close = False
-            while k < n:
-                if block[k] in ("\r", "\n"):
-                    return None
-                close_end = k + 1 + hashes
-                if block[k] == '"' and (
-                    hashes == 0 or (close_end <= n and block[k + 1 : close_end] == "#" * hashes)
-                ):
-                    decoded = _decode_lean_string_literal(block[j + 1 : k], is_raw=True)
-                    i = close_end
-                    found_close = True
-                    break
-                k += 1
-            if not found_close or decoded is None:
-                return None
-        elif block[i] == '"':
-            k = i + 1
-            found_close = False
-            while k < n:
-                ch = block[k]
-                if ch in ("\r", "\n"):
-                    return None
-                if ch == "\\":
-                    if k + 1 >= n or block[k + 1] in ("\r", "\n"):
-                        return None
-                    k += 2
-                    continue
-                if ch == '"':
-                    decoded = _decode_lean_string_literal(block[i + 1 : k], is_raw=False)
-                    i = k + 1
-                    found_close = True
-                    break
-                k += 1
-            if not found_close or decoded is None:
-                return None
-        else:
-            return None
-
-        segments.append(decoded)
-
-        # Consume optional type ascription and closing delimiters `)` / `⟩`
-        while i < n:
-            i = _skip_ws(i)
-            if i < n and block[i] == ":" and paren_depth > 0:
-                type_match = re.match(r":\s*(?:System\.)?FilePath\b", block[i:])
-                if not type_match:
-                    return None
-                i += type_match.end()
-                continue
-            if i < n and block[i] == ")" and paren_depth > 0:
-                paren_depth -= 1
-                i += 1
-                continue
-            if i < n and block[i] == "⟩" and angle_depth > 0:
-                angle_depth -= 1
-                i += 1
-                continue
-            break
-
-        i = _skip_ws(i)
-        if i < n and block[i] == "/":
-            i += 1
-            i = _skip_ws(i, allow_nl=True)
-            continue
-        break
-
-    if paren_depth != 0 or angle_depth != 0:
-        return None
-
-    # Ensure no trailing unparsed expression tokens remain on the same line (e.g. `++ ...`, `/ var`)
-    i = _skip_ws(i)
-    if i < n and block[i] not in ("\n", "\r", ",", "}", ";"):
-        return None
-
-    if not segments:
-        return None
-    if len(segments) == 1:
-        seg = segments[0]
-        if any(unicodedata.category(ch)[0] == "C" or _is_variation_selector(ch) for ch in seg):
-            return seg
-        return "." if not seg.strip() else seg.strip()
-
-    cleaned_segs: list[str] = []
-    for idx, seg in enumerate(segments):
-        if any(unicodedata.category(ch)[0] == "C" or _is_variation_selector(ch) for ch in seg):
-            return seg
-        stripped = seg.strip()
-        if not stripped:
-            return None
-        if idx > 0 and (
-            stripped.startswith(("/", "\\")) or WINDOWS_DRIVE_RE.match(stripped)
-        ):
-            return None
-        cleaned_segs.append(stripped)
-    return "/".join(cleaned_segs)
-
-
 def _extract_lakefile_srcdir(block: str, stripped_block: str | None = None) -> tuple[bool, str | None]:
-    """Inspect a comment-stripped `lakefile.lean` block for `srcDir := ...` (or `«srcDir» := ...`).
-
-    Returns `(has_srcdir_assignment, parsed_value)`. When `has_srcdir_assignment` is True
-    and `parsed_value` is None, the assignment was dynamic, duplicated, or unparseable
-    and must fail closed.
-    """
-    stripped = stripped_block if stripped_block is not None else strip_lean_comments_and_strings(block)
-    matches = list(LAKEFILE_SRCDIR_ASSIGN_RE.finditer(stripped))
-    if not matches:
-        return False, None
-    if len(matches) > 1:
-        return True, None
-    return True, _parse_lakefile_srcdir_rhs(block, matches[0].end())
-
-
-def _split_lakefile_target_blocks(cleaned: str, stripped: str) -> list[tuple[str, str, str]]:
-    """Split a `lakefile.lean` into `(kind, cleaned_block, stripped_block)` slices for every
-    `package`, `lean_lib`, and `lean_exe` declaration, using string-stripped offsets so multiline
-    strings cannot split blocks, nested delimiters (`{}`, `()`, `[]`, `⟨⟩`) prevent inner clauses
-    from prematurely ending blocks, and indented/comment-prefixed/same-line declarations are captured."""
-    events: list[tuple[int, bool, str, int]] = []  # (start, is_target, kind, indent)
-
-    # Precompute delimiter nesting depth at every character offset in `stripped`
-    # (guillemet identifiers are skipped atomically so brackets inside `«...»` never skew depth).
-    n = len(stripped)
-    delim_depth = [0] * (n + 1)
-    cur_depth = 0
-    idx = 0
-    while idx < n:
-        ch = stripped[idx]
-        delim_depth[idx] = cur_depth
-        if ch == "«":
-            end_g = stripped.find("»", idx + 1)
-            if end_g == -1:
-                for k in range(idx + 1, n):
-                    delim_depth[k] = cur_depth
-                break
-            for k in range(idx + 1, end_g + 1):
-                delim_depth[k] = cur_depth
-            idx = end_g + 1
-            continue
-        if ch in ("{", "(", "[", "⟨"):
-            cur_depth += 1
-        elif ch in ("}", ")", "]", "⟩") and cur_depth > 0:
-            cur_depth -= 1
-        idx += 1
-    delim_depth[n] = cur_depth
-
-    for m in LAKEFILE_TARGET_DECL_RE.finditer(stripped):
-        start = m.start()
-        prefix_before = stripped[max(0, start - 32) : start].rstrip(" \t")
-        if prefix_before.endswith("post_update"):
-            continue
-        line_start = stripped.rfind("\n", 0, start) + 1
-        indent = 0
-        p = line_start
-        while p < start and stripped[p] in (" ", "\t"):
-            indent += 1
-            p += 1
-        events.append((start, True, m.group(1), indent))
-
-    for m in LAKEFILE_OTHER_DECL_RE.finditer(stripped):
-        events.append((m.start(), False, m.group(2), len(m.group(1))))
-
-    # Sort by offset; if a target and non-target ever share an offset, prefer target
-    events.sort(key=lambda e: (e[0], 0 if e[1] else 1))
-
-    blocks: list[tuple[str, str, str]] = []
-    active: tuple[str, int, int] | None = None  # (kind, start, indent)
-    for start, is_target, kind, indent in events:
-        if is_target:
-            if active is not None:
-                a_kind, a_start, _ = active
-                blocks.append((a_kind, cleaned[a_start:start], stripped[a_start:start]))
-            active = (kind, start, indent)
-        else:
-            if active is not None:
-                a_kind, a_start, a_indent = active
-                if start > a_start and indent <= a_indent and delim_depth[start] == 0:
-                    blocks.append((a_kind, cleaned[a_start:start], stripped[a_start:start]))
-                    active = None
-
-    if active is not None:
-        a_kind, a_start, _ = active
-        blocks.append((a_kind, cleaned[a_start:], stripped[a_start:]))
-    return blocks
+    """Inspect a comment-stripped `lakefile.lean` block for `srcDir := ...` (or `«srcDir» := ...`)."""
+    return _extract_lakefile_srcdir_canonical(
+        block, stripped_block, strip_fn=strip_lean_comments_and_strings
+    )
 
 
 def _collect_toml_target_entries(section: dict[str, Any]) -> list[dict[str, Any]]:
@@ -669,7 +389,7 @@ def discover_lake_src_dirs(
                 "lakefile.lean",
                 "Raw Lake internal declaration attribute (@[package]/@[lean_lib]/@[lean_exe]/@[target]) in lakefile.lean rejected (fail-closed)",
             )
-        blocks = _split_lakefile_target_blocks(cleaned, stripped_text)
+        blocks = _split_lakefile_target_blocks(cleaned, stripped_text, raw=raw)
 
         pkg_root = repo_root
         pkg_count = 0
@@ -1203,6 +923,7 @@ def discover_lean_theorems(
     *,
     src_roots: list[Path] | None = None,
     errors: list[dict[str, Any]] | None = None,
+    excluded_rel_paths: frozenset[str] = frozenset(),
 ) -> tuple[list[str], list[tuple[str, str]]]:
     """Discover importable Lean modules and public theorem/lemma names across a repository."""
     repo_root = repo_dir.resolve()
@@ -1297,6 +1018,8 @@ def discover_lean_theorems(
         except OSError:
             continue
 
+        if rel_posix in excluded_rel_paths:
+            continue
         safe_raw_by_rel.append((rel_posix, raw))
         if rel.parts == ("lakefile.lean",):
             continue
@@ -1592,7 +1315,7 @@ def compute_toolchain_binding(
                 elif fname == "lakefile.lean":
                     raw_lf = fpath.read_text(encoding="utf-8-sig", errors="replace")
                     stripped_lf = strip_lean_comments_and_strings(raw_lf)
-                    if re.search(r"(?m)(?:^\s*|\bthen\s+)require\s+\S+", stripped_lf):
+                    if LAKE_REQUIRE_HEAD_RE.search(stripped_lf):
                         declared_requires = True
 
     canonical_input = {
@@ -1625,6 +1348,8 @@ def _structural_comparator_check(
     challenge_path: Path,
     solution_path: Path,
     repo_dir: Path,
+    *,
+    excluded_rel_paths: frozenset[str] = frozenset(),
 ) -> list[dict[str, Any]]:
     """Fallback deterministic structural signature match between Challenge.lean and Solution.lean."""
     findings: list[dict[str, Any]] = []
@@ -1655,9 +1380,12 @@ def _structural_comparator_check(
         try:
             if not path.is_file():
                 continue
+            rel_p = path.relative_to(resolved_repo).as_posix()
+            if rel_p in excluded_rel_paths:
+                continue
             safe_raw_by_rel.append(
                 (
-                    path.relative_to(resolved_repo).as_posix(),
+                    rel_p,
                     path.read_text(encoding="utf-8-sig", errors="replace"),
                 )
             )
@@ -1841,6 +1569,8 @@ def check_lean_kernel(
     lake_build_targets: list[str] | None = None,
     use_lean4checker: bool = True,
     require_lean4checker: bool = False,
+    lean4checker_fresh: str = "auto",
+    allow_meta_scripts: bool = False,
     use_comparator: bool = True,
     timeout_sec: int = 600,
     commit_sha: str | None = None,
@@ -1851,11 +1581,12 @@ def check_lean_kernel(
     now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     exec_cmd = runner or default_command_runner
     env = dict(oidc_env) if oidc_env is not None else dict(os.environ)
+    fresh_policy = normalize_fresh_policy(lean4checker_fresh)
 
     resolved_sha = commit_sha or detect_git_commit_sha(repo_dir, env=env)
 
     # 1. Static Tier 1 pre-flight
-    static_report = check_lean_repo(repo_dir)
+    static_report = check_lean_repo(repo_dir, allow_meta_scripts=allow_meta_scripts)
     static_error = static_report.get("error")
     toolchain = static_report.get("toolchain")
     static_metrics = dict(static_report.get("metrics") or {})
@@ -1884,6 +1615,7 @@ def check_lean_kernel(
     }
     comparator_mode = "not_applicable"
     lean4checker_mode = "not_run"
+    transitive_fresh_replay = False
     src_dir_errors: list[dict[str, Any]] = []
     if repo_dir.is_dir():
         src_roots = discover_lake_src_dirs(repo_dir, errors=src_dir_errors)
@@ -1919,6 +1651,8 @@ def check_lean_kernel(
         metrics["disallowed_axiom_count"] = len(disallowed_axioms)
         metrics["lean4checker_mode"] = lean4checker_mode
         metrics["require_lean4checker"] = bool(require_lean4checker)
+        metrics["lean4checker_fresh_policy"] = fresh_policy
+        metrics["transitive_fresh_replay"] = bool(transitive_fresh_replay)
         metrics["comparator_mode"] = comparator_mode
         metrics["src_dirs"] = src_dir_rels
         metrics["audited_modules"] = list(audited_modules)
@@ -1948,6 +1682,30 @@ def check_lean_kernel(
         if static_error:
             receipt["error"] = str(static_error)
         return receipt
+
+    if fresh_policy not in VALID_LEAN4CHECKER_FRESH_POLICIES:
+        findings.append(
+            {
+                "severity": "error",
+                "code": "invalid_lean4checker_fresh_mode",
+                "file": ".",
+                "line": 1,
+                "message": f"Invalid lean4checker_fresh policy {lean4checker_fresh!r}; expected one of: {sorted(VALID_LEAN4CHECKER_FRESH_POLICIES)}",
+            }
+        )
+        return _finalize(False)
+
+    if fresh_policy == "always" and not use_lean4checker:
+        findings.append(
+            {
+                "severity": "error",
+                "code": "lean4checker_fresh_incompatible",
+                "file": ".",
+                "line": 1,
+                "message": "`--lean4checker-fresh always` cannot be combined with `--skip-lean4checker` (fail-closed)",
+            }
+        )
+        return _finalize(False)
 
     if not static_report.get("ok"):
         return _finalize(False)
@@ -2026,6 +1784,19 @@ def check_lean_kernel(
                 )
             return _finalize(False)
 
+    if allow_meta_scripts:
+        declared_libs = list(static_metrics.get("declared_lake_libraries") or [])
+        declared_pkg = static_metrics.get("declared_lake_package")
+        validated_build_targets, lib_tgt_errors = validate_library_build_targets(
+            validated_build_targets if lake_build_targets is not None else None,
+            declared_libs,
+            package_name=declared_pkg if isinstance(declared_pkg, str) else None,
+        )
+        if lib_tgt_errors:
+            checks["lake_build"] = "fail"
+            findings.extend(lib_tgt_errors)
+            return _finalize(False)
+
     # 2. Real `lake build`
     build_cmd = ["lake", "build", *validated_build_targets]
     build_res = exec_cmd(build_cmd, repo_dir, timeout_sec)
@@ -2073,9 +1844,13 @@ def check_lean_kernel(
     checks["lake_build"] = "pass"
 
     # Discover & validate importable modules and target theorems BEFORE running lean4checker / #print axioms
+    isolated_script_rels = frozenset(static_metrics.get("isolated_meta_scripts") or ())
     discovery_errors: list[dict[str, Any]] = []
     modules, discovered = discover_lean_theorems(
-        repo_dir, src_roots=src_roots, errors=discovery_errors
+        repo_dir,
+        src_roots=src_roots,
+        errors=discovery_errors,
+        excluded_rel_paths=isolated_script_rels,
     )
     if discovery_errors:
         findings.extend(discovery_errors)
@@ -2115,142 +1890,37 @@ def check_lean_kernel(
         theorems_to_audit = list(dict.fromkeys(full_name for _, full_name in discovered))
         modules_to_import = list(dict.fromkeys(mod for mod, _ in discovered))
 
-    invalid_modules = [mod for mod in modules_to_import if not _is_valid_lean_ident(mod)]
+    invalid_modules = list(
+        dict.fromkeys(
+            mod
+            for mod in (*modules_to_import, *modules)
+            if not _is_valid_lean_ident(mod) or (allow_meta_scripts and is_scripts_module_name(mod))
+        )
+    )
     audited_modules = list(modules_to_import)
 
     # 3a. Independent kernel replay via `lean4checker` / Lean 4.28+ `leanchecker` (dependency-environment aware)
-    lean4checker_passed = False
-    lean4checker_failed = False
-    if use_lean4checker and not discovery_errors and not invalid_modules:
-        valid_l4c_modules = list(modules_to_import)
-        # Real `lean4checker`/`leanchecker` `--fresh` only accepts a SINGLE leaf module at a time.
-        # For multi-module or umbrella/prefix modules (e.g. `Demo` when `Demo.Sub` exists),
-        # omit `--fresh` and check all audited modules under `lake env`.
-        use_fresh = (
-            has_external_deps
-            and len(valid_l4c_modules) == 1
-            and not any(m.startswith(valid_l4c_modules[0] + ".") for m in modules)
-        )
-
-        def _run_checker_with_fresh_fallback(
-            base_cmd: list[str],
-            *,
-            exe_name: str,
-            pass_modules: bool,
-        ) -> tuple[CommandResult, bool]:
-            if use_fresh:
-                cmd = [*base_cmd, "--fresh", valid_l4c_modules[0]]
-                res = exec_cmd(cmd, repo_dir, timeout_sec)
-                if not _is_missing_lake_executable(res, exe_name=exe_name) and _is_unknown_option_error(res):
-                    retry_cmd = [*base_cmd, valid_l4c_modules[0]]
-                    return exec_cmd(retry_cmd, repo_dir, timeout_sec), False
-                return res, True
-            cmd = [*base_cmd, *valid_l4c_modules] if (pass_modules and valid_l4c_modules) else list(base_cmd)
-            return exec_cmd(cmd, repo_dir, timeout_sec), False
-
-        # Priority 1: project-local `lake exe lean4checker` (already inherits Lake dependency LEAN_PATH)
-        l4c_res, used_fresh_exe = _run_checker_with_fresh_fallback(
-            ["lake", "exe", "lean4checker"],
-            exe_name="lean4checker",
-            pass_modules=has_external_deps,
-        )
-
-        if not _is_missing_lake_executable(l4c_res, exe_name="lean4checker"):
-            commands.append(_record_command("lean4checker", l4c_res))
-            lean4checker_mode = "lake-exe-lean4checker-fresh" if used_fresh_exe else "lake-exe-lean4checker"
-            if l4c_res.returncode == 0 and not l4c_res.timed_out:
-                lean4checker_passed = True
-            else:
-                lean4checker_failed = True
-        else:
-            # Priority 2: PATH `lean4checker` inside `lake env` (injects full dependency LEAN_PATH for Mathlib/deps)
-            l4c_env, used_fresh_env = _run_checker_with_fresh_fallback(
-                ["lake", "env", "lean4checker"],
-                exe_name="lean4checker",
-                pass_modules=True,
-            )
-            if not _is_missing_lake_executable(l4c_env, exe_name="lean4checker"):
-                l4c_res = l4c_env
-                commands.append(_record_command("lean4checker", l4c_res))
-                lean4checker_mode = (
-                    "lake-env-lean4checker-fresh" if used_fresh_env else "lake-env-lean4checker"
-                )
-                if l4c_res.returncode == 0 and not l4c_res.timed_out:
-                    lean4checker_passed = True
-                else:
-                    lean4checker_failed = True
-            else:
-                # Priority 3: Lean 4.28+ built-in toolchain `leanchecker` inside `lake env`
-                l4c_builtin, used_fresh_builtin = _run_checker_with_fresh_fallback(
-                    ["lake", "env", "leanchecker"],
-                    exe_name="leanchecker",
-                    pass_modules=True,
-                )
-                if not _is_missing_lake_executable(l4c_builtin, exe_name="leanchecker"):
-                    l4c_res = l4c_builtin
-                    commands.append(_record_command("lean4checker", l4c_res))
-                    lean4checker_mode = (
-                        "lake-env-leanchecker-fresh" if used_fresh_builtin else "lake-env-leanchecker"
-                    )
-                    if l4c_res.returncode == 0 and not l4c_res.timed_out:
-                        lean4checker_passed = True
-                    else:
-                        lean4checker_failed = True
-                elif not has_external_deps:
-                    # Priority 4: bare PATH `lean4checker` ONLY for 0-dependency repos (cannot resolve Lake dep LEAN_PATH)
-                    l4c_fallback = exec_cmd(["lean4checker"], repo_dir, timeout_sec)
-                    if not _is_missing_lake_executable(l4c_fallback, exe_name="lean4checker"):
-                        l4c_res = l4c_fallback
-                        commands.append(_record_command("lean4checker", l4c_res))
-                        lean4checker_mode = "path-lean4checker"
-                        if l4c_res.returncode == 0 and not l4c_res.timed_out:
-                            lean4checker_passed = True
-                        else:
-                            lean4checker_failed = True
-                    else:
-                        lean4checker_mode = "unavailable"
-                else:
-                    lean4checker_mode = "unavailable"
-
-        if lean4checker_failed:
-            findings.append(
-                {
-                    "severity": "error",
-                    "code": "lean4checker_failed",
-                    "file": ".",
-                    "line": 1,
-                    "message": f"`lean4checker` rejected kernel replay (exit code {l4c_res.returncode})",
-                }
-            )
-        elif not lean4checker_passed and has_external_deps and not require_lean4checker:
-            findings.append(
-                {
-                    "severity": "warning",
-                    "code": "lean4checker_unavailable",
-                    "file": ".",
-                    "line": 1,
-                    "message": (
-                        "External Lake dependencies detected but `lean4checker` / Lean 4.28+ `leanchecker` "
-                        "is unavailable via `lake exe lean4checker`, `lake env lean4checker`, or "
-                        "`lake env leanchecker`; install `lean4checker` (or upgrade to Lean 4.28+) "
-                        "or pass `--require-lean4checker` to enforce fail-closed independent kernel replay"
-                    ),
-                }
-            )
-
-    if require_lean4checker and not lean4checker_passed and not lean4checker_failed:
-        findings.append(
-            {
-                "severity": "error",
-                "code": "lean4checker_required_unavailable",
-                "file": ".",
-                "line": 1,
-                "message": (
-                    "`--require-lean4checker` is enabled but `lean4checker` could not run "
-                    f"(use_lean4checker={use_lean4checker}, mode={lean4checker_mode!r}); failing closed"
-                ),
-            }
-        )
+    replay = run_lean4checker_replay(
+        repo_dir,
+        exec_cmd=exec_cmd,
+        record_command=_record_command,
+        is_missing_exe=_is_missing_lake_executable,
+        is_unknown_opt=_is_unknown_option_error,
+        valid_modules=list(modules_to_import),
+        all_modules=modules,
+        has_external_deps=has_external_deps,
+        use_lean4checker=use_lean4checker,
+        require_lean4checker=require_lean4checker,
+        fresh_policy=fresh_policy,
+        timeout_sec=timeout_sec,
+        can_run=not discovery_errors and not invalid_modules,
+    )
+    lean4checker_mode = replay.mode
+    lean4checker_passed = replay.passed
+    lean4checker_failed = replay.failed
+    transitive_fresh_replay = replay.transitive_fresh_replay
+    commands.extend(replay.commands)
+    findings.extend(replay.findings)
 
     # 3b. `#print axioms` audit strictly permitting ONLY propext / Classical.choice / Quot.sound
 
@@ -2447,7 +2117,12 @@ def check_lean_kernel(
                             comparator_mode = "path-comparator"
                         else:
                             comparator_mode = "structural-fallback"
-                            sig_findings = _structural_comparator_check(chal_path, sol_path, repo_dir)
+                            sig_findings = _structural_comparator_check(
+                                chal_path,
+                                sol_path,
+                                repo_dir,
+                                excluded_rel_paths=isolated_script_rels,
+                            )
                             findings.extend(sig_findings)
                             if sig_findings:
                                 checks["comparator_check"] = "fail"

@@ -5,8 +5,15 @@ on:
     branches: [main]
     paths:
       - "examples/lean-tier2-showcase/**"
+      - "packages/cli/vericrate_cli/lean_common.py"
       - "packages/cli/vericrate_cli/lean_checker.py"
       - "packages/cli/vericrate_cli/lean_kernel_checker.py"
+      - "packages/cli/vericrate_cli/lean_kernel_replay.py"
+      - "packages/cli/vericrate_cli/lake_policy.py"
+      - "packages/cli/vericrate_cli/lake_lean_blocks.py"
+      - "packages/cli/vericrate_cli/lake_lean_scan.py"
+      - "packages/cli/vericrate_cli/lean_meta_scripts.py"
+      - "packages/cli/vericrate_cli/palomar_yaml.py"
       - "packages/cli/vericrate_cli/action_runner.py"
       - "packages/cli/vericrate_cli/cli.py"
       - "packages/cli/vericrate_cli/yaml_lite.py"
@@ -16,8 +23,15 @@ on:
     branches: [main]
     paths:
       - "examples/lean-tier2-showcase/**"
+      - "packages/cli/vericrate_cli/lean_common.py"
       - "packages/cli/vericrate_cli/lean_checker.py"
       - "packages/cli/vericrate_cli/lean_kernel_checker.py"
+      - "packages/cli/vericrate_cli/lean_kernel_replay.py"
+      - "packages/cli/vericrate_cli/lake_policy.py"
+      - "packages/cli/vericrate_cli/lake_lean_blocks.py"
+      - "packages/cli/vericrate_cli/lake_lean_scan.py"
+      - "packages/cli/vericrate_cli/lean_meta_scripts.py"
+      - "packages/cli/vericrate_cli/palomar_yaml.py"
       - "packages/cli/vericrate_cli/action_runner.py"
       - "packages/cli/vericrate_cli/cli.py"
       - "packages/cli/vericrate_cli/yaml_lite.py"
@@ -76,7 +90,7 @@ jobs:
           lake --version
           lake build
 
-      # External repositories should pin `uses: kpcpark/vericrate@<commit-sha>` (or `@v0.3.0`)
+      # External repositories MUST pin a full 40-hex commit SHA (`uses: kpcpark/vericrate@<40-hex-commit-sha>`)
       # for Lake `srcDir` resolution, `require-lean4checker`, `receipt-file-sha256`,
       # `receipt-digest-sha256`, `toolchain-sha256`, `bound-receipt-digest-sha256`, and the OIDC Step Summary;
       # inside this repository, `uses: ./` exercises the current commit's action.yml & CLI.

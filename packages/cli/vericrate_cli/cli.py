@@ -79,6 +79,15 @@ def _print_result(data: dict[str, Any], as_json: bool, kind: str) -> None:
             f"sorry={m.get('sorry_count', 0)} | custom_axioms={m.get('custom_axiom_count', 0)} | "
             f"native_decide={m.get('native_decide_count', 0)}"
         )
+        if m.get("formalization_yaml_version"):
+            print(f"  Palomar YAML:  {m.get('formalization_yaml_version')}")
+        if m.get("allow_meta_scripts"):
+            iso_list = m.get("isolated_meta_scripts") or []
+            print(
+                f"  Meta Scripts:  isolated={bool(m.get('meta_scripts_isolated'))} | "
+                f"scripts={len(iso_list)}"
+                + (f" ({', '.join(iso_list)})" if iso_list else "")
+            )
         for f in data.get("findings", []):
             print(f"  - [{f['severity'].upper()}] {f['file']}:{f['line']} ({f['code']}): {f['message']}")
 
@@ -95,9 +104,21 @@ def _print_result(data: dict[str, Any], as_json: bool, kind: str) -> None:
         if att.get("bound_receipt_digest_sha256"):
             print(f"  Bound Digest:  {att.get('bound_receipt_digest_sha256')}")
         if metrics.get("lean4checker_mode") is not None:
+            fresh_pol = metrics.get("lean4checker_fresh_policy") or "auto"
+            trans_fresh = bool(metrics.get("transitive_fresh_replay"))
             print(
                 f"  lean4checker:  mode={metrics.get('lean4checker_mode')} | "
-                f"required={bool(metrics.get('require_lean4checker'))}"
+                f"required={bool(metrics.get('require_lean4checker'))} | "
+                f"fresh_policy={fresh_pol} | transitive_fresh={trans_fresh}"
+            )
+        if metrics.get("formalization_yaml_version"):
+            print(f"  Palomar YAML:  {metrics.get('formalization_yaml_version')}")
+        if metrics.get("allow_meta_scripts"):
+            iso_list = metrics.get("isolated_meta_scripts") or []
+            print(
+                f"  Meta Scripts:  isolated={bool(metrics.get('meta_scripts_isolated'))} | "
+                f"scripts={len(iso_list)}"
+                + (f" ({', '.join(iso_list)})" if iso_list else "")
             )
         print(
             f"  Checks:        static={checks.get('static_preflight')} | "
@@ -279,6 +300,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_lean = check_sub.add_parser("lean", help="Fast static Lean 4 / Palomar pre-flight check")
     p_lean.add_argument("repo_dir", type=Path, help="Lean 4 repository directory")
+    p_lean.add_argument(
+        "--allow-meta-scripts",
+        action="store_true",
+        help="Opt into fail-closed isolation for non-library scripts/*.lean IO calls (verifies zero library targets import scripts/)",
+    )
     p_lean.add_argument("--json", action="store_true", help="Emit JSON receipt to stdout")
 
     p_lk = check_sub.add_parser(
@@ -303,6 +329,17 @@ def build_parser() -> argparse.ArgumentParser:
         "--require-lean4checker",
         action="store_true",
         help="Fail closed if lean4checker / Lean 4.28+ leanchecker cannot run via lake exe or lake env",
+    )
+    p_lk.add_argument(
+        "--lean4checker-fresh",
+        choices=["auto", "always", "never"],
+        default="auto",
+        help="Policy for --fresh replay: auto (default: omit for built-in leanchecker, keep for external lean4checker), always (fail-closed single-leaf), or never",
+    )
+    p_lk.add_argument(
+        "--allow-meta-scripts",
+        action="store_true",
+        help="Opt into fail-closed isolation for non-library scripts/*.lean (builds only declared lean_lib targets and never executes scripts/*.lean)",
     )
     p_lk.add_argument("--skip-comparator", action="store_true", help="Skip Challenge/Solution comparator")
     p_lk.add_argument("--timeout", type=int, default=600, help="Per-command timeout in seconds (default 600)")
@@ -536,7 +573,10 @@ def main(argv: list[str] | None = None) -> int:
                 return 0 if result["ok"] else 1
 
             if args.check_kind == "lean":
-                result = check_lean_repo(args.repo_dir)
+                result = check_lean_repo(
+                    args.repo_dir,
+                    allow_meta_scripts=args.allow_meta_scripts,
+                )
                 _print_result(result, args.json, "check lean")
                 return 0 if result["ok"] else 1
 
@@ -547,6 +587,8 @@ def main(argv: list[str] | None = None) -> int:
                     lake_build_targets=args.lake_targets,
                     use_lean4checker=not args.skip_lean4checker,
                     require_lean4checker=args.require_lean4checker,
+                    lean4checker_fresh=args.lean4checker_fresh,
+                    allow_meta_scripts=args.allow_meta_scripts,
                     use_comparator=not args.skip_comparator,
                     timeout_sec=args.timeout,
                 )

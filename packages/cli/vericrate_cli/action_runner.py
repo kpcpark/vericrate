@@ -22,6 +22,7 @@ from .citation_checker import check_citations
 from .cli import _print_result
 from .lean_checker import check_lean_repo
 from .lean_kernel_checker import ALLOWED_STANDARD_AXIOMS, check_lean_kernel
+from .lean_kernel_replay import normalize_fresh_policy
 from .pack_checker import check_pack
 from .semantic_checker import check_semantic
 
@@ -251,9 +252,19 @@ def render_step_summary(
                 f"| `native_decide` Count | {_escape_md_code(m.get('native_decide_count', 0))} |",
                 f"| Statement Files | {_escape_md_code(len(m.get('statement_files') or []))} |",
                 f"| `formalization.yaml` Present | {_escape_md_code(bool(m.get('has_formalization_yaml')))} |",
-                "",
             ]
         )
+        if m.get("formalization_yaml_version"):
+            lines.append(
+                f"| `formalization.yaml` Version | {_escape_md_code(m.get('formalization_yaml_version'))} |"
+            )
+        if m.get("allow_meta_scripts"):
+            iso_scripts = [str(s) for s in (m.get("isolated_meta_scripts") or []) if s]
+            iso_detail = ", ".join(_escape_md_code(s) for s in iso_scripts[:10]) if iso_scripts else "*(none)*"
+            lines.append(
+                f"| Meta-Script Isolation | `{bool(m.get('meta_scripts_isolated'))}` ({iso_detail}) |"
+            )
+        lines.append("")
     elif mode == "lean-kernel":
         checks = result.get("checks") or {}
         att = result.get("attestation") or {}
@@ -265,6 +276,8 @@ def render_step_summary(
         audited_modules = [str(mod) for mod in (m.get("audited_modules") or []) if mod]
         l4c_mode = str(m.get("lean4checker_mode") or "not_run")
         l4c_req = bool(m.get("require_lean4checker"))
+        l4c_fresh_pol = str(m.get("lean4checker_fresh_policy") or "auto")
+        l4c_trans_fresh = bool(m.get("transitive_fresh_replay"))
         comp_mode = str(m.get("comparator_mode") or "not_applicable")
         theorems_audited = int(m.get("theorems_audited") or len(result.get("axioms_by_theorem") or {}))
 
@@ -276,12 +289,22 @@ def render_step_summary(
                 "| :--- | :--- |",
                 f"| Static Pre-Flight (`check lean`) | {_escape_md_code(checks.get('static_preflight', 'unknown'))} |",
                 f"| `lake build` | {_escape_md_code(checks.get('lake_build', 'unknown'))} |",
-                f"| Kernel Replay / Verification | {_escape_md_code(checks.get('kernel_check', 'unknown'))} (`lean4checker`: {_escape_md_code(l4c_mode)}, required=`{l4c_req}`) |",
+                f"| Kernel Replay / Verification | {_escape_md_code(checks.get('kernel_check', 'unknown'))} (`lean4checker`: {_escape_md_code(l4c_mode)}, required=`{l4c_req}`, fresh_policy={_escape_md_code(l4c_fresh_pol)}, transitive_fresh=`{l4c_trans_fresh}`) |",
                 f"| Standard Axioms Only (`propext`, `Classical.choice`, `Quot.sound`) | {_escape_md_code(checks.get('axiom_audit', 'unknown'))} (`{theorems_audited}` theorem(s)) |",
                 f"| Challenge / Solution Comparator | {_escape_md_code(checks.get('comparator_check', 'not_applicable'))} ({_escape_md_code(comp_mode)}) |",
                 f"| GitHub OIDC Provenance Ready | `{oidc_available}` (attested=`{oidc_attested}`; {_escape_md_code(oidc_status)}) |",
             ]
         )
+        if m.get("formalization_yaml_version"):
+            lines.append(
+                f"| `formalization.yaml` Version | {_escape_md_code(m.get('formalization_yaml_version'))} |"
+            )
+        if m.get("allow_meta_scripts"):
+            iso_scripts = [str(s) for s in (m.get("isolated_meta_scripts") or []) if s]
+            iso_detail = ", ".join(_escape_md_code(s) for s in iso_scripts[:10]) if iso_scripts else "*(none)*"
+            lines.append(
+                f"| Meta-Script Isolation | `{bool(m.get('meta_scripts_isolated'))}` ({iso_detail}) |"
+            )
         if src_dirs:
             src_str = ", ".join(_escape_md_code(s) for s in src_dirs)
             lines.append(f"| Lake Source Dirs (`srcDir`) | {src_str} |")
@@ -472,6 +495,8 @@ def run_action(env: dict[str, str] | None = None) -> tuple[int, dict[str, str], 
     theorems_raw = environ.get("INPUT_THEOREMS") or ""
     skip_lean4checker = _parse_bool(environ.get("INPUT_SKIP_LEAN4CHECKER"), default=False)
     require_lean4checker = _parse_bool(environ.get("INPUT_REQUIRE_LEAN4CHECKER"), default=False)
+    lean4checker_fresh = normalize_fresh_policy(environ.get("INPUT_LEAN4CHECKER_FRESH"))
+    allow_meta_scripts = _parse_bool(environ.get("INPUT_ALLOW_META_SCRIPTS"), default=False)
     skip_comparator = _parse_bool(environ.get("INPUT_SKIP_COMPARATOR"), default=False)
 
     if mode not in VALID_MODES:
@@ -487,7 +512,7 @@ def run_action(env: dict[str, str] | None = None) -> tuple[int, dict[str, str], 
         terms = [t.strip() for t in scope_terms_raw.split(",") if t.strip()]
         result = check_citations(Path(target), scope_terms=terms, offline=offline)
     elif mode == "lean":
-        result = check_lean_repo(Path(target))
+        result = check_lean_repo(Path(target), allow_meta_scripts=allow_meta_scripts)
     elif mode == "lean-kernel":
         theorems = [t.strip() for t in theorems_raw.split(",") if t.strip()] or None
         result = check_lean_kernel(
@@ -495,6 +520,8 @@ def run_action(env: dict[str, str] | None = None) -> tuple[int, dict[str, str], 
             target_theorems=theorems,
             use_lean4checker=not skip_lean4checker,
             require_lean4checker=require_lean4checker,
+            lean4checker_fresh=lean4checker_fresh,
+            allow_meta_scripts=allow_meta_scripts,
             use_comparator=not skip_comparator,
             oidc_env=environ,
         )

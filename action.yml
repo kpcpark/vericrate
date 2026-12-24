@@ -62,6 +62,14 @@ inputs:
     description: "Lean-kernel mode only: fail closed if lean4checker is unavailable ('true' or 'false')."
     required: false
     default: "false"
+  lean4checker-fresh:
+    description: "Lean-kernel mode only: --fresh replay policy ('auto', 'always', or 'never')."
+    required: false
+    default: "auto"
+  allow-meta-scripts:
+    description: "Lean/lean-kernel modes: opt into fail-closed non-library scripts/*.lean isolation ('true' or 'false')."
+    required: false
+    default: "false"
   skip-comparator:
     description: "Lean-kernel mode only: skip Challenge/Solution comparator ('true' or 'false')."
     required: false
@@ -117,6 +125,8 @@ runs:
         INPUT_THEOREMS: ${{ inputs.theorems }}
         INPUT_SKIP_LEAN4CHECKER: ${{ inputs.skip-lean4checker }}
         INPUT_REQUIRE_LEAN4CHECKER: ${{ inputs.require-lean4checker }}
+        INPUT_LEAN4CHECKER_FRESH: ${{ inputs.lean4checker-fresh }}
+        INPUT_ALLOW_META_SCRIPTS: ${{ inputs.allow-meta-scripts }}
         INPUT_SKIP_COMPARATOR: ${{ inputs.skip-comparator }}
       run: |
         set -euo pipefail

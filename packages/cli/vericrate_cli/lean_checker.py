@@ -11,9 +11,9 @@ from pathlib import Path
 from typing import Any
 
 from . import ENGINE_VERSION
-from .yaml_lite import parse_yaml_lite
-
-IGNORED_LEAN_DIRS: frozenset[str] = frozenset({".lake", ".git", "build", "node_modules"})
+from .lean_common import IGNORED_LEAN_DIRS, is_within_root as _is_within_root
+from .lean_meta_scripts import is_eligible_meta_script_rel, verify_meta_scripts_isolation
+from .palomar_yaml import VALID_PALOMAR_RELATIONSHIPS, validate_formalization_yaml
 
 ALLOWED_STATEMENT_IMPORT_PREFIXES: tuple[str, ...] = (
     "Mathlib",
@@ -22,22 +22,6 @@ ALLOWED_STATEMENT_IMPORT_PREFIXES: tuple[str, ...] = (
     "Batteries",
     "Aesop",
     "Qq",
-)
-
-VALID_PALOMAR_RELATIONSHIPS: frozenset[str] = frozenset(
-    {
-        "exact",
-        "equivalent",
-        "generalizes",
-        "generalized",
-        "specializes",
-        "restricted",
-        "partial",
-        "counterexample",
-        "formalizes",
-        "extends",
-        "open",
-    }
 )
 
 _LEAN_CMD_BOUNDARY = r"(?<![.\w'!?«`])"
@@ -310,39 +294,6 @@ HEX64_PATTERN = re.compile(r"\b[0-9a-fA-F]{64}\b")
 LEAN_CHAR_LITERAL_RE = re.compile(
     r"'(?:[^'\\\r\n]|\\(?:x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|[^\r\n]))'"
 )
-
-
-def _is_within_root(path: Path, root: Path) -> bool:
-    """Return True iff `path` resolves inside `root` without escaping via symlinks or symlink loops."""
-    try:
-        resolved_root = root.resolve(strict=False)
-        resolved_loose = path.resolve(strict=False)
-    except (OSError, RuntimeError):
-        return False
-    if not resolved_loose.is_relative_to(resolved_root):
-        return False
-    try:
-        resolved_strict = path.resolve(strict=True)
-    except FileNotFoundError:
-        try:
-            cur = path
-            while True:
-                if cur.is_symlink():
-                    try:
-                        cur_target = cur.resolve(strict=True)
-                    except (OSError, RuntimeError):
-                        return False
-                    if not cur_target.is_relative_to(resolved_root):
-                        return False
-                if cur == root or cur == resolved_root or cur.parent == cur:
-                    break
-                cur = cur.parent
-            return True
-        except (OSError, RuntimeError):
-            return False
-    except (OSError, RuntimeError):
-        return False
-    return resolved_strict.is_relative_to(resolved_root)
 
 
 def _walk_repo_lean_entries(
@@ -3079,68 +3030,8 @@ def _check_statement_file(rel_posix: str, cleaned: str) -> list[dict[str, Any]]:
 
 
 def _check_formalization_yaml(yaml_path: Path, repo_dir: Path) -> list[dict[str, Any]]:
-    findings: list[dict[str, Any]] = []
-    rel = yaml_path.relative_to(repo_dir).as_posix()
-    try:
-        data = parse_yaml_lite(yaml_path.read_text(encoding="utf-8-sig"))
-    except Exception as exc:
-        return [
-            {
-                "severity": "error",
-                "code": "formalization_yaml_parse_error",
-                "file": rel,
-                "line": 1,
-                "message": f"Failed to parse formalization.yaml: {exc}",
-            }
-        ]
-    if not isinstance(data, dict):
-        return [
-            {
-                "severity": "error",
-                "code": "formalization_yaml_invalid",
-                "file": rel,
-                "line": 1,
-                "message": "formalization.yaml root must be a YAML mapping",
-            }
-        ]
-
-    has_identity = any(data.get(k) for k in ("id", "name", "title", "theorem"))
-    if not has_identity:
-        findings.append(
-            {
-                "severity": "error",
-                "code": "formalization_yaml_missing_field",
-                "file": rel,
-                "line": 1,
-                "message": "formalization.yaml must specify at least one of: id, name, title, theorem",
-            }
-        )
-
-    rel_val = data.get("relationship")
-    if rel_val is None:
-        findings.append(
-            {
-                "severity": "error",
-                "code": "formalization_yaml_missing_relationship",
-                "file": rel,
-                "line": 1,
-                "message": "formalization.yaml is missing required 'relationship' field",
-            }
-        )
-    elif str(rel_val).strip().lower() not in VALID_PALOMAR_RELATIONSHIPS:
-        findings.append(
-            {
-                "severity": "error",
-                "code": "formalization_yaml_invalid_relationship",
-                "file": rel,
-                "line": 1,
-                "message": (
-                    f"Invalid relationship {rel_val!r}; allowed values: "
-                    f"{sorted(VALID_PALOMAR_RELATIONSHIPS)}"
-                ),
-            }
-        )
-    return findings
+    _, yaml_findings = validate_formalization_yaml(yaml_path, repo_dir)
+    return yaml_findings
 
 
 def _check_review_guide_hashes(
@@ -3251,7 +3142,11 @@ def _check_safe_repo_file(
     return True
 
 
-def check_lean_repo(repo_dir: Path) -> dict[str, Any]:
+def check_lean_repo(
+    repo_dir: Path,
+    *,
+    allow_meta_scripts: bool = False,
+) -> dict[str, Any]:
     """Run fast static Lean 4 / Palomar pre-flight checks on a repository directory."""
     repo_dir = repo_dir.resolve()
     now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -3267,7 +3162,7 @@ def check_lean_repo(repo_dir: Path) -> dict[str, Any]:
 
     findings: list[dict[str, Any]] = []
     flagged_symlinks: set[str] = set()
-    walked_lean, _, escaping_symlinks = _walk_repo_lean_entries(repo_dir)
+    walked_lean, internal_symlink_dirs, escaping_symlinks = _walk_repo_lean_entries(repo_dir)
     for esc_path, reason in escaping_symlinks:
         rel_esc = esc_path.relative_to(repo_dir).as_posix()
         if rel_esc not in flagged_symlinks:
@@ -3303,6 +3198,63 @@ def check_lean_repo(repo_dir: Path) -> dict[str, Any]:
         raw = path.read_text(encoding="utf-8-sig", errors="replace")
         raw_by_path.append((path, rel_posix, raw))
     raw_by_rel = [(rel_posix, raw) for _, rel_posix, raw in raw_by_path]
+    isolated_meta_scripts: frozenset[str] = frozenset()
+    declared_lake_libraries: list[str] = []
+    declared_lake_package: str | None = None
+    meta_scripts_isolated = False
+
+    if allow_meta_scripts:
+        non_script_raw = [(rel, raw) for rel, raw in raw_by_rel if not is_eligible_meta_script_rel(rel)]
+        lib_m_files = _resolve_transitive_lean_m_files(non_script_raw)
+        lib_tokens = _collect_repo_custom_tokens(repo_dir, raw_by_rel=non_script_raw, m_files=lib_m_files)
+        lib_scopes = _collect_transitive_syntax_scopes(
+            non_script_raw, m_files=lib_m_files, extra_custom_tokens=lib_tokens
+        )
+        non_script_imports: list[tuple[str, list[tuple[int, str]]]] = []
+        for rel_p, raw_src in non_script_raw:
+            if rel_p == "lakefile.lean":
+                continue
+            sc = lib_scopes.get(rel_p, _TransitiveSyntaxScope())
+            lx = lex_lean_source(
+                raw_src,
+                strip_strings=True,
+                extra_custom_tokens=lib_tokens,
+                extra_allow_m=(rel_p in lib_m_files),
+                extra_syntax_atoms=sc.syntax_atoms,
+                extra_stx_cat_atoms=sc.stx_cat_atoms,
+                extra_has_untrusted_max_term_syntax=sc.has_untrusted_max_term_syntax,
+            ).text
+            imps = list(_extract_header_imports_with_lines(lx))
+            if lib_tokens:
+                lx_std = lex_lean_source(
+                    raw_src,
+                    strip_strings=True,
+                    extra_custom_tokens=frozenset(),
+                    use_local_custom_tokens=False,
+                    extra_allow_m=(rel_p in lib_m_files),
+                    extra_syntax_atoms=sc.syntax_atoms,
+                    extra_stx_cat_atoms=sc.stx_cat_atoms,
+                    extra_has_untrusted_max_term_syntax=sc.has_untrusted_max_term_syntax,
+                ).text
+                if lx_std != lx:
+                    imps.extend(_extract_header_imports_with_lines(lx_std))
+            non_script_imports.append((rel_p, imps))
+        iso = verify_meta_scripts_isolation(
+            repo_dir,
+            lean_files,
+            non_script_imports,
+            lex_fn=lex_lean_source,
+            imports_fn=_extract_header_imports_with_lines,
+            internal_symlink_dirs=internal_symlink_dirs,
+        )
+        declared_lake_libraries = list(iso.declared_libraries)
+        declared_lake_package = iso.package_name
+        if iso.ok:
+            isolated_meta_scripts = iso.isolated_scripts
+            meta_scripts_isolated = True
+        else:
+            findings.extend(iso.findings)
+
     transitive_m_files = _resolve_transitive_lean_m_files(raw_by_rel)
     frozen_repo_tokens = _collect_repo_custom_tokens(
         repo_dir, raw_by_rel=raw_by_rel, m_files=transitive_m_files
@@ -3310,15 +3262,29 @@ def check_lean_repo(repo_dir: Path) -> dict[str, Any]:
     transitive_syntax_scopes = _collect_transitive_syntax_scopes(
         raw_by_rel, m_files=transitive_m_files, extra_custom_tokens=frozen_repo_tokens
     )
+    if meta_scripts_isolated:
+        active_lib_tokens = lib_tokens
+        active_lib_scopes = lib_scopes
+        active_lib_m = lib_m_files
+    else:
+        active_lib_tokens = frozen_repo_tokens
+        active_lib_scopes = transitive_syntax_scopes
+        active_lib_m = transitive_m_files
 
     for path, rel_posix, raw in raw_by_path:
         total_lines += len(raw.splitlines())
-        file_has_m = rel_posix in transitive_m_files
-        file_scope = transitive_syntax_scopes.get(rel_posix, _TransitiveSyntaxScope())
+        is_isolated_script = rel_posix in isolated_meta_scripts
+        file_tokens = frozen_repo_tokens if is_isolated_script else active_lib_tokens
+        file_has_m = (rel_posix in transitive_m_files) if is_isolated_script else (rel_posix in active_lib_m)
+        file_scope = (
+            transitive_syntax_scopes.get(rel_posix, _TransitiveSyntaxScope())
+            if is_isolated_script
+            else active_lib_scopes.get(rel_posix, _TransitiveSyntaxScope())
+        )
         lex_res = lex_lean_source(
             raw,
             strip_strings=True,
-            extra_custom_tokens=frozen_repo_tokens,
+            extra_custom_tokens=file_tokens,
             extra_allow_m=file_has_m,
             extra_syntax_atoms=file_scope.syntax_atoms,
             extra_stx_cat_atoms=file_scope.stx_cat_atoms,
@@ -3327,7 +3293,7 @@ def check_lean_repo(repo_dir: Path) -> dict[str, Any]:
         cleaned = lex_res.text
         cleaned_variants: list[str] = [cleaned]
         unparseable_lines_set: set[int] = set(lex_res.unparseable_interp_lines)
-        if frozen_repo_tokens:
+        if file_tokens:
             lex_std = lex_lean_source(
                 raw,
                 strip_strings=True,
@@ -3456,6 +3422,9 @@ def check_lean_repo(repo_dir: Path) -> dict[str, Any]:
                     # Allow `sorry` ONLY inside Challenge.lean template stubs (warn instead of error)
                     if code == "sorry" and is_challenge:
                         continue
+                    # Allow `IO.` ONLY inside verified-isolated non-library `scripts/*.lean` when explicitly opted in
+                    if code == "io_call" and is_isolated_script:
+                        continue
                     line_no = variant.count("\n", 0, match.start()) + 1
                     finding_code = f"lean_{code}"
                     key = (finding_code, line_no)
@@ -3487,8 +3456,12 @@ def check_lean_repo(repo_dir: Path) -> dict[str, Any]:
     has_formalization_yaml = _check_safe_repo_file(
         formalization_yaml, repo_dir, findings, flagged_paths=flagged_symlinks
     )
+    formalization_yaml_version: str | None = None
     if has_formalization_yaml:
-        findings.extend(_check_formalization_yaml(formalization_yaml, repo_dir))
+        formalization_yaml_version, yaml_findings = validate_formalization_yaml(
+            formalization_yaml, repo_dir
+        )
+        findings.extend(yaml_findings)
 
     # Check REVIEW_GUIDE.md SHA-256 pinning if present and safely inside repo_dir
     review_guide = repo_dir / "REVIEW_GUIDE.md"
@@ -3528,7 +3501,13 @@ def check_lean_repo(repo_dir: Path) -> dict[str, Any]:
             "challenge_files": [p.relative_to(repo_dir).as_posix() for p in challenge_files],
             "solution_files": [p.relative_to(repo_dir).as_posix() for p in solution_files],
             "has_formalization_yaml": has_formalization_yaml,
+            "formalization_yaml_version": formalization_yaml_version,
             "has_review_guide": has_review_guide,
+            "allow_meta_scripts": bool(allow_meta_scripts),
+            "meta_scripts_isolated": meta_scripts_isolated,
+            "declared_lake_libraries": declared_lake_libraries,
+            "declared_lake_package": declared_lake_package,
+            "isolated_meta_scripts": sorted(isolated_meta_scripts),
             "sorry_count": sorry_count,
             "custom_axiom_count": custom_axiom_count,
             "native_decide_count": native_decide_count,

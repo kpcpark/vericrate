@@ -63,7 +63,7 @@ inputs:
     required: false
     default: "false"
   lean4checker-fresh:
-    description: "Lean-kernel mode only: --fresh replay policy ('auto', 'always', or 'never')."
+    description: "Lean-kernel mode only: legacy .olean --fresh policy ('auto', 'always', or 'never'); Lean 4.35+ auto-uses leanexport + leanchecker --from-export."
     required: false
     default: "auto"
   allow-meta-scripts:

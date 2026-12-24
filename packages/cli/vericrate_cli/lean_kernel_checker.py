@@ -16,9 +16,7 @@ import hashlib
 import json
 import os
 import re
-import subprocess
 import tempfile
-import time
 import tomllib
 import unicodedata
 from dataclasses import dataclass
@@ -46,6 +44,10 @@ from .lean_common import (
     LEAN_IDENT_SEGMENT,
     WINDOWS_DRIVE_RE,
     is_variation_selector as _is_variation_selector,
+)
+from .lean_export_replay import (
+    run_command_captured as _run_command_captured,
+    run_command_to_file as _run_command_to_file,
 )
 from .lean_kernel_replay import (
     VALID_LEAN4CHECKER_FRESH_POLICIES,
@@ -151,49 +153,17 @@ CommandRunner = Callable[[list[str], Path, int], CommandResult]
 
 
 def default_command_runner(cmd: list[str], cwd: Path, timeout_sec: int) -> CommandResult:
-    """Execute a subprocess command with strict timeout and UTF-8 decoding."""
-    start = time.monotonic()
-    try:
-        proc = subprocess.run(
-            cmd,
-            cwd=str(cwd),
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=timeout_sec,
-            check=False,
-        )
-        elapsed_ms = int((time.monotonic() - start) * 1000)
-        return CommandResult(
-            cmd=list(cmd),
-            returncode=proc.returncode,
-            stdout=proc.stdout,
-            stderr=proc.stderr,
-            duration_ms=elapsed_ms,
-        )
-    except FileNotFoundError:
-        elapsed_ms = int((time.monotonic() - start) * 1000)
-        return CommandResult(
-            cmd=list(cmd),
-            returncode=127,
-            stdout="",
-            stderr=f"Command not found: {cmd[0]}",
-            duration_ms=elapsed_ms,
-            not_found=True,
-        )
-    except subprocess.TimeoutExpired as exc:
-        elapsed_ms = int((time.monotonic() - start) * 1000)
-        out = exc.stdout.decode("utf-8", errors="replace") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
-        err = exc.stderr.decode("utf-8", errors="replace") if isinstance(exc.stderr, bytes) else (exc.stderr or "")
-        return CommandResult(
-            cmd=list(cmd),
-            returncode=124,
-            stdout=out,
-            stderr=err or f"Command timed out after {timeout_sec}s",
-            duration_ms=elapsed_ms,
-            timed_out=True,
-        )
+    """Execute a subprocess command with process-tree timeout termination and UTF-8 decoding."""
+    res = _run_command_captured(cmd, cwd, timeout_sec)
+    return CommandResult(
+        cmd=res.cmd,
+        returncode=res.returncode,
+        stdout=res.stdout,
+        stderr=res.stderr,
+        duration_ms=res.duration_ms,
+        timed_out=res.timed_out,
+        not_found=res.not_found,
+    )
 
 
 def _record_command(name: str, res: CommandResult) -> dict[str, Any]:
@@ -1158,6 +1128,21 @@ def _is_missing_lake_executable(res: CommandResult, *, exe_name: str = "") -> bo
             )
         return "failed to execute" in stderr_clean
 
+    # Lean 4 Windows `lake env <exe>` runtime (`IO.Process.spawn` Win32 ERROR_FILE_NOT_FOUND = 2):
+    # Lake prints a single localized `error: ... (error code: 2)` line with empty stdout and no `file:` clause.
+    if (
+        len(res.cmd) >= 3
+        and res.returncode in (1, 127, 255)
+        and re.split(r"[/\\]", res.cmd[0])[-1].lower() in ("lake", "lake.exe")
+        and res.cmd[1].lower() == "env"
+        and (not exe_name or re.split(r"[/\\]", res.cmd[2])[-1].lower().removesuffix(".exe") == exe_name.lower())
+        and not stdout_clean.strip()
+        and "file:" not in stderr_clean
+        and not any(ext in stderr_clean for ext in (".olean", ".ilean", ".lean", ".ndjson", ".json"))
+        and re.fullmatch(r"error:\s+[^\r\n]+\(error code:\s*2\)", stderr_clean.strip())
+    ):
+        return True
+
     if any(needle in combined for needle in ("no such file or directory", "cannot find the file")):
         # Never misclassify a real missing `.olean`/`.lean` verification failure as missing binary
         if ".olean" in combined or ".ilean" in combined or ".lean" in combined:
@@ -1899,10 +1884,11 @@ def check_lean_kernel(
     )
     audited_modules = list(modules_to_import)
 
-    # 3a. Independent kernel replay via `lean4checker` / Lean 4.28+ `leanchecker` (dependency-environment aware)
+    # 3a. Independent kernel replay via `lean4checker`, Lean 4.35+ `leanexport` + `leanchecker --from-export`, or legacy `leanchecker`
     replay = run_lean4checker_replay(
         repo_dir,
         exec_cmd=exec_cmd,
+        exec_cmd_to_file=_run_command_to_file if runner is None else None,
         record_command=_record_command,
         is_missing_exe=_is_missing_lake_executable,
         is_unknown_opt=_is_unknown_option_error,
@@ -1913,7 +1899,8 @@ def check_lean_kernel(
         require_lean4checker=require_lean4checker,
         fresh_policy=fresh_policy,
         timeout_sec=timeout_sec,
-        can_run=not discovery_errors and not invalid_modules,
+        can_run=not discovery_errors and not invalid_modules and not invalid_theorems,
+        audited_theorems=list(theorems_to_audit),
     )
     lean4checker_mode = replay.mode
     lean4checker_passed = replay.passed

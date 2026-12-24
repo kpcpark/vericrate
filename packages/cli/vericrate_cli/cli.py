@@ -334,7 +334,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--lean4checker-fresh",
         choices=["auto", "always", "never"],
         default="auto",
-        help="Policy for --fresh replay: auto (default: omit for built-in leanchecker, keep for external lean4checker), always (fail-closed single-leaf), or never",
+        help="Policy for legacy .olean --fresh replay: auto (default: prefers Lean 4.35+ leanexport + leanchecker --from-export, keeps external lean4checker --fresh, omits built-in .olean --fresh), always (fail-closed transitive fresh replay), or never",
     )
     p_lk.add_argument(
         "--allow-meta-scripts",

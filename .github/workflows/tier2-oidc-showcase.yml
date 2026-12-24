@@ -9,6 +9,7 @@ on:
       - "packages/cli/vericrate_cli/lean_checker.py"
       - "packages/cli/vericrate_cli/lean_kernel_checker.py"
       - "packages/cli/vericrate_cli/lean_kernel_replay.py"
+      - "packages/cli/vericrate_cli/lean_export_replay.py"
       - "packages/cli/vericrate_cli/lake_policy.py"
       - "packages/cli/vericrate_cli/lake_lean_blocks.py"
       - "packages/cli/vericrate_cli/lake_lean_scan.py"
@@ -27,6 +28,7 @@ on:
       - "packages/cli/vericrate_cli/lean_checker.py"
       - "packages/cli/vericrate_cli/lean_kernel_checker.py"
       - "packages/cli/vericrate_cli/lean_kernel_replay.py"
+      - "packages/cli/vericrate_cli/lean_export_replay.py"
       - "packages/cli/vericrate_cli/lake_policy.py"
       - "packages/cli/vericrate_cli/lake_lean_blocks.py"
       - "packages/cli/vericrate_cli/lake_lean_scan.py"
@@ -143,6 +145,8 @@ jobs:
           assert receipt["metrics"]["src_dirs"] == ["src"], receipt["metrics"]
           assert receipt["metrics"]["audited_modules"] == ["Tier2Showcase.Proof"], receipt["metrics"]
           assert receipt["metrics"]["theorems_audited"] == 4, receipt["metrics"]
+          assert receipt["metrics"]["lean4checker_mode"] == "lake-env-leanchecker-export", receipt["metrics"]
+          assert receipt["metrics"]["transitive_fresh_replay"] is True, receipt["metrics"]
           assert receipt["axioms_by_theorem"] == {
               "Tier2Showcase.sumUpTo_succ": [],
               "Tier2Showcase.sumUpTo_formula": ["propext"],

@@ -1,4 +1,4 @@
-"""Read-only live release, CI & registry-candidate inspector for VeriCrate (pure stdlib).
+"""Read-only live release, CI, inbox & registry-candidate inspector for VeriCrate (pure stdlib).
 
 Security invariants:
   - Strict 8-host HTTPS allowlist:
@@ -17,13 +17,14 @@ Security invariants:
 Usage:
   uv run --no-project python scripts/check_release_live.py --sha <COMMIT_SHA>
   uv run --no-project python scripts/check_release_live.py --version 0.3.3
-  uv run --no-project python scripts/check_release_live.py --check-registry-candidates
-  uv run --no-project python scripts/check_release_live.py --sha <SHA> --version 0.3.3 --check-registry-candidates
+  uv run --no-project python scripts/check_release_live.py --check-inbox
+  uv run --no-project python scripts/check_release_live.py --check-registry-candidates [--include-ignored]
+  uv run --no-project python scripts/check_release_live.py --version 0.3.3 --check-inbox --check-registry-candidates
 
 Exit codes:
-  0 — All inspected live checks passed / LIVE (advisory candidates do not fail unless --fail-on-candidates)
-  2 — Pending, in_progress, or rate_limited (retry via `schedule` or `browser` fallback)
-  1 — Failure, mismatch, or invalid arguments
+  0 — All inspected live checks passed / LIVE (advisory checks do not fail unless --fail-on-candidates)
+  2 — Pending, in_progress, rate_limited, or CLI usage/flag error (argparse)
+  1 — Failure, mismatch, or invalid runtime option value (--sha, --version, --repo, --owner)
 """
 
 from __future__ import annotations
@@ -32,6 +33,7 @@ import argparse
 import fnmatch
 import json
 import re
+import stat
 import struct
 import sys
 import urllib.error
@@ -72,6 +74,23 @@ DEFAULT_TIMEOUT_SEC = 15.0
 MAX_RESPONSE_BYTES = 5 * 1024 * 1024  # 5 MiB
 MAX_RUN_JOB_QUERIES = 10
 MAX_CANDIDATE_PAGES = 10
+MAX_INBOX_PAGES = 5
+MAX_IGNORE_FILE_BYTES = 256 * 1024  # 256 KiB
+
+MAX_INBOX_TITLE_CHARS = 200
+MAX_INBOX_AUTHOR_CHARS = 64
+MAX_INBOX_REF_CHARS = 120
+MAX_INBOX_LABELS = 20
+MAX_INBOX_LABEL_CHARS = 64
+
+INBOX_CATEGORY_PRIORITY: tuple[tuple[str, frozenset[str]], ...] = (
+    ("pack-submission", frozenset({"pack-submission"})),
+    ("registry-spec-submission", frozenset({"registry-submission", "registry-spec-submission"})),
+    ("wanted-pack", frozenset({"wanted-pack"})),
+)
+INBOX_TRACKED_LABELS: frozenset[str] = frozenset(
+    label for _, labels in INBOX_CATEGORY_PRIORITY for label in labels
+)
 
 LEAN_CANDIDATE_TOPICS: frozenset[str] = frozenset(
     {"lean", "lean4", "lean-4", "formalization", "formal-verification"}
@@ -1054,6 +1073,251 @@ def _check_stage6_hosted_web(
 
 
 # ---------------------------------------------------------------------------
+# Shared GitHub paginated list helper & Mode 3 / Mode 4 helpers
+# ---------------------------------------------------------------------------
+def _fetch_github_paginated_list(
+    url_template: str,
+    *,
+    do_fetch: FetchFn,
+    max_pages: int,
+    api_label: str,
+) -> tuple[list[dict[str, Any]], bool, dict[str, Any] | None]:
+    """Fetch up to `max_pages` of a GitHub JSON array endpoint (`per_page=100`)."""
+    items: list[dict[str, Any]] = []
+    truncated = False
+    for page in range(1, max_pages + 1):
+        api_url = url_template.format(page=page)
+        res = do_fetch(api_url, _github_headers())
+        if res.rate_limited:
+            return (
+                [],
+                False,
+                {
+                    "status": "rate_limited",
+                    "http_status": res.status,
+                    "rate_limited": True,
+                    "reset_epoch": res.reset_epoch,
+                },
+            )
+        if res.status != 200:
+            return (
+                [],
+                False,
+                {
+                    "status": "error",
+                    "http_status": res.status,
+                    "error": res.error or f"Unexpected HTTP {res.status}",
+                },
+            )
+        try:
+            page_doc = json.loads(res.body.decode("utf-8"))
+        except Exception as exc:
+            return (
+                [],
+                False,
+                {
+                    "status": "error",
+                    "error": f"Invalid JSON from {api_label}: {exc}",
+                },
+            )
+        if not isinstance(page_doc, list):
+            return (
+                [],
+                False,
+                {
+                    "status": "error",
+                    "error": f"Unexpected {api_label} payload (expected JSON array)",
+                },
+            )
+        items.extend(entry for entry in page_doc if isinstance(entry, dict))
+        if len(page_doc) < 100:
+            break
+        if page == max_pages:
+            truncated = True
+    return items, truncated, None
+
+
+def _is_reparse_or_link(path: Path, lstat_res: Any) -> bool:
+    if stat.S_ISLNK(lstat_res.st_mode):
+        return True
+    try:
+        if path.is_symlink():
+            return True
+    except OSError:
+        return True
+    if hasattr(path, "is_junction"):
+        try:
+            if path.is_junction():
+                return True
+        except OSError:
+            return True
+    reparse_flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+    if reparse_flag and (getattr(lstat_res, "st_file_attributes", 0) & reparse_flag):
+        return True
+    return False
+
+
+def _load_registry_candidate_ignore(repo_root: Path) -> tuple[dict[tuple[str, str], str], bool]:
+    """Fail-closed loader for local-only `.agents/local/registry-candidate-ignore.json`.
+
+    Treats ONLY `FileNotFoundError` along `.agents` -> `.agents/local` ->
+    `registry-candidate-ignore.json` as absent. Rejects symlinks, Windows
+    junctions/reparse points, path escapes, oversized files, malformed JSON,
+    invalid slugs, duplicates, and empty reasons without ever echoing raw
+    excluded repository names or file contents in error messages.
+    """
+    resolved_root = repo_root.resolve()
+    cur = repo_root
+    for part in (".agents", "local"):
+        cur = cur / part
+        try:
+            st = cur.lstat()
+        except FileNotFoundError:
+            return {}, False
+        except OSError as exc:
+            raise ValueError(
+                f"Failed to inspect local ignore parent directory ({part}): {type(exc).__name__}"
+            ) from exc
+        if _is_reparse_or_link(cur, st):
+            raise ValueError(f"Refusing symlink/junction in local ignore path ({part})")
+        if not stat.S_ISDIR(st.st_mode):
+            raise ValueError(f"Local ignore parent path ({part}) is not a directory")
+
+    ignore_path = cur / "registry-candidate-ignore.json"
+    try:
+        st_file = ignore_path.lstat()
+    except FileNotFoundError:
+        return {}, False
+    except OSError as exc:
+        raise ValueError(
+            f"Failed to inspect local registry-candidate-ignore.json: {type(exc).__name__}"
+        ) from exc
+
+    if _is_reparse_or_link(ignore_path, st_file):
+        raise ValueError("Refusing symlink/junction for .agents/local/registry-candidate-ignore.json")
+    if not stat.S_ISREG(st_file.st_mode):
+        raise ValueError(".agents/local/registry-candidate-ignore.json is not a regular file")
+
+    try:
+        ignore_path.resolve().relative_to(resolved_root)
+    except ValueError as exc:
+        raise ValueError(
+            ".agents/local/registry-candidate-ignore.json resolves outside repository root"
+        ) from exc
+
+    if st_file.st_size > MAX_IGNORE_FILE_BYTES:
+        raise ValueError(
+            f".agents/local/registry-candidate-ignore.json exceeds {MAX_IGNORE_FILE_BYTES} byte cap"
+        )
+
+    try:
+        with ignore_path.open("rb") as fh:
+            raw = fh.read(MAX_IGNORE_FILE_BYTES + 1)
+    except OSError as exc:
+        raise ValueError(
+            f"Failed to read .agents/local/registry-candidate-ignore.json: {type(exc).__name__}"
+        ) from exc
+
+    if len(raw) > MAX_IGNORE_FILE_BYTES:
+        raise ValueError(
+            f".agents/local/registry-candidate-ignore.json exceeds {MAX_IGNORE_FILE_BYTES} byte cap"
+        )
+
+    try:
+        doc = json.loads(raw.decode("utf-8-sig"))
+    except Exception as exc:
+        raise ValueError(
+            "Invalid UTF-8 JSON in .agents/local/registry-candidate-ignore.json (fail-closed)"
+        ) from exc
+
+    if not isinstance(doc, dict) or not isinstance(doc.get("ignored"), list):
+        raise ValueError(
+            "Invalid .agents/local/registry-candidate-ignore.json schema: expected root object with 'ignored' array"
+        )
+
+    rules: dict[tuple[str, str], str] = {}
+    for idx, entry in enumerate(doc["ignored"], start=1):
+        if not isinstance(entry, dict):
+            raise ValueError(
+                f"Invalid .agents/local/registry-candidate-ignore.json entry #{idx}: expected JSON object"
+            )
+        repo_val = entry.get("repo")
+        if not isinstance(repo_val, str) or not repo_val or repo_val != repo_val.strip():
+            raise ValueError(
+                f"Invalid .agents/local/registry-candidate-ignore.json entry #{idx}: invalid or whitespace-padded 'repo'"
+            )
+        if "/" in repo_val:
+            try:
+                validate_repo_slug(repo_val)
+            except ValueError as exc:
+                raise ValueError(
+                    f"Invalid .agents/local/registry-candidate-ignore.json entry #{idx}: invalid owner/repo slug"
+                ) from exc
+            entry_owner, entry_name = repo_val.split("/", 1)
+            key = (entry_owner.lower(), entry_name.lower())
+        else:
+            if not REPO_NAME_RE.fullmatch(repo_val) or repo_val in (".", ".."):
+                raise ValueError(
+                    f"Invalid .agents/local/registry-candidate-ignore.json entry #{idx}: invalid repo name"
+                )
+            key = (DEFAULT_OWNER.lower(), repo_val.lower())
+
+        reason_val = entry.get("reason")
+        if not isinstance(reason_val, str) or not reason_val.strip():
+            raise ValueError(
+                f"Invalid .agents/local/registry-candidate-ignore.json entry #{idx}: missing non-empty string 'reason'"
+            )
+        if key in rules:
+            raise ValueError(
+                f"Invalid .agents/local/registry-candidate-ignore.json entry #{idx}: duplicate repo rule"
+            )
+        rules[key] = reason_val.strip()
+
+    return rules, True
+
+
+def _bound_untrusted_text(val: Any, max_len: int) -> str:
+    """Normalize control/newline whitespace and cap untrusted external text length."""
+    if not isinstance(val, str):
+        return ""
+    collapsed = " ".join(val.split())
+    if len(collapsed) <= max_len:
+        return collapsed
+    return collapsed[: max(0, max_len - 3)].rstrip() + "..."
+
+
+def _extract_normalized_labels(raw_labels: Any) -> set[str]:
+    if not isinstance(raw_labels, list):
+        return set()
+    out: set[str] = set()
+    for entry in raw_labels:
+        if not isinstance(entry, dict):
+            continue
+        name = entry.get("name")
+        if not isinstance(name, str):
+            continue
+        norm = " ".join(name.split()).lower()
+        if not norm:
+            continue
+        out.add(norm[:MAX_INBOX_LABEL_CHARS])
+    return out
+
+
+def _cap_inbox_labels(all_labels: set[str]) -> list[str]:
+    """Keep tracked intake labels first, then alphabetical remainder, capped at MAX_INBOX_LABELS."""
+    tracked = sorted(all_labels & INBOX_TRACKED_LABELS)
+    rest = sorted(all_labels - INBOX_TRACKED_LABELS)
+    return (tracked + rest)[:MAX_INBOX_LABELS]
+
+
+def _classify_inbox_category(labels: set[str]) -> str:
+    for category, match_labels in INBOX_CATEGORY_PRIORITY:
+        if labels & match_labels:
+            return category
+    return "other"
+
+
+# ---------------------------------------------------------------------------
 # Mode 3: --check-registry-candidates (unindexed public Lean 4 repos)
 # ---------------------------------------------------------------------------
 def _normalize_repo_url(url: str) -> str:
@@ -1066,6 +1330,7 @@ def inspect_registry_candidates(
     owner: str = DEFAULT_OWNER,
     fetch_fn: FetchFn | None = None,
     max_pages: int = MAX_CANDIDATE_PAGES,
+    include_ignored: bool = False,
 ) -> dict[str, Any]:
     """Discover public non-fork, non-archived Lean repos under `owner` not yet indexed in `registry/*.json`."""
     if not isinstance(owner, str) or not OWNER_RE.fullmatch(owner):
@@ -1099,70 +1364,58 @@ def inspect_registry_candidates(
                 if norm_u:
                     registered_urls.add(norm_u)
 
-    do_fetch = fetch_fn or fetch_https_get
     web_repos_url = f"https://github.com/{owner}?tab=repositories"
-    all_repos: list[dict[str, Any]] = []
-    truncated = False
 
-    for page in range(1, max_pages + 1):
-        api_url = (
-            f"https://api.github.com/users/{owner}/repos"
-            f"?type=public&per_page=100&sort=updated&page={page}"
-        )
-        res = do_fetch(api_url, _github_headers())
-        if res.rate_limited:
-            return {
-                "status": "rate_limited",
-                "owner": owner,
-                "registered_count": registered_file_count,
-                "rate_limited": True,
-                "reset_epoch": res.reset_epoch,
-                "browser_url": web_repos_url,
-                "fallback_note": _rate_limit_fallback_note(web_repos_url, res.reset_epoch),
-                "candidate_count": 0,
-                "candidates": [],
-            }
-        if res.status != 200:
-            return {
-                "status": "error",
-                "owner": owner,
-                "registered_count": registered_file_count,
-                "http_status": res.status,
-                "error": res.error or f"Unexpected HTTP {res.status}",
-                "browser_url": web_repos_url,
-                "candidate_count": 0,
-                "candidates": [],
-            }
-        try:
-            page_doc = json.loads(res.body.decode("utf-8"))
-        except Exception as exc:
-            return {
-                "status": "error",
-                "owner": owner,
-                "registered_count": registered_file_count,
-                "error": f"Invalid JSON from GitHub repos API: {exc}",
-                "browser_url": web_repos_url,
-                "candidate_count": 0,
-                "candidates": [],
-            }
-        if not isinstance(page_doc, list):
-            return {
-                "status": "error",
-                "owner": owner,
-                "registered_count": registered_file_count,
-                "error": "Unexpected GitHub repos API payload (expected JSON array)",
-                "browser_url": web_repos_url,
-                "candidate_count": 0,
-                "candidates": [],
-            }
-        all_repos.extend(r for r in page_doc if isinstance(r, dict))
-        if len(page_doc) < 100:
-            break
-        if page == max_pages:
-            truncated = True
+    # Load and validate local ignore file BEFORE any network call (fail-closed)
+    try:
+        ignore_rules, ignore_file_loaded = _load_registry_candidate_ignore(repo_root)
+    except ValueError as exc:
+        return {
+            "status": "error",
+            "owner": owner,
+            "registered_count": registered_file_count,
+            "error": str(exc),
+            "browser_url": web_repos_url,
+            "ignore_file_loaded": False,
+            "ignored_rule_count": 0,
+            "ignored_count": 0,
+            "candidate_count": 0,
+            "candidates": [],
+        }
+
+    do_fetch = fetch_fn or fetch_https_get
+    all_repos, truncated, err = _fetch_github_paginated_list(
+        f"https://api.github.com/users/{owner}/repos?type=public&per_page=100&sort=updated&page={{page}}",
+        do_fetch=do_fetch,
+        max_pages=max_pages,
+        api_label="GitHub repos API",
+    )
+    if err is not None:
+        out_err: dict[str, Any] = {
+            "status": err["status"],
+            "owner": owner,
+            "registered_count": registered_file_count,
+            "browser_url": web_repos_url,
+            "ignore_file_loaded": ignore_file_loaded,
+            "ignored_rule_count": len(ignore_rules),
+            "ignored_count": 0,
+            "candidate_count": 0,
+            "candidates": [],
+        }
+        if "http_status" in err:
+            out_err["http_status"] = err["http_status"]
+        if err["status"] == "rate_limited":
+            out_err["rate_limited"] = True
+            out_err["reset_epoch"] = err.get("reset_epoch")
+            out_err["fallback_note"] = _rate_limit_fallback_note(web_repos_url, err.get("reset_epoch"))
+        else:
+            out_err["error"] = err.get("error")
+        return out_err
 
     excluded_names = {"vericrate", owner.lower()}
+    owner_low = owner.lower()
     candidates: list[dict[str, Any]] = []
+    ignored_candidates: list[dict[str, Any]] = []
     for rp in all_repos:
         if rp.get("private") or rp.get("fork") or rp.get("archived") or rp.get("disabled"):
             continue
@@ -1210,30 +1463,200 @@ def inspect_registry_candidates(
             license_status = "incompatible"
             review_note = f"License {spdx_id!r} requires explicit open-source compatibility review"
 
-        candidates.append(
-            {
-                "name": name,
-                "full_name": str(rp.get("full_name") or f"{owner}/{name}"),
-                "html_url": html_url,
-                "language": lang or None,
-                "spdx_id": spdx_id,
-                "license_status": license_status,
-                "match_reasons": match_reasons,
-                "default_branch": rp.get("default_branch"),
-                "pushed_at": rp.get("pushed_at"),
-                "review_note": review_note,
-            }
-        )
+        entry: dict[str, Any] = {
+            "name": name,
+            "full_name": str(rp.get("full_name") or f"{owner}/{name}"),
+            "html_url": html_url,
+            "language": lang or None,
+            "spdx_id": spdx_id,
+            "license_status": license_status,
+            "match_reasons": match_reasons,
+            "default_branch": rp.get("default_branch"),
+            "pushed_at": rp.get("pushed_at"),
+            "review_note": review_note,
+        }
+
+        ignore_key = (owner_low, name_low)
+        if ignore_key in ignore_rules:
+            entry["ignore_reason"] = ignore_rules[ignore_key]
+            ignored_candidates.append(entry)
+        else:
+            candidates.append(entry)
 
     candidates.sort(key=lambda c: c["name"].lower())
-    return {
+    ignored_candidates.sort(key=lambda c: c["name"].lower())
+    report: dict[str, Any] = {
         "status": "ok",
         "owner": owner,
         "registered_count": registered_file_count,
         "public_repos_scanned": len(all_repos),
         "truncated": truncated,
+        "ignore_file_loaded": ignore_file_loaded,
+        "ignored_rule_count": len(ignore_rules),
+        "ignored_count": len(ignored_candidates),
         "candidate_count": len(candidates),
         "candidates": candidates,
+    }
+    if include_ignored:
+        report["ignored_candidates"] = ignored_candidates
+    return report
+
+
+# ---------------------------------------------------------------------------
+# Mode 4: --check-inbox (open intake Issues & open PRs via api.github.com)
+# ---------------------------------------------------------------------------
+def inspect_repo_inbox(
+    *,
+    repo: str = DEFAULT_REPO,
+    fetch_fn: FetchFn | None = None,
+    max_pages: int = MAX_INBOX_PAGES,
+) -> dict[str, Any]:
+    """Inspect open Issues (intake labels + other) and open PRs via api.github.com only.
+
+    Security boundary: omits untrusted issue/PR `body` entirely and bounds title,
+    author, label, and branch-ref strings to mitigate indirect prompt injection.
+    """
+    validate_repo_slug(repo)
+    if max_pages < 1 or max_pages > 10:
+        raise ValueError(f"max_pages must be in 1..10 (got {max_pages})")
+
+    do_fetch = fetch_fn or fetch_https_get
+    web_issues_url = f"https://github.com/{repo}/issues"
+    web_pulls_url = f"https://github.com/{repo}/pulls"
+    combined_web_urls = f"{web_issues_url} and {web_pulls_url}"
+
+    def _inbox_error_payload(err: dict[str, Any]) -> dict[str, Any]:
+        out: dict[str, Any] = {
+            "status": err["status"],
+            "repo": repo,
+            "tracked_labels": sorted(INBOX_TRACKED_LABELS),
+            "browser_url": web_issues_url,
+            "browser_pulls_url": web_pulls_url,
+            "issues": [],
+            "other_issues": [],
+            "pull_requests": [],
+        }
+        if "http_status" in err:
+            out["http_status"] = err["http_status"]
+        if err["status"] == "rate_limited":
+            out["rate_limited"] = True
+            out["reset_epoch"] = err.get("reset_epoch")
+            out["fallback_note"] = _rate_limit_fallback_note(combined_web_urls, err.get("reset_epoch"))
+        else:
+            out["error"] = err.get("error")
+        return out
+
+    raw_issues, issues_truncated, iss_err = _fetch_github_paginated_list(
+        f"https://api.github.com/repos/{repo}/issues?state=open&per_page=100&sort=updated&direction=desc&page={{page}}",
+        do_fetch=do_fetch,
+        max_pages=max_pages,
+        api_label="GitHub issues API",
+    )
+    if iss_err is not None:
+        return _inbox_error_payload(iss_err)
+
+    raw_prs, prs_truncated, pr_err = _fetch_github_paginated_list(
+        f"https://api.github.com/repos/{repo}/pulls?state=open&per_page=100&sort=updated&direction=desc&page={{page}}",
+        do_fetch=do_fetch,
+        max_pages=max_pages,
+        api_label="GitHub pulls API",
+    )
+    if pr_err is not None:
+        return _inbox_error_payload(pr_err)
+
+    tracked_issues: list[dict[str, Any]] = []
+    other_issues: list[dict[str, Any]] = []
+    seen_issue_nums: set[int] = set()
+    for item in raw_issues:
+        if bool(item.get("pull_request")):
+            continue
+        num = item.get("number")
+        if not isinstance(num, int) or isinstance(num, bool) or num in seen_issue_nums:
+            continue
+        seen_issue_nums.add(num)
+
+        all_labels = _extract_normalized_labels(item.get("labels"))
+        category = _classify_inbox_category(all_labels)
+        labels = _cap_inbox_labels(all_labels)
+        user_obj = item.get("user")
+        author = _bound_untrusted_text(user_obj.get("login"), MAX_INBOX_AUTHOR_CHARS) if isinstance(user_obj, dict) else ""
+        comments_raw = item.get("comments")
+        comments = comments_raw if isinstance(comments_raw, int) and not isinstance(comments_raw, bool) else 0
+        issue_entry = {
+            "number": num,
+            "title": _bound_untrusted_text(item.get("title"), MAX_INBOX_TITLE_CHARS),
+            "category": category,
+            "labels": labels,
+            "author": author or None,
+            "comments": comments,
+            "created_at": item.get("created_at") if isinstance(item.get("created_at"), str) else None,
+            "updated_at": item.get("updated_at") if isinstance(item.get("updated_at"), str) else None,
+            "html_url": item.get("html_url") if isinstance(item.get("html_url"), str) else f"https://github.com/{repo}/issues/{num}",
+        }
+        if category == "other":
+            other_issues.append(issue_entry)
+        else:
+            tracked_issues.append(issue_entry)
+
+    pull_requests: list[dict[str, Any]] = []
+    seen_pr_nums: set[int] = set()
+    for item in raw_prs:
+        num = item.get("number")
+        if not isinstance(num, int) or isinstance(num, bool) or num in seen_pr_nums:
+            continue
+        seen_pr_nums.add(num)
+
+        labels = _cap_inbox_labels(_extract_normalized_labels(item.get("labels")))
+        user_obj = item.get("user")
+        head_obj = item.get("head")
+        base_obj = item.get("base")
+        author = _bound_untrusted_text(user_obj.get("login"), MAX_INBOX_AUTHOR_CHARS) if isinstance(user_obj, dict) else ""
+        head_ref = _bound_untrusted_text(head_obj.get("ref"), MAX_INBOX_REF_CHARS) if isinstance(head_obj, dict) else ""
+        base_ref = _bound_untrusted_text(base_obj.get("ref"), MAX_INBOX_REF_CHARS) if isinstance(base_obj, dict) else ""
+        pull_requests.append(
+            {
+                "number": num,
+                "title": _bound_untrusted_text(item.get("title"), MAX_INBOX_TITLE_CHARS),
+                "draft": bool(item.get("draft")),
+                "labels": labels,
+                "author": author or None,
+                "head_ref": head_ref or None,
+                "base_ref": base_ref or None,
+                "created_at": item.get("created_at") if isinstance(item.get("created_at"), str) else None,
+                "updated_at": item.get("updated_at") if isinstance(item.get("updated_at"), str) else None,
+                "html_url": item.get("html_url") if isinstance(item.get("html_url"), str) else f"https://github.com/{repo}/pull/{num}",
+            }
+        )
+
+    sort_key = lambda entry: (entry.get("updated_at") or "", entry["number"])
+    tracked_issues.sort(key=sort_key, reverse=True)
+    other_issues.sort(key=sort_key, reverse=True)
+    pull_requests.sort(key=sort_key, reverse=True)
+
+    counts = {
+        "open_issues": len(tracked_issues) + len(other_issues),
+        "tracked_issues": len(tracked_issues),
+        "wanted_pack": sum(1 for i in tracked_issues if i["category"] == "wanted-pack"),
+        "pack_submission": sum(1 for i in tracked_issues if i["category"] == "pack-submission"),
+        "registry_spec_submission": sum(1 for i in tracked_issues if i["category"] == "registry-spec-submission"),
+        "other_issues": len(other_issues),
+        "open_prs": len(pull_requests),
+        "draft_prs": sum(1 for p in pull_requests if p["draft"]),
+    }
+
+    return {
+        "status": "ok",
+        "repo": repo,
+        "tracked_labels": sorted(INBOX_TRACKED_LABELS),
+        "counts": counts,
+        "issues_truncated": issues_truncated,
+        "prs_truncated": prs_truncated,
+        "truncated": issues_truncated or prs_truncated,
+        "browser_url": web_issues_url,
+        "browser_pulls_url": web_pulls_url,
+        "issues": tracked_issues,
+        "other_issues": other_issues,
+        "pull_requests": pull_requests,
     }
 
 
@@ -1319,20 +1742,38 @@ def inspect_release_live(
     }
 
 
+def _combine_exit_codes(*codes: int) -> int:
+    if any(c == 1 for c in codes):
+        return 1
+    if any(c == 2 for c in codes):
+        return 2
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     _configure_stdio()
     parser = argparse.ArgumentParser(
         description=(
-            f"Read-only live release, CI & registry-candidate inspector for VeriCrate "
+            f"Read-only live release, CI, inbox & registry-candidate inspector for VeriCrate "
             f"(strict {len(ALLOWED_HOSTS)}-host HTTPS allowlist, zero secrets)."
         )
     )
     parser.add_argument("--sha", default=None, help="Commit SHA (7-40 hex chars) to inspect GitHub Actions runs/jobs.")
     parser.add_argument("--version", default=None, help="Release version X.Y.Z (e.g. 0.3.3) for 7-stage live check.")
     parser.add_argument(
+        "--check-inbox",
+        action="store_true",
+        help="Inspect open Issues (wanted-pack, pack-submission, registry-submission/registry-spec-submission, other) and open PRs via api.github.com.",
+    )
+    parser.add_argument(
         "--check-registry-candidates",
         action="store_true",
         help="Scan public GitHub repos under --owner for unindexed Lean 4 /registry candidates.",
+    )
+    parser.add_argument(
+        "--include-ignored",
+        action="store_true",
+        help="With --check-registry-candidates, include locally ignored repos under 'ignored_candidates'.",
     )
     parser.add_argument(
         "--owner",
@@ -1342,7 +1783,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--fail-on-candidates",
         action="store_true",
-        help="Return exit code 1 when --check-registry-candidates discovers >=1 unindexed repo.",
+        help="Return exit code 1 when --check-registry-candidates discovers >=1 active unindexed repo.",
     )
     parser.add_argument(
         "--skip-fallback-parity",
@@ -1358,14 +1799,43 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    if not args.sha and not args.version and not args.check_registry_candidates:
-        parser.error("Provide at least one of --sha <SHA>, --version <X.Y.Z>, or --check-registry-candidates.")
+    if not args.sha and not args.version and not args.check_registry_candidates and not args.check_inbox:
+        parser.error(
+            "Provide at least one of --sha <SHA>, --version <X.Y.Z>, --check-inbox, or --check-registry-candidates."
+        )
+    if args.include_ignored and not args.check_registry_candidates:
+        parser.error("--include-ignored requires --check-registry-candidates.")
+    if args.fail_on_candidates and not args.check_registry_candidates:
+        parser.error("--fail-on-candidates requires --check-registry-candidates.")
 
     try:
+        # Validate all CLI option values BEFORE executing any network request
+        if args.sha or args.version or args.check_inbox:
+            validate_repo_slug(args.repo)
+        if args.sha and not SHA_RE.fullmatch(args.sha):
+            raise ValueError(f"Invalid commit SHA {args.sha!r}: expected 7..40 hex chars")
+        if args.version and not VERSION_RE.fullmatch(args.version.removeprefix("v").strip()):
+            raise ValueError(f"Invalid SemVer version {args.version!r}")
+        if args.check_registry_candidates and (not isinstance(args.owner, str) or not OWNER_RE.fullmatch(args.owner)):
+            raise ValueError(f"Invalid GitHub owner {args.owner!r}")
+
+        inbox_report: dict[str, Any] | None = None
+        inbox_exit = 0
+        if args.check_inbox:
+            inbox_report = inspect_repo_inbox(repo=args.repo)
+            if inbox_report["status"] == "rate_limited":
+                inbox_exit = 2
+            elif inbox_report["status"] != "ok":
+                inbox_exit = 1
+
         cand_report: dict[str, Any] | None = None
         cand_exit = 0
         if args.check_registry_candidates:
-            cand_report = inspect_registry_candidates(args.root, owner=args.owner)
+            cand_report = inspect_registry_candidates(
+                args.root,
+                owner=args.owner,
+                include_ignored=args.include_ignored,
+            )
             if cand_report["status"] == "rate_limited":
                 cand_exit = 2
             elif cand_report["status"] != "ok":
@@ -1381,31 +1851,54 @@ def main(argv: list[str] | None = None) -> int:
                 repo_root=args.root,
                 skip_fallback_parity=args.skip_fallback_parity,
             )
+            if inbox_report is not None:
+                report["inbox"] = inbox_report
             if cand_report is not None:
                 report["registry_candidates"] = cand_report
-            print(json.dumps(report, indent=2, ensure_ascii=True))
             base_exit = 0 if report["overall"] == "live" else (2 if report["overall"] == "pending" else 1)
-            if base_exit == 1 or cand_exit == 1:
-                return 1
-            if base_exit == 2 or cand_exit == 2:
-                return 2
-            return 0
+            combined_exit = _combine_exit_codes(base_exit, inbox_exit, cand_exit)
+            if combined_exit != base_exit:
+                report["overall"] = "fail" if combined_exit == 1 else "pending"
+                report["ok"] = False
+            print(json.dumps(report, indent=2, ensure_ascii=True))
+            return combined_exit
 
         if args.sha:
             report = inspect_commit_ci(args.sha, repo=args.repo)
+            if inbox_report is not None:
+                report["inbox"] = inbox_report
             if cand_report is not None:
                 report["registry_candidates"] = cand_report
-            print(json.dumps(report, indent=2, ensure_ascii=True))
             base_exit = (
                 0
                 if report["status"] == "success"
                 else (2 if report["status"] in ("pending", "in_progress", "rate_limited") else 1)
             )
-            if base_exit == 1 or cand_exit == 1:
-                return 1
-            if base_exit == 2 or cand_exit == 2:
-                return 2
-            return 0
+            combined_exit = _combine_exit_codes(base_exit, inbox_exit, cand_exit)
+            if combined_exit != base_exit:
+                report["ok"] = False
+                report["all_passed"] = False
+                report["status"] = "error" if combined_exit == 1 else "rate_limited"
+            print(json.dumps(report, indent=2, ensure_ascii=True))
+            return combined_exit
+
+        if inbox_report is not None and cand_report is not None:
+            combined_exit = _combine_exit_codes(inbox_exit, cand_exit)
+            overall_status = "error" if combined_exit == 1 else ("rate_limited" if combined_exit == 2 else "ok")
+            report = {
+                "ok": combined_exit == 0,
+                "status": overall_status,
+                "repo": args.repo,
+                "owner": args.owner,
+                "inbox": inbox_report,
+                "registry_candidates": cand_report,
+            }
+            print(json.dumps(report, indent=2, ensure_ascii=True))
+            return combined_exit
+
+        if inbox_report is not None:
+            print(json.dumps(inbox_report, indent=2, ensure_ascii=True))
+            return inbox_exit
 
         assert cand_report is not None
         print(json.dumps(cand_report, indent=2, ensure_ascii=True))

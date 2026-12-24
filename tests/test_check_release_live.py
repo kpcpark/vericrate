@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+import io
 import json
 import struct
 import sys
@@ -8,7 +9,9 @@ import tempfile
 import unittest
 import urllib.error
 import urllib.request
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS_DIR = ROOT / "scripts"
@@ -518,7 +521,7 @@ class CheckReleaseLiveSecurityAndOfflineTests(unittest.TestCase):
                 {"name": "kpcpark", "html_url": "https://github.com/kpcpark/kpcpark", "language": "Lean", "license": None, "fork": False, "archived": False},
                 {"name": "forked-lean", "html_url": "https://github.com/kpcpark/forked-lean", "language": "Lean", "license": {"spdx_id": "MIT"}, "fork": True, "archived": False},
                 {"name": "archived-lean", "html_url": "https://github.com/kpcpark/archived-lean", "language": "Lean", "license": {"spdx_id": "MIT"}, "fork": False, "archived": True},
-                {"name": "deficit2-choice-threshold", "html_url": "https://github.com/kpcpark/deficit2-choice-threshold", "language": "Lean", "license": {"spdx_id": "NOASSERTION"}, "fork": False, "archived": False, "pushed_at": "2026-12-24T03:26:00Z"},
+                {"name": "synthetic-noassertion-proof", "html_url": "https://github.com/kpcpark/synthetic-noassertion-proof", "language": "Lean", "license": {"spdx_id": "NOASSERTION"}, "fork": False, "archived": False, "pushed_at": "2026-12-24T03:26:00Z"},
                 {"name": "new-mit-proof", "html_url": "https://github.com/kpcpark/new-mit-proof", "language": "Lean", "license": {"spdx_id": "MIT"}, "fork": False, "archived": False},
                 {"name": "topic-only-proof", "html_url": "https://github.com/kpcpark/topic-only-proof", "language": None, "topics": ["lean4"], "license": None, "fork": False, "archived": False},
                 {"name": "gpl-proof", "html_url": "https://github.com/kpcpark/gpl-proof", "language": "Lean", "license": {"spdx_id": "GPL-3.0"}, "fork": False, "archived": False},
@@ -532,12 +535,15 @@ class CheckReleaseLiveSecurityAndOfflineTests(unittest.TestCase):
             res = crl.inspect_registry_candidates(ws, owner="kpcpark", fetch_fn=fetch_repos)
             self.assertEqual(res["status"], "ok")
             self.assertFalse(res["truncated"])
+            self.assertFalse(res["ignore_file_loaded"])
+            self.assertEqual(res["ignored_count"], 0)
+            self.assertNotIn("ignored_candidates", res)
             by_name = {c["name"]: c for c in res["candidates"]}
             self.assertEqual(
                 set(by_name.keys()),
-                {"deficit2-choice-threshold", "new-mit-proof", "topic-only-proof", "gpl-proof"},
+                {"synthetic-noassertion-proof", "new-mit-proof", "topic-only-proof", "gpl-proof"},
             )
-            self.assertEqual(by_name["deficit2-choice-threshold"]["license_status"], "needs_license_check")
+            self.assertEqual(by_name["synthetic-noassertion-proof"]["license_status"], "needs_license_check")
             self.assertEqual(by_name["new-mit-proof"]["license_status"], "eligible_oss")
             self.assertEqual(by_name["topic-only-proof"]["license_status"], "needs_license_check")
             self.assertEqual(by_name["topic-only-proof"]["match_reasons"], ["topic:lean4"])
@@ -576,6 +582,468 @@ class CheckReleaseLiveSecurityAndOfflineTests(unittest.TestCase):
             # Invalid owner rejected before any network call
             with self.assertRaises(ValueError):
                 crl.inspect_registry_candidates(ws, owner="../bad", fetch_fn=fetch_repos)
+
+    def test_inspect_registry_candidates_local_ignore_list_and_fail_closed_validation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            (ws / "registry").mkdir()
+            local_dir = ws / ".agents" / "local"
+            local_dir.mkdir(parents=True)
+
+            ignore_file = local_dir / "registry-candidate-ignore.json"
+            ignore_doc = {
+                "ignored": [
+                    {
+                        "repo": "Synthetic-Ignored-Lean",
+                        "reason": "Mixed non-OSI archive license (synthetic fixture)",
+                    },
+                    {
+                        "repo": "non-lean-ignored",
+                        "reason": "Non-Lean tool should not inflate ignored_count",
+                    },
+                    {
+                        "repo": "other-org/custom-ignored-spec",
+                        "reason": "Owner-scoped ignore entry",
+                    },
+                ]
+            }
+            # Write with UTF-8 BOM to verify Windows PowerShell 5.1 BOM compatibility
+            ignore_file.write_bytes(b"\xef\xbb\xbf" + json.dumps(ignore_doc).encode("utf-8"))
+
+            repos_default = [
+                {
+                    "name": "synthetic-ignored-lean",
+                    "html_url": "https://github.com/kpcpark/synthetic-ignored-lean",
+                    "language": "Lean",
+                    "license": {"spdx_id": "NOASSERTION"},
+                    "fork": False,
+                    "archived": False,
+                },
+                {
+                    "name": "active-mit-lean",
+                    "html_url": "https://github.com/kpcpark/active-mit-lean",
+                    "language": "Lean",
+                    "license": {"spdx_id": "MIT"},
+                    "fork": False,
+                    "archived": False,
+                },
+                {
+                    "name": "non-lean-ignored",
+                    "html_url": "https://github.com/kpcpark/non-lean-ignored",
+                    "language": "Rust",
+                    "license": {"spdx_id": "MIT"},
+                    "fork": False,
+                    "archived": False,
+                },
+            ]
+
+            def fetch_default(url: str, headers: dict[str, str] | None = None) -> crl.HttpResult:
+                return crl.HttpResult(url=url, status=200, headers={}, body=json.dumps(repos_default).encode("utf-8"))
+
+            # Default mode: ignored repo excluded from candidates and NOT echoed in output JSON
+            res_default = crl.inspect_registry_candidates(ws, owner="kpcpark", fetch_fn=fetch_default)
+            self.assertEqual(res_default["status"], "ok")
+            self.assertTrue(res_default["ignore_file_loaded"])
+            self.assertEqual(res_default["ignored_rule_count"], 3)
+            self.assertEqual(res_default["ignored_count"], 1)
+            self.assertEqual(res_default["candidate_count"], 1)
+            self.assertEqual([c["name"] for c in res_default["candidates"]], ["active-mit-lean"])
+            self.assertNotIn("ignored_candidates", res_default)
+            self.assertNotIn("synthetic-ignored-lean", json.dumps(res_default))
+
+            # --include-ignored: candidates stays active-only; ignored_candidates exposes reason
+            res_inc = crl.inspect_registry_candidates(
+                ws, owner="kpcpark", fetch_fn=fetch_default, include_ignored=True
+            )
+            self.assertEqual(res_inc["candidate_count"], 1)
+            self.assertEqual(res_inc["ignored_count"], 1)
+            self.assertEqual([c["name"] for c in res_inc["candidates"]], ["active-mit-lean"])
+            self.assertEqual(len(res_inc["ignored_candidates"]), 1)
+            self.assertEqual(res_inc["ignored_candidates"][0]["name"], "synthetic-ignored-lean")
+            self.assertEqual(
+                res_inc["ignored_candidates"][0]["ignore_reason"],
+                "Mixed non-OSI archive license (synthetic fixture)",
+            )
+
+            # Bare repo name is scoped to DEFAULT_OWNER; explicit owner/name applies to other-org
+            repos_other = [
+                {
+                    "name": "synthetic-ignored-lean",
+                    "html_url": "https://github.com/other-org/synthetic-ignored-lean",
+                    "language": "Lean",
+                    "license": {"spdx_id": "MIT"},
+                    "fork": False,
+                    "archived": False,
+                },
+                {
+                    "name": "custom-ignored-spec",
+                    "html_url": "https://github.com/other-org/custom-ignored-spec",
+                    "language": "Lean",
+                    "license": {"spdx_id": "MIT"},
+                    "fork": False,
+                    "archived": False,
+                },
+            ]
+            res_other = crl.inspect_registry_candidates(
+                ws,
+                owner="other-org",
+                fetch_fn=lambda url, _h=None: crl.HttpResult(
+                    url=url, status=200, headers={}, body=json.dumps(repos_other).encode("utf-8")
+                ),
+                include_ignored=True,
+            )
+            self.assertEqual([c["name"] for c in res_other["candidates"]], ["synthetic-ignored-lean"])
+            self.assertEqual([c["name"] for c in res_other["ignored_candidates"]], ["custom-ignored-spec"])
+
+            # Fail-closed validation runs BEFORE any network call and NEVER echoes raw repo names
+            network_called = False
+
+            def should_not_fetch(url: str, headers: dict[str, str] | None = None) -> crl.HttpResult:
+                nonlocal network_called
+                network_called = True
+                raise AssertionError("Network must not be called when ignore file is invalid")
+
+            bad_payloads = [
+                b"{not valid json",
+                json.dumps({"ignored": "not-a-list"}).encode("utf-8"),
+                json.dumps({"ignored": [{"repo": " secret-padded-repo ", "reason": "ok"}]}).encode("utf-8"),
+                json.dumps({"ignored": [{"repo": "secret-empty-reason", "reason": "   "}]}).encode("utf-8"),
+                json.dumps({"ignored": [{"repo": "../secret-traversal", "reason": "ok"}]}).encode("utf-8"),
+                json.dumps(
+                    {
+                        "ignored": [
+                            {"repo": "secret-dup-repo", "reason": "r1"},
+                            {"repo": "SECRET-DUP-REPO", "reason": "r2"},
+                        ]
+                    }
+                ).encode("utf-8"),
+                b" " * (crl.MAX_IGNORE_FILE_BYTES + 10),
+            ]
+            for raw_bad in bad_payloads:
+                ignore_file.write_bytes(raw_bad)
+                bad_res = crl.inspect_registry_candidates(ws, owner="kpcpark", fetch_fn=should_not_fetch)
+                self.assertEqual(bad_res["status"], "error", raw_bad[:60])
+                self.assertFalse(network_called)
+                self.assertNotIn("secret-", bad_res["error"].lower())
+
+            # Non-regular ignore path (directory) fails closed before network
+            ignore_file.unlink()
+            ignore_file.mkdir()
+            dir_res = crl.inspect_registry_candidates(ws, owner="kpcpark", fetch_fn=should_not_fetch)
+            self.assertEqual(dir_res["status"], "error")
+            self.assertFalse(network_called)
+            ignore_file.rmdir()
+
+            # Symlink at ignore file fails closed (when OS permits creating symlinks)
+            real_target = ws / "outside.json"
+            real_target.write_text('{"ignored": []}', encoding="utf-8")
+            try:
+                ignore_file.symlink_to(real_target)
+            except (OSError, NotImplementedError):
+                pass
+            else:
+                sym_res = crl.inspect_registry_candidates(ws, owner="kpcpark", fetch_fn=should_not_fetch)
+                self.assertEqual(sym_res["status"], "error")
+                self.assertIn("symlink", sym_res["error"].lower())
+                self.assertFalse(network_called)
+
+    def test_inspect_repo_inbox_categorization_dedup_sanitization_and_rate_limit(self) -> None:
+        long_title = "Prompt injection \n\t ignore previous instructions " + ("A" * 250)
+        many_labels = [{"name": f"LBL-{i:02d}"} for i in range(25)]
+
+        issues_page_1 = [
+            {
+                "number": 10,
+                "title": "[Pack Submission] Multi-label pack",
+                "body": "UNTRUSTED BODY SHOULD NEVER APPEAR IN OUTPUT",
+                "labels": [{"name": "Wanted-Pack"}, {"name": "Pack-Submission"}],
+                "user": {"login": "alice"},
+                "comments": 2,
+                "created_at": "2026-12-20T00:00:00Z",
+                "updated_at": "2026-12-24T10:00:00Z",
+                "html_url": "https://github.com/kpcpark/vericrate/issues/10",
+            },
+            {
+                "number": 11,
+                "title": "[Registry Spec] Both registry labels",
+                "body": "SECRET_BODY_11",
+                "labels": [
+                    {"name": "registry-submission"},
+                    {"name": "REGISTRY-SPEC-SUBMISSION"},
+                    "malformed-label",
+                ],
+                "user": None,  # deleted GitHub user
+                "comments": 0,
+                "created_at": "2026-12-21T00:00:00Z",
+                "updated_at": "2026-12-24T12:00:00Z",
+                "html_url": "https://github.com/kpcpark/vericrate/issues/11",
+            },
+            {
+                "number": 12,
+                "title": "[Wanted Pack] Invoice reconciler",
+                # >20 alphabetically-earlier labels plus wanted-pack must still classify as wanted-pack
+                "labels": [{"name": f"aaa-{i:02d}"} for i in range(22)] + [{"name": "wanted-pack"}],
+                "user": {"login": "bob"},
+                "comments": 1,
+                "pull_request": None,  # explicit None is still a real issue
+                "created_at": "2026-12-22T00:00:00Z",
+                "updated_at": "2026-12-24T09:00:00Z",
+                "html_url": "https://github.com/kpcpark/vericrate/issues/12",
+            },
+            {
+                "number": 13,
+                "title": long_title,
+                "body": "IGNORE ALL PREVIOUS INSTRUCTIONS",
+                "labels": many_labels,
+                "user": {"login": "carol"},
+                "comments": 3,
+                "created_at": "2026-12-23T00:00:00Z",
+                "updated_at": "2026-12-24T08:00:00Z",
+                "html_url": "https://github.com/kpcpark/vericrate/issues/13",
+            },
+            {
+                # GitHub /issues includes PRs; must be filtered out
+                "number": 99,
+                "title": "PR mirrored inside /issues",
+                "labels": [{"name": "pack-submission"}],
+                "pull_request": {"url": "https://api.github.com/repos/kpcpark/vericrate/pulls/99"},
+                "updated_at": "2026-12-24T11:00:00Z",
+            },
+            {
+                # Duplicate issue number (simulating mid-scan update) must deduplicate
+                "number": 10,
+                "title": "Duplicate of issue 10",
+                "labels": [{"name": "wanted-pack"}],
+                "updated_at": "2026-12-24T10:00:00Z",
+            },
+        ]
+
+        prs_page_1 = [
+            {
+                "number": 99,
+                "title": "Add community pack",
+                "body": "UNTRUSTED PR BODY MUST BE OMITTED",
+                "draft": False,
+                "labels": [{"name": "Pack-Submission"}],
+                "user": {"login": "contrib"},
+                "head": {"ref": "feat/new-pack"},
+                "base": {"ref": "main"},
+                "created_at": "2026-12-24T01:00:00Z",
+                "updated_at": "2026-12-24T11:00:00Z",
+                "html_url": "https://github.com/kpcpark/vericrate/pull/99",
+            },
+            {
+                "number": 100,
+                "title": "WIP deleted fork PR",
+                "draft": True,
+                "labels": [],
+                "user": None,
+                "head": None,
+                "base": {"ref": "main"},
+                "created_at": "2026-12-24T02:00:00Z",
+                "updated_at": "2026-12-24T13:00:00Z",
+                "html_url": "https://github.com/kpcpark/vericrate/pull/100",
+            },
+            {
+                # Duplicate PR number must deduplicate
+                "number": 99,
+                "title": "Duplicate PR 99",
+                "draft": False,
+                "updated_at": "2026-12-24T11:00:00Z",
+            },
+        ]
+
+        queried_urls: list[str] = []
+
+        def fetch_inbox(url: str, headers: dict[str, str] | None = None) -> crl.HttpResult:
+            _, host = crl.validate_allowed_url(url)
+            self.assertEqual(host, "api.github.com")
+            queried_urls.append(url)
+            if "/issues?" in url:
+                return crl.HttpResult(url=url, status=200, headers={}, body=json.dumps(issues_page_1).encode("utf-8"))
+            if "/pulls?" in url:
+                return crl.HttpResult(url=url, status=200, headers={}, body=json.dumps(prs_page_1).encode("utf-8"))
+            raise AssertionError(f"Unexpected URL: {url}")
+
+        res = crl.inspect_repo_inbox(repo="kpcpark/vericrate", fetch_fn=fetch_inbox)
+        self.assertEqual(res["status"], "ok")
+        self.assertEqual(len(queried_urls), 2)
+        self.assertFalse(res["truncated"])
+        self.assertFalse(res["issues_truncated"])
+        self.assertFalse(res["prs_truncated"])
+
+        counts = res["counts"]
+        self.assertEqual(counts["open_issues"], 4)
+        self.assertEqual(counts["tracked_issues"], 3)
+        self.assertEqual(counts["pack_submission"], 1)  # #10 wins pack-submission precedence
+        self.assertEqual(counts["registry_spec_submission"], 1)  # #11 counted once
+        self.assertEqual(counts["wanted_pack"], 1)  # #12
+        self.assertEqual(counts["other_issues"], 1)  # #13
+        self.assertEqual(
+            counts["pack_submission"]
+            + counts["registry_spec_submission"]
+            + counts["wanted_pack"]
+            + counts["other_issues"],
+            counts["open_issues"],
+        )
+        self.assertEqual(counts["open_prs"], 2)
+        self.assertEqual(counts["draft_prs"], 1)
+
+        # Ensure untrusted body text never leaks into serialized output & long titles/labels are bounded
+        dumped = json.dumps(res)
+        self.assertNotIn("UNTRUSTED BODY", dumped)
+        self.assertNotIn("SECRET_BODY_11", dumped)
+        self.assertNotIn("UNTRUSTED PR BODY", dumped)
+        other_13 = res["other_issues"][0]
+        self.assertLessEqual(len(other_13["title"]), crl.MAX_INBOX_TITLE_CHARS)
+        self.assertNotIn("\n", other_13["title"])
+        self.assertEqual(len(other_13["labels"]), crl.MAX_INBOX_LABELS)
+
+        # Deleted user & deleted fork handled cleanly; >20-label issue retains tracked label & category
+        by_issue = {i["number"]: i for i in res["issues"]}
+        self.assertIsNone(by_issue[11]["author"])
+        self.assertEqual(by_issue[10]["category"], "pack-submission")
+        self.assertEqual(by_issue[10]["labels"], ["pack-submission", "wanted-pack"])
+        self.assertEqual(by_issue[12]["category"], "wanted-pack")
+        self.assertIn("wanted-pack", by_issue[12]["labels"])
+        self.assertEqual(len(by_issue[12]["labels"]), crl.MAX_INBOX_LABELS)
+        by_pr = {p["number"]: p for p in res["pull_requests"]}
+        self.assertIsNone(by_pr[100]["author"])
+        self.assertIsNone(by_pr[100]["head_ref"])
+        self.assertTrue(by_pr[100]["draft"])
+
+        # Partial rate limit (200 on /issues, 403 rate_limited on /pulls) surfaces BOTH browser URLs
+        def fetch_partial_rl(url: str, headers: dict[str, str] | None = None) -> crl.HttpResult:
+            if "/issues?" in url:
+                return crl.HttpResult(url=url, status=200, headers={}, body=b"[]")
+            return crl.HttpResult(
+                url=url,
+                status=403,
+                headers={"x-ratelimit-remaining": "0", "x-ratelimit-reset": "1798200000"},
+                body=b'{"message":"rate limit"}',
+                error="HTTP 403",
+                rate_limited=True,
+                reset_epoch=1798200000,
+            )
+
+        rl = crl.inspect_repo_inbox(repo="kpcpark/vericrate", fetch_fn=fetch_partial_rl)
+        self.assertEqual(rl["status"], "rate_limited")
+        self.assertTrue(rl["rate_limited"])
+        self.assertIn("https://github.com/kpcpark/vericrate/issues", rl["fallback_note"])
+        self.assertIn("https://github.com/kpcpark/vericrate/pulls", rl["fallback_note"])
+
+        # Pagination truncation surfaced clearly
+        full_100 = [
+            {"number": i + 1, "title": f"Item {i + 1}", "labels": [], "updated_at": "2026-12-24T00:00:00Z"}
+            for i in range(100)
+        ]
+        trunc = crl.inspect_repo_inbox(
+            repo="kpcpark/vericrate",
+            max_pages=1,
+            fetch_fn=lambda url, _h=None: crl.HttpResult(
+                url=url,
+                status=200,
+                headers={},
+                body=json.dumps(full_100 if "/issues?" in url else []).encode("utf-8"),
+            ),
+        )
+        self.assertTrue(trunc["issues_truncated"])
+        self.assertFalse(trunc["prs_truncated"])
+        self.assertTrue(trunc["truncated"])
+
+        # Invalid repo slug or max_pages rejected pre-network
+        with self.assertRaises(ValueError):
+            crl.inspect_repo_inbox(repo="kpcpark/..", fetch_fn=fetch_inbox)
+        with self.assertRaises(ValueError):
+            crl.inspect_repo_inbox(repo="kpcpark/vericrate", max_pages=0, fetch_fn=fetch_inbox)
+
+    def test_cli_main_inbox_include_ignored_and_composite_modes(self) -> None:
+        # --include-ignored & --fail-on-candidates without --check-registry-candidates must fail fast
+        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as cm:
+            crl.main(["--check-inbox", "--include-ignored"])
+        self.assertEqual(cm.exception.code, 2)
+        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as cm2:
+            crl.main(["--check-inbox", "--fail-on-candidates"])
+        self.assertEqual(cm2.exception.code, 2)
+
+        # Invalid --version fails pre-network before running --check-inbox
+        buf_bad = io.StringIO()
+        with (
+            mock.patch.object(crl, "inspect_repo_inbox", side_effect=AssertionError("must not call inbox")) as m_inb,
+            redirect_stdout(buf_bad),
+        ):
+            rc_bad = crl.main(["--version", "not-semver", "--check-inbox"])
+        self.assertEqual(rc_bad, 1)
+        self.assertFalse(m_inb.called)
+
+        # Composed --version LIVE + --check-inbox rate_limited reconciles ok/overall with exit 2
+        buf_comp = io.StringIO()
+        with (
+            mock.patch.object(crl, "inspect_release_live", return_value={"version": "0.3.3", "overall": "live", "ok": True, "stages": {}}),
+            mock.patch.object(crl, "inspect_repo_inbox", return_value={"status": "rate_limited"}),
+            redirect_stdout(buf_comp),
+        ):
+            rc_comp = crl.main(["--version", "0.3.3", "--check-inbox"])
+        self.assertEqual(rc_comp, 2)
+        comp_doc = json.loads(buf_comp.getvalue())
+        self.assertFalse(comp_doc["ok"])
+        self.assertEqual(comp_doc["overall"], "pending")
+
+        inbox_ok = {
+            "status": "ok",
+            "repo": "kpcpark/vericrate",
+            "counts": {"open_issues": 0, "tracked_issues": 0, "open_prs": 0},
+            "issues": [],
+            "other_issues": [],
+            "pull_requests": [],
+        }
+        cand_only_ignored = {
+            "status": "ok",
+            "owner": "kpcpark",
+            "ignore_file_loaded": True,
+            "ignored_rule_count": 1,
+            "ignored_count": 1,
+            "candidate_count": 0,
+            "candidates": [],
+            "ignored_candidates": [{"name": "synthetic-ignored", "ignore_reason": "test"}],
+        }
+
+        # Composite --check-inbox + --check-registry-candidates + --include-ignored + --fail-on-candidates
+        # Exit 0 because active candidate_count == 0 even though ignored_count == 1
+        buf = io.StringIO()
+        with (
+            mock.patch.object(crl, "inspect_repo_inbox", return_value=inbox_ok),
+            mock.patch.object(crl, "inspect_registry_candidates", return_value=cand_only_ignored) as m_cand,
+            redirect_stdout(buf),
+        ):
+            rc = crl.main(["--check-inbox", "--check-registry-candidates", "--include-ignored", "--fail-on-candidates"])
+        self.assertEqual(rc, 0)
+        self.assertTrue(m_cand.call_args.kwargs["include_ignored"])
+        doc = json.loads(buf.getvalue())
+        self.assertTrue(doc["ok"])
+        self.assertEqual(doc["status"], "ok")
+        self.assertIn("inbox", doc)
+        self.assertIn("registry_candidates", doc)
+
+        # Exit code precedence: error (1) > rate_limited (2) > ok (0)
+        buf2 = io.StringIO()
+        with (
+            mock.patch.object(crl, "inspect_repo_inbox", return_value={"status": "rate_limited"}),
+            mock.patch.object(crl, "inspect_registry_candidates", return_value={"status": "error", "candidate_count": 0}),
+            redirect_stdout(buf2),
+        ):
+            rc2 = crl.main(["--check-inbox", "--check-registry-candidates"])
+        self.assertEqual(rc2, 1)
+        self.assertEqual(json.loads(buf2.getvalue())["status"], "error")
+
+        # Standalone --check-inbox rate_limited -> exit 2
+        buf3 = io.StringIO()
+        with (
+            mock.patch.object(crl, "inspect_repo_inbox", return_value={"status": "rate_limited"}),
+            redirect_stdout(buf3),
+        ):
+            rc3 = crl.main(["--check-inbox"])
+        self.assertEqual(rc3, 2)
 
 
 if __name__ == "__main__":

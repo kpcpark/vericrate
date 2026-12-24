@@ -24,8 +24,8 @@ This minimal 0-Mathlib Lean 4 project separates pure mathematical statements fro
 # 1. Static Tier 1 pre-flight (Statement isolation, REVIEW_GUIDE SHA-256, formalization.yaml)
 PYTHONPATH=packages/cli python3 -m vericrate_cli check lean examples/lean-tier2-showcase --json
 
-# 2. Tier 2 Lean 4 kernel build + #print axioms audit
-#    (Or run directly via `uvx vericrate` on v0.3.1)
+# 2. Tier 2 Lean 4 kernel build + `leanexport` + `leanchecker --from-export` replay + `#print axioms` audit
+#    (Or run directly via `uvx vericrate` on v0.3.2)
 PYTHONPATH=packages/cli python3 -m vericrate_cli check lean-kernel examples/lean-tier2-showcase --receipt-out tier2-lean-kernel-receipt.json --json
 
 # 3. Verify a CI-attested receipt via GitHub OIDC / Sigstore

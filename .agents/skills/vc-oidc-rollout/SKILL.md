@@ -68,10 +68,10 @@ if ($localHead -ne $remoteHead) {
 Write-Output "Synced: HEAD == origin/$defaultBranch == $localHead"
 ```
 
-Resolve the exact **40-hex commit SHA** of a released `kpcpark/vericrate` tag (`>= v0.3.1` for `--allow-meta-scripts`, Palomar `v0.4`, and `--lean4checker-fresh`) before pinning (handle annotated tags via `^{}` dereferencing, falling back to lightweight tag ref):
+Resolve the exact **40-hex commit SHA** of a released `kpcpark/vericrate` tag (`>= v0.3.2` for Lean 4.35+ `leanexport` + `leanchecker --from-export` replay avoiding `leanprover/lean4#17082` SIGSEGV exit 139 and `#16690`, plus `--allow-meta-scripts`, Palomar `v0.4`, and `--lean4checker-fresh`) before pinning (handle annotated tags via `^{}` dereferencing, falling back to lightweight tag ref):
 
 ```powershell
-$tag = "<released-tag>"  # e.g. v0.3.1 (must be >= v0.3.1 once published on GitHub)
+$tag = "<released-tag>"  # e.g. v0.3.2 (must be >= v0.3.2 once published on GitHub for Lean 4.35+/4.36+ Mathlib repos)
 $refs = git ls-remote https://github.com/kpcpark/vericrate.git "refs/tags/$tag^{}" "refs/tags/$tag"
 if ($LASTEXITCODE -ne 0 -or -not $refs) { Write-Error "Tag $tag not found on kpcpark/vericrate"; exit 1 }
 $deref = $refs | Where-Object { $_ -match "\^\{\}$" } | Select-Object -First 1
@@ -91,19 +91,19 @@ git checkout -b ci/vericrate-tier2-oidc
 
 ## Step 3 — Local Pre-Flight Compatibility Check
 
-Before adding the workflow, confirm local static compatibility using VeriCrate CLI (`>= v0.3.1` once released on PyPI; while PyPI is still on `0.3.0`, invoke directly from a local `kpcpark/vericrate` checkout in PowerShell 5.1 via `$env:PYTHONPATH = "packages/cli"; uv run --no-project python -m vericrate_cli ...`):
+Before adding the workflow, confirm local static compatibility using VeriCrate CLI (`>= v0.3.2` once released on PyPI; otherwise invoke directly from a local `kpcpark/vericrate` checkout in PowerShell 5.1 via `$env:PYTHONPATH = "packages/cli"; uv run --no-project python -m vericrate_cli ...`):
 
 ```powershell
-# Default strict check (zero blind exemption on untrusted repos; once v0.3.1+ is on PyPI):
-uvx "vericrate>=0.3.1" check lean .
+# Default strict check (zero blind exemption on untrusted repos; once v0.3.2+ is on PyPI):
+uvx "vericrate>=0.3.2" check lean .
 
 # Only when the repo declares lean_lib target(s) and isolates non-library scripts/*.lean (e.g. scripts/check_axioms.lean):
-uvx "vericrate>=0.3.1" check lean . --allow-meta-scripts
+uvx "vericrate>=0.3.2" check lean . --allow-meta-scripts
 ```
 
 - Confirm `formalization.yaml` (if present, legacy or Palomar `v0.4`) passes with `0` errors (`sorry_count: 0`, valid closed vocabularies, existing `main_results[].file` paths).
 - Confirm `allow-meta-scripts: "true"` is enabled **only** if the repository actually contains isolated non-library `scripts/*.lean` files and passes VeriCrate's fail-closed Lake target & zero-library-import check.
-- For single-leaf Mathlib repositories: leave `lean4checker-fresh: "auto"` (built-in Lean 4.28+ `leanchecker` omits `--fresh` automatically to avoid Mathlib full-transitive timeouts/OOMs), or set `lean4checker-fresh: "never"` if an external `lean4checker` binary is installed on the runner.
+- For Lean 4.35+ / 4.36+ Mathlib repositories: leave `lean4checker-fresh: "auto"` (`kpcpark/vericrate >= v0.3.2` automatically runs theorem-cone `lake env leanexport` + `lake env leanchecker --from-export` into a fresh empty kernel environment, avoiding `leanprover/lean4#17082` SIGSEGV exit 139 and supporting post-`#16690` toolchains); for Lean 4.28–4.34 repos with external `lean4checker`, set `lean4checker-fresh: "never"` if needed.
 
 ---
 
@@ -148,7 +148,7 @@ jobs:
           python-version: "3.12"
 
       - name: Fast static Lean 4 / Palomar pre-flight (fail closed before cache or build)
-        uses: kpcpark/vericrate@<40-HEX-COMMIT-SHA> # <released-tag> (>= v0.3.1)
+        uses: kpcpark/vericrate@<40-HEX-COMMIT-SHA> # <released-tag> (>= v0.3.2)
         with:
           mode: lean
           target: .
@@ -187,7 +187,7 @@ jobs:
 
       - name: Run VeriCrate Tier 2 lean-kernel gate
         id: vericrate-tier2
-        uses: kpcpark/vericrate@<40-HEX-COMMIT-SHA> # <released-tag> (>= v0.3.1)
+        uses: kpcpark/vericrate@<40-HEX-COMMIT-SHA> # <released-tag> (>= v0.3.2)
         with:
           mode: lean-kernel
           target: .
@@ -254,12 +254,12 @@ Adds a SHA-pinned VeriCrate Tier 2 Lean 4 kernel verification and GitHub OIDC
 build provenance workflow (`.github/workflows/vericrate-tier2-oidc.yml`).
 
 - Top-level permissions: `contents: read` (job-scoped `id-token: write`, `attestations: write`, guarded against fork PRs).
-- Pinned Action: `kpcpark/vericrate@<40-hex-SHA>` (`<released-tag>`, `>= v0.3.1`) + `actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be` (`v2`).
+- Pinned Action: `kpcpark/vericrate@<40-hex-SHA>` (`<released-tag>`, `>= v0.3.2`) + `actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be` (`v2`).
 - Meta-script isolation: `allow-meta-scripts: "<false|true>"` (defaults to `"false"`; set `"true"` only when declared `lean_lib` targets are verified to have zero `scripts/` imports).
-- Kernel replay: `require-lean4checker: "true"`, `lean4checker-fresh: "auto"`.
+- Kernel replay: `require-lean4checker: "true"`, `lean4checker-fresh: "auto"` (Lean 4.35+ `leanexport` + `leanchecker --from-export`).
 
 ## Verification Status (Local vs CI)
-- **Local check:** `uvx "vericrate>=0.3.1" check lean . [--allow-meta-scripts]` — PASS (`0` errors; local only, `oidc_attested: false`).
+- **Local check:** `uvx "vericrate>=0.3.2" check lean . [--allow-meta-scripts]` — PASS (`0` errors; local only, `oidc_attested: false`).
 - **GitHub Actions CI / OIDC:** Pending workflow execution on this PR / default branch.
 
 > Asynchronous review only; feedback welcome directly on this PR.

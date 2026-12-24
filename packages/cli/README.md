@@ -23,10 +23,10 @@ vericrate check pack ./my-pack --json
 # Tier 1 — Live arXiv / CrossRef / DataCite Citation & Scope Auditor
 vericrate check citations ./paper.md --scope-terms formal,verification --json
 
-# Tier 1 — Fast Static Lean 4 / Palomar Pre-Flight (no Mathlib rebuild required)
+# Tier 1 — Fast Static Lean 4 / Palomar v0.4 Pre-Flight (no Mathlib rebuild required; optional --allow-meta-scripts isolation)
 vericrate check lean ./my-lean-repo --json
 
-# Tier 2 — Lean 4 Kernel Build, lean4checker (--require-lean4checker), #print axioms, toolchain_sha256 & OIDC Receipt
+# Tier 2 — Lean 4 Kernel Build, lean4checker (--require-lean4checker, --lean4checker-fresh auto|always|never), #print axioms, toolchain_sha256 & OIDC Receipt
 vericrate check lean-kernel ./my-lean-repo --receipt-out tier2-receipt.json --json
 
 # Offline Session Drift Verification against .vericrate/receipt.json (`vericrate verify` or `vericrate check drift`)
@@ -65,7 +65,7 @@ uvx vericrate remove zero-error-financial-reconciler --target claude
 ## 1-Step GitHub Action
 
 ```yaml
-- uses: kpcpark/vericrate@v0.3.0
+- uses: kpcpark/vericrate@v0.3.1
   with:
     mode: pack # pack | citations | lean | lean-kernel | semantic
     target: ./my-pack

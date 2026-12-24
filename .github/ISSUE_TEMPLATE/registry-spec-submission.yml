@@ -7,7 +7,7 @@ body:
     attributes:
       value: |
         Submit a public open-source Lean 4 formalization for indexing under [`/registry`](https://vericrate.pages.dev/registry).
-        Before submitting, run `vericrate check lean <repo-dir> --json` (or the `kpcpark/vericrate@v0.3.0` GitHub Action in `mode: lean`).
+        Before submitting, run `vericrate check lean <repo-dir> --json` (or the `kpcpark/vericrate@v0.3.1` GitHub Action in `mode: lean`).
         Every `/registry` entry is pinned to an immutable 40-hex commit SHA and generates a verifiable JSON receipt and SVG README badge.
 
   - type: input

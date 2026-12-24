@@ -66,7 +66,7 @@
 
 | 필요 시점 | 정본 경로 |
 | :--- | :--- |
-| `v0.3.0` 현황·마일스톤·우선순위·변경 이력 | [`ROADMAP.md`](ROADMAP.md) |
+| `v0.3.1` 현황·마일스톤·우선순위·변경 이력 | [`ROADMAP.md`](ROADMAP.md) |
 | 세션 3축 매트릭스·핸드오프·7단계 E2E 상세 참조 | [`.agents/refs/session-and-release-ops.md`](.agents/refs/session-and-release-ops.md) |
 | 아키텍처·정규화·배포 배지·런치 초안 (공개 `docs/`) | [`docs/PHASE0_BLUEPRINT.md`](docs/PHASE0_BLUEPRINT.md), [`docs/CANONICALIZATION.md`](docs/CANONICALIZATION.md), [`docs/PHASE1A_DISTRIBUTION.md`](docs/PHASE1A_DISTRIBUTION.md), [`docs/LAUNCH_KIT.md`](docs/LAUNCH_KIT.md) |
 | 오프라인 거버넌스 감사 & 라이브 CI/릴리스 점검 | [`scripts/vc_audit.py`](scripts/vc_audit.py), [`scripts/check_release_live.py`](scripts/check_release_live.py) |

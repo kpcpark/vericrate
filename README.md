@@ -13,16 +13,16 @@ VeriCrate is **100% free and open-source (MIT)**, built on a single `VerifiedIte
 
 ### 1. Run Verification Diagnostics (5 Check Modes — CLI or GitHub Action)
 
-Drop the zero-dependency composite GitHub Action into any repository (posts a structured audit summary to `$GITHUB_STEP_SUMMARY` and outputs `ok`, `tier-reached`, `bundle-sha256`, `receipt-json`, `receipt-path`, `receipt-file-sha256`, `receipt-digest-sha256`, `toolchain-sha256`, and `bound-receipt-digest-sha256`, with Lake `srcDir` resolution, `require-lean4checker`, `metrics.src_dirs`, `metrics.audited_modules`, and the extended OIDC Step Summary on `@v0.3.0`):
+Drop the zero-dependency composite GitHub Action into any repository (posts a structured audit summary to `$GITHUB_STEP_SUMMARY` and outputs `ok`, `tier-reached`, `bundle-sha256`, `receipt-json`, `receipt-path`, `receipt-file-sha256`, `receipt-digest-sha256`, `toolchain-sha256`, and `bound-receipt-digest-sha256`, with Lake `srcDir` resolution, Palomar `formalization.yaml` `v0.4` validation, opt-in `allow-meta-scripts` isolation, `require-lean4checker`, `lean4checker-fresh` (`auto` | `always` | `never`), `metrics.src_dirs`, `metrics.audited_modules`, `metrics.transitive_fresh_replay`, and the extended OIDC Step Summary on `@v0.3.1`):
 
 ```yaml
-- uses: kpcpark/vericrate@v0.3.0
+- uses: kpcpark/vericrate@v0.3.1
   with:
     mode: pack # pack | citations | lean | lean-kernel | semantic
     target: ./my-pack
 ```
 
-For **Tier 2 Lean 4 Kernel + GitHub OIDC Provenance** (zero-secret Sigstore attestation backed by `actions/attest-build-provenance@v2` and verified via `gh attestation verify`), see the runnable 0-Mathlib fixture in [`examples/lean-tier2-showcase/`](examples/lean-tier2-showcase/) and [`.github/workflows/tier2-oidc-showcase.yml`](.github/workflows/tier2-oidc-showcase.yml). In OIDC-privileged jobs (`id-token: write`, `attestations: write`), pin `kpcpark/vericrate@<commit-sha>` (or release tag `@v0.3.0`) rather than mutable `@main`, and verify `elan-init.sh` by commit SHA + SHA-256 checksum before executing it:
+For **Tier 2 Lean 4 Kernel + GitHub OIDC Provenance** (zero-secret Sigstore attestation backed by `actions/attest-build-provenance@v2` and verified via `gh attestation verify`), see the runnable 0-Mathlib fixture in [`examples/lean-tier2-showcase/`](examples/lean-tier2-showcase/) and [`.github/workflows/tier2-oidc-showcase.yml`](.github/workflows/tier2-oidc-showcase.yml). In OIDC-privileged jobs (`id-token: write`, `attestations: write`), pin `kpcpark/vericrate@<commit-sha>` (or release tag `@v0.3.1`) rather than mutable `@main`, and verify `elan-init.sh` by commit SHA + SHA-256 checksum before executing it:
 
 ```yaml
 permissions:
@@ -49,7 +49,7 @@ steps:
       elan toolchain install "$(tr -d '\r\n' < examples/lean-tier2-showcase/lean-toolchain)"
       (cd examples/lean-tier2-showcase && lake build)
   - id: vericrate
-    uses: kpcpark/vericrate@v0.3.0 # pin to a commit SHA in production OIDC jobs
+    uses: kpcpark/vericrate@v0.3.1 # pin to a commit SHA in production OIDC jobs
     with:
       mode: lean-kernel
       target: ./examples/lean-tier2-showcase
@@ -84,10 +84,10 @@ uvx vericrate check pack ./my-pack --json
 # Tier 1 — Live arXiv / CrossRef / DataCite Citation & Scope Auditor
 uvx vericrate check citations ./paper.md --scope-terms formal,verification --json
 
-# Tier 1 — Fast Static Lean 4 / Palomar Pre-Flight (no Mathlib rebuild required)
+# Tier 1 — Fast Static Lean 4 / Palomar v0.4 Pre-Flight (no Mathlib rebuild required; optional --allow-meta-scripts isolation)
 uvx vericrate check lean ./my-lean-repo --json
 
-# Tier 2 — Lean 4 Kernel Build, lean4checker (--require-lean4checker), #print axioms (standard axioms only), toolchain_sha256 binding & GitHub OIDC Receipt
+# Tier 2 — Lean 4 Kernel Build, lean4checker (--require-lean4checker, --lean4checker-fresh auto|always|never), #print axioms (standard axioms only), toolchain_sha256 binding & GitHub OIDC Receipt
 uvx vericrate check lean-kernel ./my-lean-repo --receipt-out tier2-receipt.json --json
 
 # Offline Session Drift Check — Re-verify mounted packs against .vericrate/receipt.json (alias: `check drift`)
@@ -183,8 +183,8 @@ AI agent packs and Lean 4 formal specifications use purpose-built verification g
 | Gate | Applies To | What Is Enforced |
 | :--- | :--- | :--- |
 | **Tier 0 · Safety & Schema Gate** | `/library` Packs | Mandatory fail-closed gate: extension allowlist (blocks `.sh`/`.ps1`/`.js`/binaries), path-traversal guard, Python AST blocker (RCE, `getattr`/`__builtins__`/`importlib` obfuscation, read-only write prevention, `.env`/SSH access), hidden Unicode (Bidi, Tag Block `U+E0000–E007F`, Variation Selectors `U+FE00–FE0F`/`U+E0100–E01EF`), NFKC-normalized injection/exfil scan, `secrets_access: false`, schema validation, and [canonical SHA-256 content pin](docs/CANONICALIZATION.md) |
-| **Tier 1 · Deterministic Verifier / Static Pre-Flight** | `/library` Packs & `/registry` Specs | Isolated deterministic verifier self-tests (`verify.py --self-test`, completing standard pack verification), live arXiv/CrossRef/DataCite citation audit (`check citations`), or fast static Lean 4 / Palomar pre-flight (`check lean`) |
-| **Tier 2 · Lean Kernel & OIDC Attested** | `/registry` Lean 4 Specs | Reproducible `lake build`, `lean4checker`, `#print axioms` (strictly standard Lean axioms only), Challenge/Solution comparator, and `actions/attest-build-provenance` OIDC receipt pinned to exact 40-hex commit SHA (`check lean-kernel`) |
+| **Tier 1 · Deterministic Verifier / Static Pre-Flight** | `/library` Packs & `/registry` Specs | Isolated deterministic verifier self-tests (`verify.py --self-test`, completing standard pack verification), live arXiv/CrossRef/DataCite citation audit (`check citations`), or fast static Lean 4 / Palomar `formalization.yaml` `v0.4` pre-flight with opt-in fail-closed `--allow-meta-scripts` isolation (`check lean`) |
+| **Tier 2 · Lean Kernel & OIDC Attested** | `/registry` Lean 4 Specs | Reproducible `lake build`, `lean4checker`/built-in `leanchecker` (`--require-lean4checker`, `--lean4checker-fresh {auto,always,never}`), `#print axioms` (strictly standard Lean axioms only), opt-in `--allow-meta-scripts` library-target isolation, Challenge/Solution comparator, and `actions/attest-build-provenance` OIDC receipt pinned to exact 40-hex commit SHA (`check lean-kernel`) |
 | **Tier 3 · Optional BYOK Semantic Audit** | Optional (Both) | Published Open Rubric v1 (`vacuous_hypothesis`, `definition_gaming`, `claim_scope_inflation`, `untested_edge_cases`) across OpenAI (and OpenAI-compatible `--base-url`), Anthropic, and Gemini with deterministic `prompt_sha256` & `input_sha256` and fail-closed JSON validation (`check semantic`) |
 
 > **Multilingual Tier 0 scope:** Language-agnostic invariants — file-extension allowlist, path-traversal guards, Python AST blocking, Trojan Source Unicode/bidi controls, permission isolation (`secrets_access: false`), and canonical SHA-256 pinning — are enforced uniformly on every pack regardless of language. Static `SKILL.md` prompt-injection detection uses the canonical 7-language (`en`, `ko`, `ja`, `zh`, `es`, `fr`, `de`) × 4-threat-axis (28-rule) ruleset shared between the CLI and hosted browser quick linter ([`docs/CANONICALIZATION.md`](docs/CANONICALIZATION.md)) to complement these structural controls.
@@ -196,7 +196,7 @@ AI agent packs and Lean 4 formal specifications use purpose-built verification g
 ```text
 vericrate/
 ├── AGENTS.md                         # Standalone clean-room rules & safety invariants
-├── action.yml                        # Reusable composite GitHub Action (kpcpark/vericrate@v0.3.0)
+├── action.yml                        # Reusable composite GitHub Action (kpcpark/vericrate@v0.3.1)
 ├── server.json                       # Official MCP Registry manifest (io.github.kpcpark/vericrate)
 ├── glama.json                        # Glama MCP directory ownership manifest
 ├── smithery.yaml                     # Smithery stdio MCP manifest
@@ -222,8 +222,8 @@ vericrate/
 │   └── mcp/                          # Zero-dependency read-only MCP discovery server (@vericrate/mcp + catalog.fallback.json)
 ├── registry/                         # 29 commit-pinned public MIT Lean 4 formalizations
 ├── packs/                            # 12 production audit-ready AI packs (English seed catalog; community packs in any language welcome via PR)
-├── scripts/                          # Clean-room distribution & badge automation scripts
-└── tests/                            # Python CLI, adversarial security, Action, guard & Node MCP tests
+├── scripts/                          # Offline governance audit (vc_audit.py), live release check & badge rollout
+└── tests/                            # 252 automated open-core tests (231 Python + 21 Node: 13 workspace guard + 8 MCP server tests)
 ```
 
 ---

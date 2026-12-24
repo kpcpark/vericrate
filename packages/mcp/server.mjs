@@ -8,7 +8,7 @@
  *   3. get_install_instructions
  *
  * Supports local catalog files, remote HTTPS catalog loading
- * (`--catalog-url https://vericrate.pages.dev/catalog.json`), and automatic
+ * (`--catalog-url https://vericrate.dev/catalog.json`), and automatic
  * local cache fallback so `npx -y @vericrate/mcp` works anywhere without cloning.
  *
  * Strictly enforces Public Spec / Gated Payload separation.
@@ -31,7 +31,13 @@ export const DEFAULT_FALLBACK_CATALOG_PATH = path.resolve(
   "catalog.fallback.json"
 );
 export const DEFAULT_CATALOG_PATH = DEFAULT_FALLBACK_CATALOG_PATH;
-export const DEFAULT_CATALOG_URL = "https://vericrate.pages.dev/catalog.json";
+export const DEFAULT_CATALOG_URL = "https://vericrate.dev/catalog.json";
+export const LEGACY_CATALOG_URL = "https://vericrate.pages.dev/catalog.json";
+export const OFFICIAL_CATALOG_URLS = new Set([
+  DEFAULT_CATALOG_URL,
+  LEGACY_CATALOG_URL,
+]);
+export const MAX_REMOTE_CATALOG_BYTES = 20 * 1024 * 1024; // 20 MiB cap
 export const DEFAULT_CACHE_DIR = path.join(os.tmpdir(), "vericrate-mcp");
 export const DEFAULT_CACHE_PATH = path.join(
   DEFAULT_CACHE_DIR,
@@ -46,7 +52,7 @@ export function defaultCachePathForUrl(catalogUrl, cacheDir = DEFAULT_CACHE_DIR)
 
 export const SERVER_INFO = {
   name: "vericrate-mcp",
-  version: "0.3.2",
+  version: "0.3.3",
 };
 
 const PROTOCOL_VERSION = "2024-11-05";
@@ -136,7 +142,53 @@ async function fetchRemoteCatalog(catalogUrl, { fetchImpl = globalThis.fetch, ti
     if (!resp.ok) {
       throw new Error(`HTTP ${resp.status} fetching ${parsedUrl.toString()}`);
     }
-    const parsed = await resp.json();
+    const clHeader = resp.headers?.get?.("content-length");
+    if (clHeader !== null && clHeader !== undefined && clHeader !== "") {
+      const declared = Number(clHeader);
+      if (Number.isFinite(declared) && declared > MAX_REMOTE_CATALOG_BYTES) {
+        throw new Error(`Remote catalog exceeds ${MAX_REMOTE_CATALOG_BYTES} byte limit`);
+      }
+    }
+    let parsed;
+    if (resp.body && typeof resp.body.getReader === "function") {
+      const reader = resp.body.getReader();
+      const chunks = [];
+      let totalBytes = 0;
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (!value) continue;
+          const bytes = value instanceof Uint8Array ? value : new Uint8Array(value);
+          totalBytes += bytes.byteLength;
+          if (totalBytes > MAX_REMOTE_CATALOG_BYTES) {
+            try {
+              await reader.cancel();
+            } catch {
+              // Ignore stream cancel error
+            }
+            throw new Error(`Remote catalog exceeds ${MAX_REMOTE_CATALOG_BYTES} byte limit`);
+          }
+          chunks.push(bytes);
+        }
+      } finally {
+        try {
+          reader.releaseLock();
+        } catch {
+          // Ignore lock release error
+        }
+      }
+      const rawText = Buffer.concat(chunks, totalBytes).toString("utf8");
+      parsed = JSON.parse(rawText.replace(/^\uFEFF/, ""));
+    } else if (typeof resp.text === "function") {
+      const rawText = await resp.text();
+      if (Buffer.byteLength(rawText, "utf8") > MAX_REMOTE_CATALOG_BYTES) {
+        throw new Error(`Remote catalog exceeds ${MAX_REMOTE_CATALOG_BYTES} byte limit`);
+      }
+      parsed = JSON.parse(rawText.replace(/^\uFEFF/, ""));
+    } else {
+      parsed = await resp.json();
+    }
     return validateCatalogDocument(parsed, parsedUrl.toString());
   } finally {
     clearTimeout(timer);
@@ -157,7 +209,8 @@ function normalizeCatalogUrl(urlStr) {
  *   2. Remote-first (`catalogUrl` / `VERICRATE_CATALOG_URL` / `DEFAULT_CATALOG_URL`)
  *      -> writable local cache (`cachePath` / `VERICRATE_CATALOG_CACHE_PATH`)
  *      -> fallback snapshot (`fallbackPath` / `VERICRATE_CATALOG_FALLBACK_PATH`, or bundled
- *         `catalog.fallback.json` whenever `targetUrl === DEFAULT_CATALOG_URL`)
+ *         `catalog.fallback.json` whenever `targetUrl` is in `OFFICIAL_CATALOG_URLS`:
+ *         `https://vericrate.dev/catalog.json` or legacy `https://vericrate.pages.dev/catalog.json`)
  *   3. Fail-closed for custom non-default URLs when remote fails, cache misses, and no explicit fallback is set.
  */
 function nonEmptyStr(val) {
@@ -199,9 +252,9 @@ export async function resolveCatalog(options = {}) {
       };
     }
 
-    const isDefaultUrl =
-      normalizeCatalogUrl(targetUrl) === normalizeCatalogUrl(DEFAULT_CATALOG_URL);
-    const fallbackCandidate = explicitFallbackPath || (isDefaultUrl ? bundledFallbackPath : null);
+    const normalizedTarget = normalizeCatalogUrl(targetUrl);
+    const isOfficialUrl = OFFICIAL_CATALOG_URLS.has(normalizedTarget);
+    const fallbackCandidate = explicitFallbackPath || (isOfficialUrl ? bundledFallbackPath : null);
     if (fallbackCandidate) {
       const fallbackDoc = readCachedCatalog(fallbackCandidate);
       if (fallbackDoc) {
@@ -409,7 +462,7 @@ export function handleToolCall(name, args = {}, catalog) {
     if (!item) {
       return { ok: false, error: `Unknown VeriCrate item slug: ${slug}` };
     }
-    const baseUrl = catalog.base_url || "https://vericrate.pages.dev";
+    const baseUrl = catalog.base_url || "https://vericrate.dev";
     return {
       ok: true,
       id: item.id,
@@ -475,7 +528,7 @@ export function handleToolCall(name, args = {}, catalog) {
         "This item has a gated payload. Public specification and install command are shown; pass --license-token with a valid license to mount the gated payload.";
       response.checkout_url = item.pricing?.checkout_url || null;
     } else if (item.kind === "pack") {
-      response.public_files_url = `${catalog.base_url || "https://vericrate.pages.dev"}/packs/${slug}/`;
+      response.public_files_url = `${catalog.base_url || "https://vericrate.dev"}/packs/${slug}/`;
     }
 
     return response;

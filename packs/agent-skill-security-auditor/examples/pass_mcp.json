@@ -4,13 +4,14 @@
       "command": "npx",
       "args": [
         "-y",
-        "@vericrate/mcp@1.0.0",
-        "--catalog",
-        "https://vericrate.pages.dev/catalog.json",
+        "@vericrate/mcp@0.3.3",
+        "--catalog-url",
+        "https://vericrate.dev/catalog.json",
         "--read-only"
       ],
       "env": {
         "VERICRATE_CATALOG_URL": "https://vericrate.pages.dev/catalog.json",
+        "VERICRATE_GATE_URL": "https://gate.vericrate.dev",
         "VERICRATE_LOG_LEVEL": "info"
       }
     },

@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Use this form to propose a new verified AI agent pack for [`/wanted`](https://vericrate.pages.dev/wanted), upvote demand for an existing request, or claim a pack to implement and submit via PR.
+        Use this form to propose a new verified AI agent pack for [`/wanted`](https://vericrate.dev/wanted), upvote demand for an existing request, or claim a pack to implement and submit via PR.
 
   - type: dropdown
     id: action_type

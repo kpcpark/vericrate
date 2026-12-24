@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Submit an AI agent pack for indexing under [`/library`](https://vericrate.pages.dev/library).
+        Submit an AI agent pack for indexing under [`/library`](https://vericrate.dev/library).
         Before submitting, run `vericrate init <dir>` and `vericrate check pack <dir> --update-hash --json` locally (or via `uvx vericrate check pack <dir> --json`).
         All packs follow **Zero Pay-to-Win** and must pass the Tier 0 Safety Gate (`secrets_access: false`) and Tier 1 deterministic `verify.py --self-test`.
 

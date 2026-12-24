@@ -1,11 +1,11 @@
 blank_issues_enabled: true
 contact_links:
   - name: Browse Verified AI Agent Packs (/library)
-    url: https://vericrate.pages.dev/library
+    url: https://vericrate.dev/library
     about: Inspect Tier-0-screened packs, permission cards, and 5-target install commands.
   - name: Browse Lean 4 Formal Specs (/registry)
-    url: https://vericrate.pages.dev/registry
+    url: https://vericrate.dev/registry
     about: Inspect commit-SHA pinned MIT Lean 4 formalizations, Zenodo DOIs, and SVG badges.
   - name: Submission & Pre-Flight Guide (/submit)
-    url: https://vericrate.pages.dev/submit
+    url: https://vericrate.dev/submit
     about: Run vericrate init and vericrate check locally before opening an issue or PR.

@@ -19,7 +19,8 @@ from .installer import _guard_managed_path, _is_link_or_junction, _safe_remove_p
 from .pack_checker import check_pack
 from .schema_validator import default_schema_path, validate_verified_item
 
-DEFAULT_GATE_URL = "https://vericrate-gate.kpcpark.workers.dev"
+DEFAULT_BASE_URL = "https://vericrate.dev"
+DEFAULT_GATE_URL = "https://gate.vericrate.dev"
 
 TIER_COLORS: dict[int, str] = {
     0: "#d97706",  # Amber — Tier 0 Safety Gate
@@ -218,7 +219,7 @@ def build_catalog(
     *,
     out_dir: Path | None = None,
     extra_packs_dirs: list[Path] | tuple[Path, ...] | None = None,
-    base_url: str = "https://vericrate.pages.dev",
+    base_url: str = DEFAULT_BASE_URL,
     gate_url: str = DEFAULT_GATE_URL,
     schema_path: Path | None = None,
     signing_key: str | Path | None = None,

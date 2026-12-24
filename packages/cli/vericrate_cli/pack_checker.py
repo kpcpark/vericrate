@@ -65,6 +65,7 @@ SAFE_DOC_HOSTS: frozenset[str] = frozenset(
     {
         "vericrate.dev",
         "vericrate.pages.dev",
+        "vericrate-gate.kpcpark.workers.dev",
         "github.com",
         "raw.githubusercontent.com",
         "doi.org",
@@ -1133,13 +1134,8 @@ def scan_text_file(
 
         for match in URL_REGEX.finditer(normalized_body):
             raw_url = match.group(0).rstrip(".,;:")
-            parsed = urlparse(raw_url)
-            host = (parsed.hostname or "").lower()
-            if not host:
-                continue
-            if host in allowed_hosts or any(
-                host.endswith("." + allowed) for allowed in allowed_hosts
-            ):
+            ok_url, flagged = _is_allowed_external_url(raw_url, allowed_hosts)
+            if ok_url:
                 continue
             line_no = normalized_body.count("\n", 0, match.start()) + 1
             findings.append(
@@ -1148,11 +1144,33 @@ def scan_text_file(
                     "code": "undeclared_external_url",
                     "file": rel_posix,
                     "line": line_no,
-                    "message": f"Undeclared external host {host!r} (permissions.network={network_mode!r})",
+                    "message": f"Undeclared or unsafe external host {flagged!r} (permissions.network={network_mode!r})",
                 }
             )
 
     return findings
+
+
+_STRICT_HOSTNAME_RE = re.compile(
+    r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$"
+)
+
+
+def _is_allowed_external_url(raw_url: str, allowed_hosts: set[str]) -> tuple[bool, str]:
+    """Fail-closed URL host check defending against WHATWG backslash, userinfo (@), and trailing-dot spoofing."""
+    if "\\" in raw_url or any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in raw_url):
+        return False, raw_url
+    parsed = urlparse(raw_url)
+    raw_netloc = parsed.netloc
+    if parsed.username is not None or parsed.password is not None or "@" in raw_netloc:
+        return False, raw_netloc or raw_url
+    host = (parsed.hostname or "").lower()
+    raw_host_part = raw_netloc.split(":", 1)[0].lower()
+    if not host or raw_host_part != host or not _STRICT_HOSTNAME_RE.fullmatch(host):
+        return False, raw_netloc or "<empty>"
+    if host in allowed_hosts or any(host.endswith("." + allowed) for allowed in allowed_hosts):
+        return True, host
+    return False, host
 
 
 def _string_has_secret_path(val: str) -> bool:
@@ -1684,23 +1702,18 @@ def scan_python_ast(
 
         # String URL allowlist checks inside Python code when network is restricted
         elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            allowed_hosts = set(SAFE_DOC_HOSTS) | declared_hosts
+            if network_mode == "read-only-public-apis":
+                allowed_hosts |= PUBLIC_API_HOSTS
             for match in URL_REGEX.finditer(node.value):
                 raw_url = match.group(0).rstrip(".,;:")
-                parsed = urlparse(raw_url)
-                host = (parsed.hostname or "").lower()
-                if not host:
-                    continue
-                allowed_hosts = set(SAFE_DOC_HOSTS) | declared_hosts
-                if network_mode == "read-only-public-apis":
-                    allowed_hosts |= PUBLIC_API_HOSTS
-                if host in allowed_hosts or any(
-                    host.endswith("." + allowed) for allowed in allowed_hosts
-                ):
+                ok_url, flagged = _is_allowed_external_url(raw_url, allowed_hosts)
+                if ok_url:
                     continue
                 _add(
                     "ast_undeclared_url",
                     node.lineno,
-                    f"Undeclared external URL host {host!r} in Python verifier",
+                    f"Undeclared or unsafe external URL host {flagged!r} in Python verifier",
                 )
 
     return findings

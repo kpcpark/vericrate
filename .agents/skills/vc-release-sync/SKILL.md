@@ -37,14 +37,14 @@ Follow this exact checklist before creating or pushing any `v*` tag to stay 1:1 
 Update secondary references so docs, issue templates, and the bundled MCP fallback snapshot show the new version consistently:
 
 - `AGENTS.md` (routing table release label)
-- `README.md`, `packages/cli/README.md`, `ROADMAP.md`, `docs/PHASE1A_DISTRIBUTION.md`, `docs/LAUNCH_KIT.md`, `.github/ISSUE_TEMPLATE/registry-spec-submission.yml`
+- `README.md`, `packages/cli/README.md`, `ROADMAP.md`, `.github/ISSUE_TEMPLATE/registry-spec-submission.yml`
 - Refresh `packages/mcp/catalog.fallback.json` via `vericrate build-catalog` (building into gitignored `tmp/release-catalog` and copying `tmp/release-catalog/catalog.json` to `packages/mcp/catalog.fallback.json`) so semantic parity checks pass in CI and `release.yml`.
 
 ---
 
 ## Step 3 — Verify Parity & Governance Programmatically (`scripts/vc_audit.py`)
 
-Replace `X.Y.Z` with the target release version (use `--strict-docs` during release prep so `ROADMAP.md` & `docs/LAUNCH_KIT.md` test counts match HEAD exactly):
+Replace `X.Y.Z` with the target release version (use `--strict-docs` during release prep so `ROADMAP.md` & `README.md` test counts match HEAD exactly, and `open_core_boundary` / `local_milestones` are checked):
 
 ```powershell
 uv run --no-project python scripts/vc_audit.py --expected-version X.Y.Z --strict-docs
@@ -124,7 +124,7 @@ Confirm readiness across all 4 automated jobs in `.github/workflows/release.yml`
 Never report a push as "done" before remote workflows finish, and never use shell `sleep` polling loops:
 
 1. Immediately after `git push origin main`, call `schedule` with a one-shot timer (`DurationSeconds: 90`–`180`, e.g., `120` for CI + Tier 2 Showcase) and end your turn to wait reactively.
-2. When woken by the timer, run the read-only live CI inspector first (strict 5-host HTTPS allowlist, zero secrets):
+2. When woken by the timer, run the read-only live CI inspector first (strict 8-host HTTPS allowlist, zero secrets):
    ```powershell
    uv run --no-project python scripts/check_release_live.py --sha <PUSHED_SHA>
    ```
@@ -133,15 +133,16 @@ Never report a push as "done" before remote workflows finish, and never use shel
 3. Once Stage A passes and Stage B pushes `vX.Y.Z`, immediately call `schedule` (`DurationSeconds: 180`–`300`) to wait for `.github/workflows/release.yml` (`build-and-release`, `publish-pypi`, `publish-npm`, `publish-mcp-registry`).
 4. When woken, query all live public release channels in one command:
    ```powershell
-   uv run --no-project python scripts/check_release_live.py --version X.Y.Z --sha <PUSHED_SHA>
+   uv run --no-project python scripts/check_release_live.py --version X.Y.Z --sha <PUSHED_SHA> --check-registry-candidates
    ```
    This verifies:
    - **GitHub Release (Stage 3):** tag `vX.Y.Z`, non-draft/non-prerelease, exact 5 assets (4 archives + `SHA256SUMS.txt`).
    - **PyPI & npm (Stage 4):** `https://pypi.org/pypi/vericrate/X.Y.Z/json`, `https://registry.npmjs.org/vericrate`, and `https://registry.npmjs.org/@vericrate%2Fmcp` (`Accept: application/vnd.npm.install-v1+json`, checking `X.Y.Z` in `versions`).
    - **Official MCP Registry (Stage 5):** `https://registry.modelcontextprotocol.io/v0/servers?search=io.github.kpcpark/vericrate` exact `name == "io.github.kpcpark/vericrate"` with `version == X.Y.Z`.
-   - **Hosted Web Sync (Stage 6):** `https://vericrate.pages.dev/catalog.json` (`engine_version == vericrate-cli/X.Y.Z` & semantic parity with `packages/mcp/catalog.fallback.json`) and `https://vericrate.pages.dev/og-card.png` (HTTP `200`, `image/png`, `1200x630`). If still on an older version, mark Stage 6 `PENDING` and follow the Step 8 Fail-Closed handoff rule.
+   - **Hosted Web & Gate Dual-Domain Sync (Stage 6):** Both `https://vericrate.dev` and `https://vericrate.pages.dev` return HTTP `200` with zero `301`/`302` redirects across `/`, `/catalog.json` (`engine_version == vericrate-cli/X.Y.Z`, public open-core subset parity with `packages/mcp/catalog.fallback.json`, zero gated leaks), and `/og-card.png` (`image/png`, `1200x630`), plus `https://gate.vericrate.dev/health` and `https://vericrate-gate.kpcpark.workers.dev/health` return HTTP `200` (`ok: true`, zero redirects). If still on an older version, mark Stage 6 `PENDING` and follow the Step 8 Fail-Closed handoff rule.
+   - **Registry Candidate Auto-Detection (`--check-registry-candidates`):** Surfaces any unindexed public non-fork, non-archived Lean 4 repositories under `kpcpark` alongside SPDX license review notes.
    - If any stage is `PENDING` (e.g. npm propagation polling), schedule a follow-up check (max 4); if `RATE_LIMITED` or `FAIL`, immediately fall back to the `browser` subagent for verbatim logs.
-   - **Live Smoke & Docs Closure (Stage 7):** Once Stage 6 is `LIVE`, run clean `%TEMP%` smoke tests (`uvx --refresh vericrate`, `npx.cmd -y vericrate@X.Y.Z`, `npx.cmd -y @vericrate/mcp@X.Y.Z`) and close `docs/LAUNCH_KIT.md` §6 as `[PASS]`.
+   - **Live Smoke & Docs Closure (Stage 7):** Once Stage 6 is `LIVE`, run clean `%TEMP%` smoke tests (`uvx --refresh vericrate`, `npx.cmd -y vericrate@X.Y.Z`, `npx.cmd -y @vericrate/mcp@X.Y.Z`) and close `ROADMAP.md` release status.
 
 ---
 
@@ -156,8 +157,8 @@ Include this exact **7-Stage E2E Release Status Table** in every release readine
 | **Stage 3** | `vX.Y.Z` tag push & `VeriCrate Release` (`build-and-release` + GitHub Release assets & `SHA256SUMS.txt`) | `PASS / FAIL / PENDING / BLOCKED` | Tag ref, Release URL, 4 archives + checksum verification |
 | **Stage 4** | Package registries (**PyPI** `vericrate` + **npm** `vericrate` & `@vericrate/mcp`) | `LIVE / SKIPPED / FAIL / PENDING` | Live queried versions & publish mode (OIDC / token / skip) |
 | **Stage 5** | **Official MCP Registry** (`io.github.kpcpark/vericrate`) | `LIVE / SKIPPED / FAIL / PENDING` | Live queried MCP Registry version |
-| **Stage 6** | Hosted web sync (`vericrate.pages.dev/catalog.json` `engine_version == vericrate-cli/X.Y.Z` & `og-card.png` HTTP `200`) | `LIVE / FAIL / PENDING` | Live `engine_version`, fallback semantic parity, `og-card.png` HTTP `200` & `1200x630` |
-| **Stage 7** | Live smoke tests (`uvx` / `npx.cmd` / `@vericrate/mcp`) & docs §6 `[PASS]` closure | `PASS / FAIL / PENDING` | Clean `%TEMP%` smoke outputs, `docs/LAUNCH_KIT.md` §6 `[PASS]`, final E2E verdict |
+| **Stage 6** | Dual-domain hosted web & gate sync (`vericrate.dev` + `vericrate.pages.dev` HTTP `200` no-301, public subset parity, `og-card.png`, `gate.vericrate.dev/health`) | `LIVE / FAIL / PENDING` | Live `engine_version`, no-301, subset parity, `og-card.png` `1200x630`, Gate health |
+| **Stage 7** | Live smoke tests (`uvx` / `npx.cmd` / `@vericrate/mcp`), `--check-registry-candidates` & `ROADMAP.md` closure | `PASS / FAIL / PENDING` | Clean `%TEMP%` smoke outputs, candidate scan, `ROADMAP.md` status, final E2E verdict |
 
 - **Fail-Closed Stage 6 Gate:** When Stage 5 finishes and Stage 6 is `PENDING`, **never** close the release as E2E complete. Read-only inspect sibling workspace folders at chat response time (never record private repo names or personal local absolute paths in tracked files) and automatically output the hosting repository folder name and Stage 6 starting prompt in `[다음 단계 안내]`.
 

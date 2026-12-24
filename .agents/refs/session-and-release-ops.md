@@ -72,7 +72,7 @@
 | **3단계** | `vX.Y.Z` 태그 푸시 & `VeriCrate Release` (`build-and-release` · GitHub Release) | `PASS / FAIL / PENDING / BLOCKED` | 태그 · Release URL · 4아카이브+SHA256SUMS |
 | **4단계** | 패키지 레지스트리 배포 (**PyPI** `vericrate` + **npm** `vericrate`, `@vericrate/mcp`) | `LIVE / SKIPPED / FAIL / PENDING` | PyPI/npm 실조회 버전 (OIDC/토큰 모드) |
 | **5단계** | **Official MCP Registry** (`io.github.kpcpark/vericrate`) | `LIVE / SKIPPED / FAIL / PENDING` | MCP Registry 실조회 버전 |
-| **6단계** | 웹 호스팅 동기화 (`vericrate.pages.dev/catalog.json` `engine_version == vericrate-cli/X.Y.Z` & `og-card.png` HTTP 200) | `LIVE / FAIL / PENDING` | 실조회 `engine_version` · fallback 의미 패리티 · `og-card.png` 해상도 |
-| **7단계** | 라이브 스모크 (`uvx` · `npx.cmd` · `@vericrate/mcp`) & 문서 §6 `[PASS]` 마감 | `PASS / FAIL / PENDING` | 클린 `%TEMP%` 실측 결과 · `LAUNCH_KIT.md` §6 마감 · E2E 결론 |
+| **6단계** | 웹·게이트 듀얼 도메인 동기화 (`vericrate.dev` + `vericrate.pages.dev` 비-301 HTTP 200 · 공개 부분집합 패리티 · `og-card.png` · `gate.vericrate.dev/health`) | `LIVE / FAIL / PENDING` | 실조회 `engine_version` · 비-301 · 부분집합 패리티 · `og-card.png` 해상도 · Gate 헬스 |
+| **7단계** | 라이브 스모크 (`uvx` · `npx.cmd` · `@vericrate/mcp`) & `ROADMAP.md` 마감 + `--check-registry-candidates` | `PASS / FAIL / PENDING` | 클린 `%TEMP%` 실측 결과 · `ROADMAP.md` 마감 · 후보 탐지 결과 · E2E 결론 |
 
    - **Fail-Closed 6단계 게이트:** 5단계가 완료되어도 **6단계가 `PENDING`이면 절대 E2E 완료로 닫지 않는다.** 채팅 응답 시점에 형제 워크스페이스 폴더를 읽기 전용으로 확인해 `[다음 단계 안내]`에 호스팅 저장소 폴더명과 6단계 시작 프롬프트를 자동 출력한다.

@@ -1,7 +1,8 @@
 """Write-once, mount-everywhere 5-target installer (`vericrate add <slug> --target ...`).
 
 Supports both local monorepo packs and zero-clone remote installation from
-`https://vericrate.pages.dev/catalog.json` (or `--catalog-url` / `VERICRATE_CATALOG_URL`)
+`https://vericrate.dev/catalog.json` (with legacy `https://vericrate.pages.dev/catalog.json`
+coexistence, or `--catalog-url` / `VERICRATE_CATALOG_URL`)
 with mandatory Fail-Closed SHA-256 verification before mounting any file, plus
 non-custodial License Gate exchange for gated packs (`--license-token` / `--gate-url`).
 """
@@ -34,8 +35,12 @@ from .receipt_store import (
 )
 
 SUPPORTED_TARGETS = ("claude", "cursor", "codex", "antigravity", "mcp")
-DEFAULT_CATALOG_URL = "https://vericrate.pages.dev/catalog.json"
-DEFAULT_GATE_URL = "https://vericrate-gate.kpcpark.workers.dev"
+DEFAULT_CATALOG_URL = "https://vericrate.dev/catalog.json"
+LEGACY_CATALOG_URL = "https://vericrate.pages.dev/catalog.json"
+OFFICIAL_CATALOG_URLS = frozenset({DEFAULT_CATALOG_URL, LEGACY_CATALOG_URL})
+DEFAULT_GATE_URL = "https://gate.vericrate.dev"
+LEGACY_GATE_URL = "https://vericrate-gate.kpcpark.workers.dev"
+TRUSTED_DEFAULT_GATE_URLS = frozenset({DEFAULT_GATE_URL, LEGACY_GATE_URL})
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{2,63}$")
@@ -1146,9 +1151,8 @@ def install_pack(
                         cat_gate = catalog_doc.get("gate_url")
                         if isinstance(cat_gate, str) and cat_gate.strip():
                             norm_cat_gate = cat_gate.strip().rstrip("/")
-                            norm_default_gate = DEFAULT_GATE_URL.rstrip("/")
                             sig_verified = bool(catalog_meta and catalog_meta.get("signature_verified"))
-                            if norm_cat_gate != norm_default_gate and not sig_verified:
+                            if norm_cat_gate not in TRUSTED_DEFAULT_GATE_URLS and not sig_verified:
                                 raise ValueError(
                                     f"Refusing untrusted non-default gate_url {cat_gate!r} from unsigned catalog: "
                                     "verify the catalog with --catalog-pubkey or pass --gate-url / VERICRATE_GATE_URL explicitly"

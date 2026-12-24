@@ -7,7 +7,7 @@ startCommand:
     properties:
       catalogUrl:
         type: string
-        default: https://vericrate.pages.dev/catalog.json
+        default: https://vericrate.dev/catalog.json
         description: Remote URL for VeriCrate catalog.json (cached locally for offline resilience).
     required: []
   commandFunction: |-
@@ -17,6 +17,6 @@ startCommand:
         "-y",
         "@vericrate/mcp",
         "--catalog-url",
-        config.catalogUrl || "https://vericrate.pages.dev/catalog.json"
+        config.catalogUrl || "https://vericrate.dev/catalog.json"
       ]
     })

@@ -9,13 +9,15 @@ Checks run in one command:
   2. 6-file / 7-field release version & MCP identity parity
   3. `schemas/` byte parity & strict UTF-8 (no BOM) JSON validation
   4. `packages/mcp/catalog.fallback.json` static semantic parity (in-process, zero subprocesses)
-  5. `docs/LAUNCH_KIT.md` X 280-char `t.co` weighted limit
-  6. Static test discovery & cross-doc test-count consistency (`--strict-docs` for hard drift fail)
+  5. Open-core `docs/` allowlist & migrated-doc boundary (`CANONICALIZATION.md` only in public `docs/`)
+  6. Static test discovery & cross-doc test-count consistency across `ROADMAP.md` & `README.md` (`--strict-docs`)
   7. Git `user.email`, `.agents/local/` ignore/untracked hygiene & sensitive tracked-file check
   8. Runtime `.agents/local/blocklist.json` scan (never echoes raw terms)
-  9. `tmp/` size warning (+ opt-in `--prune-tmp`, symlink/junction safe)
- 10. Optional `--verify-archives <dir>` 4-archive release hygiene check (1:1 with `release.yml`,
+  9. Runtime `.agents/local/milestones.json` due-date reminder check (`WARN`-only when due; skipped when absent)
+ 10. `tmp/` size warning (+ opt-in `--prune-tmp`, symlink/junction safe)
+ 11. Optional `--verify-archives <dir>` 4-archive release hygiene check (1:1 with `release.yml`,
      eliminating inline `.env` literals in shell commands)
+ 12. Optional `--check-launch-kit <path>` X 280-char `t.co` weighted limit check
 """
 
 from __future__ import annotations
@@ -33,6 +35,7 @@ import time
 import tomllib
 import unittest
 import zipfile
+from datetime import date, datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -46,22 +49,37 @@ DEFAULT_TMP_WARN_MB = 10.0
 MAX_ARCHIVE_MEMBER_BYTES = 10 * 1024 * 1024  # 10 MiB decompression cap per checked member
 MAX_ARCHIVE_TOTAL_BYTES = 50 * 1024 * 1024   # 50 MiB cumulative uncompressed wheel cap
 
-DEFAULT_BASE_URL = "https://vericrate.pages.dev"
-DEFAULT_GATE_URL = "https://vericrate-gate.kpcpark.workers.dev"
+_CLI_ROOT_PATH = str((Path(__file__).resolve().parent.parent / "packages" / "cli").resolve())
+if _CLI_ROOT_PATH not in sys.path:
+    sys.path.insert(0, _CLI_ROOT_PATH)
+from vericrate_cli.catalog_builder import DEFAULT_BASE_URL, DEFAULT_GATE_URL  # noqa: E402
 
 ALLOWED_ENV_TEMPLATES = frozenset({".env.example", ".env.sample", ".env.template"})
 REQUIRED_CLI_SCHEMAS = ("verified-item.schema.json", "tier0-prompt-injection-rules.json")
+ALLOWED_PUBLIC_DOCS = frozenset({"CANONICALIZATION.md"})
+MIGRATED_PRIVATE_DOC_PATHS = (
+    "docs/LAUNCH_KIT.md",
+    "docs/PHASE0_BLUEPRINT.md",
+    "docs/PHASE1A_DISTRIBUTION.md",
+    "docs/PHASE1B_MONETIZATION.md",
+)
+FORBIDDEN_PRIVATE_DOC_GLOBS = (
+    "LAUNCH_KIT*",
+    "PHASE*_BLUEPRINT*",
+    "PHASE*_DISTRIBUTION*",
+    "PHASE1B_MONETIZATION*",
+)
+VALID_MILESTONE_STATUSES = frozenset({"pending", "awaiting_launch_date", "done", "dismissed"})
+ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 URL_RE = re.compile(r"https?://\S+")
 TRAILING_URL_PUNCT_RE = re.compile(r"[.,:;!?)\]}'\"`]+$")
 NODE_TEST_CALL_RE = re.compile(r"^\s*test\s*\(", re.MULTILINE)
 NODE_TEST_MODIFIER_RE = re.compile(r"^\s*test\.(skip|only|todo)\s*\(", re.MULTILINE)
 
-# Cross-doc test-count claim patterns (explicitly scoped so `81 self-tests` does not collide)
+# Cross-doc test-count claim patterns across public ROADMAP.md & README.md
 DOC_TOTAL_PATTERNS = (
     re.compile(r"(?:\*\*|`)?(\d+)(?:\*\*|`)?\s+automated\s+open-core\s+tests\b"),
-    re.compile(r"automated\s+test\s+runs\s*\(`?(\d+)`?\s+tests\)"),
-    re.compile(r"Tier\s+0\s*\((\d+)\s+tests,"),
 )
 DOC_PYTHON_PATTERNS = (
     re.compile(r"(?:\*\*|`)?(\d+)(?:\*\*|`)?\s+Python(?:\s+tests|\s+including|\s*\+)"),
@@ -571,7 +589,113 @@ def check_mcp_fallback_parity(repo_root: Path) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
-# 5. docs/LAUNCH_KIT.md X 280-char t.co weighted length check
+# 5. Open-core docs/ allowlist & migrated private-doc boundary (Option A)
+# ---------------------------------------------------------------------------
+def check_open_core_boundary(
+    repo_root: Path,
+    *,
+    tracked_files: list[str] | None = None,
+) -> dict[str, Any]:
+    errors: list[str] = []
+    docs_dir = repo_root / "docs"
+    if not docs_dir.is_dir() or _is_link_or_junction(docs_dir):
+        return _make_check("open_core_boundary", "FAIL", "Public docs/ directory missing or symlink")
+
+    found_docs: list[str] = []
+    for entry in sorted(docs_dir.iterdir(), key=lambda p: p.name):
+        found_docs.append(entry.name)
+        if _is_link_or_junction(entry):
+            errors.append(f"docs/{entry.name}: symlink/junction disallowed in public docs/")
+        elif entry.is_dir():
+            errors.append(f"docs/{entry.name}/: unexpected subdirectory in public docs/")
+        elif entry.name not in ALLOWED_PUBLIC_DOCS:
+            errors.append(
+                f"docs/{entry.name}: disallowed in public open-core docs/ (allowlist: {sorted(ALLOWED_PUBLIC_DOCS)})"
+            )
+
+    for req in sorted(ALLOWED_PUBLIC_DOCS):
+        rp = docs_dir / req
+        if not rp.is_file() or _is_link_or_junction(rp):
+            errors.append(f"docs/{req}: required public technical spec missing")
+
+    # Repo-wide forbidden marketing/blueprint filename check
+    rel_paths: list[str] = []
+    if tracked_files is not None:
+        rel_paths.extend(tracked_files)
+    elif (repo_root / ".git").exists():
+        proc = _run_git(repo_root, ["ls-files", "-co", "--exclude-standard", "-z"])
+        if proc.returncode == 0:
+            rel_paths.extend(p for p in proc.stdout.decode("utf-8", errors="replace").split("\x00") if p)
+    if not rel_paths:
+        skip_dirs = {".git", "tmp", "node_modules", "__pycache__", ".venv", "venv"}
+        for dirpath, dirnames, filenames in os.walk(repo_root):
+            dirnames[:] = [
+                d for d in dirnames if d not in skip_dirs and not _is_link_or_junction(Path(dirpath) / d)
+            ]
+            for fn in filenames:
+                rel_paths.append(Path(dirpath, fn).relative_to(repo_root).as_posix())
+
+    for rel in sorted(set(rel_paths)):
+        norm = rel.replace("\\", "/")
+        if norm.lower().startswith((".agents/local/", "tmp/", ".git/")):
+            continue
+        full_p = repo_root / norm
+        if not full_p.exists() and not _is_link_or_junction(full_p):
+            continue
+        base = PurePosixPath(norm).name
+        for pat in FORBIDDEN_PRIVATE_DOC_GLOBS:
+            if fnmatch.fnmatch(base.upper(), pat.upper()):
+                errors.append(f"{norm}: private marketing/blueprint doc must not exist in public open-core repo")
+
+    # Check active public docs, skills, refs & scripts for dangling references to migrated docs
+    ref_candidates: list[Path] = [
+        repo_root / "AGENTS.md",
+        repo_root / "ROADMAP.md",
+        repo_root / "README.md",
+        repo_root / "packages" / "cli" / "README.md",
+        repo_root / "packages" / "mcp" / "README.md",
+        repo_root / "scripts" / "rollout_registry_badges.py",
+        repo_root / "scripts" / "check_release_live.py",
+    ]
+    agents_dir = repo_root / ".agents"
+    if agents_dir.is_dir() and not _is_link_or_junction(agents_dir):
+        for p in sorted(agents_dir.rglob("*.md")):
+            rel_a = p.relative_to(repo_root).as_posix().lower()
+            if rel_a.startswith(".agents/local/"):
+                continue
+            ref_candidates.append(p)
+
+    dangling_hits: list[str] = []
+    for cand in ref_candidates:
+        if not cand.is_file() or _is_link_or_junction(cand):
+            continue
+        rel_c = cand.relative_to(repo_root).as_posix()
+        txt = cand.read_text(encoding="utf-8-sig")
+        for line_no, line in enumerate(txt.splitlines(), start=1):
+            for migrated in MIGRATED_PRIVATE_DOC_PATHS:
+                if migrated in line:
+                    dangling_hits.append(f"{rel_c}:{line_no} references migrated {migrated}")
+
+    errors.extend(dangling_hits)
+
+    details = {
+        "allowed_public_docs": sorted(ALLOWED_PUBLIC_DOCS),
+        "found_docs": found_docs,
+        "dangling_references": dangling_hits,
+        "errors": errors,
+    }
+    if errors:
+        return _make_check("open_core_boundary", "FAIL", "; ".join(errors[:5]), details)
+    return _make_check(
+        "open_core_boundary",
+        "PASS",
+        f"Public docs/ allowlist verified ({', '.join(sorted(ALLOWED_PUBLIC_DOCS))}); 0 migrated-doc leaks or dangling refs",
+        details,
+    )
+
+
+# ---------------------------------------------------------------------------
+# 5b. Opt-in Launch Kit X 280-char t.co weighted length check
 # ---------------------------------------------------------------------------
 def x_weighted_length(text: str) -> int:
     """Compute X (Twitter) v3 weighted character length with 23-char t.co URL replacement."""
@@ -602,15 +726,15 @@ def x_weighted_length(text: str) -> int:
     return weight
 
 
-def check_launch_kit_x_length(repo_root: Path) -> dict[str, Any]:
-    lk_path = repo_root / "docs" / "LAUNCH_KIT.md"
+def check_launch_kit_x_length(repo_root: Path, *, launch_kit_path: Path | None = None) -> dict[str, Any]:
+    lk_path = launch_kit_path if launch_kit_path is not None else (repo_root / "docs" / "LAUNCH_KIT.md")
     if not lk_path.is_file() or _is_link_or_junction(lk_path):
-        return _make_check("launch_kit_x_length", "FAIL", "docs/LAUNCH_KIT.md missing or symlink")
+        return _make_check("launch_kit_x_length", "FAIL", f"{lk_path} missing or symlink")
 
     text = lk_path.read_text(encoding="utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
     sec_m = re.search(r"^##\s+4\.\s+X\b[^\n]*\n(.*?)(?=^##\s+|\Z)", text, flags=re.MULTILINE | re.DOTALL)
     if not sec_m:
-        return _make_check("launch_kit_x_length", "FAIL", "Could not locate Section 4 (X) in docs/LAUNCH_KIT.md")
+        return _make_check("launch_kit_x_length", "FAIL", f"Could not locate Section 4 (X) in {lk_path.name}")
 
     section = sec_m.group(1)
     fence_re = re.compile(r"```[A-Za-z0-9_-]*\n(.*?)```", flags=re.DOTALL)
@@ -775,7 +899,7 @@ def _extract_doc_test_claims(repo_root: Path) -> dict[str, list[dict[str, Any]]]
         ("guard", DOC_GUARD_PATTERNS),
         ("mcp", DOC_MCP_PATTERNS),
     )
-    for rel in ("ROADMAP.md", "docs/LAUNCH_KIT.md", "README.md"):
+    for rel in ("ROADMAP.md", "README.md"):
         p = repo_root / rel
         if not p.is_file() or _is_link_or_junction(p):
             continue
@@ -799,9 +923,12 @@ def check_test_counts_consistency(repo_root: Path, *, strict_docs: bool = False)
     errors: list[str] = []
     warnings: list[str] = list(disc_warnings)
 
-    # Require total & python claims to be discovered in docs so silent regex rot cannot pass
-    if not claims["total"] or not claims["python"]:
-        errors.append("Expected test-count claims in ROADMAP.md / docs/LAUNCH_KIT.md but found none")
+    # Require total & python claims in BOTH ROADMAP.md and README.md individually so silent drift cannot pass
+    for req_doc in ("ROADMAP.md", "README.md"):
+        if not any(c["file"] == req_doc for c in claims["total"]):
+            errors.append(f"Expected automated open-core test total claim in {req_doc} but found none")
+        if not any(c["file"] == req_doc for c in claims["python"]):
+            errors.append(f"Expected Python test count claim in {req_doc} but found none")
 
     # 1. Internal cross-doc consistency: every mention of the same metric across docs must agree
     doc_values: dict[str, int | None] = {}
@@ -1081,6 +1208,129 @@ def check_local_blocklist(repo_root: Path, *, tracked_files: list[str] | None = 
         "PASS",
         f"0 matches across {scanned} tracked/untracked text files ({len(terms)} policy entries)",
         {"present": True, "term_count": len(terms), "files_scanned": scanned},
+    )
+
+
+# ---------------------------------------------------------------------------
+# 8b. Runtime local milestones reminder (.agents/local/milestones.json, WARN-only when due)
+# ---------------------------------------------------------------------------
+def check_local_milestones(
+    repo_root: Path,
+    *,
+    today_utc: date | None = None,
+) -> dict[str, Any]:
+    ms_path = repo_root / ".agents" / "local" / "milestones.json"
+    if not ms_path.exists() and not _is_link_or_junction(ms_path):
+        return _make_check(
+            "local_milestones",
+            "PASS",
+            ".agents/local/milestones.json absent (skipped)",
+            {"present": False},
+        )
+    if _is_link_or_junction(ms_path) or not ms_path.is_file():
+        return _make_check(
+            "local_milestones",
+            "FAIL",
+            ".agents/local/milestones.json is not a regular file",
+            {"present": True},
+        )
+
+    try:
+        parsed = json.loads(ms_path.read_text(encoding="utf-8-sig"))
+    except Exception:
+        return _make_check(
+            "local_milestones",
+            "FAIL",
+            "Failed to parse .agents/local/milestones.json (fail-closed)",
+            {"present": True},
+        )
+    if not isinstance(parsed, dict) or not isinstance(parsed.get("milestones"), list):
+        return _make_check(
+            "local_milestones",
+            "FAIL",
+            "Invalid .agents/local/milestones.json schema (expected milestones array; fail-closed)",
+            {"present": True},
+        )
+
+    today = today_utc if today_utc is not None else datetime.now(timezone.utc).date()
+    due: list[dict[str, str]] = []
+    status_counts: dict[str, int] = {}
+
+    for idx, entry in enumerate(parsed["milestones"]):
+        if not isinstance(entry, dict):
+            return _make_check(
+                "local_milestones",
+                "FAIL",
+                f"Invalid milestone entry #{idx + 1} in .agents/local/milestones.json (expected object)",
+                {"present": True},
+            )
+        mid = entry.get("id")
+        status = entry.get("status")
+        trig_raw = entry.get("trigger_after_utc")
+        if not isinstance(mid, str) or not mid.strip():
+            return _make_check(
+                "local_milestones",
+                "FAIL",
+                f"Milestone entry #{idx + 1} missing non-empty string id",
+                {"present": True},
+            )
+        if status not in VALID_MILESTONE_STATUSES:
+            return _make_check(
+                "local_milestones",
+                "FAIL",
+                f"Milestone {mid!r} has invalid status {status!r}",
+                {"present": True},
+            )
+        status_counts[status] = status_counts.get(status, 0) + 1
+
+        trig_date: date | None = None
+        if trig_raw is not None:
+            if not isinstance(trig_raw, str) or not ISO_DATE_RE.fullmatch(trig_raw):
+                return _make_check(
+                    "local_milestones",
+                    "FAIL",
+                    f"Milestone {mid!r} has invalid trigger_after_utc {trig_raw!r} (expected YYYY-MM-DD)",
+                    {"present": True},
+                )
+            try:
+                trig_date = date.fromisoformat(trig_raw)
+            except ValueError:
+                return _make_check(
+                    "local_milestones",
+                    "FAIL",
+                    f"Milestone {mid!r} has out-of-range trigger_after_utc {trig_raw!r}",
+                    {"present": True},
+                )
+        if status == "pending":
+            if trig_date is None:
+                return _make_check(
+                    "local_milestones",
+                    "FAIL",
+                    f"Pending milestone {mid!r} requires valid trigger_after_utc (YYYY-MM-DD)",
+                    {"present": True},
+                )
+            if today >= trig_date:
+                due.append({"id": mid.strip(), "trigger_after_utc": trig_date.isoformat()})
+
+    details = {
+        "present": True,
+        "today_utc": today.isoformat(),
+        "status_counts": status_counts,
+        "due": due,
+    }
+    if due:
+        due_str = ", ".join(f"{d['id']} (due {d['trigger_after_utc']})" for d in due)
+        return _make_check(
+            "local_milestones",
+            "WARN",
+            f"{len(due)} local milestone(s) reached trigger date: {due_str}",
+            details,
+        )
+    return _make_check(
+        "local_milestones",
+        "PASS",
+        f"0 due milestones on {today.isoformat()} (tracked={len(parsed['milestones'])})",
+        details,
     )
 
 
@@ -1525,26 +1775,31 @@ def run_audit(
     tmp_warn_mb: float = DEFAULT_TMP_WARN_MB,
     prune_tmp: bool = False,
     verify_archives: Path | None = None,
+    check_launch_kit: Path | None = None,
 ) -> dict[str, Any]:
     t0 = time.perf_counter()
     repo_root = repo_root.resolve()
 
+    git_check, tracked_files = check_git_hygiene(repo_root)
     checks: list[dict[str, Any]] = [
         check_doc_byte_budgets(repo_root),
         check_release_manifest_parity(repo_root, expected_version=expected_version),
         check_schemas_byte_parity(repo_root),
         check_mcp_fallback_parity(repo_root),
-        check_launch_kit_x_length(repo_root),
+        check_open_core_boundary(repo_root, tracked_files=tracked_files),
     ]
     test_check, test_counts = check_test_counts_consistency(repo_root, strict_docs=strict_docs)
     checks.append(test_check)
-    git_check, tracked_files = check_git_hygiene(repo_root)
     checks.append(git_check)
     checks.append(check_local_blocklist(repo_root, tracked_files=tracked_files))
+    checks.append(check_local_milestones(repo_root))
     checks.append(check_tmp_hygiene(repo_root, warn_mb=tmp_warn_mb, prune_tmp=prune_tmp))
     if verify_archives is not None:
         arch_path = verify_archives if verify_archives.is_absolute() else (repo_root / verify_archives)
         checks.append(check_release_archives(repo_root, arch_path))
+    if check_launch_kit is not None:
+        lk_path = check_launch_kit if check_launch_kit.is_absolute() else (repo_root / check_launch_kit)
+        checks.append(check_launch_kit_x_length(repo_root, launch_kit_path=lk_path))
 
     elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 1)
     summary = {
@@ -1587,7 +1842,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--expected-version",
         default=None,
-        help="Optional expected release version (e.g. 0.3.0) to assert against all 6 files / 7 fields.",
+        help="Optional expected release version (e.g. 0.3.3) to assert against all 6 files / 7 fields.",
     )
     parser.add_argument(
         "--strict-docs",
@@ -1611,6 +1866,12 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Verify built PyPI & npm archives under <dir>/{pypi,npm} (1:1 with release.yml).",
     )
+    parser.add_argument(
+        "--check-launch-kit",
+        type=Path,
+        default=None,
+        help="Opt-in: validate X 280-char t.co weighted length against an external/private LAUNCH_KIT.md path.",
+    )
     parser.add_argument("--json", action="store_true", help="Emit structured JSON report.")
     args = parser.parse_args(argv)
 
@@ -1621,6 +1882,7 @@ def main(argv: list[str] | None = None) -> int:
         tmp_warn_mb=args.tmp_warn_mb,
         prune_tmp=args.prune_tmp,
         verify_archives=args.verify_archives,
+        check_launch_kit=args.check_launch_kit,
     )
     if args.json:
         print(json.dumps(report, indent=2, ensure_ascii=True))

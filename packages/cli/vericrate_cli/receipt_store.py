@@ -516,12 +516,35 @@ def verify_installed_drift(
                 str(i["id"]): i for i in (cat_doc.get("items") or []) if isinstance(i, dict) and i.get("id")
             }
             verified_mcp_urls = {_installer.DEFAULT_CATALOG_URL}
+            is_official_catalog = False
             if cat_src == "remote":
                 remote_eff_url = catalog_url or os.environ.get("VERICRATE_CATALOG_URL") or _installer.DEFAULT_CATALOG_URL
                 verified_mcp_urls.add(remote_eff_url)
+                if remote_eff_url in _installer.OFFICIAL_CATALOG_URLS:
+                    is_official_catalog = True
             base_u = cat_doc.get("base_url")
             if isinstance(base_u, str) and base_u.strip():
-                verified_mcp_urls.add(base_u.strip().rstrip("/") + "/catalog.json")
+                raw_base = base_u.strip().rstrip("/")
+                parsed_base = urlparse(raw_base)
+                base_host = (parsed_base.hostname or "").lower()
+                base_safe = (
+                    "\\" not in raw_base
+                    and not any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in raw_base)
+                    and parsed_base.username is None
+                    and parsed_base.password is None
+                    and "@" not in parsed_base.netloc
+                    and (
+                        (parsed_base.scheme == "https" and bool(parsed_base.netloc))
+                        or (parsed_base.scheme == "http" and base_host in _installer._LOOPBACK_HOSTS)
+                    )
+                )
+                if base_safe:
+                    base_cat_url = raw_base + "/catalog.json"
+                    verified_mcp_urls.add(base_cat_url)
+                    if base_cat_url in _installer.OFFICIAL_CATALOG_URLS:
+                        is_official_catalog = True
+            if is_official_catalog:
+                verified_mcp_urls.update(_installer.OFFICIAL_CATALOG_URLS)
         except Exception as exc:
             _add_finding("catalog_verification_failed", RECEIPT_REL_PATH, str(exc))
             return _finish(False, catalog_checked=True)

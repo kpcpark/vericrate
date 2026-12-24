@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "vericrate"
-version = "0.3.2"
+version = "0.3.3"
 description = "VeriCrate 3-in-1 pre-flight diagnostics, 5-target AI agent pack installer, and static catalog builder."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -37,7 +37,7 @@ classifiers = [
 dependencies = []
 
 [project.urls]
-Homepage = "https://vericrate.pages.dev"
+Homepage = "https://vericrate.dev"
 Repository = "https://github.com/kpcpark/vericrate"
 Issues = "https://github.com/kpcpark/vericrate/issues"
 Documentation = "https://github.com/kpcpark/vericrate/blob/main/README.md"

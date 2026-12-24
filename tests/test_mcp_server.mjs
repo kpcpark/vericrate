@@ -11,6 +11,9 @@ import {
   DEFAULT_CATALOG_PATH,
   DEFAULT_CATALOG_URL,
   DEFAULT_FALLBACK_CATALOG_PATH,
+  LEGACY_CATALOG_URL,
+  MAX_REMOTE_CATALOG_BYTES,
+  OFFICIAL_CATALOG_URLS,
   SERVER_INFO,
   defaultCachePathForUrl,
   handleToolCall,
@@ -153,7 +156,7 @@ test("MCP server enforces Public Spec / Gated Payload boundary for paid items", 
 
   const syntheticCatalog = {
     generated_at: "2026-12-22T00:00:00Z",
-    base_url: "https://vericrate.pages.dev",
+    base_url: "https://vericrate.dev",
     items: [
       {
         ...realCatalog.items.find((i) => i.kind === "pack"),
@@ -264,15 +267,119 @@ test("MCP server supports --catalog-url remote loading and automatic cache fallb
 
 test("parseCliArgs parses --catalog-url, --catalog-path, --cache-path, and --http forms", () => {
   const parsed = parseCliArgs([
-    "--catalog-url=https://vericrate.pages.dev/catalog.json",
+    "--catalog-url=https://vericrate.dev/catalog.json",
     "--cache-path",
     "/tmp/cache.json",
     "--http",
     "9090",
   ]);
-  assert.equal(parsed.catalogUrl, "https://vericrate.pages.dev/catalog.json");
+  assert.equal(parsed.catalogUrl, "https://vericrate.dev/catalog.json");
   assert.equal(parsed.cachePath, "/tmp/cache.json");
   assert.equal(parsed.httpPort, 9090);
+});
+
+test("MCP resolveCatalog supports dual official origins (vericrate.dev & vericrate.pages.dev) with separate caches and strict custom fail-closed", async () => {
+  assert.equal(DEFAULT_CATALOG_URL, "https://vericrate.dev/catalog.json");
+  assert.equal(LEGACY_CATALOG_URL, "https://vericrate.pages.dev/catalog.json");
+  assert.equal(OFFICIAL_CATALOG_URLS.has(DEFAULT_CATALOG_URL), true);
+  assert.equal(OFFICIAL_CATALOG_URLS.has(LEGACY_CATALOG_URL), true);
+  assert.notEqual(defaultCachePathForUrl(DEFAULT_CATALOG_URL), defaultCachePathForUrl(LEGACY_CATALOG_URL));
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vericrate-mcp-dual-"));
+  const missingCache = path.join(tmpDir, "missing.json");
+  const failingFetch = async () => {
+    throw new Error("simulated offline");
+  };
+  try {
+    for (const officialUrl of [DEFAULT_CATALOG_URL, LEGACY_CATALOG_URL]) {
+      const fb = await resolveCatalog({
+        catalogUrl: officialUrl,
+        cachePath: missingCache,
+        fetchImpl: failingFetch,
+        env: {},
+      });
+      assert.equal(fb.source, "bundled-fallback");
+      assert.equal(fb.catalog.counts.total, 41);
+    }
+
+    const rejectedVariants = [
+      "http://vericrate.dev/catalog.json",
+      "http://vericrate.pages.dev/catalog.json",
+      "https://vericrate.dev/catalog.json?x=1",
+      "https://vericrate.dev/catalog.json#frag",
+      "https://vericrate.dev/other.json",
+      "https://vericrate.pages.dev.evil.com/catalog.json",
+      "https://user:pass@vericrate.dev/catalog.json",
+    ];
+    for (const badUrl of rejectedVariants) {
+      await assert.rejects(
+        () =>
+          resolveCatalog({
+            catalogUrl: badUrl,
+            cachePath: missingCache,
+            fetchImpl: failingFetch,
+            env: {},
+          }),
+        /no valid cache exists/,
+        `Expected fail-closed rejection for non-official variant ${badUrl}`
+      );
+    }
+
+    // Oversized remote response rejected fail-closed (both Content-Length header and chunked stream without header)
+    await assert.rejects(
+      () =>
+        resolveCatalog({
+          catalogUrl: "https://custom.invalid.example/catalog.json",
+          cachePath: missingCache,
+          fetchImpl: async () => ({
+            ok: true,
+            status: 200,
+            headers: new Headers({ "content-length": String(MAX_REMOTE_CATALOG_BYTES + 1) }),
+            async text() {
+              return "{}";
+            },
+          }),
+          env: {},
+        }),
+      /byte limit/
+    );
+
+    let streamCanceled = false;
+    let pulledChunks = 0;
+    const chunk = new Uint8Array(4 * 1024 * 1024); // 4 MiB chunks (> 20 MiB by 6th chunk)
+    await assert.rejects(
+      () =>
+        resolveCatalog({
+          catalogUrl: "https://custom.invalid.example/catalog.json",
+          cachePath: missingCache,
+          fetchImpl: async () => ({
+            ok: true,
+            status: 200,
+            headers: new Headers(),
+            body: {
+              getReader() {
+                return {
+                  async read() {
+                    pulledChunks += 1;
+                    return { done: false, value: chunk };
+                  },
+                  async cancel() {
+                    streamCanceled = true;
+                  },
+                  releaseLock() {},
+                };
+              },
+            },
+          }),
+          env: {},
+        }),
+      /byte limit/
+    );
+    assert.equal(streamCanceled, true);
+    assert.equal(pulledChunks, 6);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });
 
 test("MCP discovery manifests (server.json, glama.json, smithery.yaml) match @vericrate/mcp package metadata", () => {

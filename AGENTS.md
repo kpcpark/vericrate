@@ -11,7 +11,7 @@
   - **Wing 1 (`/registry`):** Lean 4 · 형식 명세 · 라이브 인용 검증 레지스트리(기계 검증 + GitHub OIDC + Palomar 사전진단).
   - **Wing 2 (`/library`):** 즉시 장착형 검증 AI 매뉴얼·스킬 팩 — **Track A (기업 SOP 50%) + Track B (기술·검증 50%)**, 영어 시드 + 기여자 언어 자유(BCP-47).
   - **5-Mode CLI/Action:** ① `pack`(Tier 0+1), ② `citations`(arXiv/CrossRef/DataCite), ③ `lean`(정적 사전진단), ④ `lean-kernel`(Tier 2 커널·공리·OIDC), ⑤ `semantic`(Tier 3 BYOK 의미 감사).
-- **공개 오픈코어 범위:** CLI(`packages/cli`), 읽기 전용 MCP 서버(`packages/mcp` + `catalog.fallback.json`), `schemas/`, `action.yml`, 공개 29개 `/registry` + 12개 무료 `/library` 시드 팩. 호스팅 웹 앱(`https://vericrate.pages.dev`) 및 License Gate Worker(`https://vericrate-gate.kpcpark.workers.dev`)는 별도 배포 저장소에서 관리한다.
+- **공개 오픈코어 범위:** CLI(`packages/cli`), 읽기 전용 MCP 서버(`packages/mcp` + `catalog.fallback.json`), `schemas/`, `action.yml`, 기술 규범 `docs/CANONICALIZATION.md`, 공개 29개 `/registry` + 12개 무료 `/library` 시드 팩. 호스팅 웹 앱(`https://vericrate.dev`, 구 `https://vericrate.pages.dev` 병행 서빙), License Gate Worker(`https://gate.vericrate.dev`, 구 `https://vericrate-gate.kpcpark.workers.dev` 병행), 마케팅·청사진·수익화 문서는 별도 프라이빗 운영 저장소에서 관리한다.
 
 ---
 
@@ -22,6 +22,10 @@
 3. **Public Spec / Gated Payload 분리:** 문제 정의·권한 카드·영수증·설치 명령은 항상 공개하며, 본 저장소 및 공개 정적 출력에는 유료 번들(`tmp/*-bundle.json`, `"gated": true` 페이로드) 복사·커밋 절대 금지(`vericrate_guard.mjs` Rule (b)).
 4. **Zero Pay-to-Win & 스냅샷 영수증 불변:** 유료 기능은 검증 기준을 완화하지 않으며 모든 배지·영수증은 `commit_sha`/`bundle_sha256` · `verified_at` · `engine_version`을 고정.
 5. **시크릿·개인정보 위생 & 무상태 가드:** `.env`, `*.pem`, `*.key`, `*.p12`, 라이브 API 토큰, 개인 이메일 커밋 금지. Git `user.email`은 항상 `362097895+kpcpark@users.noreply.github.com` 유지. `.agents/local/`은 로컬 전용(gitignored)이며 `git add -f`·커밋 금지. `vericrate_guard.mjs`는 100% 무상태(임시파일 추적 금지)로 Rule (a)~(g) 및 Rule (h) `packages/` 소스 안티-블로트(신규 >700줄, 기존 >300줄 전체 Overwrite/비축소 ≥60% 덮어쓰기, 1,500줄 초과 순증 차단 + 레거시 >1,500줄 허용목록 상한)를 강제한다.
+6. **무망각 불변식 (도메인 · 오픈코어 · 자동 감지):**
+   - **신·구 도메인 병행 서빙 (301 금지):** `https://vericrate.dev`·`https://vericrate.pages.dev` 및 `https://gate.vericrate.dev`·`https://vericrate-gate.kpcpark.workers.dev`는 항상 HTTP 200 공존(301/302 리디렉션 절대 금지, `check_release_live.py` Stage 6 자동 검증).
+   - **오픈코어 문서 경계:** 공개 `docs/`는 기술 규범(`CANONICALIZATION.md`)만 유지하며 마케팅·청사진·수익화 문서 반입 금지(`scripts/vc_audit.py` `open_core_boundary` 자동 차단).
+   - **자동 감지 내장:** 릴리스·세션 점검 시 `scripts/check_release_live.py --check-registry-candidates`로 미등록 공개 Lean 4 후보를 자동 탐지하고, `scripts/vc_audit.py`의 `local_milestones` `WARN`(`.agents/local/milestones.json`, 도래 시점 알림)을 세션 보고에 반드시 표출한다.
 
 ---
 
@@ -43,7 +47,7 @@
 3. **3축 분리 · 1-Task-Per-Chat · 종료 핸드오프:** 하단 **모델 선택기(`Standalone`/`Orchestrator`)**와 **슬래시 명령(`/boost` 등)**은 독립 축이며 `'또는'`/`|` 병기 금지. 독립 후속 작업은 **새 대화방**으로 분리하고, 타 저장소 전환 시에만 **채팅 응답 시점 읽기 전용**으로 형제 폴더명을 확인해 명시한다. 모든 완료 응답은 [`.agents/refs/session-and-release-ops.md`](.agents/refs/session-and-release-ops.md) 양식의 **`### [다음 단계 안내]`** 8개 필수 항목(`추천 다음 작업` · `대상 워크스페이스` · `대화방` · `모델 선택기` · `슬래시 명령` · `활용 스킬 / 에이전트` · `시작 프롬프트` · `사용자 승인 / 외부 액션 필요`)으로 마감한다.
 4. **2단계 조건부 태그 게이트 & 7단계 E2E (Fail-Closed 6단계):**
    - `main`과 `vX.Y.Z` 태그 동시 푸시 금지. **단일 조건부 승인 1회**로 Stage A(`git commit` + `git push origin main`) 후 `schedule` + `scripts/check_release_live.py --sha` (rate-limit/실패 시 `browser` 폴백)로 원격 Ubuntu Linux CI 전 잡 `success`를 직접 확인한 경우에만 추가 재승인 없이 Stage B(`git tag vX.Y.Z` + push) 실행(실패 시 Fail-Closed 중단).
-   - 릴리스 보고에는 반드시 **7단계 E2E 배포 현황표**([`.agents/refs/session-and-release-ops.md`](.agents/refs/session-and-release-ops.md) §4, `vc-release-sync` Step 8)를 실측 근거로 기록하며, **6단계(`vericrate.pages.dev`)가 `PENDING`이면 절대 E2E 완료로 닫지 않고** 형제 호스팅 저장소 폴더명과 6단계 시작 프롬프트를 출력한다.
+   - 릴리스 보고에는 반드시 **7단계 E2E 배포 현황표**([`.agents/refs/session-and-release-ops.md`](.agents/refs/session-and-release-ops.md) §4, `vc-release-sync` Step 8)를 실측 근거로 기록하며, **6단계(`vericrate.dev` + `vericrate.pages.dev` 비-301 공존 & 공개 부분집합 패리티 + `gate.vericrate.dev` 헬스)가 `PENDING`이면 절대 E2E 완료로 닫지 않고** 형제 호스팅 저장소 폴더명과 6단계 시작 프롬프트를 출력한다.
 
 ---
 
@@ -66,9 +70,9 @@
 
 | 필요 시점 | 정본 경로 |
 | :--- | :--- |
-| `v0.3.2` 현황·마일스톤·우선순위·변경 이력 | [`ROADMAP.md`](ROADMAP.md) |
+| `v0.3.3` 현황·마일스톤·우선순위·변경 이력 | [`ROADMAP.md`](ROADMAP.md) |
 | 세션 3축 매트릭스·핸드오프·7단계 E2E 상세 참조 | [`.agents/refs/session-and-release-ops.md`](.agents/refs/session-and-release-ops.md) |
-| 아키텍처·정규화·배포 배지·런치 초안 (공개 `docs/`) | [`docs/PHASE0_BLUEPRINT.md`](docs/PHASE0_BLUEPRINT.md), [`docs/CANONICALIZATION.md`](docs/CANONICALIZATION.md), [`docs/PHASE1A_DISTRIBUTION.md`](docs/PHASE1A_DISTRIBUTION.md), [`docs/LAUNCH_KIT.md`](docs/LAUNCH_KIT.md) |
+| 정규화·Tier 0 기술 규범 (공개 `docs/` 유일 정본) | [`docs/CANONICALIZATION.md`](docs/CANONICALIZATION.md) |
 | 오프라인 거버넌스 감사 & 라이브 CI/릴리스 점검 | [`scripts/vc_audit.py`](scripts/vc_audit.py), [`scripts/check_release_live.py`](scripts/check_release_live.py) |
 | 워크스페이스 스킬 (CI / 릴리스 / 팩 제작) | [`.agents/skills/vc-verify-all/SKILL.md`](.agents/skills/vc-verify-all/SKILL.md), [`.agents/skills/vc-release-sync/SKILL.md`](.agents/skills/vc-release-sync/SKILL.md), [`.agents/skills/vc-pack-author/SKILL.md`](.agents/skills/vc-pack-author/SKILL.md) |
 | PreToolUse 가드 & 전용 서브에이전트 | [`.agents/hooks.json`](.agents/hooks.json), [`.agents/scripts/vericrate_guard.mjs`](.agents/scripts/vericrate_guard.mjs), [`.agents/agents/vc-sentinel.md`](.agents/agents/vc-sentinel.md), [`.agents/agents/vc-verifier.md`](.agents/agents/vc-verifier.md) |

@@ -1,11 +1,11 @@
 {
   "name": "vericrate",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "VeriCrate 3-in-1 pre-flight diagnostics, 5-target AI agent pack installer, and static catalog builder.",
   "type": "module",
   "license": "MIT",
   "author": "Yoon-Jong Lee",
-  "homepage": "https://vericrate.pages.dev",
+  "homepage": "https://vericrate.dev",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/kpcpark/vericrate.git",

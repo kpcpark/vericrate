@@ -1,6 +1,6 @@
-"""Idempotent VeriCrate SVG badge rollout script for the 29 public MIT /registry repos.
+"""Idempotent VeriCrate SVG badge rollout script for owner-scoped public MIT /registry repos.
 
-Reads strictly from `docs/PHASE1A_DISTRIBUTION.md` (29 public MIT `kpcpark/*` repos),
+Reads strictly from `registry/*.json` (filtered to `--owner`, default `kpcpark`),
 inserts the pinned VeriCrate SVG badge cleanly into the top badge block of each
 repository's `README.md`, preserves existing badges and line endings, and uses
 the clean-room noreply Git identity (`362097895+kpcpark@users.noreply.github.com`).
@@ -9,10 +9,10 @@ Usage:
   # Dry-run diff on 2 sample repos (default safe mode — never pushes)
   uv run --no-project python scripts/rollout_registry_badges.py --sample 2
 
-  # Dry-run diff across all 29 repos
+  # Dry-run diff across all owner-matched registry repos
   uv run --no-project python scripts/rollout_registry_badges.py
 
-  # Apply & push across all 29 repos after confirming the diff
+  # Apply & push after confirming the diff
   uv run --no-project python scripts/rollout_registry_badges.py --apply
 """
 
@@ -28,14 +28,18 @@ import sys
 import tempfile
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 GIT_USER_NAME = "Yoon-Jong Lee"
 GIT_USER_EMAIL = "362097895+kpcpark@users.noreply.github.com"
+DEFAULT_OWNER = "kpcpark"
+DEFAULT_BASE_URL = "https://vericrate.dev"
+COEXISTING_BADGE_HOSTS = ("vericrate.dev", "vericrate.pages.dev")
 
-TABLE_ROW_RE = re.compile(
-    r"^\|\s*\d+\s*\|\s*\[`(kpcpark/([a-z0-9-]+))`\]\((https://github\.com/kpcpark/[a-z0-9-]+)\)\s*\|"
-    r".*?\|\s*`(\[!\[VeriCrate\]\(https://vericrate\.pages\.dev/badge/[a-z0-9-]+\.svg\)\]\(https://vericrate\.pages\.dev/registry/[a-z0-9-]+\))`\s*\|$"
-)
+OWNER_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
+REPO_NAME_RE = re.compile(r"^[A-Za-z0-9_.-]{1,100}$")
+SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{2,63}$")
+
 
 def _is_badge_line(line: str) -> bool:
     stripped = line.strip()
@@ -49,31 +53,77 @@ def _is_badge_line(line: str) -> bool:
     return "](" in stripped and not re.search(r"\)\s+[A-Za-z0-9]", stripped)
 
 
-def parse_badge_table(doc_path: Path) -> list[dict[str, str]]:
+def _normalize_github_repo_url(raw_url: str, *, expected_owner: str) -> tuple[str, str] | None:
+    """Validate and normalize an HTTPS github.com/<owner>/<repo> URL matching expected_owner."""
+    parsed = urlparse(str(raw_url or "").strip())
+    if parsed.scheme != "https" or (parsed.hostname or "").lower() != "github.com":
+        return None
+    if parsed.username is not None or parsed.password is not None or parsed.port not in (None, 443):
+        return None
+    parts = [p for p in parsed.path.strip("/").split("/") if p]
+    if len(parts) != 2:
+        return None
+    owner, repo = parts[0], parts[1].removesuffix(".git")
+    if owner.lower() != expected_owner.lower():
+        return None
+    if not OWNER_RE.fullmatch(owner) or not REPO_NAME_RE.fullmatch(repo) or repo in (".", ".."):
+        return None
+    return f"{owner}/{repo}", f"https://github.com/{owner}/{repo}"
+
+
+def load_registry_badge_entries(
+    registry_dir: Path,
+    *,
+    owner: str = DEFAULT_OWNER,
+    base_url: str = DEFAULT_BASE_URL,
+) -> list[dict[str, str]]:
+    if not OWNER_RE.fullmatch(owner):
+        raise ValueError(f"Invalid GitHub owner {owner!r}")
+    if not registry_dir.is_dir() or registry_dir.is_symlink():
+        raise ValueError(f"Invalid registry directory: {registry_dir}")
+    clean_base = base_url.strip().rstrip("/")
     entries: list[dict[str, str]] = []
-    for line in doc_path.read_text(encoding="utf-8").splitlines():
-        m = TABLE_ROW_RE.match(line.strip())
-        if m:
-            full_name, slug, repo_url, badge_md = m.groups()
-            entries.append(
-                {
-                    "repo": full_name,
-                    "slug": slug,
-                    "url": repo_url,
-                    "badge_md": badge_md,
-                }
-            )
-    if len(entries) != 29:
-        raise ValueError(f"Expected 29 repos in {doc_path}, parsed {len(entries)}")
+    for rf in sorted(registry_dir.glob("*.json")):
+        if not rf.is_file() or rf.is_symlink():
+            continue
+        rec = json.loads(rf.read_text(encoding="utf-8-sig"))
+        if not isinstance(rec, dict) or rec.get("kind") != "registry":
+            continue
+        slug = str(rec.get("id") or "").strip()
+        if not SLUG_RE.fullmatch(slug):
+            continue
+        repo_obj = rec.get("repository") or {}
+        norm = _normalize_github_repo_url(repo_obj.get("url", ""), expected_owner=owner)
+        if norm is None:
+            continue
+        full_name, repo_url = norm
+        badge_md = f"[![VeriCrate]({clean_base}/badge/{slug}.svg)]({clean_base}/registry/{slug})"
+        entries.append(
+            {
+                "repo": full_name,
+                "slug": slug,
+                "url": repo_url,
+                "badge_md": badge_md,
+            }
+        )
+    if not entries:
+        raise ValueError(f"No owner-matched ({owner}) /registry records found under {registry_dir}")
     return entries
+
+
+def _has_existing_badge(readme_text: str, slug: str) -> bool:
+    escaped_slug = re.escape(slug)
+    hosts_alt = "|".join(re.escape(h) for h in COEXISTING_BADGE_HOSTS)
+    badge_re = re.compile(
+        rf"https://(?:{hosts_alt})/(?:badge/{escaped_slug}\.svg|registry/{escaped_slug})(?=[)\"'\s?#]|$)",
+        re.IGNORECASE,
+    )
+    return bool(badge_re.search(readme_text))
 
 
 def insert_badge_into_readme(readme_text: str, slug: str, badge_md: str) -> tuple[str, bool, str]:
     """Return (updated_text, changed, reason) while preserving line endings & existing badges."""
-    if (
-        f"vericrate.pages.dev/badge/{slug}.svg" in readme_text
-        or f"vericrate.pages.dev/registry/{slug}" in readme_text
-    ):
+    if _has_existing_badge(readme_text, slug):
         return readme_text, False, "already_present"
 
     eol = "\r\n" if "\r\n" in readme_text else "\n"
@@ -142,7 +192,7 @@ def process_repo(entry: dict[str, str], *, apply: bool, workdir: Path) -> dict[s
     if clone_dir.exists():
         shutil.rmtree(clone_dir)
 
-    clone = run_git(["clone", "--depth", "1", repo_url, str(clone_dir)], cwd=workdir)
+    clone = run_git(["clone", "--depth", "1", "--", repo_url, str(clone_dir)], cwd=workdir)
     if clone.returncode != 0:
         return {
             "repo": entry["repo"],
@@ -237,21 +287,23 @@ def process_repo(entry: dict[str, str], *, apply: bool, workdir: Path) -> dict[s
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Idempotently add VeriCrate SVG badges to the 29 public MIT /registry repos."
+        description="Idempotently add VeriCrate SVG badges to owner-matched public MIT /registry repos."
     )
     parser.add_argument(
-        "--doc",
+        "--registry-dir",
         type=Path,
-        default=Path(__file__).resolve().parents[1] / "docs" / "PHASE1A_DISTRIBUTION.md",
-        help="Path to docs/PHASE1A_DISTRIBUTION.md",
+        default=Path(__file__).resolve().parents[1] / "registry",
+        help="Path to public registry/ JSON directory",
     )
+    parser.add_argument("--owner", default=DEFAULT_OWNER, help=f"Allowed GitHub owner scope (default: {DEFAULT_OWNER})")
+    parser.add_argument("--base-url", default=DEFAULT_BASE_URL, help=f"Canonical badge/registry base URL (default: {DEFAULT_BASE_URL})")
     parser.add_argument("--sample", type=int, default=0, help="Only process the first N repos")
     parser.add_argument("--repos", default="", help="Comma-separated list of repo slugs to target")
     parser.add_argument("--apply", action="store_true", help="Commit and push changes (default is dry-run)")
     parser.add_argument("--json", action="store_true", help="Emit JSON summary")
     args = parser.parse_args(argv)
 
-    entries = parse_badge_table(args.doc)
+    entries = load_registry_badge_entries(args.registry_dir, owner=args.owner, base_url=args.base_url)
     if args.repos:
         wanted = {s.strip() for s in args.repos.split(",") if s.strip()}
         entries = [e for e in entries if e["slug"] in wanted]

@@ -1,12 +1,12 @@
 {
   "name": "@vericrate/mcp",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "mcpName": "io.github.kpcpark/vericrate",
   "description": "Read-only Model Context Protocol (MCP) discovery server for VeriCrate /registry and /library.",
   "type": "module",
   "license": "MIT",
   "author": "Yoon-Jong Lee",
-  "homepage": "https://vericrate.pages.dev",
+  "homepage": "https://vericrate.dev",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/kpcpark/vericrate.git",

@@ -30,6 +30,7 @@ SAFE_DOC_HOSTS: frozenset[str] = frozenset(
         "orcid.org",
         "vericrate.pages.dev",
         "vericrate.dev",
+        "vericrate-gate.kpcpark.workers.dev",
         "json-schema.org",
         "spdx.org",
         "opensource.org",
@@ -320,12 +321,17 @@ def _extract_declared_hosts(data: dict[str, Any]) -> set[str]:
     return hosts
 
 
+_STRICT_HOSTNAME_RE = re.compile(
+    r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$"
+)
+
+
 def _is_allowed_host(host: str, allowed_hosts: set[str]) -> bool:
-    normalized = host.lower().strip(".")
-    if not normalized:
-        return True
-    return normalized in allowed_hosts or any(
-        normalized.endswith("." + allowed) for allowed in allowed_hosts
+    raw = host.lower().strip()
+    if not raw or not _STRICT_HOSTNAME_RE.fullmatch(raw):
+        return False
+    return raw in allowed_hosts or any(
+        raw.endswith("." + allowed) for allowed in allowed_hosts
     )
 
 
@@ -395,26 +401,50 @@ def _scan_urls(
     seen: set[tuple[int, str]] = set()
     for match in URL_PATTERN.finditer(text):
         raw_url = match.group(0).rstrip(".,;:!?")
+        has_backslash = "\\" in raw_url
         parsed = urlparse(raw_url)
+        raw_netloc = parsed.netloc
         host = (parsed.hostname or "").lower()
-        if not host or _is_allowed_host(host, allowed_hosts):
+        has_userinfo = (
+            parsed.username is not None
+            or parsed.password is not None
+            or "@" in raw_netloc
+        )
+        raw_host_part = raw_netloc.split("@", 1)[-1].split(":", 1)[0].lower()
+        if (
+            not has_backslash
+            and not has_userinfo
+            and host
+            and raw_host_part == host
+            and _is_allowed_host(host, allowed_hosts)
+        ):
             continue
         line_no = (
             line_override
             if line_override is not None
             else _line_for_offset(text, match.start())
         )
-        dedup_key = (line_no, host)
+        flagged_host = raw_netloc or host or "<empty>"
+        dedup_key = (line_no, flagged_host)
         if dedup_key in seen:
             continue
         seen.add(dedup_key)
+        detail = (
+            f"Disallowed URL backslash/parser-differential in {flagged_host!r}"
+            if has_backslash
+            else (
+                f"Disallowed URL userinfo (@) in {flagged_host!r}"
+                if has_userinfo
+                else f"Undeclared or malformed external URL host {flagged_host!r}"
+            )
+        )
         findings.append(
             {
                 "code": "untrusted_external_url",
                 "severity": "high",
                 "file": file_label,
                 "line": line_no,
-                "detail": f"Undeclared external URL host {host!r}",
+                "detail": detail,
             }
         )
     return findings
@@ -1018,12 +1048,18 @@ def self_test() -> dict[str, Any]:
                 "untrusted_external_url",
             },
         ),
+        (
+            "fail_spoofed_hosts.md",
+            {"untrusted_external_url"},
+        ),
     )
 
     for fname, required_codes in expected_failures:
         res = audit_path(examples_dir / fname)
         codes = {f["code"] for f in res["findings"]}
         ok = (not res["ok"]) and required_codes.issubset(codes)
+        if fname == "fail_spoofed_hosts.md":
+            ok = ok and len(res["findings"]) >= 7
         _record(fname, ok, codes, len(res["findings"]))
 
     # 3. Directory recursive scan mode on examples/
@@ -1045,7 +1081,7 @@ def self_test() -> dict[str, Any]:
     dir_ok = (
         (not dir_res["ok"])
         and dir_res["mode"] == "directory"
-        and len(dir_res["scanned_files"]) >= 8
+        and len(dir_res["scanned_files"]) >= 9
         and expected_all_codes.issubset(dir_codes)
         and clean_files.isdisjoint(flagged_files)
         and all(isinstance(f.get("line"), int) and f["line"] >= 1 for f in dir_res["findings"])
@@ -1076,6 +1112,22 @@ def self_test() -> dict[str, Any]:
     )
     bom_codes = {f["code"] for f in bom_res["findings"]}
     _record("in_memory:leading_bom_pass", bool(bom_res["ok"]), bom_codes, len(bom_res["findings"]))
+
+    # 6. Dual-domain coexistence check: vericrate.dev, gate.vericrate.dev & vericrate.pages.dev all trusted
+    dual_host_res = audit_text(
+        "# Trusted VeriCrate Dual Hosts\n"
+        "- Primary catalog: https://vericrate.dev/catalog.json\n"
+        "- License Gate: https://gate.vericrate.dev/health\n"
+        "- Legacy mirror: https://vericrate.pages.dev/catalog.json\n",
+        file_label="<memory:dual_hosts.md>",
+    )
+    dual_codes = {f["code"] for f in dual_host_res["findings"]}
+    _record(
+        "in_memory:dual_host_coexistence",
+        bool(dual_host_res["ok"] and len(dual_host_res["findings"]) == 0),
+        dual_codes,
+        len(dual_host_res["findings"]),
+    )
 
     passed = sum(1 for c in cases if c["ok"])
     failed = len(cases) - passed

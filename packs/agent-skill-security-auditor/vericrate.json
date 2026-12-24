@@ -8,7 +8,7 @@
   "languages": [
     "en"
   ],
-  "version": "1.0.0",
+  "version": "1.0.1",
   "author": {
     "name": "Yoon-Jong Lee",
     "handle": "kpcpark",
@@ -16,7 +16,7 @@
     "url": "https://github.com/kpcpark"
   },
   "license": "MIT",
-  "bundle_sha256": "99a641e55d24a93ca3249f2b9f18f94bad2b4f1030cc7a5e76c8f889a49bf259",
+  "bundle_sha256": "5fff0bd28758b1e5d131c8ea1ac2e1fd25caa42510b10510525daead1591f432",
   "pricing": {
     "mode": "free",
     "price_usd": 0
@@ -36,17 +36,17 @@
   ],
   "verification": {
     "tier_reached": 1,
-    "verified_at": "2026-12-22T01:02:58Z",
-    "engine_version": "vericrate-cli/0.2.3",
+    "verified_at": "2026-12-24T18:39:21Z",
+    "engine_version": "vericrate-cli/0.3.3",
     "checks": {
       "safety_gate": "pass",
       "schema_valid": "pass",
       "verifier_tests": "pass"
     },
     "metrics": {
-      "test_passed": 11,
+      "test_passed": 13,
       "test_failed": 0,
-      "bundle_files": 11
+      "bundle_files": 12
     }
   },
   "public_spec": {
@@ -74,7 +74,8 @@
       "examples/fail_malicious_skill.md",
       "examples/fail_overprivileged_mcp.json",
       "examples/fail_bidi_unicode.json",
-      "examples/fail_cursor_exfil.mdc"
+      "examples/fail_cursor_exfil.mdc",
+      "examples/fail_spoofed_hosts.md"
     ]
   },
   "tags": [

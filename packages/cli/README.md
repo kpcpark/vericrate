@@ -41,7 +41,7 @@ vericrate check semantic ./my-pack --provider openai --dry-run --json
 
 ## Browse, Inspect, Mount & Remove Packs (`list` / `info` / `add` / `remove`)
 
-Works anywhere outside the VeriCrate repository (downloads remote assets from `https://vericrate.pages.dev` and verifies exact `bundle_sha256` fail-closed before writing any file):
+Works anywhere outside the VeriCrate repository (downloads remote assets from `https://vericrate.dev` — with legacy `https://vericrate.pages.dev` coexistence — and verifies exact `bundle_sha256` fail-closed before writing any file):
 
 ```bash
 # Browse or search the catalog
@@ -65,7 +65,7 @@ uvx vericrate remove zero-error-financial-reconciler --target claude
 ## 1-Step GitHub Action
 
 ```yaml
-- uses: kpcpark/vericrate@v0.3.2
+- uses: kpcpark/vericrate@v0.3.3
   with:
     mode: pack # pack | citations | lean | lean-kernel | semantic
     target: ./my-pack
@@ -73,7 +73,7 @@ uvx vericrate remove zero-error-financial-reconciler --target claude
 
 ## Links
 
-- Live Registry & Library: https://vericrate.pages.dev
+- Live Registry & Library: https://vericrate.dev (legacy mirror: https://vericrate.pages.dev)
 - Source Repository: https://github.com/kpcpark/vericrate
 - Read-Only MCP Discovery Server: `@vericrate/mcp`
 - License: MIT

@@ -12,6 +12,7 @@ import tempfile
 import unittest
 import warnings
 import zipfile
+from datetime import date
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -78,20 +79,16 @@ def _seed_synthetic_repo(
     (root / "AGENTS.md").write_text("# Agents\nShort constitution.\n", encoding="utf-8")
     (root / "ROADMAP.md").write_text(
         "# Roadmap\n"
-        "- Published (`6` automated open-core tests: `3` Python + `3` Node).\n",
+        "- Published (`6` automated open-core tests: `3` Python + `3` Node: `2` workspace guard + `1` MCP server tests).\n",
+        encoding="utf-8",
+    )
+    (root / "README.md").write_text(
+        "# VeriCrate\n"
+        "- tests/: 6 automated open-core tests (3 Python + 3 Node: 2 workspace guard + 1 MCP server tests)\n",
         encoding="utf-8",
     )
     (root / "docs").mkdir(parents=True, exist_ok=True)
-    (root / "docs" / "LAUNCH_KIT.md").write_text(
-        "# Launch Kit\n\n"
-        "automated test runs (`6` tests)\n"
-        "**6 automated open-core tests** (**3** Python tests + **2** workspace guard tests + **1** MCP server tests)\n\n"
-        "## 4. X (Twitter)\n\n"
-        "```text\n"
-        "Shipped VeriCrate v0.3.0 Tier 0 (6 tests, 11 attack classes): https://vericrate.pages.dev.\n"
-        "```\n",
-        encoding="utf-8",
-    )
+    (root / "docs" / "CANONICALIZATION.md").write_text("# Canonicalization\n", encoding="utf-8")
 
     schemas = {
         "verified-item.schema.json": b'{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object"}\n',
@@ -330,9 +327,9 @@ class VcAuditTests(unittest.TestCase):
             mal_res = vc_audit.check_mcp_fallback_parity(ws)
             self.assertEqual(mal_res["status"], "FAIL")
 
-    def test_x_weighted_length_and_launch_kit_limit(self) -> None:
+    def test_open_core_boundary_and_opt_in_launch_kit_x_length(self) -> None:
         # URL counts as 23 chars; trailing punctuation counts separately; CRLF normalized
-        url = "https://github.com/kpcpark/vericrate/releases/tag/v0.3.0"
+        url = "https://github.com/kpcpark/vericrate/releases/tag/v0.3.3"
         self.assertEqual(vc_audit.x_weighted_length(f"Go {url}.\r\n"), 3 + 23 + 1)
         # Wide CJK/Hangul & arrow count as weight 2
         self.assertEqual(vc_audit.x_weighted_length("한→"), 4)
@@ -340,15 +337,68 @@ class VcAuditTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             ws = Path(tmp)
             _seed_synthetic_repo(ws)
-            self.assertEqual(vc_audit.check_launch_kit_x_length(ws)["status"], "PASS")
+            self.assertEqual(vc_audit.check_open_core_boundary(ws)["status"], "PASS")
 
-            (ws / "docs" / "LAUNCH_KIT.md").write_text(
-                "## 4. X (Twitter)\n\n```text\n" + ("a" * 281) + "\n```\n",
+            # Unexpected doc inside public docs/ -> FAIL
+            stray = ws / "docs" / "GTM_PLAN.md"
+            stray.write_text("# Internal GTM\n", encoding="utf-8")
+            self.assertEqual(vc_audit.check_open_core_boundary(ws)["status"], "FAIL")
+            stray.unlink()
+
+            # Dangling reference to migrated doc inside public README.md -> FAIL
+            orig_readme = (ws / "README.md").read_text(encoding="utf-8")
+            (ws / "README.md").write_text(orig_readme + "\nSee docs/LAUNCH_KIT.md.\n", encoding="utf-8")
+            dangling = vc_audit.check_open_core_boundary(ws)
+            self.assertEqual(dangling["status"], "FAIL")
+            self.assertIn("docs/LAUNCH_KIT.md", dangling["summary"])
+            (ws / "README.md").write_text(orig_readme, encoding="utf-8")
+
+            # Opt-in --check-launch-kit validates an external private LAUNCH_KIT.md path cleanly
+            ext_lk = Path(tmp) / "private-launch-kit.md"
+            ext_lk.write_text(
+                "## 4. X (Twitter)\n\n```text\nShipped VeriCrate v0.3.3: https://vericrate.dev.\n```\n",
                 encoding="utf-8",
             )
-            res = vc_audit.check_launch_kit_x_length(ws)
+            self.assertEqual(vc_audit.check_launch_kit_x_length(ws, launch_kit_path=ext_lk)["status"], "PASS")
+            ext_lk.write_text("## 4. X (Twitter)\n\n```text\n" + ("a" * 281) + "\n```\n", encoding="utf-8")
+            res = vc_audit.check_launch_kit_x_length(ws, launch_kit_path=ext_lk)
             self.assertEqual(res["status"], "FAIL")
             self.assertIn("281/280", res["summary"])
+
+    def test_local_milestones_absent_pending_due_and_malformed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            # Absent -> PASS (skipped on CI / external clones)
+            self.assertEqual(vc_audit.check_local_milestones(ws, today_utc=date(2026, 12, 25))["status"], "PASS")
+
+            ms_path = ws / ".agents" / "local" / "milestones.json"
+            ms_path.parent.mkdir(parents=True, exist_ok=True)
+
+            # Awaiting launch date -> PASS
+            ms_path.write_text(
+                json.dumps({"milestones": [{"id": "launch-d14-paid-pack-1", "status": "awaiting_launch_date", "trigger_after_utc": None}]}),
+                encoding="utf-8",
+            )
+            self.assertEqual(vc_audit.check_local_milestones(ws, today_utc=date(2026, 12, 25))["status"], "PASS")
+
+            # Future pending date -> PASS; on/after due date -> WARN (never FAIL)
+            ms_path.write_text(
+                json.dumps({"milestones": [{"id": "launch-d14-paid-pack-1", "status": "pending", "trigger_after_utc": "2027-01-10"}]}),
+                encoding="utf-8",
+            )
+            self.assertEqual(vc_audit.check_local_milestones(ws, today_utc=date(2027, 1, 9))["status"], "PASS")
+            due_res = vc_audit.check_local_milestones(ws, today_utc=date(2027, 1, 10))
+            self.assertEqual(due_res["status"], "WARN")
+            self.assertIn("launch-d14-paid-pack-1", due_res["summary"])
+
+            # Corrupt JSON or invalid date fails closed
+            ms_path.write_text("{broken json", encoding="utf-8")
+            self.assertEqual(vc_audit.check_local_milestones(ws, today_utc=date(2027, 1, 10))["status"], "FAIL")
+            ms_path.write_text(
+                json.dumps({"milestones": [{"id": "x", "status": "pending", "trigger_after_utc": "not-a-date"}]}),
+                encoding="utf-8",
+            )
+            self.assertEqual(vc_audit.check_local_milestones(ws, today_utc=date(2027, 1, 10))["status"], "FAIL")
 
     def test_static_discovery_never_executes_and_cross_doc_modes(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -521,7 +571,8 @@ class VcAuditTests(unittest.TestCase):
         self.assertEqual(vc_audit.check_release_manifest_parity(ROOT)["status"], "PASS")
         self.assertEqual(vc_audit.check_schemas_byte_parity(ROOT)["status"], "PASS")
         self.assertEqual(vc_audit.check_mcp_fallback_parity(ROOT)["status"], "PASS")
-        self.assertEqual(vc_audit.check_launch_kit_x_length(ROOT)["status"], "PASS")
+        self.assertEqual(vc_audit.check_open_core_boundary(ROOT)["status"], "PASS")
+        self.assertIn(vc_audit.check_local_milestones(ROOT)["status"], ("PASS", "WARN"))
         tc_res, counts = vc_audit.check_test_counts_consistency(ROOT, strict_docs=False)
         self.assertIn(tc_res["status"], ("PASS", "WARN"), tc_res)
         self.assertGreaterEqual(counts["python"], 197)

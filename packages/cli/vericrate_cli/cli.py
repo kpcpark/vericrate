@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from . import ENGINE_VERSION, __version__
-from .catalog_builder import DEFAULT_GATE_URL, build_catalog
+from .catalog_builder import DEFAULT_BASE_URL, DEFAULT_GATE_URL, build_catalog
 from .catalog_signing import (
     generate_catalog_keypair_files,
     sign_catalog_file,
@@ -427,7 +427,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_add.add_argument("--source", type=Path, help="Optional local VeriCrate repo/packs root")
     p_add.add_argument(
         "--catalog-url",
-        help="Remote VeriCrate catalog.json URL (default: env VERICRATE_CATALOG_URL or https://vericrate.pages.dev/catalog.json)",
+        help="Remote VeriCrate catalog.json URL (default: env VERICRATE_CATALOG_URL or https://vericrate.dev/catalog.json)",
     )
     _add_catalog_pin_args(p_add)
     p_add.add_argument(
@@ -459,7 +459,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_list.add_argument("--source", type=Path, help="Optional local catalog.json file or VeriCrate repo root")
     p_list.add_argument(
         "--catalog-url",
-        help="Remote VeriCrate catalog.json URL (default: env VERICRATE_CATALOG_URL or https://vericrate.pages.dev/catalog.json)",
+        help="Remote VeriCrate catalog.json URL (default: env VERICRATE_CATALOG_URL or https://vericrate.dev/catalog.json)",
     )
     _add_catalog_pin_args(p_list)
     p_list.add_argument("--json", action="store_true", help="Emit JSON output")
@@ -470,7 +470,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_info.add_argument("--source", type=Path, help="Optional local catalog.json file or VeriCrate repo root")
     p_info.add_argument(
         "--catalog-url",
-        help="Remote VeriCrate catalog.json URL (default: env VERICRATE_CATALOG_URL or https://vericrate.pages.dev/catalog.json)",
+        help="Remote VeriCrate catalog.json URL (default: env VERICRATE_CATALOG_URL or https://vericrate.dev/catalog.json)",
     )
     _add_catalog_pin_args(p_info)
     p_info.add_argument("--json", action="store_true", help="Emit JSON output")
@@ -501,7 +501,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_build.add_argument(
         "--base-url",
-        default="https://vericrate.pages.dev",
+        default=DEFAULT_BASE_URL,
         help="Public base URL for llms.txt, sitemap.xml, and receipts",
     )
     p_build.add_argument(

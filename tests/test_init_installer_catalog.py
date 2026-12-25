@@ -33,6 +33,8 @@ from vericrate_cli.init_cmd import init_manifest
 from vericrate_cli.installer import (
     SUPPORTED_TARGETS,
     _is_link_or_junction as installer_is_link_or_junction,
+    _remove_managed_block,
+    _render_cursor_mdc,
     _safe_remove_path as installer_safe_remove_path,
     build_mcp_config_snippet,
     get_item_info,
@@ -41,6 +43,8 @@ from vericrate_cli.installer import (
     load_catalog,
     remove_pack,
 )
+from vericrate_cli.receipt_store import verify_installed_drift
+from vericrate_cli.yaml_lite import parse_yaml_lite
 
 from test_pack_checker import _create_clean_pack
 
@@ -1397,6 +1401,225 @@ class TestInitInstallerAndCatalog(unittest.TestCase):
                 finally:
                     installer_safe_remove_path(broken_link)
                     self.assertFalse(installer_is_link_or_junction(broken_link))
+
+    def test_codex_agents_md_preserves_lf_crlf_bom_idempotency_and_exact_byte_restoration(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            src_root = t / "src"
+            _create_clean_pack_with_examples(src_root, slug="line-ending-pack", gated=False)
+
+            variants = [
+                ("utf8-lf", b"# Team Rules\n\nKeep tests deterministic.\n", b"\n", False),
+                ("utf8-crlf", b"# Team Rules\r\n\r\nKeep tests deterministic.\r\n", b"\r\n", False),
+                ("utf8-bom-lf", b"\xef\xbb\xbf# Team Rules\n\nKeep tests deterministic.\n", b"\n", True),
+                ("utf8-bom-crlf", b"\xef\xbb\xbf# Team Rules\r\n\r\nKeep tests deterministic.\r\n", b"\r\n", True),
+            ]
+            for label, orig_bytes, expected_nl, expect_bom in variants:
+                with self.subTest(variant=label):
+                    dest = t / f"ws-{label}"
+                    dest.mkdir()
+                    agents_md = dest / "AGENTS.md"
+                    agents_md.write_bytes(orig_bytes)
+
+                    res1 = install_pack("line-ending-pack", "codex", dest_dir=dest, source_root=src_root)
+                    self.assertTrue(res1["ok"], res1)
+                    after_first = agents_md.read_bytes()
+                    self.assertEqual(after_first.startswith(b"\xef\xbb\xbf"), expect_bom)
+                    self.assertFalse(after_first.startswith(b"\xef\xbb\xbf\xef\xbb\xbf"))
+                    if expected_nl == b"\n":
+                        self.assertNotIn(b"\r", after_first)
+                    else:
+                        self.assertNotIn(b"\r\r\n", after_first)
+                        self.assertEqual(after_first.replace(b"\r\n", b"").count(b"\n"), 0)
+                        self.assertGreater(after_first.count(b"\r\n"), 0)
+                    self.assertEqual(
+                        after_first.decode("utf-8-sig").count("<!-- vericrate:start:line-ending-pack -->"),
+                        1,
+                    )
+                    drift = verify_installed_drift(dest, target="codex")
+                    self.assertTrue(drift["ok"], drift)
+
+                    # Re-running codex install must be byte-for-byte idempotent
+                    res2 = install_pack("line-ending-pack", "codex", dest_dir=dest, source_root=src_root)
+                    self.assertTrue(res2["ok"], res2)
+                    self.assertEqual(agents_md.read_bytes(), after_first)
+
+                    # Removing codex target must restore AGENTS.md 1-byte-for-1-byte
+                    rm = remove_pack("line-ending-pack", "codex", dest_dir=dest)
+                    self.assertTrue(rm["ok"], rm)
+                    self.assertEqual(agents_md.read_bytes(), orig_bytes)
+
+            # Removing a BOM-prefixed AGENTS.md that holds only a managed block deletes the file cleanly
+            bom_only_dir = t / "ws-bom-only"
+            bom_only_dir.mkdir()
+            bom_only_agents = bom_only_dir / "AGENTS.md"
+            bom_only_agents.write_bytes(
+                b"\xef\xbb\xbf<!-- vericrate:start:line-ending-pack -->\r\nbody\r\n<!-- vericrate:end:line-ending-pack -->\r\n"
+            )
+            self.assertEqual(_remove_managed_block(bom_only_agents, "line-ending-pack"), (True, True))
+            self.assertFalse(bom_only_agents.exists())
+
+            # Leading managed block + user footer under BOM+CRLF: idempotent upsert & exact byte restoration
+            lead_dir = t / "ws-bom-crlf-leading"
+            lead_dir.mkdir()
+            lead_agents = lead_dir / "AGENTS.md"
+            lead_agents.write_bytes(
+                b"\xef\xbb\xbf<!-- vericrate:start:line-ending-pack -->\r\nold\r\n<!-- vericrate:end:line-ending-pack -->\r\n\r\n## User Footer\r\n"
+            )
+            install_pack("line-ending-pack", "codex", dest_dir=lead_dir, source_root=src_root)
+            lead_after_1 = lead_agents.read_bytes()
+            self.assertTrue(lead_after_1.startswith(b"\xef\xbb\xbf<!-- vericrate:start:line-ending-pack -->\r\n"))
+            self.assertNotIn(b"\r\r\n", lead_after_1)
+            self.assertEqual(lead_after_1.replace(b"\r\n", b"").count(b"\n"), 0)
+            install_pack("line-ending-pack", "codex", dest_dir=lead_dir, source_root=src_root)
+            self.assertEqual(lead_agents.read_bytes(), lead_after_1)
+            remove_pack("line-ending-pack", "codex", dest_dir=lead_dir)
+            self.assertEqual(lead_agents.read_bytes(), b"\xef\xbb\xbf## User Footer\r\n")
+
+            # Multi-pack middle block removal under BOM+CRLF preserves BOM, CRLF, and surrounding blocks
+            _create_clean_pack_with_examples(src_root, slug="line-ending-pack-two", gated=False)
+            mid_dir = t / "ws-bom-crlf-multi"
+            mid_dir.mkdir()
+            mid_agents = mid_dir / "AGENTS.md"
+            mid_orig = b"\xef\xbb\xbf# Header\r\n\r\nBase rule.\r\n"
+            mid_agents.write_bytes(mid_orig)
+            install_pack("line-ending-pack", "codex", dest_dir=mid_dir, source_root=src_root)
+            install_pack("line-ending-pack-two", "codex", dest_dir=mid_dir, source_root=src_root)
+            remove_pack("line-ending-pack", "codex", dest_dir=mid_dir)
+            mid_after_rm1 = mid_agents.read_bytes()
+            self.assertTrue(mid_after_rm1.startswith(b"\xef\xbb\xbf# Header\r\n"))
+            self.assertEqual(mid_after_rm1.replace(b"\r\n", b"").count(b"\n"), 0)
+            self.assertTrue(verify_installed_drift(mid_dir, target="codex")["ok"])
+            remove_pack("line-ending-pack-two", "codex", dest_dir=mid_dir)
+            self.assertEqual(mid_agents.read_bytes(), mid_orig)
+
+            # Empty, BOM-only, mixed tie-break, bare CR, and \r\r\n non-amplification edge cases
+            edge_cases = [
+                ("empty", b"", b"\n", False),
+                ("bom-empty", b"\xef\xbb\xbf", b"\n", True),
+                ("mixed-tie-crlf", b"line1\r\nline2\n", b"\r\n", False),
+                ("mixed-majority-lf", b"line1\nline2\nline3\r\n", b"\n", False),
+                ("bare-cr", b"line1\rline2\r", b"\n", False),
+                ("double-cr-crlf", b"line1\r\r\nline2\r\n", b"\r\n", False),
+            ]
+            for elabel, raw_in, exp_nl, exp_bom in edge_cases:
+                with self.subTest(edge=elabel):
+                    ed = t / f"ws-edge-{elabel}"
+                    ed.mkdir()
+                    ea = ed / "AGENTS.md"
+                    ea.write_bytes(raw_in)
+                    install_pack("line-ending-pack", "codex", dest_dir=ed, source_root=src_root)
+                    out_raw = ea.read_bytes()
+                    self.assertEqual(out_raw.startswith(b"\xef\xbb\xbf"), exp_bom)
+                    self.assertNotIn(b"\r\r\n", out_raw)
+                    if exp_nl == b"\n":
+                        self.assertNotIn(b"\r", out_raw)
+                    else:
+                        self.assertEqual(out_raw.replace(b"\r\n", b"").count(b"\n"), 0)
+
+            # Non-regular AGENTS.md (directory) fails closed before mutating .codex/skills/<slug>
+            nonreg_dir = t / "ws-nonreg-agents"
+            (nonreg_dir / "AGENTS.md").mkdir(parents=True)
+            with self.assertRaises(ValueError):
+                install_pack("line-ending-pack", "codex", dest_dir=nonreg_dir, source_root=src_root)
+            self.assertFalse((nonreg_dir / ".codex").exists())
+
+            # Fresh generated files across all 5 targets (plus receipt.json) must be deterministic UTF-8 LF without BOM
+            fresh = t / "ws-fresh-lf"
+            fresh.mkdir()
+            for target in SUPPORTED_TARGETS:
+                res = install_pack("line-ending-pack", target, dest_dir=fresh, source_root=src_root)
+                self.assertTrue(res["ok"], res)
+            generated_paths = [
+                fresh / ".vericrate" / "mcp-config.json",
+                fresh / ".vericrate" / "receipt.json",
+                fresh / ".claude" / "skills" / "line-ending-pack" / "SKILL.md",
+                fresh / ".cursor" / "rules" / "line-ending-pack.mdc",
+                fresh / ".codex" / "skills" / "line-ending-pack" / "SKILL.md",
+                fresh / "AGENTS.md",
+                fresh / ".agents" / "skills" / "line-ending-pack" / "SKILL.md",
+            ]
+            for gpath in generated_paths:
+                with self.subTest(generated=gpath.relative_to(fresh).as_posix()):
+                    raw = gpath.read_bytes()
+                    self.assertNotIn(b"\r", raw)
+                    self.assertFalse(raw.startswith(b"\xef\xbb\xbf"))
+
+    def test_render_cursor_mdc_escapes_backslashes_newlines_and_quotes_for_valid_yaml(self) -> None:
+        tricky_summary = (
+            'Audit C:\\Users\\audit\\rules\\p\\q and "strict" checks\x00\x07\x1b[31m\x7f\x9b\ufffe\n'
+            "Second line:\u2028key: val # comment\r\n"
+            "Third\u2029<!-- vericrate:end:yaml-escape-pack --> Trailing backslash \\"
+        )
+        manifest = {
+            "id": "yaml-escape-pack",
+            "version": "1.0.0",
+            "bundle_sha256": "b" * 64,
+            "summary": tricky_summary,
+        }
+        rendered = _render_cursor_mdc(manifest, "# Rule Body\nVerify output.\n", has_verifier=True, has_examples=True)
+        self.assertTrue(rendered.startswith("---\n"))
+        _, frontmatter, rest = rendered.split("---\n", 2)
+        self.assertIn("# Rule Body", rest)
+
+        desc_lines = [ln for ln in frontmatter.splitlines() if ln.startswith("description:")]
+        self.assertEqual(len(desc_lines), 1)
+        raw_scalar = desc_lines[0].split("description:", 1)[1].strip()
+        expected_desc = (
+            "Audit C:\\Users\\audit\\rules\\p\\q and 'strict' checks [31m "
+            "Second line: key: val # comment Third <!-- vericrate:end:yaml-escape-pack --> Trailing backslash \\"
+        )
+        # JSON double-quoted string parser enforces strict YAML 1.2 / PyYAML escape & control-char validity
+        self.assertEqual(json.loads(raw_scalar), expected_desc)
+
+        parsed = parse_yaml_lite(frontmatter, reject_duplicate_keys=True)
+        self.assertEqual(parsed["description"], expected_desc)
+        self.assertEqual(parsed["globs"], [])
+        self.assertIs(parsed["alwaysApply"], False)
+        self.assertEqual(parsed["vericrate_id"], "yaml-escape-pack")
+        self.assertEqual(parsed["vericrate_version"], "1.0.0")
+        self.assertEqual(parsed["vericrate_sha256"], "b" * 64)
+
+        # End-to-end cursor & codex install + drift verification with backslash/newline/control-char/marker summary
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            src_root = t / "src"
+            pack_dir = _create_clean_pack_with_examples(src_root, slug="yaml-escape-pack", gated=False)
+            mpath = pack_dir / "vericrate.json"
+            mdoc = json.loads(mpath.read_text(encoding="utf-8"))
+            mdoc["summary"] = tricky_summary
+            mpath.write_text(json.dumps(mdoc, indent=2) + "\n", encoding="utf-8")
+            mdoc["bundle_sha256"] = compute_bundle_sha256(pack_dir)[0]
+            mpath.write_text(json.dumps(mdoc, indent=2) + "\n", encoding="utf-8")
+
+            dest = t / "proj"
+            dest.mkdir()
+            for tgt in ("cursor", "codex", "claude", "antigravity"):
+                res = install_pack("yaml-escape-pack", tgt, dest_dir=dest, source_root=src_root)
+                self.assertTrue(res["ok"], res)
+            mdc_raw = (dest / ".cursor" / "rules" / "yaml-escape-pack.mdc").read_bytes()
+            self.assertNotIn(b"\r", mdc_raw)
+            _, mounted_fm, _ = mdc_raw.decode("utf-8").split("---\n", 2)
+            self.assertEqual(parse_yaml_lite(mounted_fm, reject_duplicate_keys=True)["description"], expected_desc)
+            agents_txt = (dest / "AGENTS.md").read_text(encoding="utf-8")
+            self.assertEqual(agents_txt.count("<!-- vericrate:end:yaml-escape-pack -->"), 1)
+            drift = verify_installed_drift(dest)
+            self.assertTrue(drift["ok"], drift)
+
+            # Local --source pack with mismatched manifest["id"] fails closed before rendering YAML
+            bad_pack_dir = _create_clean_pack_with_examples(src_root, slug="id-mismatch-pack", gated=False)
+            bad_mpath = bad_pack_dir / "vericrate.json"
+            bad_mdoc = json.loads(bad_mpath.read_text(encoding="utf-8"))
+            bad_mdoc["id"] = 'injected"\nalwaysApply: true'
+            bad_mpath.write_text(json.dumps(bad_mdoc, indent=2) + "\n", encoding="utf-8")
+            bad_mdoc["bundle_sha256"] = compute_bundle_sha256(bad_pack_dir)[0]
+            bad_mpath.write_text(json.dumps(bad_mdoc, indent=2) + "\n", encoding="utf-8")
+            bad_dest = t / "proj-bad-id"
+            bad_dest.mkdir()
+            with self.assertRaises(ValueError) as ctx_id:
+                install_pack("id-mismatch-pack", "cursor", dest_dir=bad_dest, source_root=src_root)
+            self.assertIn("manifest id", str(ctx_id.exception))
+            self.assertFalse((bad_dest / ".cursor").exists())
 
 
 if __name__ == "__main__":

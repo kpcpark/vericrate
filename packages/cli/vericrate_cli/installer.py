@@ -724,7 +724,7 @@ def _render_cursor_mdc(
     has_examples: bool = False,
 ) -> str:
     slug = manifest["id"]
-    desc = manifest["summary"].replace('"', "'")
+    desc = _yaml_safe_description(manifest["summary"])
     header = (
         "---\n"
         f'description: "{desc}"\n'
@@ -750,8 +750,12 @@ def _render_cursor_mdc(
     return header + assets_note + skill_body.strip() + "\n"
 
 
+_YAML_CTRL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f\ufffe\uffff]+")
+
+
 def _yaml_safe_description(summary: str) -> str:
-    return " ".join(str(summary).split()).replace("\\", "\\\\").replace('"', "'")
+    cleaned = _YAML_CTRL_RE.sub(" ", str(summary))
+    return " ".join(cleaned.split()).replace("\\", "\\\\").replace('"', "'")
 
 
 def _render_agent_skill(
@@ -804,11 +808,13 @@ def _render_codex_agents_snippet(manifest: dict[str, Any]) -> str:
     slug = manifest["id"]
     start_marker = f"<!-- vericrate:start:{slug} -->"
     end_marker = f"<!-- vericrate:end:{slug} -->"
+    summary = " ".join(_YAML_CTRL_RE.sub(" ", str(manifest["summary"])).split())
+    summary = summary.replace("<!--", "< !--").replace("-->", "-- >")
     perms = manifest["permissions"]
     body = (
         f"{start_marker}\n"
         f"### VeriCrate Pack: `{slug}` (v{manifest['version']})\n"
-        f"- **Summary:** {manifest['summary']}\n"
+        f"- **Summary:** {summary}\n"
         f"- **Pinned SHA-256:** `{manifest['bundle_sha256'][:16]}...`\n"
         f"- **Permissions:** network=`{perms['network']}`, shell=`{perms['shell']}`, "
         f"filesystem=`{perms['filesystem']}`, secrets_access=`{perms['secrets_access']}`\n"
@@ -842,41 +848,92 @@ def build_mcp_config_snippet(
     }
 
 
-def _validate_agents_md_markers(agents_md: Path, slug: str) -> None:
-    """Fail closed if AGENTS.md contains duplicated, reversed, or unpaired markers for `slug`."""
+def _read_agents_md_state(agents_md: Path) -> tuple[str, str, bool]:
+    """Read AGENTS.md raw bytes safely, returning `(lf_text, line_ending, has_bom)`."""
     if _is_link_or_junction(agents_md):
         raise ValueError(f"Refusing to modify symlink or junction target file: {agents_md}")
-    if not agents_md.is_file():
-        return
-    existing = agents_md.read_text(encoding="utf-8-sig")
+    st = os.lstat(agents_md)
+    if not stat.S_ISREG(st.st_mode):
+        raise ValueError(f"Refusing to modify non-regular AGENTS.md target: {agents_md}")
+    raw = agents_md.read_bytes()
+    has_bom = raw.startswith(b"\xef\xbb\xbf")
+    body = raw[3:] if has_bom else raw
+    crlf_count = body.count(b"\r\n")
+    lf_only_count = body.count(b"\n") - crlf_count
+    line_ending = "\r\n" if crlf_count > 0 and crlf_count >= lf_only_count else "\n"
+    text = body.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
+    return text, line_ending, has_bom
+
+
+def _atomic_write_agents_md(agents_md: Path, updated: str, *, line_ending: str, has_bom: bool) -> None:
+    """Atomically write AGENTS.md via sibling temp file + os.replace without following symlinks."""
+    if _is_link_or_junction(agents_md) or _is_link_or_junction(agents_md.parent):
+        raise ValueError(f"Refusing to modify symlink or junction target file: {agents_md}")
+    payload = (b"\xef\xbb\xbf" if has_bom else b"") + updated.replace("\n", line_ending).encode("utf-8")
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="wb", dir=agents_md.parent, prefix=".agents.", suffix=".tmp", delete=False
+        ) as fh:
+            tmp_path = Path(fh.name)
+            fh.write(payload)
+        if _is_link_or_junction(agents_md):
+            raise ValueError(f"Refusing to modify symlink or junction target file: {agents_md}")
+        os.replace(tmp_path, agents_md)
+    except Exception:
+        if tmp_path is not None:
+            with contextlib.suppress(OSError):
+                tmp_path.unlink(missing_ok=True)
+        raise
+
+
+def _validate_agents_md_markers(agents_md: Path, slug: str) -> tuple[str, str, bool] | None:
+    """Fail closed if AGENTS.md is unsafe or has malformed markers; return state once if present."""
+    if _is_link_or_junction(agents_md):
+        raise ValueError(f"Refusing to modify symlink or junction target file: {agents_md}")
+    try:
+        st = os.lstat(agents_md)
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISREG(st.st_mode):
+        raise ValueError(f"Refusing to modify non-regular AGENTS.md target: {agents_md}")
+    state = _read_agents_md_state(agents_md)
+    existing = state[0]
     start_marker = f"<!-- vericrate:start:{slug} -->"
     end_marker = f"<!-- vericrate:end:{slug} -->"
     s_cnt = existing.count(start_marker)
     e_cnt = existing.count(end_marker)
-    if s_cnt == 0 and e_cnt == 0:
-        return
-    if s_cnt == 1 and e_cnt == 1 and existing.find(start_marker) < existing.find(end_marker):
-        return
+    if (s_cnt == 0 and e_cnt == 0) or (
+        s_cnt == 1 and e_cnt == 1 and existing.find(start_marker) < existing.find(end_marker)
+    ):
+        return state
     raise ValueError(
         f"Malformed, duplicated, or reversed VeriCrate managed block markers for {slug!r} in {agents_md}"
     )
 
 
 def _upsert_managed_block(agents_md: Path, slug: str, snippet: str) -> None:
-    _validate_agents_md_markers(agents_md, slug)
+    state = _validate_agents_md_markers(agents_md, slug)
     start_marker = f"<!-- vericrate:start:{slug} -->"
     end_marker = f"<!-- vericrate:end:{slug} -->"
-    if agents_md.is_file():
-        existing = agents_md.read_text(encoding="utf-8")
+    snippet_norm = snippet.replace("\r\n", "\n").replace("\r", "\n")
+    if not snippet_norm.endswith("\n"):
+        snippet_norm += "\n"
+    if state is not None:
+        existing, line_ending, has_bom = state
         if start_marker in existing and end_marker in existing:
-            before = existing.split(start_marker, 1)[0]
+            before = existing.split(start_marker, 1)[0].rstrip("\r\n")
             after = existing.split(end_marker, 1)[1].lstrip("\r\n")
-            updated = before.rstrip("\r\n") + "\n\n" + snippet + ("\n" + after if after else "")
+            prefix = before + "\n\n" if before else ""
+            updated = prefix + snippet_norm + ("\n" + after if after else "")
         else:
-            updated = existing.rstrip("\r\n") + "\n\n" + snippet
+            before = existing.rstrip("\r\n")
+            prefix = before + "\n\n" if before else ""
+            updated = prefix + snippet_norm
     else:
-        updated = "# Project Agent Instructions\n\n" + snippet
-    agents_md.write_text(updated, encoding="utf-8")
+        line_ending, has_bom = "\n", False
+        updated = "# Project Agent Instructions\n\n" + snippet_norm
+    _atomic_write_agents_md(agents_md, updated, line_ending=line_ending, has_bom=has_bom)
 
 
 def _remove_managed_block(agents_md: Path, slug: str) -> tuple[bool, bool]:
@@ -884,12 +941,12 @@ def _remove_managed_block(agents_md: Path, slug: str) -> tuple[bool, bool]:
 
     Returns (block_removed, file_deleted).
     """
-    _validate_agents_md_markers(agents_md, slug)
-    if not agents_md.is_file():
+    state = _validate_agents_md_markers(agents_md, slug)
+    if state is None:
         return False, False
+    existing, line_ending, has_bom = state
     start_marker = f"<!-- vericrate:start:{slug} -->"
     end_marker = f"<!-- vericrate:end:{slug} -->"
-    existing = agents_md.read_text(encoding="utf-8")
     start_idx = existing.find(start_marker)
     if start_idx == -1:
         return False, False
@@ -909,10 +966,12 @@ def _remove_managed_block(agents_md: Path, slug: str) -> tuple[bool, bool]:
         updated = ""
 
     if not updated.strip():
+        if _is_link_or_junction(agents_md):
+            raise ValueError(f"Refusing to modify symlink or junction target file: {agents_md}")
         agents_md.unlink()
         return True, True
 
-    agents_md.write_text(updated, encoding="utf-8")
+    _atomic_write_agents_md(agents_md, updated, line_ending=line_ending, has_bom=has_bom)
     return True, False
 
 
@@ -1181,6 +1240,11 @@ def install_pack(
                 pack_dir = staging_dir
         else:
             # Local source path: enforce Public Spec / Gated Payload boundary & Fail-Closed SHA-256 check
+            if manifest.get("id") != slug:
+                raise ValueError(
+                    f"Integrity check failed for {slug!r}: manifest id {manifest.get('id')!r} "
+                    "does not match requested slug"
+                )
             if manifest.get("payload", {}).get("gated") is True and not resolved_token and target != "mcp":
                 raise PermissionError(
                     f"Pack {slug!r} has a gated payload. Inspect its public_spec or pass --license-token."
@@ -1212,6 +1276,7 @@ def install_pack(
                 out_file.write_text(
                     json.dumps(snippet, indent=2, ensure_ascii=False) + "\n",
                     encoding="utf-8",
+                    newline="\n",
                 )
                 written_mcp.append(str(out_file))
                 rpath = record_install_receipt(
@@ -1307,7 +1372,7 @@ def install_pack(
                 _guard_managed_path(dest, out_dir, label="target directory")
                 _clean_stale_dir(out_dir)
                 out_dir.mkdir(parents=True, exist_ok=True)
-                skill_dst.write_text(claude_content, encoding="utf-8")
+                skill_dst.write_text(claude_content, encoding="utf-8", newline="\n")
                 written_files.append(str(skill_dst))
                 copied = _copy_pack_assets(pack_dir, out_dir, clean=False, prevalidated=prevalidated_assets)
                 written_files.extend(copied)
@@ -1336,7 +1401,7 @@ def install_pack(
                 _guard_managed_path(dest, assets_dir, label="target directory")
                 _clean_stale_dir(assets_dir)
                 rules_dir.mkdir(parents=True, exist_ok=True)
-                mdc_dst.write_text(mdc_content, encoding="utf-8")
+                mdc_dst.write_text(mdc_content, encoding="utf-8", newline="\n")
                 written_files.append(str(mdc_dst))
                 copied = _copy_pack_assets(pack_dir, assets_dir, clean=False, prevalidated=prevalidated_assets)
                 written_files.extend(copied)
@@ -1368,7 +1433,7 @@ def install_pack(
                 _guard_managed_path(dest, out_dir, label="target directory")
                 _clean_stale_dir(out_dir)
                 out_dir.mkdir(parents=True, exist_ok=True)
-                skill_dst.write_text(codex_content, encoding="utf-8")
+                skill_dst.write_text(codex_content, encoding="utf-8", newline="\n")
                 written_files.append(str(skill_dst))
                 copied = _copy_pack_assets(pack_dir, out_dir, clean=False, prevalidated=prevalidated_assets)
                 written_files.extend(copied)
@@ -1398,7 +1463,7 @@ def install_pack(
                 _guard_managed_path(dest, out_dir, label="target directory")
                 _clean_stale_dir(out_dir)
                 out_dir.mkdir(parents=True, exist_ok=True)
-                skill_dst.write_text(ag_content, encoding="utf-8")
+                skill_dst.write_text(ag_content, encoding="utf-8", newline="\n")
                 written_files.append(str(skill_dst))
                 copied = _copy_pack_assets(pack_dir, out_dir, clean=False, prevalidated=prevalidated_assets)
                 written_files.extend(copied)

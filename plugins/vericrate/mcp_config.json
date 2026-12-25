@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "discovery": {
+      "command": "node",
+      "args": [
+        "${PLUGIN_ROOT}/scripts/server.mjs",
+        "--catalog-url",
+        "https://vericrate.dev/catalog.json"
+      ]
+    }
+  }
+}

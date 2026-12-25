@@ -10,20 +10,22 @@ Checks run in one command:
   3. `schemas/` byte parity & strict UTF-8 (no BOM) JSON validation
   4. `packages/mcp/catalog.fallback.json` static semantic parity (in-process, zero subprocesses)
   5. Open-core `docs/` allowlist & migrated-doc boundary (`CANONICALIZATION.md` only in public `docs/`)
-  6. Static test discovery & cross-doc test-count consistency across `ROADMAP.md` & `README.md` (`--strict-docs`)
-  7. Git `user.email`, `.agents/local/` ignore/untracked hygiene & sensitive tracked-file check
-  8. Runtime `.agents/local/blocklist.json` scan (never echoes raw terms)
-  9. Runtime `.agents/local/milestones.json` due-date reminder check (`WARN`-only when due; skipped when absent)
- 10. `tmp/` size warning (+ opt-in `--prune-tmp`, symlink/junction safe)
- 11. Optional `--verify-archives <dir>` 4-archive release hygiene check (1:1 with `release.yml`,
+  6. Antigravity partner plugin (`plugins/vericrate/`) strict manifest, bridge-skill & MCP byte-parity gate
+  7. Static test discovery & cross-doc test-count consistency across `ROADMAP.md` & `README.md` (`--strict-docs`)
+  8. Git `user.email`, `.agents/local/` ignore/untracked hygiene & sensitive tracked-file check
+  9. Runtime `.agents/local/blocklist.json` scan (never echoes raw terms)
+ 10. Runtime `.agents/local/milestones.json` due-date reminder check (`WARN`-only when due; skipped when absent)
+ 11. `tmp/` size warning (+ opt-in `--prune-tmp`, symlink/junction safe)
+ 12. Optional `--verify-archives <dir>` 4-archive release hygiene check (1:1 with `release.yml`,
      eliminating inline `.env` literals in shell commands)
- 12. Optional `--check-launch-kit <path>` X 280-char `t.co` weighted limit check
+ 13. Optional `--check-launch-kit <path>` X 280-char `t.co` weighted limit check
 """
 
 from __future__ import annotations
 
 import argparse
 import fnmatch
+import importlib
 import json
 import os
 import re
@@ -34,6 +36,7 @@ import tarfile
 import time
 import tomllib
 import unittest
+import xml.etree.ElementTree as ET
 import zipfile
 from datetime import date, datetime, timezone
 from pathlib import Path, PurePosixPath
@@ -71,6 +74,54 @@ FORBIDDEN_PRIVATE_DOC_GLOBS = (
 )
 VALID_MILESTONE_STATUSES = frozenset({"pending", "awaiting_launch_date", "done", "dismissed"})
 ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+ANTIGRAVITY_PLUGIN_REL = "plugins/vericrate"
+ANTIGRAVITY_PLUGIN_ALLOWED_KEYS = frozenset(
+    {
+        "$schema",
+        "name",
+        "displayName",
+        "description",
+        "version",
+        "disabled",
+        "logo",
+        "suggestedPrompts",
+        "skills",
+        "author",
+        "homepage",
+        "repository",
+        "license",
+        "keywords",
+        "extensions",
+    }
+)
+ANTIGRAVITY_PLUGIN_KEBAB_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+ANTIGRAVITY_SEMVER_RE = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?$")
+ANTIGRAVITY_LOGO_EXTS = frozenset({".svg", ".png", ".jpg", ".jpeg", ".webp"})
+ANTIGRAVITY_FORBIDDEN_DISPLAY_PREFIXES = ("antigravity", "gemini", "claude", "cursor")
+ANTIGRAVITY_FORBIDDEN_DISPLAY_SUFFIXES = ("plugin", "mcp")
+ANTIGRAVITY_PLUGIN_ROOT_VAR = "${PLUGIN_ROOT}"
+ANTIGRAVITY_PLUGIN_DATA_VAR = "${PLUGIN_DATA}"
+ANTIGRAVITY_PLUGIN_SCHEMA_URL = "https://antigravity.google/schemas/v1/plugin.json"
+ANTIGRAVITY_OFFICIAL_CATALOG_URLS = frozenset(
+    {
+        "https://vericrate.dev/catalog.json",
+        "https://vericrate.pages.dev/catalog.json",
+    }
+)
+ANTIGRAVITY_HIDDEN_UNICODE_RANGES = (
+    (0x202A, 0x202E),  # Bidi embedding / override
+    (0x2066, 0x2069),  # Bidi isolates
+    (0x200B, 0x200F),  # Zero-width / LRM / RLM
+    (0x2060, 0x2064),  # Word joiner / invisible math
+    (0xE0000, 0xE007F),  # Unicode Tag Block
+    (0xFE00, 0xFE0F),  # Variation Selectors
+    (0xE0100, 0xE01EF),  # Variation Selectors Supplement
+)
+ANTIGRAVITY_HIDDEN_UNICODE_SINGLES = frozenset({0x061C, 0x180E, 0xFEFF})
+ANTIGRAVITY_FORBIDDEN_SVG_TAGS = frozenset(
+    {"script", "foreignobject", "image", "iframe", "object", "embed", "style", "use", "a", "feimage"}
+)
 
 URL_RE = re.compile(r"https?://\S+")
 TRAILING_URL_PUNCT_RE = re.compile(r"[.,:;!?)\]}'\"`]+$")
@@ -665,6 +716,12 @@ def check_open_core_boundary(
                 continue
             ref_candidates.append(p)
 
+    plugin_dir = repo_root / ANTIGRAVITY_PLUGIN_REL
+    if plugin_dir.is_dir() and not _is_link_or_junction(plugin_dir):
+        for p in sorted(plugin_dir.rglob("*.md")):
+            if not _is_link_or_junction(p):
+                ref_candidates.append(p)
+
     dangling_hits: list[str] = []
     for cand in ref_candidates:
         if not cand.is_file() or _is_link_or_junction(cand):
@@ -690,6 +747,458 @@ def check_open_core_boundary(
         "open_core_boundary",
         "PASS",
         f"Public docs/ allowlist verified ({', '.join(sorted(ALLOWED_PUBLIC_DOCS))}); 0 migrated-doc leaks or dangling refs",
+        details,
+    )
+
+
+# ---------------------------------------------------------------------------
+# 5a. Antigravity partner plugin (plugins/vericrate/) manifest, skills & MCP byte parity
+# ---------------------------------------------------------------------------
+def _find_hidden_unicode_codepoints(text: str) -> list[int]:
+    hits: list[int] = []
+    for ch in text:
+        cp = ord(ch)
+        if cp in ANTIGRAVITY_HIDDEN_UNICODE_SINGLES or any(
+            lo <= cp <= hi for lo, hi in ANTIGRAVITY_HIDDEN_UNICODE_RANGES
+        ):
+            hits.append(cp)
+    return hits
+
+
+def _resolve_safe_plugin_subpath(
+    plugin_dir: Path,
+    raw_rel: Any,
+    label: str,
+    errors: list[str],
+) -> Path | None:
+    """Validate a strict POSIX relative path under plugin_dir with pre-resolve symlink/junction checks."""
+    if not isinstance(raw_rel, str) or not raw_rel or raw_rel != raw_rel.strip():
+        errors.append(f"{label}: invalid relative path {raw_rel!r}")
+        return None
+    if "\\" in raw_rel or "\x00" in raw_rel or ":" in raw_rel or raw_rel.startswith("/"):
+        errors.append(f"{label}: unsafe or non-POSIX relative path {raw_rel!r}")
+        return None
+    pure = PurePosixPath(raw_rel)
+    if pure.is_absolute() or not pure.parts or any(part in ("", ".", "..") for part in pure.parts):
+        errors.append(f"{label}: unsafe path segment in {raw_rel!r}")
+        return None
+
+    cur = plugin_dir
+    for part in pure.parts:
+        cur = cur / part
+        if _is_link_or_junction(cur):
+            errors.append(f"{label}: symlink/junction disallowed in path {raw_rel!r}")
+            return None
+
+    resolved_root = plugin_dir.resolve()
+    resolved = cur.resolve()
+    try:
+        resolved.relative_to(resolved_root)
+    except ValueError:
+        errors.append(f"{label}: path escapes plugin root ({raw_rel!r})")
+        return None
+    if not resolved.is_file():
+        errors.append(f"{label}: target file missing ({raw_rel!r})")
+        return None
+    return resolved
+
+
+def _check_static_svg_hygiene(svg_path: Path, label: str, errors: list[str]) -> None:
+    raw = _read_strict_utf8_no_bom(svg_path, label, errors)
+    if raw is None:
+        return
+    try:
+        root = ET.fromstring(raw.decode("utf-8"))
+    except ET.ParseError as exc:
+        errors.append(f"{label}: invalid SVG XML ({exc})")
+        return
+    if root.tag.rsplit("}", 1)[-1].lower() != "svg":
+        errors.append(f"{label}: root XML element is not <svg>")
+        return
+    for el in root.iter():
+        local_tag = el.tag.rsplit("}", 1)[-1].lower()
+        if local_tag in ANTIGRAVITY_FORBIDDEN_SVG_TAGS:
+            errors.append(f"{label}: forbidden SVG element <{local_tag}>")
+        for attr_k, attr_v in el.attrib.items():
+            attr_local = attr_k.rsplit("}", 1)[-1].lower()
+            val_low = attr_v.lower()
+            if attr_local.startswith("on") or attr_local == "href":
+                errors.append(f"{label}: forbidden SVG attribute {attr_k!r}")
+            if "javascript:" in val_low or "data:" in val_low or "url(" in val_low:
+                errors.append(f"{label}: forbidden SVG URI/script value in {attr_k!r}")
+            if "http://" in val_low or "https://" in val_low:
+                errors.append(f"{label}: external URL disallowed in SVG attribute {attr_k!r}")
+
+
+def _extract_skill_frontmatter_and_body(md_text: str) -> tuple[dict[str, str] | None, str, str | None]:
+    """Parse strict column-0 YAML frontmatter and return (data, body, error)."""
+    norm = md_text.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
+    lines = norm.split("\n")
+    if not lines or lines[0].rstrip(" \t") != "---":
+        return None, "", "missing opening YAML frontmatter delimiter '---' at column 0"
+    end_idx: int | None = None
+    for idx in range(1, len(lines)):
+        if lines[idx].rstrip(" \t") == "---":
+            end_idx = idx
+            break
+    if end_idx is None:
+        return None, "", "missing closing YAML frontmatter delimiter '---' at column 0"
+
+    fm_lines = lines[1:end_idx]
+    body = "\n".join(lines[end_idx + 1 :]).strip()
+    data: dict[str, str] = {}
+    i = 0
+    while i < len(fm_lines):
+        raw = fm_lines[i]
+        stripped = raw.strip()
+        if not stripped or stripped.startswith("#"):
+            i += 1
+            continue
+        if raw[0].isspace():
+            return None, body, f"unexpected indented line in YAML frontmatter: {raw!r}"
+        m = re.match(r"^([A-Za-z0-9_-]+)\s*:\s*(.*)$", raw)
+        if not m:
+            return None, body, f"malformed YAML frontmatter line: {raw!r}"
+        key, val = m.group(1), m.group(2).strip()
+        if key in data:
+            return None, body, f"duplicate YAML frontmatter key {key!r}"
+        if val in (">", ">-", "|", "|-"):
+            fold = val.startswith(">")
+            block: list[str] = []
+            i += 1
+            while i < len(fm_lines):
+                sub = fm_lines[i]
+                if not sub.strip():
+                    block.append("")
+                    i += 1
+                    continue
+                if sub[0].isspace():
+                    block.append(sub.strip() if fold else sub.lstrip())
+                    i += 1
+                    continue
+                break
+            joined = " ".join(part for part in block if part) if fold else "\n".join(block)
+            data[key] = joined.strip()
+            continue
+        if (len(val) >= 2) and ((val[0] == '"' and val[-1] == '"') or (val[0] == "'" and val[-1] == "'")):
+            val = val[1:-1]
+        data[key] = val.strip()
+        i += 1
+    return data, body, None
+
+
+def parse_skill_frontmatter(md_text: str) -> tuple[dict[str, str] | None, str | None]:
+    """Parse minimal YAML frontmatter (single-line scalars & folded/literal blocks) using stdlib only."""
+    data, _, err = _extract_skill_frontmatter_and_body(md_text)
+    return data, err
+
+
+def _read_strict_utf8_no_bom(path: Path, label: str, errors: list[str]) -> bytes | None:
+    if not path.is_file() or _is_link_or_junction(path):
+        errors.append(f"{label}: missing, non-regular, or symlink/junction")
+        return None
+    raw = path.read_bytes()
+    if not raw:
+        errors.append(f"{label}: empty file")
+        return None
+    if raw.startswith(b"\xef\xbb\xbf"):
+        errors.append(f"{label}: UTF-8 BOM disallowed")
+        return None
+    try:
+        raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        errors.append(f"{label}: invalid UTF-8 ({exc})")
+        return None
+    return raw
+
+
+def check_antigravity_plugin_parity(repo_root: Path) -> dict[str, Any]:
+    plugin_dir = repo_root / ANTIGRAVITY_PLUGIN_REL
+    if not plugin_dir.is_dir() or _is_link_or_junction(plugin_dir):
+        return _make_check(
+            "antigravity_plugin_parity",
+            "FAIL",
+            f"{ANTIGRAVITY_PLUGIN_REL}/ missing or symlink/junction",
+            {"present": False},
+        )
+
+    errors: list[str] = []
+    # Reject forbidden components / multi-tool shadow files at plugin root
+    forbidden_top = {
+        "hooks.json",
+        "rules",
+        "sidecars",
+        "node_modules",
+        ".mcp.json",
+        "mcp.json",
+        "agents.md",
+        "gemini.md",
+        ".antigravity-plugin",
+    }
+    for entry in sorted(plugin_dir.iterdir(), key=lambda p: p.name):
+        if entry.name.lower() in forbidden_top:
+            errors.append(f"{ANTIGRAVITY_PLUGIN_REL}/{entry.name}: unexpected component in lightweight plugin bundle")
+
+    for dirpath, dirnames, filenames in os.walk(plugin_dir, followlinks=False):
+        dp = Path(dirpath)
+        for d in list(dirnames):
+            child = dp / d
+            if _is_link_or_junction(child):
+                errors.append(f"{child.relative_to(repo_root).as_posix()}: symlink/junction disallowed")
+                dirnames.remove(d)
+        for fn in filenames:
+            fp = dp / fn
+            rel_p = fp.relative_to(repo_root).as_posix()
+            if _is_link_or_junction(fp):
+                errors.append(f"{rel_p}: symlink/junction disallowed")
+            low = fn.lower()
+            if (
+                low == ".env"
+                or low.startswith(".env.")
+                or low == "latest.json"
+                or low.endswith((".pem", ".key", ".p12", "-bundle.json"))
+            ):
+                errors.append(f"{rel_p}: forbidden sensitive or gated file in plugin bundle")
+
+    # 1. Strict plugin.json validation (https://antigravity.google/schemas/v1/plugin.json)
+    manifest_raw = _read_strict_utf8_no_bom(plugin_dir / "plugin.json", f"{ANTIGRAVITY_PLUGIN_REL}/plugin.json", errors)
+    plugin_ver: str | None = None
+    if manifest_raw is not None:
+        manifest_text = manifest_raw.decode("utf-8")
+        if _find_hidden_unicode_codepoints(manifest_text):
+            errors.append(f"{ANTIGRAVITY_PLUGIN_REL}/plugin.json: hidden/bidi/Tag/VS Unicode disallowed")
+        try:
+            manifest = json.loads(manifest_text)
+        except Exception as exc:
+            errors.append(f"{ANTIGRAVITY_PLUGIN_REL}/plugin.json: JSON parse error ({exc})")
+            manifest = None
+        if not isinstance(manifest, dict):
+            if manifest is not None:
+                errors.append(f"{ANTIGRAVITY_PLUGIN_REL}/plugin.json: root must be a JSON object")
+        else:
+            unknown = sorted(set(manifest.keys()) - ANTIGRAVITY_PLUGIN_ALLOWED_KEYS)
+            if unknown:
+                errors.append(f"plugin.json: disallowed/unknown keys {unknown}")
+            if manifest.get("$schema") != ANTIGRAVITY_PLUGIN_SCHEMA_URL:
+                errors.append(
+                    f"plugin.json: $schema must equal {ANTIGRAVITY_PLUGIN_SCHEMA_URL!r} (got {manifest.get('$schema')!r})"
+                )
+            if "skills" in manifest:
+                errors.append("plugin.json: omit 'skills' override when using default skills/ directory")
+            if "disabled" in manifest and not isinstance(manifest["disabled"], bool):
+                errors.append("plugin.json: 'disabled' must be boolean")
+            if "extensions" in manifest:
+                exts = manifest["extensions"]
+                if not isinstance(exts, dict) or not all(isinstance(v, dict) for v in exts.values()):
+                    errors.append("plugin.json: 'extensions' must be an object mapping namespace to object")
+            if "keywords" in manifest:
+                kws = manifest["keywords"]
+                if not (isinstance(kws, list) and all(isinstance(k, str) and k.strip() and k == k.lower() for k in kws)):
+                    errors.append("plugin.json: 'keywords' must be a list of non-empty lowercase strings")
+            name = manifest.get("name")
+            if not (isinstance(name, str) and ANTIGRAVITY_PLUGIN_KEBAB_RE.fullmatch(name)):
+                errors.append(f"plugin.json: invalid kebab-case name {name!r}")
+            disp = manifest.get("displayName")
+            if not (isinstance(disp, str) and disp.strip()):
+                errors.append("plugin.json: missing non-empty displayName")
+            else:
+                low_disp = disp.strip().lower()
+                if any(low_disp.startswith(p) for p in ANTIGRAVITY_FORBIDDEN_DISPLAY_PREFIXES):
+                    errors.append(f"plugin.json: displayName {disp!r} uses disallowed platform prefix")
+                if any(low_disp.endswith(s) for s in ANTIGRAVITY_FORBIDDEN_DISPLAY_SUFFIXES):
+                    errors.append(f"plugin.json: displayName {disp!r} uses disallowed generic suffix")
+            desc = manifest.get("description")
+            if not (isinstance(desc, str) and desc.strip()):
+                errors.append("plugin.json: missing non-empty description")
+            ver = manifest.get("version")
+            if not (isinstance(ver, str) and ANTIGRAVITY_SEMVER_RE.fullmatch(ver)):
+                errors.append(f"plugin.json: invalid SemVer version {ver!r}")
+            else:
+                plugin_ver = ver
+            logo = manifest.get("logo")
+            logo_resolved = _resolve_safe_plugin_subpath(plugin_dir, logo, "plugin.json logo", errors)
+            if logo_resolved is not None:
+                if logo_resolved.suffix.lower() not in ANTIGRAVITY_LOGO_EXTS:
+                    errors.append(f"plugin.json: unsupported logo extension {logo_resolved.suffix!r}")
+                elif logo_resolved.stat().st_size == 0:
+                    errors.append(f"plugin.json: logo file empty ({logo!r})")
+                elif logo_resolved.suffix.lower() == ".svg":
+                    _check_static_svg_hygiene(logo_resolved, f"{ANTIGRAVITY_PLUGIN_REL}/{logo}", errors)
+            prompts = manifest.get("suggestedPrompts")
+            if not (isinstance(prompts, list) and 1 <= len(prompts) <= 3 and all(isinstance(s, str) and s.strip() for s in prompts)):
+                errors.append("plugin.json: suggestedPrompts must contain 1..3 non-empty strings")
+            author = manifest.get("author")
+            if isinstance(author, dict):
+                extra_author = sorted(set(author.keys()) - {"name", "email", "url"})
+                if extra_author:
+                    errors.append(f"plugin.json: disallowed author keys {extra_author}")
+                if not (isinstance(author.get("name"), str) and author["name"].strip()):
+                    errors.append("plugin.json: author.name must be a non-empty string")
+                if "email" in author:
+                    errors.append("plugin.json: author.email disallowed (clean-room hygiene)")
+                a_url = author.get("url")
+                if a_url is not None and not (isinstance(a_url, str) and a_url.startswith("https://")):
+                    errors.append(f"plugin.json: author.url must be https:// ({a_url!r})")
+            elif not (isinstance(author, str) and author.strip()):
+                errors.append("plugin.json: author must be non-empty string or object")
+            for url_key in ("homepage", "repository"):
+                uval = manifest.get(url_key)
+                if not (isinstance(uval, str) and uval.startswith("https://")):
+                    errors.append(f"plugin.json: {url_key} must be an https:// string URL ({uval!r})")
+            if not (isinstance(manifest.get("license"), str) and manifest["license"].strip()):
+                errors.append("plugin.json: missing non-empty license")
+
+    # 2. README.md & LICENSE parity
+    readme_raw = _read_strict_utf8_no_bom(plugin_dir / "README.md", f"{ANTIGRAVITY_PLUGIN_REL}/README.md", errors)
+    if readme_raw is not None and _find_hidden_unicode_codepoints(readme_raw.decode("utf-8")):
+        errors.append(f"{ANTIGRAVITY_PLUGIN_REL}/README.md: hidden/bidi/Tag/VS Unicode disallowed")
+    lic_raw = _read_strict_utf8_no_bom(plugin_dir / "LICENSE", f"{ANTIGRAVITY_PLUGIN_REL}/LICENSE", errors)
+    root_lic = repo_root / "LICENSE"
+    if lic_raw is not None and root_lic.is_file() and not _is_link_or_junction(root_lic):
+        if lic_raw != root_lic.read_bytes():
+            errors.append(f"{ANTIGRAVITY_PLUGIN_REL}/LICENSE differs from root LICENSE")
+
+    # 3. mcp_config.json strict portable ${PLUGIN_ROOT} validation
+    mcp_raw = _read_strict_utf8_no_bom(plugin_dir / "mcp_config.json", f"{ANTIGRAVITY_PLUGIN_REL}/mcp_config.json", errors)
+    if mcp_raw is not None:
+        mcp_text = mcp_raw.decode("utf-8")
+        if _find_hidden_unicode_codepoints(mcp_text):
+            errors.append(f"{ANTIGRAVITY_PLUGIN_REL}/mcp_config.json: hidden/bidi/Tag/VS Unicode disallowed")
+        try:
+            mcp_cfg = json.loads(mcp_text)
+        except Exception as exc:
+            errors.append(f"{ANTIGRAVITY_PLUGIN_REL}/mcp_config.json: JSON parse error ({exc})")
+            mcp_cfg = None
+        if isinstance(mcp_cfg, dict) and set(mcp_cfg.keys()) != {"mcpServers"}:
+            errors.append(
+                f"mcp_config.json: top-level keys must be strictly ['mcpServers'] (found {sorted(mcp_cfg.keys())})"
+            )
+        servers = mcp_cfg.get("mcpServers") if isinstance(mcp_cfg, dict) else None
+        if not isinstance(servers, dict) or not servers:
+            errors.append("mcp_config.json: missing non-empty mcpServers object")
+        else:
+            expected_entry = f"{ANTIGRAVITY_PLUGIN_ROOT_VAR}/scripts/server.mjs"
+            for srv_name, srv in servers.items():
+                if not isinstance(srv, dict):
+                    errors.append(f"mcp_config.json: server {srv_name!r} must be an object")
+                    continue
+                if srv.get("command") != "node":
+                    errors.append(f"mcp_config.json: server {srv_name!r} must use portable 'node' command")
+                if "variables" in srv:
+                    errors.append(f"mcp_config.json: server {srv_name!r} must not declare variables (keeps plugin enabled on install)")
+                env_map = srv.get("env")
+                if isinstance(env_map, dict) and ({"PLUGIN_ROOT", "PLUGIN_DATA"} & set(env_map.keys())):
+                    errors.append(f"mcp_config.json: server {srv_name!r} duplicates PLUGIN_ROOT/PLUGIN_DATA in env")
+                args = srv.get("args")
+                if not isinstance(args, list) or not args or not all(isinstance(a, str) for a in args):
+                    errors.append(f"mcp_config.json: server {srv_name!r} requires non-empty string args")
+                else:
+                    if args[0] != expected_entry:
+                        errors.append(
+                            f"mcp_config.json: server {srv_name!r} args[0] must be {expected_entry!r} (got {args[0]!r})"
+                        )
+                    idx = 0
+                    while idx < len(args):
+                        a = args[idx]
+                        low_a = a.strip().lower()
+                        if low_a in ("-e", "--eval") or low_a.startswith("--eval="):
+                            errors.append(f"mcp_config.json: server {srv_name!r} disallows inline eval flag {a!r}")
+                        if a == "--cache-path" or a.startswith("--cache-path=") or ANTIGRAVITY_PLUGIN_DATA_VAR in a:
+                            errors.append(f"mcp_config.json: server {srv_name!r} must not hardcode --cache-path / ${{PLUGIN_DATA}}")
+                        if a == "--catalog-url":
+                            if idx + 1 >= len(args) or args[idx + 1] not in ANTIGRAVITY_OFFICIAL_CATALOG_URLS:
+                                val = args[idx + 1] if idx + 1 < len(args) else None
+                                errors.append(f"mcp_config.json: server {srv_name!r} --catalog-url must be official VeriCrate URL (got {val!r})")
+                            idx += 2
+                            continue
+                        if a.startswith("--catalog-url="):
+                            val = a[len("--catalog-url=") :]
+                            if val not in ANTIGRAVITY_OFFICIAL_CATALOG_URLS:
+                                errors.append(f"mcp_config.json: server {srv_name!r} --catalog-url must be official VeriCrate URL (got {val!r})")
+                        if a.startswith(ANTIGRAVITY_PLUGIN_ROOT_VAR):
+                            if not a.startswith(ANTIGRAVITY_PLUGIN_ROOT_VAR + "/"):
+                                errors.append(f"mcp_config.json: server {srv_name!r} malformed ${{PLUGIN_ROOT}} arg {a!r}")
+                            else:
+                                rel_part = a[len(ANTIGRAVITY_PLUGIN_ROOT_VAR) + 1 :]
+                                _resolve_safe_plugin_subpath(
+                                    plugin_dir, rel_part, f"mcp_config.json server {srv_name!r} arg", errors
+                                )
+                        idx += 1
+
+    # 4. Byte-exact copy parity for bundled MCP server & fallback catalog (+ 0 gated items)
+    for rel_src, rel_dst in (
+        ("packages/mcp/server.mjs", f"{ANTIGRAVITY_PLUGIN_REL}/scripts/server.mjs"),
+        ("packages/mcp/catalog.fallback.json", f"{ANTIGRAVITY_PLUGIN_REL}/scripts/catalog.fallback.json"),
+    ):
+        src_raw = _read_strict_utf8_no_bom(repo_root / rel_src, rel_src, errors)
+        dst_raw = _read_strict_utf8_no_bom(repo_root / rel_dst, rel_dst, errors)
+        if src_raw is not None and dst_raw is not None and src_raw != dst_raw:
+            errors.append(f"Byte mismatch: {rel_dst} != {rel_src}")
+        if rel_dst.endswith("catalog.fallback.json") and dst_raw is not None:
+            try:
+                fb_doc = json.loads(dst_raw.decode("utf-8"))
+                gated_ids = [
+                    it.get("id")
+                    for it in (fb_doc.get("items") or [])
+                    if isinstance(it, dict) and isinstance(it.get("payload"), dict) and it["payload"].get("gated")
+                ]
+                if gated_ids:
+                    errors.append(f"{rel_dst}: contains gated payload items {gated_ids}")
+            except Exception as exc:
+                errors.append(f"{rel_dst}: JSON parse error ({exc})")
+
+    # 5. Bridge skills YAML frontmatter, hidden Unicode, non-empty body & zero pack-slug collision
+    skills_dir = plugin_dir / "skills"
+    skill_names: list[str] = []
+    pack_slugs: set[str] = set()
+    packs_dir = repo_root / "packs"
+    if packs_dir.is_dir() and not _is_link_or_junction(packs_dir):
+        pack_slugs = {p.name for p in packs_dir.iterdir() if p.is_dir() and not p.name.startswith(".")}
+
+    if not skills_dir.is_dir() or _is_link_or_junction(skills_dir):
+        errors.append(f"{ANTIGRAVITY_PLUGIN_REL}/skills/: missing or symlink")
+    else:
+        skill_dirs = sorted(p for p in skills_dir.iterdir() if p.is_dir())
+        if not skill_dirs:
+            errors.append(f"{ANTIGRAVITY_PLUGIN_REL}/skills/: no bridge skills found")
+        for sd in skill_dirs:
+            if _is_link_or_junction(sd):
+                errors.append(f"{ANTIGRAVITY_PLUGIN_REL}/skills/{sd.name}: symlink/junction disallowed")
+                continue
+            skill_names.append(sd.name)
+            if sd.name in pack_slugs:
+                errors.append(f"{ANTIGRAVITY_PLUGIN_REL}/skills/{sd.name}: collides with /library pack slug")
+            sm_raw = _read_strict_utf8_no_bom(sd / "SKILL.md", f"{ANTIGRAVITY_PLUGIN_REL}/skills/{sd.name}/SKILL.md", errors)
+            if sm_raw is None:
+                continue
+            sm_text = sm_raw.decode("utf-8")
+            if _find_hidden_unicode_codepoints(sm_text):
+                errors.append(f"skills/{sd.name}/SKILL.md: hidden/bidi/Tag/VS Unicode disallowed")
+            fm, body, fm_err = _extract_skill_frontmatter_and_body(sm_text)
+            if fm_err or fm is None:
+                errors.append(f"skills/{sd.name}/SKILL.md: {fm_err}")
+                continue
+            if not body:
+                errors.append(f"skills/{sd.name}/SKILL.md: empty markdown body after YAML frontmatter")
+            fm_name = fm.get("name", "")
+            fm_desc = fm.get("description", "")
+            if fm_name != sd.name or not (1 <= len(fm_name) <= 64 and ANTIGRAVITY_PLUGIN_KEBAB_RE.fullmatch(fm_name)):
+                errors.append(f"skills/{sd.name}/SKILL.md: frontmatter name {fm_name!r} must match directory {sd.name!r}")
+            if not (1 <= len(fm_desc) <= 1024):
+                errors.append(f"skills/{sd.name}/SKILL.md: frontmatter description length {len(fm_desc)} outside 1..1024")
+
+    details = {
+        "present": True,
+        "plugin_version": plugin_ver,
+        "skills": skill_names,
+        "errors": errors,
+    }
+    if errors:
+        return _make_check("antigravity_plugin_parity", "FAIL", "; ".join(errors[:5]), details)
+    return _make_check(
+        "antigravity_plugin_parity",
+        "PASS",
+        f"plugins/vericrate v{plugin_ver} strict schema, {len(skill_names)} bridge skills & MCP byte parity verified",
         details,
     )
 
@@ -840,6 +1349,7 @@ def discover_static_test_counts(repo_root: Path) -> tuple[dict[str, Any], list[s
         sys.path.insert(0, cli_path)
         inserted_cli = True
     try:
+        importlib.invalidate_caches()
         loader = unittest.TestLoader()
         suite = loader.discover(
             start_dir=str(tests_dir.resolve()),
@@ -1787,6 +2297,7 @@ def run_audit(
         check_schemas_byte_parity(repo_root),
         check_mcp_fallback_parity(repo_root),
         check_open_core_boundary(repo_root, tracked_files=tracked_files),
+        check_antigravity_plugin_parity(repo_root),
     ]
     test_check, test_counts = check_test_counts_consistency(repo_root, strict_docs=strict_docs)
     checks.append(test_check)

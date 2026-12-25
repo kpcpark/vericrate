@@ -1,0 +1,31 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "vericrate",
+  "displayName": "VeriCrate",
+  "version": "1.0.0",
+  "description": "Discover verified AI agent packs and Lean 4 formal specs via read-only MCP, with fail-closed SHA-256 verification skills.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Search VeriCrate for verified enterprise SOP packs and inspect their permission cards",
+    "Show the SHA-256 receipt and Antigravity install command for agent-skill-security-auditor",
+    "Run VeriCrate verification checks on my local pack, citations, or Lean 4 repository"
+  ],
+  "author": {
+    "name": "Yoon-Jong Lee",
+    "url": "https://github.com/kpcpark"
+  },
+  "homepage": "https://vericrate.dev",
+  "repository": "https://github.com/kpcpark/vericrate",
+  "license": "MIT",
+  "keywords": [
+    "vericrate",
+    "verification",
+    "security",
+    "lean4",
+    "formal-verification",
+    "mcp",
+    "agent-packs",
+    "sha256",
+    "citations"
+  ]
+}

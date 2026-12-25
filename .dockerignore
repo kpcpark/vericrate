@@ -4,6 +4,7 @@
 .wrangler
 node_modules
 packages/cli
+plugins
 docs
 examples
 packs

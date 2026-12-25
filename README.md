@@ -217,10 +217,12 @@ vericrate/
 ├── packages/
 │   ├── cli/                          # 5-mode checker, list/info/add/remove manager, PR verifier, catalog builder
 │   └── mcp/                          # Zero-dependency read-only MCP discovery server (@vericrate/mcp + catalog.fallback.json)
+├── plugins/
+│   └── vericrate/                    # Isolated Google Antigravity Marketplace partner plugin bundle (v1.0.0, 3 bridge skills + bundled read-only MCP)
 ├── registry/                         # 29 commit-pinned public MIT Lean 4 formalizations
 ├── packs/                            # 12 production audit-ready AI packs (English seed catalog; community packs in any language welcome via PR)
 ├── scripts/                          # Offline governance audit (vc_audit.py), live release check & badge rollout
-└── tests/                            # 279 automated open-core tests (257 Python + 22 Node: 13 workspace guard + 9 MCP server tests)
+└── tests/                            # 288 automated open-core tests (266 Python + 22 Node: 13 workspace guard + 9 MCP server tests)
 ```
 
 ---

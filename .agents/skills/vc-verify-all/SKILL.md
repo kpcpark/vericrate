@@ -20,7 +20,7 @@ Execute these exact Windows PowerShell 5.1 commands from the repository root to 
 
 ## Step 0 — Fast Offline Governance Audit (`scripts/vc_audit.py`, 0-Network, <2s)
 
-Run the stdlib governance auditor first to check `AGENTS.md`/`ROADMAP.md` byte budgets, 6-file/7-field version & MCP identity parity, `schemas/` byte parity, static `catalog.fallback.json` parity, open-core `docs/` boundary (`CANONICALIZATION.md` only), cross-doc test-count consistency (`ROADMAP.md` & `README.md`), git `user.email`/`.agents/local/` hygiene, local clean-room blocklist (never echoing raw terms), local milestone reminders, and `tmp/` size:
+Run the stdlib governance auditor first to check `AGENTS.md`/`ROADMAP.md` byte budgets, 6-file/7-field version & MCP identity parity, `schemas/` byte parity, static `catalog.fallback.json` parity, open-core `docs/` boundary (`CANONICALIZATION.md` only), `plugins/vericrate/` Antigravity plugin schema/skill/MCP byte parity (`antigravity_plugin_parity`), cross-doc test-count consistency (`ROADMAP.md` & `README.md`), git `user.email`/`.agents/local/` hygiene, local clean-room blocklist (never echoing raw terms), local milestone reminders, and `tmp/` size:
 
 ```powershell
 uv run --no-project python scripts/vc_audit.py

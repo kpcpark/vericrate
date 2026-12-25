@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" fill="none" role="img" aria-label="VeriCrate">
+  <title>VeriCrate</title>
+  <rect x="12" y="12" width="104" height="104" rx="22" fill="#0b1220" stroke="#334155" stroke-width="2"/>
+  <path d="M64 28L95 46V82L64 100L33 82V46L64 28Z" stroke="#10b981" stroke-width="7" stroke-linejoin="round"/>
+  <path d="M49 65L60 76L80 53" stroke="#ffffff" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

@@ -39,6 +39,7 @@ Update secondary references so docs, issue templates, and the bundled MCP fallba
 - `AGENTS.md` (routing table release label)
 - `README.md`, `packages/cli/README.md`, `ROADMAP.md`, `.github/ISSUE_TEMPLATE/registry-spec-submission.yml`
 - Refresh `packages/mcp/catalog.fallback.json` via `vericrate build-catalog` (building into gitignored `tmp/release-catalog` and copying `tmp/release-catalog/catalog.json` to `packages/mcp/catalog.fallback.json`) so semantic parity checks pass in CI and `release.yml`.
+- Refresh the isolated Antigravity partner plugin runtime copies (`plugins/vericrate/scripts/server.mjs`, `plugins/vericrate/scripts/catalog.fallback.json`, and `plugins/vericrate/LICENSE` if root `LICENSE` changed) byte-for-byte from `packages/mcp/` and root so `scripts/vc_audit.py` (`antigravity_plugin_parity`) and `tests/test_antigravity_plugin.py` stay green. Keep `plugins/vericrate/plugin.json` `"version"` independently SemVer-versioned (outside the 6-file / 7-field release guard) and bump it only when submitting an updated plugin bundle to `antigravity-plugins-partners`.
 
 ---
 

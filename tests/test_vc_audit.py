@@ -89,6 +89,7 @@ def _seed_synthetic_repo(
     )
     (root / "docs").mkdir(parents=True, exist_ok=True)
     (root / "docs" / "CANONICALIZATION.md").write_text("# Canonicalization\n", encoding="utf-8")
+    (root / "LICENSE").write_text("MIT License\n", encoding="utf-8")
 
     schemas = {
         "verified-item.schema.json": b'{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object"}\n',
@@ -162,6 +163,64 @@ def _seed_synthetic_repo(
     }
     fb_bytes = (json.dumps(fb_doc, indent=2) + "\n").encode("utf-8")
     (mcp_dir / "catalog.fallback.json").write_bytes(fb_bytes)
+
+    plugin_dir = root / "plugins" / "vericrate"
+    (plugin_dir / "assets").mkdir(parents=True, exist_ok=True)
+    (plugin_dir / "scripts").mkdir(parents=True, exist_ok=True)
+    (plugin_dir / "skills" / "vericrate-discover").mkdir(parents=True, exist_ok=True)
+    (plugin_dir / "plugin.json").write_text(
+        json.dumps(
+            {
+                "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+                "name": "vericrate",
+                "displayName": "VeriCrate",
+                "version": "1.0.0",
+                "description": "Discover verified AI agent packs and Lean 4 formal specs via read-only MCP.",
+                "logo": "assets/logo.svg",
+                "suggestedPrompts": ["Search VeriCrate packs"],
+                "author": {"name": "Yoon-Jong Lee", "url": "https://github.com/kpcpark"},
+                "homepage": "https://vericrate.dev",
+                "repository": "https://github.com/kpcpark/vericrate",
+                "license": "MIT",
+                "keywords": ["vericrate", "mcp"],
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    (plugin_dir / "README.md").write_text("# VeriCrate Plugin\n", encoding="utf-8")
+    (plugin_dir / "LICENSE").write_bytes((root / "LICENSE").read_bytes())
+    (plugin_dir / "assets" / "logo.svg").write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">'
+        '<rect x="12" y="12" width="104" height="104" rx="22" fill="#0b1220"/></svg>\n',
+        encoding="utf-8",
+    )
+    (plugin_dir / "mcp_config.json").write_text(
+        json.dumps(
+            {
+                "mcpServers": {
+                    "discovery": {
+                        "command": "node",
+                        "args": [
+                            "${PLUGIN_ROOT}/scripts/server.mjs",
+                            "--catalog-url",
+                            "https://vericrate.dev/catalog.json",
+                        ],
+                    }
+                }
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    (plugin_dir / "scripts" / "server.mjs").write_bytes((mcp_dir / "server.mjs").read_bytes())
+    (plugin_dir / "scripts" / "catalog.fallback.json").write_bytes(fb_bytes)
+    (plugin_dir / "skills" / "vericrate-discover" / "SKILL.md").write_text(
+        "---\nname: vericrate-discover\ndescription: Discover VeriCrate packs via MCP.\n---\n\n# Discover\n",
+        encoding="utf-8",
+    )
 
     tests_dir = root / "tests"
     tests_dir.mkdir(parents=True, exist_ok=True)
@@ -565,6 +624,94 @@ class VcAuditTests(unittest.TestCase):
             self.assertEqual(bundle_res["status"], "FAIL")
             self.assertIn("gated bundle", bundle_res["summary"])
 
+    def test_antigravity_plugin_parity_and_drift_detection(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            _seed_synthetic_repo(ws, version="0.3.3")
+            self.assertEqual(vc_audit.check_antigravity_plugin_parity(ws)["status"], "PASS")
+
+            # Byte drift on bundled server.mjs -> FAIL
+            (ws / "plugins" / "vericrate" / "scripts" / "server.mjs").write_text("// drifted\n", encoding="utf-8")
+            drift_res = vc_audit.check_antigravity_plugin_parity(ws)
+            self.assertEqual(drift_res["status"], "FAIL")
+            self.assertIn("Byte mismatch", drift_res["summary"])
+
+            # Unknown key ("category") in plugin.json -> FAIL
+            _seed_synthetic_repo(ws, version="0.3.3")
+            pj = ws / "plugins" / "vericrate" / "plugin.json"
+            pj_doc = json.loads(pj.read_text(encoding="utf-8"))
+            pj_doc["category"] = "Developer Tools"
+            pj.write_text(json.dumps(pj_doc), encoding="utf-8")
+            cat_res = vc_audit.check_antigravity_plugin_parity(ws)
+            self.assertEqual(cat_res["status"], "FAIL")
+            self.assertIn("disallowed/unknown keys", cat_res["summary"])
+
+            # Frontmatter name mismatch in bridge skill -> FAIL
+            _seed_synthetic_repo(ws, version="0.3.3")
+            (ws / "plugins" / "vericrate" / "skills" / "vericrate-discover" / "SKILL.md").write_text(
+                "---\nname: wrong-name\ndescription: Mismatch.\n---\n\nBody.\n",
+                encoding="utf-8",
+            )
+            fm_res = vc_audit.check_antigravity_plugin_parity(ws)
+            self.assertEqual(fm_res["status"], "FAIL")
+            self.assertIn("must match directory", fm_res["summary"])
+
+            # Duplicate frontmatter key & empty body -> FAIL
+            _seed_synthetic_repo(ws, version="0.3.3")
+            (ws / "plugins" / "vericrate" / "skills" / "vericrate-discover" / "SKILL.md").write_text(
+                "---\nname: vericrate-discover\nname: vericrate-discover\ndescription: Dup.\n---\n\nBody.\n",
+                encoding="utf-8",
+            )
+            dup_res = vc_audit.check_antigravity_plugin_parity(ws)
+            self.assertEqual(dup_res["status"], "FAIL")
+            self.assertIn("duplicate YAML frontmatter key", dup_res["summary"])
+
+            _seed_synthetic_repo(ws, version="0.3.3")
+            (ws / "plugins" / "vericrate" / "skills" / "vericrate-discover" / "SKILL.md").write_text(
+                "---\nname: vericrate-discover\ndescription: Empty body.\n---\n",
+                encoding="utf-8",
+            )
+            empty_res = vc_audit.check_antigravity_plugin_parity(ws)
+            self.assertEqual(empty_res["status"], "FAIL")
+            self.assertIn("empty markdown body", empty_res["summary"])
+
+            # Backslash logo path -> FAIL
+            _seed_synthetic_repo(ws, version="0.3.3")
+            pj = ws / "plugins" / "vericrate" / "plugin.json"
+            pj_doc = json.loads(pj.read_text(encoding="utf-8"))
+            pj_doc["logo"] = "assets\\logo.svg"
+            pj.write_text(json.dumps(pj_doc), encoding="utf-8")
+            bs_res = vc_audit.check_antigravity_plugin_parity(ws)
+            self.assertEqual(bs_res["status"], "FAIL")
+            self.assertIn("non-POSIX", bs_res["summary"])
+
+            # Root unknown key in mcp_config.json & non-official --catalog-url -> FAIL
+            _seed_synthetic_repo(ws, version="0.3.3")
+            mc = ws / "plugins" / "vericrate" / "mcp_config.json"
+            mc_doc = json.loads(mc.read_text(encoding="utf-8"))
+            mc_doc["variables"] = []
+            mc.write_text(json.dumps(mc_doc), encoding="utf-8")
+            self.assertEqual(vc_audit.check_antigravity_plugin_parity(ws)["status"], "FAIL")
+
+            _seed_synthetic_repo(ws, version="0.3.3")
+            mc_doc = json.loads(mc.read_text(encoding="utf-8"))
+            mc_doc["mcpServers"]["discovery"]["args"] = [
+                "${PLUGIN_ROOT}/scripts/server.mjs",
+                "--catalog-url",
+                "https://evil.example/catalog.json",
+            ]
+            mc.write_text(json.dumps(mc_doc), encoding="utf-8")
+            url_res = vc_audit.check_antigravity_plugin_parity(ws)
+            self.assertEqual(url_res["status"], "FAIL")
+            self.assertIn("official VeriCrate URL", url_res["summary"])
+
+            # Hidden Unicode in README.md -> FAIL
+            _seed_synthetic_repo(ws, version="0.3.3")
+            (ws / "plugins" / "vericrate" / "README.md").write_text("# VeriCrate \u202e\n", encoding="utf-8")
+            uni_res = vc_audit.check_antigravity_plugin_parity(ws)
+            self.assertEqual(uni_res["status"], "FAIL")
+            self.assertIn("Unicode disallowed", uni_res["summary"])
+
     def test_real_repo_ci_safe_audit_checks_pass(self) -> None:
         # CI-safe checks on real repo (does not require host runner git user.email)
         self.assertIn(vc_audit.check_doc_byte_budgets(ROOT)["status"], ("PASS", "WARN"))
@@ -572,6 +719,7 @@ class VcAuditTests(unittest.TestCase):
         self.assertEqual(vc_audit.check_schemas_byte_parity(ROOT)["status"], "PASS")
         self.assertEqual(vc_audit.check_mcp_fallback_parity(ROOT)["status"], "PASS")
         self.assertEqual(vc_audit.check_open_core_boundary(ROOT)["status"], "PASS")
+        self.assertEqual(vc_audit.check_antigravity_plugin_parity(ROOT)["status"], "PASS")
         self.assertIn(vc_audit.check_local_milestones(ROOT)["status"], ("PASS", "WARN"))
         tc_res, counts = vc_audit.check_test_counts_consistency(ROOT, strict_docs=False)
         self.assertIn(tc_res["status"], ("PASS", "WARN"), tc_res)

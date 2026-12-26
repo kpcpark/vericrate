@@ -14,6 +14,7 @@ import warnings
 import zipfile
 from datetime import date
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS_DIR = ROOT / "scripts"
@@ -711,6 +712,653 @@ class VcAuditTests(unittest.TestCase):
             uni_res = vc_audit.check_antigravity_plugin_parity(ws)
             self.assertEqual(uni_res["status"], "FAIL")
             self.assertIn("Unicode disallowed", uni_res["summary"])
+
+    def test_devto_draft_clean_public_passes_and_cli_standalone_mode(self) -> None:
+        pypi_tp_prose = "".join(["pypi", "-trusted-publishing"])
+        clean_md = (
+            "# VeriCrate v0.3.3 — Public Open-Core Technical Reply\n\n"
+            "VeriCrate separates verification into two separate gates under the MIT license:\n"
+            "Tier 0 Safety Gate in `packages/cli/vericrate_cli/pack_checker.py` and Tier 1/2 checks.\n"
+            "Built from scratch for https://vericrate.dev and https://vericrate.pages.dev.\n"
+            f"CI uses `pypa/gh-action-pypi-publish` with `{pypi_tp_prose}`, `npm_package_version`,\n"
+            "`npm_config_registry`, and discusses offline Ed25519 private key signing conceptually.\n"
+            "Pin actions via `kpcpark/vericrate@v0.3.3`, `vericrate@0.3.3`, `@vericrate/mcp@0.3.3`,\n"
+            "or pre-release `vericrate@0.3.4-rc.alpha`.\n"
+            "Public API links: https://api.github.com/users/kpcpark, https://vericrate.dev/home/guide,\n"
+            "and https://vericrate.dev:443/home/guide.\n"
+            "Antigravity mounts: `.agents/skills/<slug>/SKILL.md`, `.agents/skills/zero-error-financial-reconciler/SKILL.md`,\n"
+            "`.agents/skills/agent-skill-security-auditor/`, `.agents/skills/agent-skill-security-auditor/verify.py`,\n"
+            "`.agents/skills/agent-skill-security-auditor/manifest.json`,\n"
+            "`.agents/skills/agent-skill-security-auditor/examples/pass_skill.json`,\n"
+            "`.agents/skills/palomar-submission-preflight/examples/pass_palomar_repo/Challenge.lean`,\n"
+            "and sentence-ending .agents/skills/zero-error-financial-reconciler/SKILL.md.\n"
+            "Git noreply example: `362097895+kpcpark@users.noreply.github.com`.\n\n"
+            "```html\n"
+            "<!-- HTML comment inside backtick fence is allowed -->\n"
+            "```\n\n"
+            "~~~markdown\n"
+            "```\n"
+            "<!-- HTML comment inside tilde fence with nested backticks is allowed -->\n"
+            "```\n"
+            "~~~\n\n"
+            "````markdown\n"
+            "```html\n"
+            "<!-- HTML comment inside 4-backtick fence is allowed -->\n"
+            "```\n"
+            "````\n"
+        )
+        with tempfile.TemporaryDirectory() as ws_tmp, tempfile.TemporaryDirectory() as ext_tmp:
+            ws = Path(ws_tmp)
+            # External path outside repo (like scratch/) with single leading UTF-8 BOM
+            ext_draft = Path(ext_tmp) / "clean-reply.md"
+            ext_draft.write_bytes(b"\xef\xbb\xbf" + clean_md.encode("utf-8"))
+
+            res = vc_audit.check_devto_draft(ws, ext_draft)
+            self.assertEqual(res["status"], "PASS", res)
+            self.assertEqual(res["details"]["violation_count"], 0)
+
+            # Standalone CLI against real ROOT is CI-safe (decoupled from check_git_hygiene)
+            buf = io.StringIO()
+            old_stdout = sys.stdout
+            try:
+                sys.stdout = buf
+                rc = vc_audit.main(["--root", str(ROOT), "--check-devto-draft", str(ext_draft), "--json"])
+            finally:
+                sys.stdout = old_stdout
+            self.assertEqual(rc, 0, buf.getvalue())
+            parsed = json.loads(buf.getvalue())
+            self.assertTrue(parsed["ok"])
+            self.assertEqual(len(parsed["checks"]), 1)
+            self.assertEqual(parsed["checks"][0]["name"], "devto_draft_audit")
+
+            # Standalone non-JSON mode uses dedicated DEV.to Draft Audit header
+            tbl_buf = io.StringIO()
+            old_stdout = sys.stdout
+            try:
+                sys.stdout = tbl_buf
+                rc_tbl = vc_audit.main(["--root", str(ROOT), "--check-devto-draft", str(ext_draft)])
+            finally:
+                sys.stdout = old_stdout
+            self.assertEqual(rc_tbl, 0, tbl_buf.getvalue())
+            self.assertIn("VeriCrate DEV.to Draft Audit", tbl_buf.getvalue())
+
+            # Standalone non-JSON FAIL renders ALL violations (>5) below summary line
+            many_bad = Path(ext_tmp) / "many-violations.md"
+            many_bad.write_text(
+                "# Bad Draft\n"
+                "1. polar.sh\n"
+                "2. paddle.com\n"
+                "3. lemonsqueezy.com\n"
+                "4. checkout_url\n"
+                "5. gate.vericrate.dev\n"
+                "6. PHASE0_BLUEPRINT\n"
+                "7. PHASE1A_DISTRIBUTION\n",
+                encoding="utf-8",
+            )
+            fail_tbl_buf = io.StringIO()
+            old_stdout = sys.stdout
+            try:
+                sys.stdout = fail_tbl_buf
+                rc_many = vc_audit.main(["--root", str(ws), "--check-devto-draft", str(many_bad)])
+            finally:
+                sys.stdout = old_stdout
+            self.assertEqual(rc_many, 1)
+            fail_tbl = fail_tbl_buf.getvalue()
+            self.assertIn("VeriCrate DEV.to Draft Audit", fail_tbl)
+            self.assertIn("(+2 more)", fail_tbl)
+            self.assertIn("6. [nonpublic_term] line 7: forbidden non-public/internal term (PHASE0_BLUEPRINT)", fail_tbl)
+            self.assertIn("7. [nonpublic_term] line 8: forbidden non-public/internal term (PHASE1A_DISTRIBUTION)", fail_tbl)
+
+            # Mutual exclusion with repo-audit-only flags fails closed via parser.error (exit 2)
+            for bad_args in (
+                ["--check-devto-draft", str(ext_draft), "--expected-version", "0.3.3"],
+                ["--check-devto-draft", str(ext_draft), "--strict-docs"],
+                ["--check-devto-draft", str(ext_draft), "--tmp-warn-mb", "5"],
+                ["--check-devto-draft", str(ext_draft), "--prune-tmp"],
+                ["--check-devto-draft", str(ext_draft), "--verify-archives", str(ws)],
+                ["--check-devto-draft", str(ext_draft), "--check-launch-kit", str(ext_draft)],
+            ):
+                err_buf = io.StringIO()
+                old_stderr = sys.stderr
+                try:
+                    sys.stderr = err_buf
+                    with self.assertRaises(SystemExit) as ctx:
+                        vc_audit.main(bad_args)
+                finally:
+                    sys.stderr = old_stderr
+                self.assertEqual(ctx.exception.code, 2, bad_args)
+
+    def test_devto_draft_file_safety_rejections(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp) / "repo"
+            ws.mkdir()
+            ext = Path(tmp) / "ext"
+            ext.mkdir()
+
+            # Missing file (must fail closed without echoing local absolute directory path)
+            missing_dir = ext / "secret_user_dir"
+            missing_res = vc_audit.check_devto_draft(ws, missing_dir / "missing.md")
+            self.assertEqual(missing_res["status"], "FAIL")
+            self.assertNotIn("secret_user_dir", json.dumps(missing_res))
+            self.assertNotIn(str(ext), missing_res["summary"])
+
+            # Non-existent --root and file --root must fail closed (exit 1) without echoing local paths
+            valid_draft = ext / "valid.md"
+            valid_draft.write_text("# Clean public draft\n", encoding="utf-8")
+            missing_root = ext / "secret_missing_root"
+            file_root = ext / "secret_file_root.txt"
+            file_root.write_text("not a dir\n", encoding="utf-8")
+            for bad_root, leak_token in (
+                (missing_root, "secret_missing_root"),
+                (file_root, "secret_file_root"),
+            ):
+                root_buf = io.StringIO()
+                old_stdout = sys.stdout
+                try:
+                    sys.stdout = root_buf
+                    rc_root = vc_audit.main(["--root", str(bad_root), "--check-devto-draft", str(valid_draft), "--json"])
+                finally:
+                    sys.stdout = old_stdout
+                self.assertEqual(rc_root, 1, root_buf.getvalue())
+                out_str = root_buf.getvalue()
+                self.assertNotIn(leak_token, out_str)
+                self.assertNotIn(str(ext), out_str)
+                self.assertEqual(json.loads(out_str)["checks"][0]["status"], "FAIL")
+
+                # Non-JSON table mode on file-safety error (details.error, no violations list)
+                tbl_root_buf = io.StringIO()
+                old_stdout = sys.stdout
+                try:
+                    sys.stdout = tbl_root_buf
+                    rc_tbl_root = vc_audit.main(["--root", str(bad_root), "--check-devto-draft", str(valid_draft)])
+                finally:
+                    sys.stdout = old_stdout
+                self.assertEqual(rc_tbl_root, 1, tbl_root_buf.getvalue())
+                tbl_out = tbl_root_buf.getvalue()
+                self.assertIn("VeriCrate DEV.to Draft Audit", tbl_out)
+                self.assertIn("Repository root does not exist or is not a directory", tbl_out)
+                self.assertNotIn(leak_token, tbl_out)
+                self.assertNotIn(str(ext), tbl_out)
+
+            # NUL byte in draft_path fails closed cleanly without leaking raw NUL into JSON details
+            nul_path_res = vc_audit.check_devto_draft(ws, ext / "secret_user_dir" / "bad\x00draft.md")
+            self.assertEqual(nul_path_res["status"], "FAIL")
+            nul_path_json = json.dumps(nul_path_res)
+            self.assertNotIn("\\u0000", nul_path_json)
+            self.assertNotIn("secret_user_dir", nul_path_json)
+
+            # Directory (non-regular)
+            self.assertEqual(vc_audit.check_devto_draft(ws, ext)["status"], "FAIL")
+
+            # Empty / whitespace-only
+            empty_p = ext / "empty.md"
+            empty_p.write_text("   \n\t\n", encoding="utf-8")
+            self.assertEqual(vc_audit.check_devto_draft(ws, empty_p)["status"], "FAIL")
+
+            # > 512 KiB
+            big_p = ext / "oversized.md"
+            big_p.write_bytes(b"a" * (vc_audit.MAX_DEVTO_DRAFT_BYTES + 1))
+            self.assertEqual(vc_audit.check_devto_draft(ws, big_p)["status"], "FAIL")
+
+            # NUL byte
+            nul_p = ext / "nul.md"
+            nul_p.write_bytes(b"Valid heading\n\x00hidden\n")
+            self.assertEqual(vc_audit.check_devto_draft(ws, nul_p)["status"], "FAIL")
+
+            # Invalid UTF-8
+            bad_utf8 = ext / "bad-utf8.md"
+            bad_utf8.write_bytes(b"\xff\xfeinvalid")
+            self.assertEqual(vc_audit.check_devto_draft(ws, bad_utf8)["status"], "FAIL")
+
+            # Double leading UTF-8 BOM -> second BOM caught as U+FEFF hidden Unicode
+            dbl_bom = ext / "double-bom.md"
+            dbl_bom.write_bytes(b"\xef\xbb\xbf\xef\xbb\xbfHello public post\n")
+            dbl_res = vc_audit.check_devto_draft(ws, dbl_bom)
+            self.assertEqual(dbl_res["status"], "FAIL")
+            self.assertIn("U+FEFF", dbl_res["summary"])
+
+            # Symlink / NTFS junction ancestor (direct and lexical linkdir/../real.md)
+            real_dir = ext / "real-dir"
+            real_dir.mkdir()
+            real_file = real_dir / "draft.md"
+            real_file.write_text("# Clean Draft\n", encoding="utf-8")
+            sibling_file = ext / "sibling.md"
+            sibling_file.write_text("# Clean Sibling\n", encoding="utf-8")
+            link_dir = ext / "link-dir"
+            linked = False
+            if os.name == "nt":
+                proc = subprocess.run(
+                    ["cmd", "/c", "mklink", "/J", str(link_dir), str(real_dir)],
+                    capture_output=True,
+                    check=False,
+                )
+                linked = proc.returncode == 0
+            else:
+                try:
+                    os.symlink(real_dir, link_dir)
+                    linked = True
+                except OSError:
+                    linked = False
+            if linked:
+                self.assertEqual(vc_audit.check_devto_draft(ws, link_dir / "draft.md")["status"], "FAIL")
+                # Lexical traversal through link_dir/../sibling.md must also fail closed
+                self.assertEqual(vc_audit.check_devto_draft(ws, link_dir / ".." / "sibling.md")["status"], "FAIL")
+                # Symlink/junction --root must also fail closed without echoing local path
+                junc_buf = io.StringIO()
+                old_stdout = sys.stdout
+                try:
+                    sys.stdout = junc_buf
+                    rc_junc = vc_audit.main(["--root", str(link_dir), "--check-devto-draft", str(real_file), "--json"])
+                finally:
+                    sys.stdout = old_stdout
+                self.assertEqual(rc_junc, 1, junc_buf.getvalue())
+                self.assertNotIn("link-dir", junc_buf.getvalue())
+
+            # Direct file symlink (always runs on Linux CI; runs on Windows when privilege permits)
+            link_file = ext / "link-draft.md"
+            try:
+                os.symlink(real_file, link_file)
+                file_linked = True
+            except OSError:
+                file_linked = False
+            if file_linked:
+                self.assertEqual(vc_audit.check_devto_draft(ws, link_file)["status"], "FAIL")
+
+            # Deterministic mocked verification of file-symlink, TOCTOU (st_dev, st_ino), & non-regular fstat
+            orig_is_symlink = Path.is_symlink
+
+            def _fake_leaf_symlink(path_obj: Path) -> bool:
+                return path_obj.name == real_file.name or orig_is_symlink(path_obj)
+
+            with mock.patch.object(Path, "is_symlink", _fake_leaf_symlink):
+                self.assertEqual(vc_audit.check_devto_draft(ws, real_file)["status"], "FAIL")
+
+            real_st = os.lstat(real_file)
+            fake_lstat = mock.MagicMock(
+                st_mode=stat.S_IFREG | 0o644,
+                st_size=real_st.st_size,
+                st_dev=100,
+                st_ino=1001,
+                st_file_attributes=0,
+                st_reparse_tag=0,
+            )
+            fake_fstat_toctou = mock.MagicMock(
+                st_mode=stat.S_IFREG | 0o644,
+                st_size=real_st.st_size,
+                st_dev=100,
+                st_ino=2002,
+            )
+            orig_lstat = os.lstat
+
+            def _lstat_target_override(p: object) -> object:
+                if Path(str(p)) == real_file:
+                    return fake_lstat
+                return orig_lstat(p)
+
+            with mock.patch("os.lstat", side_effect=_lstat_target_override), mock.patch(
+                "os.fstat", return_value=fake_fstat_toctou
+            ):
+                toctou_res = vc_audit.check_devto_draft(ws, real_file)
+                self.assertEqual(toctou_res["status"], "FAIL")
+                self.assertIn("TOCTOU", toctou_res["summary"])
+
+            # Zero-to-nonzero inode transition must also be caught by (st.st_ino or fst.st_ino)
+            fake_lstat_zero_ino = mock.MagicMock(
+                st_mode=stat.S_IFREG | 0o644,
+                st_size=real_st.st_size,
+                st_dev=100,
+                st_ino=0,
+                st_file_attributes=0,
+                st_reparse_tag=0,
+            )
+
+            def _lstat_zero_ino_override(p: object) -> object:
+                if Path(str(p)) == real_file:
+                    return fake_lstat_zero_ino
+                return orig_lstat(p)
+
+            with mock.patch("os.lstat", side_effect=_lstat_zero_ino_override), mock.patch(
+                "os.fstat", return_value=fake_fstat_toctou
+            ):
+                zero_toctou_res = vc_audit.check_devto_draft(ws, real_file)
+                self.assertEqual(zero_toctou_res["status"], "FAIL")
+                self.assertIn("TOCTOU", zero_toctou_res["summary"])
+
+            fake_fstat_nonreg = mock.MagicMock(
+                st_mode=stat.S_IFIFO | 0o600,
+                st_size=0,
+                st_dev=100,
+                st_ino=1001,
+            )
+            with mock.patch("os.lstat", side_effect=_lstat_target_override), mock.patch(
+                "os.fstat", return_value=fake_fstat_nonreg
+            ):
+                nonreg_res = vc_audit.check_devto_draft(ws, real_file)
+                self.assertEqual(nonreg_res["status"], "FAIL")
+                self.assertIn("not a regular file", nonreg_res["summary"])
+
+    def test_devto_draft_category_a_blocklist_and_shared_loader(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp) / "repo"
+            ws.mkdir()
+            draft = Path(tmp) / "draft.md"
+            marker = "SYNTHETIC_DEVTO_SECRET_TERM_7741"
+            draft.write_text(f"# Public post\n\n```text\n{marker.lower()}\n```\n", encoding="utf-8")
+
+            # Absent blocklist -> skipped -> PASS
+            self.assertEqual(vc_audit.check_devto_draft(ws, draft)["status"], "PASS")
+
+            bl_path = ws / ".agents" / "local" / "blocklist.json"
+            bl_path.parent.mkdir(parents=True, exist_ok=True)
+
+            # Corrupt JSON -> fail-closed
+            bl_path.write_text("{not valid json", encoding="utf-8")
+            self.assertEqual(vc_audit.check_devto_draft(ws, draft)["status"], "FAIL")
+
+            # Non-string entry in caseInsensitiveTerms -> fail-closed for BOTH check_local_blocklist and check_devto_draft
+            bl_path.write_text(json.dumps({"caseInsensitiveTerms": ["valid", 123]}), encoding="utf-8")
+            self.assertEqual(vc_audit.check_local_blocklist(ws)["status"], "FAIL")
+            self.assertEqual(vc_audit.check_devto_draft(ws, draft)["status"], "FAIL")
+
+            # Valid blocklist hit inside fenced code block -> FAIL without echoing raw term
+            bl_path.write_text(json.dumps({"caseInsensitiveTerms": [marker]}), encoding="utf-8")
+            hit_res = vc_audit.check_devto_draft(ws, draft)
+            self.assertEqual(hit_res["status"], "FAIL")
+            serialized = json.dumps(hit_res)
+            self.assertNotIn(marker.lower(), serialized.lower())
+            self.assertIn("entry #1", serialized)
+            self.assertIn("line 4", serialized)
+
+            # Multi-line blocklist match reports accurate start line (not hardcoded line 1)
+            ml_draft = Path(tmp) / "ml_draft.md"
+            ml_draft.write_text("# Heading\n\nIntro line\nsecret_part_a\nsecret_part_b\n", encoding="utf-8")
+            bl_path.write_text(json.dumps({"caseInsensitiveTerms": ["secret_part_a\nsecret_part_b"]}), encoding="utf-8")
+            ml_res = vc_audit.check_devto_draft(ws, ml_draft)
+            self.assertEqual(ml_res["status"], "FAIL")
+            self.assertIn("line 4", ml_res["summary"])
+
+            # Non-link Windows cloud reparse point on .agents/local must NOT false-fail _load_local_blocklist
+            bl_path.write_text(json.dumps({"caseInsensitiveTerms": []}), encoding="utf-8")
+            reparse_flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+            cloud_st = mock.MagicMock(
+                st_mode=stat.S_IFDIR | 0o755,
+                st_file_attributes=reparse_flag,
+                st_reparse_tag=0x9000001A,  # IO_REPARSE_TAG_CLOUD (not symlink/junction)
+            )
+            orig_lstat_bl = os.lstat
+
+            def _lstat_cloud_local(p: object) -> object:
+                if Path(str(p)) == bl_path.parent:
+                    return cloud_st
+                return orig_lstat_bl(p)
+
+            with mock.patch("os.lstat", side_effect=_lstat_cloud_local):
+                present, terms, err = vc_audit._load_local_blocklist(ws)
+                self.assertTrue(present)
+                self.assertEqual(terms, [])
+                self.assertIsNone(err)
+
+            # Non-directory .agents/local ancestor must fail closed (never silently skip blocklist)
+            ws_file_anc = Path(tmp) / "repo_file_anc"
+            (ws_file_anc / ".agents").mkdir(parents=True)
+            (ws_file_anc / ".agents" / "local").write_text("not a directory", encoding="utf-8")
+            anc_present, _, anc_err = vc_audit._load_local_blocklist(ws_file_anc)
+            self.assertTrue(anc_present)
+            self.assertIsNotNone(anc_err)
+            self.assertEqual(vc_audit.check_devto_draft(ws_file_anc, draft)["status"], "FAIL")
+
+            # PermissionError on blocklist.json must fail closed (never silently skip via Path.exists())
+            def _lstat_perm_err(p: object) -> object:
+                if Path(str(p)) == bl_path:
+                    raise PermissionError(13, "Permission denied")
+                return orig_lstat_bl(p)
+
+            with mock.patch("os.lstat", side_effect=_lstat_perm_err):
+                perm_present, _, perm_err = vc_audit._load_local_blocklist(ws)
+                self.assertTrue(perm_present)
+                self.assertIsNotNone(perm_err)
+                self.assertEqual(vc_audit.check_devto_draft(ws, draft)["status"], "FAIL")
+
+            # _load_local_blocklist TOCTOU detection (zero-to-nonzero and nonzero-to-zero inodes)
+            real_bl_st = os.lstat(bl_path)
+            for l_ino, f_ino in ((0, 2002), (1001, 0)):
+                fake_bl_lstat = mock.MagicMock(
+                    st_mode=stat.S_IFREG | 0o644,
+                    st_size=real_bl_st.st_size,
+                    st_dev=100,
+                    st_ino=l_ino,
+                    st_file_attributes=0,
+                    st_reparse_tag=0,
+                )
+                fake_bl_fstat = mock.MagicMock(
+                    st_mode=stat.S_IFREG | 0o644,
+                    st_size=real_bl_st.st_size,
+                    st_dev=100,
+                    st_ino=f_ino,
+                )
+
+                def _lstat_bl_toctou(p: object, _fl: object = fake_bl_lstat) -> object:
+                    if Path(str(p)) == bl_path:
+                        return _fl
+                    return orig_lstat_bl(p)
+
+                with mock.patch("os.lstat", side_effect=_lstat_bl_toctou), mock.patch(
+                    "os.fstat", return_value=fake_bl_fstat
+                ):
+                    t_present, _, t_err = vc_audit._load_local_blocklist(ws)
+                    self.assertTrue(t_present)
+                    self.assertIsNotNone(t_err)
+                    self.assertIn("changed during open", t_err)
+
+            # Symlink/junction on .agents/local ancestor -> fail-closed
+            ws_link = Path(tmp) / "repo_link"
+            (ws_link / ".agents").mkdir(parents=True)
+            ext_local = Path(tmp) / "ext_local"
+            ext_local.mkdir()
+            (ext_local / "blocklist.json").write_text(json.dumps({"caseInsensitiveTerms": []}), encoding="utf-8")
+            local_link = ws_link / ".agents" / "local"
+            bl_linked = False
+            if os.name == "nt":
+                proc = subprocess.run(
+                    ["cmd", "/c", "mklink", "/J", str(local_link), str(ext_local)],
+                    capture_output=True,
+                    check=False,
+                )
+                bl_linked = proc.returncode == 0
+            else:
+                try:
+                    os.symlink(ext_local, local_link)
+                    bl_linked = True
+                except OSError:
+                    bl_linked = False
+            if bl_linked:
+                self.assertEqual(vc_audit.check_devto_draft(ws_link, draft)["status"], "FAIL")
+                self.assertEqual(vc_audit.check_local_blocklist(ws_link)["status"], "FAIL")
+
+    def test_devto_draft_category_b_paths_emails_and_tokens(self) -> None:
+        # Dynamically assemble synthetic tokens & PEM headers for vericrate_guard.mjs Rule (a) compliance
+        tok_cases = [
+            ("ghp_", "".join(["ghp", "_", "AbCdEfGh123456"])),
+            ("github_pat_", "".join(["github", "_pat_", "11AAbbCCddEEffGG"])),
+            ("npm_", "".join(["npm", "_", "AbCdEfGhIjKlMnOp"])),
+            ("pypi-AgE", "".join(["pypi", "-", "AgEIcHlwaS5vcmcTEST"])),
+            ("pypi-long", "".join(["pypi", "-", "AbCdEfGhIjKlMnOpQr"])),
+            ("polar_oat_", "".join(["polar", "_oat_", "synthetic123"])),
+            ("polar_whs_", "".join(["polar", "_whs_", "synthetic123456"])),
+            ("whsec_", "".join(["whsec", "_", "AbCdEfGhIjKlMnOp"])),
+            ("vc1.", "".join(["vc1", ".", "abcdefghij12", ".", "0123456789abcdef"])),
+            ("sk-proj-", "".join(["sk", "-proj-", "AbCdEfGh123456"])),
+            ("sk-ant-", "".join(["sk", "-ant-", "api03-AbCdEf1234"])),
+            ("AIza", "".join(["AI", "za", "SyA1234567890abcdef"])),
+            ("PEM header", "".join(["-----BEGIN ", "RSA ", "PRIVATE ", "KEY-----"])),
+        ]
+        path_and_email_cases = [
+            "Path leak: C:\\Users\\alice\\vericrate\\file.py",
+            "Path leak: d:/users/bob/work",
+            "Unix leak: /Users/alice/dev",
+            "Linux leak: /home/bob/src",
+            "PATH=/usr/bin:/home/bob/bin",
+            "cwd:/Users/alice/repo",
+            "URI leak: file:///C:/repo/test.md",
+            "URI leak: file://localhost/etc/passwd",
+            "Personal email: alice@gmail.com",
+            "Numeric-domain email: user@1.2.com",
+            "Version-like domain email: user@v1.2.org",
+            "Commercial email: licenses@vericrate.dev",
+            "Blanket example email: test@example.com",
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp) / "repo"
+            ws.mkdir()
+            draft = Path(tmp) / "bad.md"
+
+            for label, tok in tok_cases:
+                draft.write_text(f"# Post\n\n```text\n{tok}\n```\n", encoding="utf-8")
+                res = vc_audit.check_devto_draft(ws, draft)
+                self.assertEqual(res["status"], "FAIL", f"{label} should fail: {res}")
+                self.assertNotIn(tok, json.dumps(res), f"Raw token leaked for {label}")
+
+            for sample in path_and_email_cases:
+                draft.write_text(f"# Post\n\n```text\n{sample}\n```\n", encoding="utf-8")
+                res = vc_audit.check_devto_draft(ws, draft)
+                self.assertEqual(res["status"], "FAIL", f"{sample!r} should fail: {res}")
+                if "@" in sample:
+                    addr = sample.split()[-1]
+                    self.assertNotIn(addr, json.dumps(res), "Personal email must not be echoed")
+
+    def test_devto_draft_category_c_nonpublic_and_internal_terms(self) -> None:
+        samples = [
+            "Checkout at polar.sh",
+            "Direct link buy.polar.sh/checkout",
+            "Billing via paddle.com",
+            "Store at lemonsqueezy.com",
+            "Buy our paid pack today",
+            "Launch paid\npacks soon",
+            "Buy our paid-pack release",
+            "Tag mor-paid workflow",
+            "Field checkout_url in JSON",
+            "Worker at gate.vericrate.dev",
+            "Legacy vericrate-gate worker",
+            "Call the license\ngate API",
+            "Multiple license gates configured",
+            "Call the license-gate worker",
+            "Pass --license-token flag",
+            "Env var VERICRATE_LICENSE_TOKEN is internal",
+            "New bundle\nlicensing tier",
+            "Enable bundle-licensing mode",
+            "Our private\nhosting repo",
+            "Check private-hosting repo",
+            "Managed in private\nops docs",
+            "Check private-ops playbook",
+            "Draft from LAUNCH_KIT notes",
+            "See PHASE0_BLUEPRINT notes",
+            "See PHASE1A_DISTRIBUTION plan",
+            "See PHASE1B_MONETIZATION plan",
+            "Bare dir .agents/",
+            "Config under .agents/hooks.json",
+            "Local blocklist .agents/local/blocklist.json",
+            "Internal ref .agents/refs/session-and-release-ops.md",
+            "Bare skills dir .agents/skills/",
+            "Internal skill .agents/skills/vc-ops-check/SKILL.md",
+            "Uppercase internal skill .AGENTS/SKILLS/VC-OPS-CHECK/SKILL.md",
+            "Traversal .agents/skills/my-pack/../../local/blocklist.json",
+            "Backslash traversal .agents\\skills\\my-pack\\..\\..\\local\\blocklist.json",
+            "Arbitrary file .agents/skills/my-pack/secret.env",
+            "Examples traversal .agents/skills/my-pack/examples/..",
+            "Examples dotfile .agents/skills/my-pack/examples/.env",
+            "Examples env file .agents/skills/my-pack/examples/secret" + "." + "env",
+            "Examples pem file .agents/skills/my-pack/examples/prod" + "." + "pem",
+            "Examples key file .agents/skills/my-pack/examples/signing" + "." + "key",
+            "Examples p12 file .agents/skills/my-pack/examples/cert" + "." + "p12",
+            "Examples gated bundle .agents/skills/my-pack/examples/pro-bundle.json",
+            "Examples gated bundle sentence .agents/skills/my-pack/examples/pro-bundle.json.",
+            "Examples latest .agents/skills/my-pack/examples/latest.json",
+            "Examples latest sentence .agents/skills/my-pack/examples/latest.json.",
+            "Examples shell script .agents/skills/my-pack/examples/run.sh",
+            "Examples ps1 script .agents/skills/my-pack/examples/run.ps1",
+            "Examples bak file .agents/skills/my-pack/examples/pass_skill.json.bak",
+            "Suffixed file .agents/skills/my-pack/SKILL.md.bak",
+            "Run vc-sentinel audit",
+            "Run vc-verifier check",
+            "Run vc-ops-check sweep",
+            "Follow vc-release-sync steps",
+            "Guard script vericrate_guard.mjs",
+            "Upload via browser_sandbox/uploads",
+            "Temp file in /scratch/reply.md",
+            "Nested path nested/example/scratch/reply.md",
+            "Windows nested path work\\scratch\\draft.md",
+        ]
+        allowed_antigravity_paths = [
+            "Mount `.agents/skills/<slug>/SKILL.md` cleanly.",
+            "Mount `.agents/skills/zero-error-financial-reconciler/SKILL.md` cleanly.",
+            "Directory `.agents/skills/agent-skill-security-auditor/` is public.",
+            "Run `python3 .agents/skills/agent-skill-security-auditor/verify.py --self-test`.",
+            "Inspect `.agents/skills/agent-skill-security-auditor/manifest.json`.",
+            "See `.agents/skills/agent-skill-security-auditor/examples/pass_skill.json`.",
+            "See .agents/skills/palomar-submission-preflight/examples/pass_palomar_repo/Challenge.lean.",
+            "See `.agents/skills/palomar-submission-preflight/examples/pass_palomar_repo/lean-toolchain`.",
+            "See `.agents/skills/palomar-submission-preflight/examples/pass_palomar_repo/`.",
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp) / "repo"
+            ws.mkdir()
+            draft = Path(tmp) / "term.md"
+            for sample in samples:
+                # Verify detection both in prose and inside fenced code blocks
+                draft.write_text(f"# Public post\n\n```text\n{sample}\n```\n", encoding="utf-8")
+                res = vc_audit.check_devto_draft(ws, draft)
+                self.assertEqual(res["status"], "FAIL", f"Expected FAIL for {sample!r}, got {res}")
+
+            for ok_sample in allowed_antigravity_paths:
+                draft.write_text(f"# Public post\n\n{ok_sample}\n", encoding="utf-8")
+                res = vc_audit.check_devto_draft(ws, draft)
+                self.assertEqual(res["status"], "PASS", f"Expected PASS for {ok_sample!r}, got {res}")
+
+    def test_devto_draft_category_d_unicode_and_commonmark_html_comments(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp) / "repo"
+            ws.mkdir()
+            draft = Path(tmp) / "unicode_html.md"
+
+            # Hidden Unicode (Bidi, Tag Block, Variation Selector, mid-file FEFF) inside code fence
+            for codepoint, expected_hex in (
+                ("\u202e", "U+202E"),
+                ("\U000e0041", "U+E0041"),
+                ("\ufe0f", "U+FE0F"),
+                ("\ufeff", "U+FEFF"),
+            ):
+                draft.write_text(f"# Post\n\n```\nhello{codepoint}world\n```\n", encoding="utf-8")
+                res = vc_audit.check_devto_draft(ws, draft)
+                self.assertEqual(res["status"], "FAIL", f"Expected FAIL for {expected_hex}")
+                self.assertIn(expected_hex, res["summary"])
+                self.assertIn("line 4", res["summary"])
+
+            # HTML comment outside fenced code block -> FAIL
+            draft.write_text("# Post\n\n<!-- internal audit note -->\n", encoding="utf-8")
+            self.assertEqual(vc_audit.check_devto_draft(ws, draft)["status"], "FAIL")
+
+            # Inline triple-backtick on prose line cannot hide HTML comment -> FAIL
+            draft.write_text("# Post\n\n```inline``` <!-- hidden note -->\n", encoding="utf-8")
+            self.assertEqual(vc_audit.check_devto_draft(ws, draft)["status"], "FAIL")
+
+            # HTML comment in fence info string -> FAIL
+            draft.write_text("# Post\n\n```html <!-- hidden note -->\n<p>hi</p>\n```\n", encoding="utf-8")
+            self.assertEqual(vc_audit.check_devto_draft(ws, draft)["status"], "FAIL")
+
+            # Unclosed fenced code block at EOF -> FAIL-CLOSED & CLI returns exit 1
+            draft.write_text("# Post\n\n```text\nnever closed\n", encoding="utf-8")
+            unclosed_res = vc_audit.check_devto_draft(ws, draft)
+            self.assertEqual(unclosed_res["status"], "FAIL")
+            self.assertIn("unclosed fenced code block opened at line 3", unclosed_res["summary"])
+
+            buf = io.StringIO()
+            old_stdout = sys.stdout
+            try:
+                sys.stdout = buf
+                rc = vc_audit.main(["--root", str(ws), "--check-devto-draft", str(draft)])
+            finally:
+                sys.stdout = old_stdout
+            self.assertEqual(rc, 1)
 
     def test_real_repo_ci_safe_audit_checks_pass(self) -> None:
         # CI-safe checks on real repo (does not require host runner git user.email)

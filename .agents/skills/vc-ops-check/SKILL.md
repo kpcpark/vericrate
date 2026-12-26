@@ -27,9 +27,9 @@ Use this read-only runbook whenever the user says **"운영 점검해 줘"** (or
 
 ---
 
-## Step 1 — Offline Governance, Due Milestones & Active Version (Surface ④)
+## Step 1 — Offline Governance, Due Milestones, Active Version & Unreleased Public Commits (Surface ④)
 
-Run `scripts/vc_audit.py --strict-docs --json` first (0-network, <2s) on Windows PowerShell 5.1 to check due `.agents/local/milestones.json` reminders (`local_milestones`), doc byte budgets, test-count alignment, open-core boundary, clean-room blocklist, and extract the current unified release version dynamically (`release_manifest_parity.details.version`):
+Run `scripts/vc_audit.py --strict-docs --json` first (0-network, <2s) on Windows PowerShell 5.1 to check due `.agents/local/milestones.json` reminders (`local_milestones`), doc byte budgets, test-count alignment, open-core boundary, clean-room blocklist, extract the current unified release version dynamically (`release_manifest_parity.details.version`), and count unreleased public commits since `v${ver}` (non-fatal `tag_missing` if the tag does not exist locally):
 
 ```powershell
 $auditRaw = uv run --no-project python scripts/vc_audit.py --strict-docs --json
@@ -40,9 +40,15 @@ $ms  = ($audit.checks | Where-Object { $_.name -eq "local_milestones" })
 Write-Output ("audit_ok={0} exit={1} version={2} pass={3} warn={4} fail={5}" -f $audit.ok, $auditExit, $ver, $audit.summary.pass, $audit.summary.warn, $audit.summary.fail)
 Write-Output ("milestones=[{0}] {1}" -f $ms.status, $ms.summary)
 if (-not $ver) { Write-Error "release_manifest_parity did not return a unified version; fix manifest parity before Step 2"; exit 1 }
+git rev-parse --verify -q "refs/tags/v${ver}" | Out-Null
+if ($LASTEXITCODE -eq 0) {
+    $rawCnt = (git rev-list --count "refs/tags/v${ver}..HEAD" -- packages/ packs/ registry/ schemas/ docs/ plugins/ action.yml 2>$null | Out-String).Trim()
+    if ($LASTEXITCODE -eq 0 -and $rawCnt -match '^\d+$') { $unreleasedPublic = $rawCnt } else { $unreleasedPublic = "git_error" }
+} else { $unreleasedPublic = "tag_missing" }
+Write-Output ("unreleased_public_commits={0} (since=v{1})" -f $unreleasedPublic, $ver)
 ```
 
-- Always surface any `WARN` or `FAIL` check — especially `local_milestones` due entries — in the final report.
+- Always surface any `WARN` or `FAIL` check — especially `local_milestones` due entries — and `unreleased_public_commits` (`미배포 공개 커밋 N건`, or `tag_missing` / `git_error`) in Surface ④. Whenever `unreleased_public_commits >= 1`, note it as a `vc-release-sync` release candidate (and post-release DEV.to update candidate).
 
 ---
 
@@ -73,7 +79,7 @@ Interpret the JSON output across three surfaces:
 
 ## Step 3 — Independent Read-Only DEV.to Comment & Nested Reply Check (Surface ②)
 
-Query public DEV.to article & comment endpoints via a standalone, bounded, zero-secret stdlib Python one-liner (`ProxyHandler({})`, explicit `User-Agent`, `Accept: application/vnd.forem.api-v1+json`, 512 KiB cap, 15s timeout). Traverse `children` recursively so nested replies are never missed, strip HTML tags, and cap previews to 160 chars:
+Query public DEV.to article & comment endpoints via a standalone, bounded, zero-secret stdlib Python one-liner (`ProxyHandler({})`, explicit `User-Agent`, `Accept: application/vnd.forem.api-v1+json`, 512 KiB cap, 15s timeout). Traverse `children` recursively with fail-closed type/depth checks (max depth 64), strip HTML tags, cap previews to 160 chars (never dumping raw `body_html`), and compute full-tree unreplied external leaves (`children == []` and `bool(author) and author.lower() != "kpcpark"`) so deleted tombstones never false-positive and older unreplied threads are never hidden by `latest[-5:]`:
 
 ```powershell
 @'
@@ -82,6 +88,7 @@ from html.parser import HTMLParser
 
 ARTICLE_IDS = (5361759, 5331738)
 MAX_BYTES = 512 * 1024
+MAX_DEPTH = 64
 HEADERS = {
     "User-Agent": "VeriCrate-Ops-Check/1.0 (+https://vericrate.dev)",
     "Accept": "application/vnd.forem.api-v1+json",
@@ -101,7 +108,17 @@ class _DevToSameHostRedirectHandler(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         resolved = urllib.parse.urljoin(req.full_url, newurl)
         parsed = urllib.parse.urlsplit(resolved)
-        if parsed.scheme.lower() != "https" or (parsed.hostname or "").lower() != "dev.to":
+        try:
+            port = parsed.port
+        except ValueError as exc:
+            raise urllib.error.URLError(f"Blocked invalid redirect port: {resolved}") from exc
+        if (
+            parsed.scheme.lower() != "https"
+            or (parsed.hostname or "").lower() != "dev.to"
+            or port not in (None, 443)
+            or parsed.username is not None
+            or parsed.password is not None
+        ):
             raise urllib.error.URLError(f"Blocked non-dev.to redirect: {resolved}")
         return super().redirect_request(req, fp, code, msg, headers, resolved)
 
@@ -113,12 +130,19 @@ def plain_preview(raw_html: str, limit: int = 160) -> str:
     return text if len(text) <= limit else text[: limit - 3].rstrip() + "..."
 
 def flatten_comments(nodes, depth=0):
-    out = []
+    if depth > MAX_DEPTH:
+        raise ValueError(f"Comment nesting exceeded max depth {MAX_DEPTH}")
     if not isinstance(nodes, list):
-        return out
+        raise ValueError(f"Expected list of comments at depth {depth}")
+    out = []
     for node in nodes:
         if not isinstance(node, dict):
-            continue
+            raise ValueError(f"Expected dict comment node at depth {depth}")
+        children = node.get("children")
+        if children is None:
+            children = []
+        elif not isinstance(children, list):
+            raise ValueError(f"Expected list or null for children at depth {depth}")
         user = node.get("user") if isinstance(node.get("user"), dict) else {}
         raw_id = str(node.get("id_code") or "")[:32]
         raw_author = " ".join(str(user.get("username") or "").split())[:64]
@@ -127,9 +151,10 @@ def flatten_comments(nodes, depth=0):
             "depth": depth,
             "author": raw_author or None,
             "created_at": node.get("created_at") if isinstance(node.get("created_at"), str) else None,
+            "is_leaf": len(children) == 0,
             "preview": plain_preview(node.get("body_html", "")),
         })
-        out.extend(flatten_comments(node.get("children") or [], depth + 1))
+        out.extend(flatten_comments(children, depth + 1))
     return out
 
 opener = urllib.request.build_opener(
@@ -150,14 +175,29 @@ for aid in ARTICLE_IDS:
     entry = {"article_id": aid, "status": "ok"}
     try:
         art = get_json(f"https://dev.to/api/articles/{aid}")
-        cmts = flatten_comments(get_json(f"https://dev.to/api/comments?a_id={aid}"))
+        if not isinstance(art, dict):
+            raise ValueError("Unexpected DEV.to article payload type")
+        raw_cmts = get_json(f"https://dev.to/api/comments?a_id={aid}")
+        if not isinstance(raw_cmts, list):
+            raise ValueError("Unexpected DEV.to comments payload type")
+        cmts = flatten_comments(raw_cmts)
         latest = sorted(cmts, key=lambda c: str(c.get("created_at") or ""))[-5:]
+        unreplied_leaves = sorted(
+            (
+                c
+                for c in cmts
+                if c["is_leaf"] and bool(c["author"]) and c["author"].lower() != "kpcpark"
+            ),
+            key=lambda c: str(c.get("created_at") or ""),
+        )
         entry.update({
             "title": art.get("title"),
             "url": art.get("url"),
             "api_comments_count": art.get("comments_count"),
             "reactions_count": art.get("public_reactions_count"),
             "tree_comment_count": len(cmts),
+            "unreplied_count": len(unreplied_leaves),
+            "unreplied_leaves": unreplied_leaves,
             "latest_comments": latest,
         })
     except urllib.error.HTTPError as exc:
@@ -189,8 +229,14 @@ Present the result as **one clean 5-row Markdown table** in Korean (followed onl
 | # | 점검 항목 | 상태 | 실측 수치 / 핵심 근거 | 필요 조치 |
 | :-: | :--- | :---: | :--- | :--- |
 | **①** | `/wanted`·제출 이슈 및 오픈 PR (`--check-inbox`) | `CLEAN / ACTION / RATE_LIMITED / ERROR` | 오픈 이슈 N건 (`wanted-pack` a / `pack-submission` b / `registry-spec-submission` c / 기타 d), 오픈 PR M건 (Draft k) | 없음 또는 트리아지 대상 번호 |
-| **②** | DEV.to 댓글 (`#5361759` · `#5331738`, 독립 절차) | `CLEAN / NEW / FALLBACK / ERROR` | `#5361759` 댓글 X건(반응 R) · `#5331738` 댓글 Y건(반응 R) *(중첩 대댓글 포함)* | 없음 또는 답글 검토 대상 |
+| **②** | DEV.to 댓글 (`#5361759` · `#5331738`, 독립 절차) | `CLEAN / NEW / FALLBACK / ERROR` | `#5361759` 댓글 X건(반응 R · 미답변 리프 U건) · `#5331738` 댓글 Y건(반응 R · 미답변 리프 V건) *(전체 트리 기준)* | 없음 또는 미답변 리프 답글 대상 |
 | **③** | 미등록 Lean 4 후보 (`--check-registry-candidates`) | `CLEAN / REVIEW / RATE_LIMITED / ERROR` | 활성 후보 N건 (등록 29개, 로컬 제외 규칙 적용 M건) | 없음 또는 라이선스/`check lean` 검토 |
-| **④** | 도래 마일스톤 & 거버넌스 (`vc_audit.py --strict-docs`) | `PASS / WARN / FAIL` | `PASS=p WARN=w FAIL=f`, 도래 마일스톤 N건, 테스트 수 일치 | 없음 또는 도래 마일스톤 처리 |
+| **④** | 도래 마일스톤 & 거버넌스 (`vc_audit.py --strict-docs`) | `PASS / WARN / FAIL` | `PASS=p WARN=w FAIL=f`, 도래 마일스톤 N건, 테스트 수 일치, `미배포 공개 커밋 K건` *(since `vX.Y.Z`, 태그 부재 시 `tag_missing`)* | 없음 또는 도래 마일스톤·`vc-release-sync` (및 릴리스 후 DEV.to 갱신) 후보 |
 | **⑤** | 웹·게이트 듀얼 도메인 헬스 (`vericrate.dev` · `gate.vericrate.dev`) | `LIVE / PENDING / FAIL` | `vericrate.dev` & `pages.dev` HTTP 200 비-301 (`engine_version`, 부분집합 패리티, `og-card` 1200×630) + 양쪽 Gate `/health` 200 | 없음 또는 장애/동기화 조치 |
 ```
+
+### Surface ② `NEW` 고정 후속 흐름 & 전체 정상(`All-Clean`) 마감 규칙
+
+- **Surface ② `NEW` 판정 기준:** 점검 대상 글 중 어느 하나라도 `unreplied_count >= 1`(전체 트리 기준 합계 `>= 1`)이면 상태를 반드시 **`NEW`**로 표기한다(`CLEAN`은 모든 점검 글이 `status == "ok"`이고 합계 `unreplied_count == 0`일 때만 허용).
+- **Surface ② `NEW` 시 고정 후속 프롬프트 (1세션 종결 · 방식 ①):** 후속 `[다음 단계 안내]`의 `시작 프롬프트`는 반드시 **"대상 댓글의 주장을 저장소 코드·문서와 대조 → `scratch/` 영문 답글 초안 작성 → 1차 기계식 감사(`scripts/vc_audit.py --check-devto-draft <draft>`) + 2차 읽기 전용 감사(`vc-sentinel`) 모두 `PASS` → 본문 초안 제시 후 현재 대화방 유지 + 1줄 승인(방식 ①) 시 `browser` 서브에이전트로 직접 게시·공개 API 확인까지 1세션 종결"**로 고정한다. 사용자에게 수동 복사-붙여넣기를 요구하거나, 답글 게시·공개 API 확인 전에 파생 코드 구현 작업을 새 대화방으로 조기 분리하지 않는다.
+- **5개 표면 전부 정상(`All-Clean`) 시 새 대화방 프롬프트 생략:** ① 오픈 이슈·PR `0건` + ② DEV.to 미답변 리프 `0건`(`CLEAN`) + ③ 활성 Lean 4 후보 `0건` + ④ `vc_audit.py --strict-docs` `FAIL=0, WARN=0` · 도래 마일스톤 `0건` · **`미배포 공개 커밋 0건`** + ⑤ 듀얼 도메인·게이트 전부 `LIVE`인 경우에는 [`.agents/refs/session-and-release-ops.md`](../../refs/session-and-release-ops.md) §2의 **`완전 종결`** 양식을 따르고 불필요한 새 대화방 시작 프롬프트를 생략한다(`시작 프롬프트: 없음`).

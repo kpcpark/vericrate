@@ -19,6 +19,7 @@ Checks run in one command:
  12. Optional `--verify-archives <dir>` 4-archive release hygiene check (1:1 with `release.yml`,
      eliminating inline `.env` literals in shell commands)
  13. Optional `--check-launch-kit <path>` X 280-char `t.co` weighted limit check
+ 14. Standalone `--check-devto-draft <path>` fail-closed DEV.to outbound draft public open-core gate
 """
 
 from __future__ import annotations
@@ -51,6 +52,15 @@ ROADMAP_FAIL_BYTES = 30 * 1024
 DEFAULT_TMP_WARN_MB = 10.0
 MAX_ARCHIVE_MEMBER_BYTES = 10 * 1024 * 1024  # 10 MiB decompression cap per checked member
 MAX_ARCHIVE_TOTAL_BYTES = 50 * 1024 * 1024   # 50 MiB cumulative uncompressed wheel cap
+MAX_DEVTO_DRAFT_BYTES = 512 * 1024           # 512 KiB cap for DEV.to drafts & local blocklist
+_WIN_LINK_REPARSE_TAGS = frozenset(
+    tag
+    for tag in (
+        getattr(stat, "IO_REPARSE_TAG_SYMLINK", 0),
+        getattr(stat, "IO_REPARSE_TAG_MOUNT_POINT", 0),
+    )
+    if tag
+)
 
 _CLI_ROOT_PATH = str((Path(__file__).resolve().parent.parent / "packages" / "cli").resolve())
 if _CLI_ROOT_PATH not in sys.path:
@@ -145,6 +155,87 @@ DOC_MCP_PATTERNS = (
     re.compile(r"(?:\*\*|`)?(\d+)(?:\*\*|`)?\s+MCP\s+server\s+tests\b"),
 )
 
+# Standalone DEV.to outbound draft public open-core gate patterns
+DEVTO_LOCAL_PATH_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("Windows user path", re.compile(r"(?i)(?<![A-Za-z0-9_])[a-z]:[\\/]+users[\\/]")),
+    ("file:// URI", re.compile(r"(?i)\bfile://")),
+    ("Unix home/Users path", re.compile(r"(?<![A-Za-z0-9._-])/(?:Users|home)/")),
+)
+DEVTO_EMAIL_RE = re.compile(
+    r"(?<![A-Za-z0-9._%+-])"
+    r"([A-Za-z0-9._%+-]{1,64})@"
+    r"([A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+    r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*"
+    r"\.[A-Za-z]{2,63})\b"
+)
+DEVTO_SEMVER_DOMAIN_RE = re.compile(r"^v?\d+(?:\.\d+)+-[0-9A-Za-z.-]+$", re.IGNORECASE)
+DEVTO_ALLOWED_EMAIL_DOMAINS = frozenset({"users.noreply.github.com"})
+DEVTO_CREDENTIAL_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("GitHub classic token (ghp_)", re.compile(r"(?<![A-Za-z0-9_])ghp_[A-Za-z0-9]{4,}")),
+    ("GitHub fine-grained token (github_pat_)", re.compile(r"(?<![A-Za-z0-9_])github_pat_[A-Za-z0-9_]{4,}")),
+    ("npm access token (npm_)", re.compile(r"(?<![A-Za-z0-9_])npm_[A-Za-z0-9]{12,}\b")),
+    (
+        "PyPI API token (pypi-)",
+        re.compile(r"(?<![A-Za-z0-9_-])pypi-(?:AgE[A-Za-z0-9_-]*|[A-Za-z0-9]{12,}[A-Za-z0-9_-]*)"),
+    ),
+    ("Polar API token (polar_oat_)", re.compile(r"(?<![A-Za-z0-9_])polar_oat_")),
+    ("Polar webhook secret (polar_whs_)", re.compile(r"(?<![A-Za-z0-9_])polar_whs_")),
+    ("Webhook secret (whsec_)", re.compile(r"(?<![A-Za-z0-9_])whsec_[A-Za-z0-9+/=_-]{12,}")),
+    (
+        "VeriCrate signed license token (vc1.)",
+        re.compile(r"(?<![A-Za-z0-9_.-])vc1\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{16,}"),
+    ),
+    ("OpenAI project key (sk-proj-)", re.compile(r"(?<![A-Za-z0-9_-])sk-proj-[A-Za-z0-9_-]{4,}")),
+    ("Anthropic API key (sk-ant-)", re.compile(r"(?<![A-Za-z0-9_-])sk-ant-[A-Za-z0-9_-]{4,}")),
+    ("Google API key (AIza)", re.compile(r"(?<![A-Za-z0-9_-])AIza[0-9A-Za-z_-]{12,}")),
+    ("PEM / uppercase PRIVATE KEY", re.compile(r"\bPRIVATE KEY\b")),
+)
+DEVTO_NONPUBLIC_TERM_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("polar.sh / buy.polar.sh", re.compile(r"(?i)\b(?:buy\.)?polar\.sh\b")),
+    ("paddle.com", re.compile(r"(?i)\bpaddle\.com\b")),
+    ("lemonsqueezy.com", re.compile(r"(?i)\blemonsqueezy\.com\b")),
+    ("paid pack", re.compile(r"(?i)\bpaid[\s-]+packs?\b")),
+    ("mor-paid", re.compile(r"(?i)(?<![A-Za-z0-9_])mor-paid(?![A-Za-z0-9_])")),
+    ("checkout_url", re.compile(r"(?i)\bcheckout_url\b")),
+    ("gate.vericrate.dev", re.compile(r"(?i)\bgate\.vericrate\.dev\b")),
+    ("vericrate-gate", re.compile(r"(?i)(?<![A-Za-z0-9_])vericrate-gate(?![A-Za-z0-9_])")),
+    ("license gate", re.compile(r"(?i)\blicense[\s-]+gates?\b")),
+    ("--license-token", re.compile(r"(?i)(?<![A-Za-z0-9_-])--license-token(?![A-Za-z0-9_-])")),
+    ("VERICRATE_LICENSE_TOKEN", re.compile(r"(?i)\bVERICRATE_LICENSE_TOKEN\b")),
+    ("bundle licensing", re.compile(r"(?i)\bbundle[\s-]+licensing\b")),
+    ("private hosting", re.compile(r"(?i)\bprivate[\s-]+hosting\b")),
+    ("private ops", re.compile(r"(?i)\bprivate[\s-]+ops\b")),
+    ("LAUNCH_KIT", re.compile(r"(?i)\bLAUNCH_KIT\b")),
+    ("PHASE0_BLUEPRINT", re.compile(r"(?i)\bPHASE0_BLUEPRINT\b")),
+    ("PHASE1A_DISTRIBUTION", re.compile(r"(?i)\bPHASE1A_DISTRIBUTION\b")),
+    ("PHASE1B_MONETIZATION", re.compile(r"(?i)\bPHASE1B_MONETIZATION\b")),
+    (
+        ".agents/",
+        re.compile(
+            r"(?i)(?<![A-Za-z0-9_])\.agents[/\\]"
+            r"(?!skills[/\\](?:<slug>|(?!vc-)[a-z0-9][a-z0-9-]{0,63})"
+            r"(?:"
+            r"[/\\](?:SKILL\.md|verify\.py|manifest\.json|examples"
+            r"(?:[/\\][a-z0-9][a-z0-9_-]*){0,2}"
+            r"(?:[/\\](?:(?!latest\.json(?![a-z0-9_-]))(?![a-z0-9_.-]*-bundle\.json(?![a-z0-9_-]))"
+            r"[a-z0-9][a-z0-9_-]*(?:\.[a-z0-9_-]+)*\.(?:md|txt|json|yaml|yml|mdc|csv|tsv|lean|toml|py)"
+            r"|[a-z0-9][a-z0-9_-]*))?"
+            r")(?![A-Za-z0-9_/\\-]|\.[A-Za-z0-9_./\\-])"
+            r"|[/\\](?:examples(?:[/\\][a-z0-9][a-z0-9_-]*){0,2}[/\\])?(?![A-Za-z0-9_./\\-])"
+            r"|(?![A-Za-z0-9_/\\-]|\.[A-Za-z0-9_./\\-])"
+            r"))"
+        ),
+    ),
+    ("vc-sentinel", re.compile(r"(?i)(?<![A-Za-z0-9_])vc-sentinel(?![A-Za-z0-9_])")),
+    ("vc-verifier", re.compile(r"(?i)(?<![A-Za-z0-9_])vc-verifier(?![A-Za-z0-9_])")),
+    ("vc-ops-check", re.compile(r"(?i)(?<![A-Za-z0-9_])vc-ops-check(?![A-Za-z0-9_])")),
+    ("vc-release-sync", re.compile(r"(?i)(?<![A-Za-z0-9_])vc-release-sync(?![A-Za-z0-9_])")),
+    ("vericrate_guard", re.compile(r"(?i)\bvericrate_guard\b")),
+    ("browser_sandbox", re.compile(r"(?i)\bbrowser_sandbox\b")),
+    ("/scratch/", re.compile(r"(?i)[/\\]scratch[/\\]")),
+)
+DEVTO_OPEN_FENCE_RE = re.compile(r"^[ ]{0,3}(`{3,}|~{3,})(.*)$")
+
 
 def _configure_stdio() -> None:
     if hasattr(sys.stdout, "reconfigure"):
@@ -182,6 +273,29 @@ def _is_link_or_junction(path: Path) -> bool:
         try:
             st = os.lstat(path)
             if getattr(st, "st_file_attributes", 0) & reparse_flag:
+                return True
+        except OSError:
+            return False
+    return False
+
+
+def _is_ancestor_link_or_junction(path: Path) -> bool:
+    """Check symlink/NTFS junction specifically so non-link Windows cloud reparse points do not false-fail."""
+    try:
+        if path.is_symlink():
+            return True
+    except OSError:
+        pass
+    if hasattr(path, "is_junction"):
+        try:
+            if path.is_junction():
+                return True
+        except OSError:
+            pass
+    if _WIN_LINK_REPARSE_TAGS:
+        try:
+            st = os.lstat(path)
+            if getattr(st, "st_reparse_tag", 0) in _WIN_LINK_REPARSE_TAGS:
                 return True
         except OSError:
             return False
@@ -1622,35 +1736,103 @@ def check_git_hygiene(repo_root: Path) -> tuple[dict[str, Any], list[str] | None
 # ---------------------------------------------------------------------------
 # 8. Runtime local blocklist scan (NEVER echoes raw terms)
 # ---------------------------------------------------------------------------
-def check_local_blocklist(repo_root: Path, *, tracked_files: list[str] | None = None) -> dict[str, Any]:
-    bl_path = repo_root / ".agents" / "local" / "blocklist.json"
-    if not bl_path.exists() and not _is_link_or_junction(bl_path):
-        return _make_check("local_blocklist_scan", "PASS", ".agents/local/blocklist.json absent (skipped)", {"present": False})
-    if _is_link_or_junction(bl_path) or not bl_path.is_file():
-        return _make_check("local_blocklist_scan", "FAIL", ".agents/local/blocklist.json is not a regular file", {"present": True})
+def _load_local_blocklist(repo_root: Path) -> tuple[bool, list[str], str | None]:
+    """Load optional gitignored .agents/local/blocklist.json safely (fail-closed on corruption)."""
+    agents_dir = repo_root / ".agents"
+    local_dir = agents_dir / "local"
+    bl_path = local_dir / "blocklist.json"
+
+    for ancestor in (agents_dir, local_dir):
+        if _is_ancestor_link_or_junction(ancestor):
+            return True, [], "Symlink/junction disallowed on .agents/local/blocklist.json ancestor (fail-closed)"
+        try:
+            anc_st = os.lstat(ancestor)
+        except FileNotFoundError:
+            return False, [], None
+        except OSError:
+            return True, [], "Failed to stat .agents/local/blocklist.json ancestor (fail-closed)"
+        if not stat.S_ISDIR(anc_st.st_mode):
+            return True, [], ".agents/local/blocklist.json ancestor is not a directory (fail-closed)"
+
+    if _is_link_or_junction(bl_path):
+        return True, [], ".agents/local/blocklist.json is not a regular file"
 
     try:
-        parsed = json.loads(bl_path.read_text(encoding="utf-8-sig"))
+        st = os.lstat(bl_path)
+    except FileNotFoundError:
+        return False, [], None
+    except OSError:
+        return True, [], "Failed to stat .agents/local/blocklist.json (fail-closed)"
+    if not stat.S_ISREG(st.st_mode):
+        return True, [], ".agents/local/blocklist.json is not a regular file"
+    if st.st_size > MAX_DEVTO_DRAFT_BYTES:
+        return True, [], f".agents/local/blocklist.json exceeds {MAX_DEVTO_DRAFT_BYTES} byte cap (fail-closed)"
+
+    open_flags = (
+        os.O_RDONLY
+        | getattr(os, "O_BINARY", 0)
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+    )
+    try:
+        fd = os.open(bl_path, open_flags)
+    except OSError:
+        return True, [], "Failed to open .agents/local/blocklist.json (fail-closed)"
+    try:
+        fst = os.fstat(fd)
+        if not stat.S_ISREG(fst.st_mode) or fst.st_size > MAX_DEVTO_DRAFT_BYTES:
+            return True, [], ".agents/local/blocklist.json is not a valid bounded regular file (fail-closed)"
+        if (st.st_ino or fst.st_ino) and (fst.st_dev, fst.st_ino) != (st.st_dev, st.st_ino):
+            return True, [], ".agents/local/blocklist.json changed during open (fail-closed)"
+        fh = os.fdopen(fd, "rb")
+        fd = -1
+        with fh:
+            raw = fh.read(MAX_DEVTO_DRAFT_BYTES + 1)
+    except OSError:
+        return True, [], "Failed to read .agents/local/blocklist.json (fail-closed)"
+    finally:
+        if fd >= 0:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+
+    if len(raw) > MAX_DEVTO_DRAFT_BYTES or b"\x00" in raw:
+        return True, [], ".agents/local/blocklist.json invalid or exceeds size cap (fail-closed)"
+    if raw.startswith(b"\xef\xbb\xbf"):
+        raw = raw[3:]
+    try:
+        parsed = json.loads(raw.decode("utf-8"))
     except Exception:
-        return _make_check(
-            "local_blocklist_scan",
-            "FAIL",
-            "Failed to parse .agents/local/blocklist.json (fail-closed)",
-            {"present": True},
-        )
+        return True, [], "Failed to parse .agents/local/blocklist.json (fail-closed)"
+
     if not isinstance(parsed, dict) or not isinstance(parsed.get("caseInsensitiveTerms"), list):
-        return _make_check(
-            "local_blocklist_scan",
-            "FAIL",
+        return (
+            True,
+            [],
             "Invalid .agents/local/blocklist.json schema (expected caseInsensitiveTerms array; fail-closed)",
-            {"present": True},
         )
 
-    terms = [
-        t.strip().lower()
-        for t in parsed["caseInsensitiveTerms"]
-        if isinstance(t, str) and t.strip()
-    ]
+    terms: list[str] = []
+    for entry in parsed["caseInsensitiveTerms"]:
+        if not isinstance(entry, str):
+            return (
+                True,
+                [],
+                "Invalid .agents/local/blocklist.json schema (non-string entry in caseInsensitiveTerms; fail-closed)",
+            )
+        stripped = entry.strip().lower()
+        if stripped:
+            terms.append(stripped)
+    return True, terms, None
+
+
+def check_local_blocklist(repo_root: Path, *, tracked_files: list[str] | None = None) -> dict[str, Any]:
+    present, terms, load_err = _load_local_blocklist(repo_root)
+    if not present:
+        return _make_check("local_blocklist_scan", "PASS", ".agents/local/blocklist.json absent (skipped)", {"present": False})
+    if load_err is not None:
+        return _make_check("local_blocklist_scan", "FAIL", load_err, {"present": True})
     if not terms:
         return _make_check("local_blocklist_scan", "PASS", "Local blocklist loaded (0 active terms)", {"present": True, "term_count": 0})
 
@@ -2275,6 +2457,312 @@ def check_release_archives(repo_root: Path, archives_dir: Path) -> dict[str, Any
 
 
 # ---------------------------------------------------------------------------
+# 11. Standalone --check-devto-draft <path> (fail-closed public open-core gate)
+# ---------------------------------------------------------------------------
+def _read_devto_draft_safe(
+    draft_path: Path,
+    max_bytes: int = MAX_DEVTO_DRAFT_BYTES,
+) -> tuple[str | None, str | None]:
+    """Read an external or repo-relative DEV.to draft with symlink/junction, TOCTOU, size, NUL & UTF-8 guards."""
+    raw_str = str(draft_path)
+    if not raw_str or "\x00" in raw_str:
+        return None, "Invalid or NUL-containing draft path (fail-closed)"
+
+    anchored = draft_path if draft_path.is_absolute() else (Path.cwd() / draft_path)
+    parts = anchored.parts
+    if parts:
+        cur = Path(parts[0])
+        for part in parts[1:]:
+            cur = cur / part
+            if part not in (".", "..") and cur != cur.parent and _is_ancestor_link_or_junction(cur):
+                return None, "Symlink or NTFS junction disallowed in draft path (fail-closed)"
+
+    abs_path = Path(os.path.abspath(anchored))
+    for parent in abs_path.parents:
+        if parent != parent.parent and _is_ancestor_link_or_junction(parent):
+            return None, "Symlink or NTFS junction disallowed in draft ancestor directory (fail-closed)"
+
+    try:
+        st = os.lstat(abs_path)
+    except OSError as exc:
+        err_msg = exc.strerror or type(exc).__name__
+        return None, f"Draft file missing or unreadable ({err_msg})"
+    if _is_link_or_junction(abs_path):
+        return None, "Draft path must not be a symlink or NTFS junction (fail-closed)"
+    if not stat.S_ISREG(st.st_mode):
+        return None, "Draft path must be a regular file (fail-closed)"
+    if st.st_size > max_bytes:
+        return None, f"Draft file exceeds {max_bytes} byte cap ({st.st_size} bytes)"
+
+    open_flags = (
+        os.O_RDONLY
+        | getattr(os, "O_BINARY", 0)
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+    )
+    try:
+        fd = os.open(abs_path, open_flags)
+    except OSError as exc:
+        err_msg = exc.strerror or type(exc).__name__
+        return None, f"Failed to open draft file safely ({err_msg})"
+    try:
+        fst = os.fstat(fd)
+        if not stat.S_ISREG(fst.st_mode):
+            return None, "Opened draft descriptor is not a regular file (fail-closed)"
+        if fst.st_size > max_bytes:
+            return None, f"Draft file exceeds {max_bytes} byte cap ({fst.st_size} bytes)"
+        if (st.st_ino or fst.st_ino) and (fst.st_dev, fst.st_ino) != (st.st_dev, st.st_ino):
+            return None, "Draft file identity changed during open (TOCTOU detected; fail-closed)"
+        fh = os.fdopen(fd, "rb")
+        fd = -1
+        with fh:
+            raw = fh.read(max_bytes + 1)
+    except OSError as exc:
+        err_msg = exc.strerror or type(exc).__name__
+        return None, f"Failed to read draft file ({err_msg})"
+    finally:
+        if fd >= 0:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+
+    if len(raw) > max_bytes:
+        return None, f"Draft file exceeds {max_bytes} byte cap"
+    if b"\x00" in raw:
+        return None, "Draft file contains NUL byte (binary/corrupt content rejected)"
+    if raw.startswith(b"\xef\xbb\xbf"):
+        raw = raw[3:]
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        return None, f"Draft file is not valid UTF-8 ({exc})"
+    if not text.strip():
+        return None, "Draft file is empty or whitespace-only (fail-closed)"
+    return text.replace("\r\n", "\n").replace("\r", "\n"), None
+
+
+def _scan_devto_html_comments_outside_fences(lines: list[str]) -> list[dict[str, Any]]:
+    """CommonMark §4.5 O(n) fenced code block state machine blocking '<!--' outside fences & unclosed fences."""
+    violations: list[dict[str, Any]] = []
+    in_fence = False
+    fence_open_line = 0
+    close_re: re.Pattern[str] | None = None
+
+    for line_no, line in enumerate(lines, start=1):
+        if not in_fence:
+            m_open = DEVTO_OPEN_FENCE_RE.match(line)
+            if m_open:
+                marker = m_open.group(1)
+                info = m_open.group(2)
+                if marker[0] == "`" and "`" in info:
+                    if "<!--" in line:
+                        violations.append(
+                            {
+                                "category": "html_comment",
+                                "line": line_no,
+                                "message": f"line {line_no}: HTML comment ('<!--') disallowed outside fenced code blocks",
+                            }
+                        )
+                    continue
+                in_fence = True
+                fence_open_line = line_no
+                close_re = re.compile(rf"^[ ]{{0,3}}{re.escape(marker[0])}{{{len(marker)},}}[ \t]*$")
+                if "<!--" in info:
+                    violations.append(
+                        {
+                            "category": "html_comment",
+                            "line": line_no,
+                            "message": f"line {line_no}: HTML comment ('<!--') disallowed in fenced code block info string",
+                        }
+                    )
+                continue
+            if "<!--" in line:
+                violations.append(
+                    {
+                        "category": "html_comment",
+                        "line": line_no,
+                        "message": f"line {line_no}: HTML comment ('<!--') disallowed outside fenced code blocks",
+                    }
+                )
+        elif close_re is not None and close_re.match(line):
+            in_fence = False
+            fence_open_line = 0
+            close_re = None
+
+    if in_fence:
+        violations.append(
+            {
+                "category": "unclosed_fence",
+                "line": fence_open_line,
+                "message": f"line {fence_open_line}: unclosed fenced code block opened at line {fence_open_line} (fail-closed)",
+            }
+        )
+    return violations
+
+
+def check_devto_draft(repo_root: Path, draft_path: Path) -> dict[str, Any]:
+    """Fail-closed public open-core mechanical audit for any outbound DEV.to draft or reply."""
+    raw_root = str(repo_root)
+    if not raw_root or "\x00" in raw_root:
+        err = "Invalid or NUL-containing repository root path (fail-closed)"
+        return _make_check("devto_draft_audit", "FAIL", err, {"error": err})
+    anchored_root = repo_root if repo_root.is_absolute() else (Path.cwd() / repo_root)
+    root_parts = anchored_root.parts
+    if root_parts:
+        cur_r = Path(root_parts[0])
+        for part in root_parts[1:]:
+            cur_r = cur_r / part
+            if part not in (".", "..") and cur_r != cur_r.parent and _is_ancestor_link_or_junction(cur_r):
+                err = "Repository root must not be or traverse a symlink or NTFS junction (fail-closed)"
+                return _make_check("devto_draft_audit", "FAIL", err, {"error": err})
+    root_abs = Path(os.path.abspath(anchored_root))
+    if _is_ancestor_link_or_junction(root_abs):
+        err = "Repository root must not be or traverse a symlink or NTFS junction (fail-closed)"
+        return _make_check("devto_draft_audit", "FAIL", err, {"error": err})
+    for parent in root_abs.parents:
+        if parent != parent.parent and _is_ancestor_link_or_junction(parent):
+            err = "Repository root must not be or traverse a symlink or NTFS junction (fail-closed)"
+            return _make_check("devto_draft_audit", "FAIL", err, {"error": err})
+    try:
+        root_st = os.lstat(root_abs)
+    except OSError:
+        err = "Repository root does not exist or is not a directory (fail-closed)"
+        return _make_check("devto_draft_audit", "FAIL", err, {"error": err})
+    if not stat.S_ISDIR(root_st.st_mode):
+        err = "Repository root does not exist or is not a directory (fail-closed)"
+        return _make_check("devto_draft_audit", "FAIL", err, {"error": err})
+    resolved_root = root_abs.resolve()
+    if not resolved_root.exists() or not resolved_root.is_dir():
+        err = "Repository root does not exist or is not a directory (fail-closed)"
+        return _make_check("devto_draft_audit", "FAIL", err, {"error": err})
+
+    raw_draft = str(draft_path)
+    if not raw_draft or "\x00" in raw_draft:
+        err = "Invalid or NUL-containing draft path (fail-closed)"
+        return _make_check("devto_draft_audit", "FAIL", err, {"error": err})
+
+    target = draft_path if draft_path.is_absolute() else (resolved_root / draft_path)
+    draft_name = target.name or "draft"
+
+    text, read_err = _read_devto_draft_safe(target)
+    if read_err is not None or text is None:
+        return _make_check(
+            "devto_draft_audit",
+            "FAIL",
+            read_err or "Draft file unreadable (fail-closed)",
+            {"draft_name": draft_name, "error": read_err},
+        )
+
+    lines = text.split("\n")
+    violations: list[dict[str, Any]] = []
+    seen_keys: set[tuple[str, str, int]] = set()
+
+    def _add_violation(category: str, key: str, line_no: int, message: str) -> None:
+        dedup = (category, key, line_no)
+        if dedup in seen_keys:
+            return
+        seen_keys.add(dedup)
+        violations.append({"category": category, "line": line_no, "message": message})
+
+    # Category (a): optional local clean-room blocklist (absent=skip, corrupt=fail-closed, never echoes raw term)
+    bl_present, bl_terms, bl_err = _load_local_blocklist(resolved_root)
+    if bl_err is not None:
+        _add_violation("local_blocklist", "load_error", 0, bl_err)
+    elif bl_present and bl_terms:
+        full_low = text.lower()
+        for idx, term in enumerate(bl_terms, start=1):
+            if term in full_low:
+                matched_lines = [ln for ln, line in enumerate(lines, start=1) if term in line.lower()]
+                if matched_lines:
+                    for ln in matched_lines:
+                        _add_violation(
+                            "local_blocklist",
+                            f"entry#{idx}",
+                            ln,
+                            f"line {ln}: matched local clean-room blocklist (entry #{idx})",
+                        )
+                else:
+                    pos = full_low.find(term)
+                    start_ln = full_low.count("\n", 0, pos) + 1 if pos >= 0 else 1
+                    _add_violation(
+                        "local_blocklist",
+                        f"entry#{idx}",
+                        start_ln,
+                        f"line {start_ln}: matched local clean-room blocklist (entry #{idx})",
+                    )
+
+    # Category (b): local absolute paths, non-noreply emails, credential token prefixes (including inside fences)
+    for label, pat in DEVTO_LOCAL_PATH_PATTERNS:
+        for m in pat.finditer(text):
+            ln = text.count("\n", 0, m.start()) + 1
+            _add_violation("local_path", label, ln, f"line {ln}: forbidden local path pattern ({label})")
+
+    for m in DEVTO_EMAIL_RE.finditer(text):
+        domain = m.group(2).lower()
+        if domain in DEVTO_ALLOWED_EMAIL_DOMAINS:
+            continue
+        if DEVTO_SEMVER_DOMAIN_RE.match(domain):
+            continue
+        ln = text.count("\n", 0, m.start()) + 1
+        _add_violation(
+            "personal_email",
+            "non_noreply_email",
+            ln,
+            f"line {ln}: forbidden non-noreply email address (only @users.noreply.github.com allowed)",
+        )
+
+    for label, pat in DEVTO_CREDENTIAL_PATTERNS:
+        for m in pat.finditer(text):
+            ln = text.count("\n", 0, m.start()) + 1
+            _add_violation("credential_token", label, ln, f"line {ln}: forbidden credential pattern ({label})")
+
+    # Category (c): commercial / gate / private-ops / internal-tool terms (including inside fences & wrapped phrases)
+    for label, pat in DEVTO_NONPUBLIC_TERM_PATTERNS:
+        for m in pat.finditer(text):
+            ln = text.count("\n", 0, m.start()) + 1
+            _add_violation("nonpublic_term", label, ln, f"line {ln}: forbidden non-public/internal term ({label})")
+
+    # Category (d): hidden Unicode (Bidi / Tag Block / Variation Selectors / mid-file FEFF, including inside fences)
+    for line_no, line in enumerate(lines, start=1):
+        cps = _find_hidden_unicode_codepoints(line)
+        if cps:
+            fmt = ", ".join(f"U+{cp:04X}" for cp in sorted(set(cps)))
+            _add_violation(
+                "hidden_unicode",
+                fmt,
+                line_no,
+                f"line {line_no}: hidden/bidi/Tag/VS Unicode disallowed ({fmt})",
+            )
+
+    # CommonMark §4.5 HTML comment check outside fenced code blocks & unclosed fence rejection
+    for fv in _scan_devto_html_comments_outside_fences(lines):
+        _add_violation(fv["category"], fv["message"], fv["line"], fv["message"])
+
+    violations.sort(key=lambda v: (v["line"], v["category"], v["message"]))
+    details = {
+        "draft_name": draft_name,
+        "line_count": len(lines),
+        "char_count": len(text),
+        "blocklist_present": bl_present,
+        "blocklist_term_count": len(bl_terms),
+        "violation_count": len(violations),
+        "violations": violations,
+    }
+    if violations:
+        head = "; ".join(v["message"] for v in violations[:5])
+        if len(violations) > 5:
+            head += f" (+{len(violations) - 5} more)"
+        return _make_check("devto_draft_audit", "FAIL", head, details)
+    return _make_check(
+        "devto_draft_audit",
+        "PASS",
+        f"{draft_name} passed public open-core DEV.to draft gate ({len(lines)} lines, 0 violations)",
+        details,
+    )
+
+
+# ---------------------------------------------------------------------------
 # Runner & CLI
 # ---------------------------------------------------------------------------
 def run_audit(
@@ -2327,15 +2815,23 @@ def run_audit(
     }
 
 
-def _format_table(report: dict[str, Any]) -> str:
+def _format_table(report: dict[str, Any], title: str = "VeriCrate Offline Governance Audit") -> str:
     lines = [
-        f"VeriCrate Offline Governance Audit ({report['elapsed_ms']} ms) — "
+        f"{title} ({report['elapsed_ms']} ms) — "
         f"{'PASS' if report['ok'] else 'FAIL'} "
         f"[PASS={report['summary']['pass']} WARN={report['summary']['warn']} FAIL={report['summary']['fail']}]",
         "-" * 96,
     ]
     for c in report["checks"]:
         lines.append(f"[{c['status']:4s}] {c['name']:24s} | {c['summary']}")
+        if c.get("name") == "devto_draft_audit" and c.get("status") == "FAIL":
+            details = c.get("details")
+            if isinstance(details, dict):
+                violations = details.get("violations")
+                if isinstance(violations, list):
+                    for idx, v in enumerate(violations, start=1):
+                        if isinstance(v, dict) and isinstance(v.get("message"), str):
+                            lines.append(f"  {idx}. [{v.get('category', 'violation')}] {v['message']}")
     return "\n".join(lines)
 
 
@@ -2363,7 +2859,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--tmp-warn-mb",
         type=float,
-        default=DEFAULT_TMP_WARN_MB,
+        default=None,
         help=f"Warn when tmp/ size exceeds this threshold in MB (default: {DEFAULT_TMP_WARN_MB:g}).",
     )
     parser.add_argument(
@@ -2383,22 +2879,66 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Opt-in: validate X 280-char t.co weighted length against an external/private LAUNCH_KIT.md path.",
     )
+    parser.add_argument(
+        "--check-devto-draft",
+        type=Path,
+        default=None,
+        help="Standalone mode: fail-closed public open-core audit for an outbound DEV.to draft or reply file.",
+    )
     parser.add_argument("--json", action="store_true", help="Emit structured JSON report.")
     args = parser.parse_args(argv)
 
-    report = run_audit(
-        args.root,
-        expected_version=args.expected_version,
-        strict_docs=args.strict_docs,
-        tmp_warn_mb=args.tmp_warn_mb,
-        prune_tmp=args.prune_tmp,
-        verify_archives=args.verify_archives,
-        check_launch_kit=args.check_launch_kit,
-    )
+    if args.check_devto_draft is not None:
+        conflicting: list[str] = []
+        if args.expected_version is not None:
+            conflicting.append("--expected-version")
+        if args.strict_docs:
+            conflicting.append("--strict-docs")
+        if args.tmp_warn_mb is not None:
+            conflicting.append("--tmp-warn-mb")
+        if args.prune_tmp:
+            conflicting.append("--prune-tmp")
+        if args.verify_archives is not None:
+            conflicting.append("--verify-archives")
+        if args.check_launch_kit is not None:
+            conflicting.append("--check-launch-kit")
+        if conflicting:
+            parser.error(
+                f"--check-devto-draft is a standalone mode and cannot be combined with: {', '.join(conflicting)}"
+            )
+        t0 = time.perf_counter()
+        chk = check_devto_draft(args.root, args.check_devto_draft)
+        elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+        summary = {
+            "pass": 1 if chk["status"] == "PASS" else 0,
+            "warn": 1 if chk["status"] == "WARN" else 0,
+            "fail": 1 if chk["status"] == "FAIL" else 0,
+        }
+        report = {
+            "ok": summary["fail"] == 0,
+            "elapsed_ms": elapsed_ms,
+            "summary": summary,
+            "checks": [chk],
+        }
+    else:
+        report = run_audit(
+            args.root,
+            expected_version=args.expected_version,
+            strict_docs=args.strict_docs,
+            tmp_warn_mb=args.tmp_warn_mb if args.tmp_warn_mb is not None else DEFAULT_TMP_WARN_MB,
+            prune_tmp=args.prune_tmp,
+            verify_archives=args.verify_archives,
+            check_launch_kit=args.check_launch_kit,
+        )
     if args.json:
         print(json.dumps(report, indent=2, ensure_ascii=True))
     else:
-        print(_format_table(report))
+        table_title = (
+            "VeriCrate DEV.to Draft Audit"
+            if args.check_devto_draft is not None
+            else "VeriCrate Offline Governance Audit"
+        )
+        print(_format_table(report, title=table_title))
     return 0 if report["ok"] else 1
 
 

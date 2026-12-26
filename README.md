@@ -222,7 +222,7 @@ vericrate/
 ├── registry/                         # 29 commit-pinned public MIT Lean 4 formalizations
 ├── packs/                            # 12 production audit-ready AI packs (English seed catalog; community packs in any language welcome via PR)
 ├── scripts/                          # Offline governance audit (vc_audit.py), live release check & badge rollout
-└── tests/                            # 288 automated open-core tests (266 Python + 22 Node: 13 workspace guard + 9 MCP server tests)
+└── tests/                            # 301 automated open-core tests (279 Python + 22 Node: 13 workspace guard + 9 MCP server tests)
 ```
 
 ---

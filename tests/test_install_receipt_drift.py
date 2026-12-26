@@ -22,7 +22,7 @@ from vericrate_cli.catalog_builder import build_catalog
 from vericrate_cli.catalog_signing import generate_catalog_keypair_files
 from vericrate_cli.cli import main as cli_main
 from vericrate_cli.installer import SUPPORTED_TARGETS, install_pack, remove_pack
-from vericrate_cli.receipt_store import RECEIPT_TYPE, verify_installed_drift
+from vericrate_cli.receipt_store import RECEIPT_TYPE, validate_existing_receipt, verify_installed_drift
 
 from test_init_installer_catalog import _create_clean_pack_with_examples, _start_static_server
 
@@ -621,6 +621,209 @@ class TestInstallReceiptAndSessionDrift(unittest.TestCase):
             rep_uni = verify_installed_drift(ws_uni)
             self.assertTrue(rep_uni["ok"], rep_uni)
             self.assertEqual(rep_uni["checked_count"], 5)
+
+    def test_catalog_seq_in_receipt_and_catalog_state_tamper_detected_by_drift_verify(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            priv = t / "priv.json"
+            pub = t / "pub.json"
+            generate_catalog_keypair_files(out_private=priv, out_public=pub)
+
+            fake_repo = t / "repo"
+            _create_clean_pack_with_examples(fake_repo / "packs", slug="seq-drift-pack", gated=False)
+            out1 = t / "pub1"
+            out2 = t / "pub2"
+            b1 = build_catalog(
+                fake_repo,
+                out_dir=out1,
+                schema_path=ROOT / "schemas" / "verified-item.schema.json",
+                signing_key=priv,
+                catalog_seq=2,
+            )
+            self.assertTrue(b1["ok"])
+            self.assertEqual(b1["catalog_seq"], 2)
+
+            b0 = build_catalog(
+                fake_repo,
+                out_dir=out2,
+                schema_path=ROOT / "schemas" / "verified-item.schema.json",
+                signing_key=priv,
+                catalog_seq=1,
+            )
+            self.assertTrue(b0["ok"])
+
+            srv, base_url = _start_static_server(out1)
+            try:
+                cat_url = f"{base_url}/catalog.json"
+                ws = t / "ws-seq"
+                ws.mkdir()
+                res = install_pack(
+                    "seq-drift-pack",
+                    "claude",
+                    dest_dir=ws,
+                    catalog_url=cat_url,
+                    catalog_pubkey=str(pub),
+                )
+                self.assertTrue(res["ok"])
+
+                # Receipt records catalog_seq=2 covered by entry_sha256, and catalog-state.json exists
+                rdoc = json.loads((ws / ".vericrate" / "receipt.json").read_text(encoding="utf-8"))
+                self.assertEqual(rdoc["installs"][0]["catalog_seq"], 2)
+                state_path = ws / ".vericrate" / "catalog-state.json"
+                self.assertTrue(state_path.is_file())
+
+                # Clean drift verify passes offline and with catalog cross-check
+                self.assertTrue(verify_installed_drift(ws)["ok"])
+                self.assertTrue(verify_installed_drift(ws, catalog_url=cat_url, catalog_pubkey=str(pub))["ok"])
+
+                # Tampering catalog-state.json -> catalog_state_tampered fail-closed!
+                orig_state_bytes = state_path.read_bytes()
+                sdoc = json.loads(orig_state_bytes.decode("utf-8"))
+                scope_key = next(iter(sdoc["scopes"]))
+                sdoc["scopes"][scope_key]["last_seq"] = 1
+                state_path.write_text(json.dumps(sdoc, indent=2), encoding="utf-8")
+                r_tampered = verify_installed_drift(ws)
+                self.assertFalse(r_tampered["ok"])
+                self.assertIn("catalog_state_tampered", {f["code"] for f in r_tampered["findings"]})
+
+                # Corrupted JSON in catalog-state.json -> catalog_state_invalid fail-closed!
+                state_path.write_text("{CORRUPT", encoding="utf-8")
+                r_corrupt = verify_installed_drift(ws)
+                self.assertFalse(r_corrupt["ok"])
+                self.assertIn("catalog_state_invalid", {f["code"] for f in r_corrupt["findings"]})
+
+                # Symlink on catalog-state.json -> symlink_detected fail-closed!
+                state_path.write_bytes(orig_state_bytes)
+                with mock.patch(
+                    "vericrate_cli.catalog_state._is_link_or_junction",
+                    side_effect=lambda p: p == state_path,
+                ):
+                    r_sym = verify_installed_drift(ws)
+                self.assertFalse(r_sym["ok"])
+                self.assertIn("symlink_detected", {f["code"] for f in r_sym["findings"]})
+
+                # Cross-checking against rolled-back catalog (seq=1 < floor=2) fails closed
+                (out1 / "catalog.json").write_bytes((out2 / "catalog.json").read_bytes())
+                (out1 / "catalog.json.sig").write_bytes((out2 / "catalog.json.sig").read_bytes())
+                r_rb = verify_installed_drift(ws, catalog_url=cat_url, catalog_pubkey=str(pub))
+                self.assertFalse(r_rb["ok"])
+                self.assertIn("catalog_verification_failed", {f["code"] for f in r_rb["findings"]})
+            finally:
+                srv.shutdown()
+                srv.server_close()
+
+    def test_round1_audit_drift_env_min_seq_strict_receipt_and_error_classification(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            priv, pub = t / "priv.json", t / "pub.json"
+            generate_catalog_keypair_files(out_private=priv, out_public=pub)
+
+            fake_repo = t / "repo"
+            (fake_repo / "registry").mkdir(parents=True)
+            _create_clean_pack_with_examples(fake_repo / "packs", slug="env-drift-pack", gated=False)
+            out_dir = t / "pub-out"
+            b = build_catalog(
+                fake_repo,
+                out_dir=out_dir,
+                schema_path=ROOT / "schemas" / "verified-item.schema.json",
+                signing_key=priv,
+                catalog_seq=2,
+            )
+            self.assertTrue(b["ok"])
+
+            srv, base_url = _start_static_server(out_dir)
+            try:
+                cat_url = f"{base_url}/catalog.json"
+                ws = t / "ws"
+                ws.mkdir()
+                res = install_pack(
+                    "env-drift-pack",
+                    "claude",
+                    dest_dir=ws,
+                    catalog_url=cat_url,
+                    catalog_pubkey=str(pub),
+                )
+                self.assertTrue(res["ok"])
+
+                # 1. Malformed VERICRATE_MIN_CATALOG_SEQ fails closed even when no other catalog arg is passed
+                with mock.patch.dict(os.environ, {"VERICRATE_MIN_CATALOG_SEQ": "not-an-int"}, clear=False):
+                    r_bad_env = verify_installed_drift(ws)
+                self.assertFalse(r_bad_env["ok"])
+                self.assertTrue(r_bad_env["catalog_checked"])
+                self.assertIn("catalog_verification_failed", {f["code"] for f in r_bad_env["findings"]})
+
+                # 2. VERICRATE_MIN_CATALOG_SEQ=5 without pubkey fails closed (NEVER fail-open!)
+                with mock.patch.dict(
+                    os.environ,
+                    {"VERICRATE_MIN_CATALOG_SEQ": "5", "VERICRATE_CATALOG_PUBKEY": ""},
+                    clear=False,
+                ):
+                    r_no_pub = verify_installed_drift(ws, catalog_url=cat_url)
+                self.assertFalse(r_no_pub["ok"])
+                self.assertTrue(r_no_pub["catalog_checked"])
+                self.assertIn("catalog_verification_failed", {f["code"] for f in r_no_pub["findings"]})
+
+                # 3. VERICRATE_MIN_CATALOG_SEQ=5 with pubkey rejects catalog_seq=2; VERICRATE_MIN_CATALOG_SEQ=2 passes
+                with mock.patch.dict(
+                    os.environ,
+                    {"VERICRATE_MIN_CATALOG_SEQ": "5", "VERICRATE_CATALOG_PUBKEY": str(pub)},
+                    clear=False,
+                ):
+                    r_below = verify_installed_drift(ws, catalog_url=cat_url)
+                self.assertFalse(r_below["ok"])
+                self.assertIn("catalog_verification_failed", {f["code"] for f in r_below["findings"]})
+
+                with mock.patch.dict(
+                    os.environ,
+                    {"VERICRATE_MIN_CATALOG_SEQ": "2", "VERICRATE_CATALOG_PUBKEY": str(pub)},
+                    clear=False,
+                ):
+                    r_ok = verify_installed_drift(ws, catalog_url=cat_url)
+                self.assertTrue(r_ok["ok"], r_ok)
+                self.assertTrue(r_ok["catalog_checked"])
+
+                # 4. Typed CatalogStateError classification is immune to path names containing "symlink" / "state_sha256"
+                tricky_dir = t / "symlink-state_sha256-dir"
+                tricky_dir.mkdir()
+                tricky_state = tricky_dir / "catalog-state.json"
+                tricky_state.write_text("{MALFORMED_JSON", encoding="utf-8")
+                r_cls_invalid = verify_installed_drift(ws, catalog_state_path=tricky_state)
+                self.assertFalse(r_cls_invalid["ok"])
+                self.assertEqual([f["code"] for f in r_cls_invalid["findings"]], ["catalog_state_invalid"])
+
+                tricky_state.write_text(
+                    json.dumps(
+                        {
+                            "schema_version": "1.0",
+                            "state_type": "vericrate-catalog-state",
+                            "scopes": {},
+                            "state_sha256": "0" * 64,
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                r_cls_tampered = verify_installed_drift(ws, catalog_state_path=tricky_state)
+                self.assertFalse(r_cls_tampered["ok"])
+                self.assertEqual([f["code"] for f in r_cls_tampered["findings"]], ["catalog_state_tampered"])
+
+                # 5. Duplicate JSON keys in .vericrate/receipt.json rejected fail-closed by BOTH verify_installed_drift and validate_existing_receipt
+                receipt_path = ws / ".vericrate" / "receipt.json"
+                orig_raw = receipt_path.read_text(encoding="utf-8")
+                dup_raw = orig_raw.replace('"schema_version": "1.0",', '"schema_version": "1.0", "schema_version": "1.0",', 1)
+                self.assertNotEqual(orig_raw, dup_raw)
+                receipt_path.write_text(dup_raw, encoding="utf-8")
+
+                r_dup = verify_installed_drift(ws)
+                self.assertFalse(r_dup["ok"])
+                self.assertEqual([f["code"] for f in r_dup["findings"]], ["receipt_invalid"])
+                self.assertIn("duplicate json", r_dup["findings"][0]["message"].lower())
+
+                with self.assertRaises(ValueError) as ctx_val_dup:
+                    validate_existing_receipt(ws)
+                self.assertIn("duplicate json", str(ctx_val_dup.exception).lower())
+            finally:
+                srv.shutdown()
+                srv.server_close()
 
 
 if __name__ == "__main__":

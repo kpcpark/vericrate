@@ -25,7 +25,21 @@ from urllib.parse import quote, urljoin, urlparse
 from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
 from . import ENGINE_VERSION
-from .catalog_signing import verify_catalog_sha256_pin, verify_catalog_signature
+from .catalog_signing import (
+    load_signature_doc as _load_signature_doc_core,
+    verify_catalog_bytes as _verify_catalog_bytes_core,
+)
+from .catalog_state import (
+    OFFICIAL_CANONICAL_SCOPE,
+    check_catalog_meta_rollback,
+    guard_path_no_symlink_ancestors,
+    guard_unsigned_local_scopes,
+    loads_strict_json,
+    normalize_catalog_scope,
+    parse_min_catalog_seq,
+    persist_catalog_meta_state,
+    resolve_catalog_state_path,
+)
 from .hashing import IGNORED_DIRS, IGNORED_FILES, _is_link_or_junction, compute_bundle_sha256
 from .receipt_store import (
     has_other_target_entries,
@@ -314,8 +328,7 @@ def _extract_canonical_skill_envelope(raw_skill: str) -> dict[str, str]:
 
 
 def _find_repo_root(start: Path | None = None) -> Path | None:
-    candidates = [start.resolve()] if start else []
-    candidates.extend([Path.cwd().resolve(), Path(__file__).resolve()])
+    candidates = [start.resolve()] if start is not None else [Path.cwd().resolve(), Path(__file__).resolve()]
     for base in candidates:
         for parent in [base, *base.parents]:
             if (parent / "schemas" / "verified-item.schema.json").is_file():
@@ -374,61 +387,14 @@ def _load_signature_doc(
     local_catalog_path: Path | None,
     timeout: int,
 ) -> dict[str, Any]:
-    raw_sig: bytes
-    sig_origin: str
-    if catalog_sig_url:
-        parsed_sig = urlparse(catalog_sig_url)
-        if parsed_sig.scheme in ("http", "https") and parsed_sig.netloc:
-            sig_origin = catalog_sig_url
-            raw_sig, _ = _http_get_bytes(
-                catalog_sig_url,
-                headers={"Accept": "application/json"},
-                timeout=timeout,
-                max_bytes=MAX_FILE_BYTES,
-            )
-        else:
-            sig_path = Path(catalog_sig_url).resolve()
-            if _is_link_or_junction(Path(catalog_sig_url)):
-                raise ValueError(f"Symlink rejected for catalog signature file: {catalog_sig_url}")
-            if not sig_path.is_file():
-                raise FileNotFoundError(f"Catalog signature file not found: {sig_path}")
-            sig_origin = str(sig_path)
-            raw_sig = sig_path.read_bytes()
-    elif local_catalog_path is not None:
-        sig_path = local_catalog_path.with_name(local_catalog_path.name + ".sig")
-        if _is_link_or_junction(sig_path):
-            raise ValueError(f"Symlink rejected for catalog signature file: {sig_path}")
-        if not sig_path.is_file():
-            raise FileNotFoundError(f"Catalog signature file not found: {sig_path}")
-        sig_origin = str(sig_path)
-        raw_sig = sig_path.read_bytes()
-    else:
-        parsed_cat = urlparse(origin)
-        if not parsed_cat.path or parsed_cat.path.endswith("/"):
-            raise ValueError(
-                f"Cannot derive default .sig URL from catalog URL {origin!r} (path is empty or directory); "
-                "pass --catalog-sig-url explicitly"
-            )
-        default_sig_url = parsed_cat._replace(
-            path=parsed_cat.path + ".sig",
-            query="",
-            fragment="",
-        ).geturl()
-        sig_origin = default_sig_url
-        raw_sig, _ = _http_get_bytes(
-            default_sig_url,
-            headers={"Accept": "application/json"},
-            timeout=timeout,
-            max_bytes=MAX_FILE_BYTES,
-        )
-
-    try:
-        sig_doc = json.loads(raw_sig.decode("utf-8-sig"))
-    except Exception as exc:
-        raise ValueError(f"Invalid catalog signature JSON from {sig_origin}: {exc}") from exc
-    if not isinstance(sig_doc, dict):
-        raise ValueError(f"Malformed catalog signature envelope from {sig_origin}: expected JSON object")
-    return sig_doc
+    return _load_signature_doc_core(
+        origin=origin,
+        catalog_sig_url=catalog_sig_url,
+        local_catalog_path=local_catalog_path,
+        timeout=timeout,
+        fetch_bytes=_http_get_bytes,
+        max_bytes=MAX_FILE_BYTES,
+    )
 
 
 def _verify_catalog_bytes(
@@ -437,38 +403,23 @@ def _verify_catalog_bytes(
     *,
     origin: str,
     catalog_sha256: str | None = None,
-    catalog_pubkey: str | None = None,
+    catalog_pubkey: Any = None,
     catalog_sig_url: str | None = None,
     local_catalog_path: Path | None = None,
     timeout: int = 20,
 ) -> dict[str, Any]:
-    del doc  # Already validated by caller; verify_catalog_signature parses raw bytes directly
-    if catalog_sig_url and not catalog_pubkey:
-        raise ValueError(
-            "--catalog-sig-url requires --catalog-pubkey (or env VERICRATE_CATALOG_PUBKEY)"
-        )
-    actual_sha256 = hashlib.sha256(raw).hexdigest()
-    sha_pinned = False
-    if catalog_sha256:
-        verify_catalog_sha256_pin(raw, catalog_sha256, origin=origin)
-        sha_pinned = True
-
-    sig_info: dict[str, Any] | None = None
-    if catalog_pubkey:
-        sig_doc = _load_signature_doc(
-            origin=origin,
-            catalog_sig_url=catalog_sig_url,
-            local_catalog_path=local_catalog_path,
-            timeout=timeout,
-        )
-        sig_info = verify_catalog_signature(raw, sig_doc, trusted_pubkey=catalog_pubkey)
-
-    return {
-        "catalog_sha256": actual_sha256,
-        "sha256_pinned": sha_pinned,
-        "signature_verified": sig_info is not None,
-        "key_id": sig_info["key_id"] if sig_info else None,
-    }
+    return _verify_catalog_bytes_core(
+        raw,
+        doc,
+        origin=origin,
+        catalog_sha256=catalog_sha256,
+        catalog_pubkey=catalog_pubkey,
+        catalog_sig_url=catalog_sig_url,
+        local_catalog_path=local_catalog_path,
+        timeout=timeout,
+        fetch_bytes=_http_get_bytes,
+        max_bytes=MAX_FILE_BYTES,
+    )
 
 
 def _fetch_remote_catalog_with_meta(
@@ -476,7 +427,7 @@ def _fetch_remote_catalog_with_meta(
     *,
     timeout: int = 20,
     catalog_sha256: str | None = None,
-    catalog_pubkey: str | None = None,
+    catalog_pubkey: Any = None,
     catalog_sig_url: str | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     raw, _ = _http_get_bytes(
@@ -486,21 +437,17 @@ def _fetch_remote_catalog_with_meta(
         max_bytes=MAX_BUNDLE_BYTES,
     )
     try:
-        doc = json.loads(raw.decode("utf-8-sig"))
+        doc = loads_strict_json(raw.decode("utf-8-sig"))
     except Exception as exc:
         raise ValueError(f"Invalid catalog JSON from {catalog_url}: {exc}") from exc
     if not isinstance(doc, dict) or not isinstance(doc.get("items"), list):
         raise ValueError(f"Malformed VeriCrate catalog from {catalog_url}: missing 'items' list")
     meta = _verify_catalog_bytes(
-        raw,
-        doc,
-        origin=catalog_url,
-        catalog_sha256=catalog_sha256,
-        catalog_pubkey=catalog_pubkey,
-        catalog_sig_url=catalog_sig_url,
-        local_catalog_path=None,
-        timeout=timeout,
+        raw, doc, origin=catalog_url, catalog_sha256=catalog_sha256,
+        catalog_pubkey=catalog_pubkey, catalog_sig_url=catalog_sig_url,
+        local_catalog_path=None, timeout=timeout,
     )
+    meta["catalog_scope"] = normalize_catalog_scope(catalog_url)
     return doc, meta
 
 
@@ -1069,8 +1016,10 @@ def install_pack(
     license_token: str | None = None,
     catalog_url: str | None = None,
     catalog_sha256: str | None = None,
-    catalog_pubkey: str | None = None,
+    catalog_pubkey: Any = None,
     catalog_sig_url: str | None = None,
+    min_catalog_seq: int | None = None,
+    catalog_state_path: Path | None = None,
     gate_url: str | None = None,
     timeout: int = 20,
 ) -> dict[str, Any]:
@@ -1086,14 +1035,25 @@ def install_pack(
     env_catalog_url = os.environ.get("VERICRATE_CATALOG_URL") or None
     explicit_remote_url = catalog_url or env_catalog_url
     effective_catalog_url = explicit_remote_url or DEFAULT_CATALOG_URL
-    effective_catalog_sha256 = catalog_sha256 or os.environ.get("VERICRATE_CATALOG_SHA256") or None
-    effective_catalog_pubkey = catalog_pubkey or os.environ.get("VERICRATE_CATALOG_PUBKEY") or None
+    effective_catalog_sha256 = (
+        catalog_sha256 if catalog_sha256 is not None else (os.environ.get("VERICRATE_CATALOG_SHA256") or None)
+    )
+    effective_catalog_pubkey = (
+        catalog_pubkey if catalog_pubkey is not None else (os.environ.get("VERICRATE_CATALOG_PUBKEY") or None)
+    )
     effective_catalog_sig_url = catalog_sig_url or os.environ.get("VERICRATE_CATALOG_SIG_URL") or None
-    if effective_catalog_sig_url and not effective_catalog_pubkey:
+    eff_min_seq = parse_min_catalog_seq(min_catalog_seq)
+    eff_state_path = resolve_catalog_state_path(dest_dir=dest, state_path=catalog_state_path)
+    state_base_dir = (
+        dest if (catalog_state_path is None and not (os.environ.get("VERICRATE_CATALOG_STATE_PATH") or "").strip()) else None
+    )
+    if effective_catalog_sig_url and effective_catalog_pubkey is None:
         raise ValueError(
             "--catalog-sig-url requires --catalog-pubkey (or env VERICRATE_CATALOG_PUBKEY)"
         )
-    require_catalog_verification = bool(effective_catalog_sha256 or effective_catalog_pubkey)
+    require_catalog_verification = bool(
+        effective_catalog_sha256 is not None or effective_catalog_pubkey is not None or eff_min_seq is not None
+    )
 
     with contextlib.ExitStack() as stack:
         pack_dir: Path | None = None
@@ -1105,11 +1065,10 @@ def install_pack(
         # When --catalog-sha256 or --catalog-pubkey is requested with --source, verify local catalog.json first (fail-closed)
         if require_catalog_verification and source_root is not None:
             catalog_doc, _, catalog_meta = _load_catalog_with_meta(
-                source_root=source_root,
-                catalog_sha256=effective_catalog_sha256,
-                catalog_pubkey=effective_catalog_pubkey,
-                catalog_sig_url=effective_catalog_sig_url,
-                timeout=timeout,
+                source_root=source_root, catalog_sha256=effective_catalog_sha256,
+                catalog_pubkey=effective_catalog_pubkey, catalog_sig_url=effective_catalog_sig_url,
+                min_catalog_seq=eff_min_seq, catalog_state_path=eff_state_path,
+                state_base_dir=state_base_dir, receipt_dest=dest, timeout=timeout,
             )
             verified_catalog_item = next(
                 (entry for entry in catalog_doc["items"] if entry.get("id") == slug),
@@ -1154,7 +1113,34 @@ def install_pack(
                 or (explicit_remote_url is None and not require_catalog_verification)
             )
             if use_local_first:
-                local = _try_resolve_local_source(slug, source_root=source_root)
+                if source_root is not None:
+                    guard_path_no_symlink_ancestors(source_root, label="local source", is_link_fn=_is_link_or_junction)
+                    sr_local = source_root.resolve()
+                    local_base = sr_local.parent if sr_local.is_file() else sr_local
+                    local_cands, local_scopes = (
+                        ((sr_local,), [normalize_catalog_scope(sr_local), *_guarded_local_scopes(local_base, include_ancestors=True)[1]])
+                        if sr_local.is_file()
+                        else _guarded_local_scopes(sr_local, include_ancestors=True)
+                    )
+                    guard_unsigned_local_scopes(
+                        local_scopes, state_path=eff_state_path, base_dir=state_base_dir,
+                        receipt_dest=dest, min_catalog_seq=eff_min_seq,
+                    )
+                    for cand in local_cands:
+                        if cand.is_file():
+                            _load_local_catalog_file(cand, timeout=timeout)
+                            break
+                else:
+                    local_base = None
+                    repo_root = _find_repo_root()
+                    repo_scopes = [OFFICIAL_CANONICAL_SCOPE]
+                    if repo_root is not None:
+                        repo_scopes.extend(_guarded_local_scopes(repo_root)[1])
+                    guard_unsigned_local_scopes(
+                        repo_scopes, state_path=eff_state_path, base_dir=state_base_dir,
+                        receipt_dest=dest, min_catalog_seq=eff_min_seq,
+                    )
+                local = _try_resolve_local_source(slug, source_root=local_base)
                 if local is not None:
                     pack_dir, manifest = local
                     source_mode = "local"
@@ -1165,11 +1151,12 @@ def install_pack(
 
         if manifest is None:
             catalog_doc, catalog_meta = _fetch_remote_catalog_with_meta(
-                effective_catalog_url,
-                timeout=timeout,
-                catalog_sha256=effective_catalog_sha256,
-                catalog_pubkey=effective_catalog_pubkey,
-                catalog_sig_url=effective_catalog_sig_url,
+                effective_catalog_url, timeout=timeout, catalog_sha256=effective_catalog_sha256,
+                catalog_pubkey=effective_catalog_pubkey, catalog_sig_url=effective_catalog_sig_url,
+            )
+            check_catalog_meta_rollback(
+                catalog_meta, state_path=eff_state_path, base_dir=state_base_dir,
+                receipt_dest=dest, min_catalog_seq=eff_min_seq,
             )
             item = next(
                 (entry for entry in catalog_doc["items"] if entry.get("id") == slug),
@@ -1279,20 +1266,18 @@ def install_pack(
                     newline="\n",
                 )
                 written_mcp.append(str(out_file))
+                persist_catalog_meta_state(
+                    catalog_meta, state_path=eff_state_path, base_dir=state_base_dir, receipt_dest=dest, min_catalog_seq=eff_min_seq
+                )
                 rpath = record_install_receipt(
-                    dest,
-                    slug=slug,
-                    target="mcp",
-                    version=manifest["version"],
-                    source=source_mode,
-                    bundle_sha256=manifest["bundle_sha256"],
-                    mount_root=None,
-                    tracked_files=[out_file],
-                    catalog_url=recorded_catalog_url,
-                    mcp_catalog_url=effective_catalog_url,
+                    dest, slug=slug, target="mcp", version=manifest["version"], source=source_mode,
+                    bundle_sha256=manifest["bundle_sha256"], mount_root=None, tracked_files=[out_file],
+                    catalog_url=recorded_catalog_url, mcp_catalog_url=effective_catalog_url,
                     catalog_sha256=catalog_meta["catalog_sha256"] if catalog_meta else None,
                     catalog_signature_verified=bool(catalog_meta and catalog_meta["signature_verified"]),
                     catalog_key_id=catalog_meta["key_id"] if catalog_meta else None,
+                    catalog_seq=catalog_meta.get("catalog_seq") if catalog_meta else None,
+                    catalog_scope=catalog_meta.get("catalog_scope") if catalog_meta else None,
                 )
                 written_receipt = str(rpath)
                 written_mcp.append(written_receipt)
@@ -1478,21 +1463,20 @@ def install_pack(
 
         written_receipt_path: str | None = None
         if not dry_run:
+            persist_catalog_meta_state(
+                catalog_meta, state_path=eff_state_path, base_dir=state_base_dir, receipt_dest=dest, min_catalog_seq=eff_min_seq
+            )
             rpath = record_install_receipt(
-                dest,
-                slug=slug,
-                target=target,
-                version=manifest["version"],
-                source=source_mode,
-                bundle_sha256=manifest["bundle_sha256"],
-                mount_root=mount_root_rel,
-                tracked_files=tracked_files,
-                managed_block_file=managed_block_file,
+                dest, slug=slug, target=target, version=manifest["version"], source=source_mode,
+                bundle_sha256=manifest["bundle_sha256"], mount_root=mount_root_rel,
+                tracked_files=tracked_files, managed_block_file=managed_block_file,
                 canonical_skill_envelope=skill_envelope if target in ("claude", "codex", "antigravity") else None,
                 catalog_url=recorded_catalog_url,
                 catalog_sha256=catalog_meta["catalog_sha256"] if catalog_meta else None,
                 catalog_signature_verified=bool(catalog_meta and catalog_meta["signature_verified"]),
                 catalog_key_id=catalog_meta["key_id"] if catalog_meta else None,
+                catalog_seq=catalog_meta.get("catalog_seq") if catalog_meta else None,
+                catalog_scope=catalog_meta.get("catalog_scope") if catalog_meta else None,
             )
             written_receipt_path = str(rpath)
             written_files.append(written_receipt_path)
@@ -1642,30 +1626,54 @@ def _scan_local_manifests(root: Path) -> list[dict[str, Any]]:
     return items
 
 
+def _local_catalog_candidates(root: Path) -> tuple[Path, Path, Path]:
+    return (
+        root / "catalog.json",
+        root / "dist" / "public" / "catalog.json",
+        root / "packages" / "web" / "public" / "catalog.json",
+    )
+
+
+def _guarded_local_scopes(root: Path, *, include_ancestors: bool = False) -> tuple[tuple[Path, Path, Path], list[str]]:
+    cands = _local_catalog_candidates(root)
+    roots = [root]
+    if include_ancestors:
+        for cand_r in (
+            _find_repo_root(root),
+            root.parent if root.name == "packs" else None,
+            root.parent.parent if (root.name == "public" and root.parent.name == "dist") else None,
+        ):
+            if cand_r is not None and cand_r not in roots:
+                roots.append(cand_r)
+    scopes: list[str] = []
+    for r in roots:
+        for c in _local_catalog_candidates(r):
+            guard_path_no_symlink_ancestors(c, label="local catalog file", base_dir=r, is_link_fn=_is_link_or_junction)
+            sc = normalize_catalog_scope(c)
+            if sc not in scopes:
+                scopes.append(sc)
+    return cands, scopes
+
+
 def _load_local_catalog_file(
     path: Path,
     *,
     catalog_sha256: str | None = None,
-    catalog_pubkey: str | None = None,
+    catalog_pubkey: Any = None,
     catalog_sig_url: str | None = None,
     timeout: int = 20,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    if _is_link_or_junction(path):
-        raise ValueError(f"Symlink rejected for local catalog file: {path}")
+    guard_path_no_symlink_ancestors(path, label="local catalog file", is_link_fn=_is_link_or_junction)
     raw = path.read_bytes()
-    doc = json.loads(raw.decode("utf-8-sig"))
+    doc = loads_strict_json(raw.decode("utf-8-sig"))
     if not isinstance(doc, dict) or not isinstance(doc.get("items"), list):
         raise ValueError(f"Malformed VeriCrate catalog file: {path}")
     meta = _verify_catalog_bytes(
-        raw,
-        doc,
-        origin=str(path),
-        catalog_sha256=catalog_sha256,
-        catalog_pubkey=catalog_pubkey,
-        catalog_sig_url=catalog_sig_url,
-        local_catalog_path=path,
-        timeout=timeout,
+        raw, doc, origin=str(path), catalog_sha256=catalog_sha256,
+        catalog_pubkey=catalog_pubkey, catalog_sig_url=catalog_sig_url,
+        local_catalog_path=path, timeout=timeout,
     )
+    meta["catalog_scope"] = normalize_catalog_scope(path)
     return doc, meta
 
 
@@ -1674,101 +1682,103 @@ def _load_catalog_with_meta(
     source_root: Path | None = None,
     catalog_url: str | None = None,
     catalog_sha256: str | None = None,
-    catalog_pubkey: str | None = None,
+    catalog_pubkey: Any = None,
     catalog_sig_url: str | None = None,
+    min_catalog_seq: int | None = None,
+    catalog_state_path: Path | None = None,
+    state_base_dir: Path | None = None,
+    receipt_dest: Path | None = None,
     timeout: int = 20,
 ) -> tuple[dict[str, Any], str, dict[str, Any]]:
-    """Load catalog.json with optional SHA-256 pin and Ed25519 signature verification."""
+    """Load catalog.json with optional SHA-256 pin, Ed25519 keyring signature, and rollback verification."""
     env_catalog_url = os.environ.get("VERICRATE_CATALOG_URL") or None
     explicit_remote_url = catalog_url or env_catalog_url
     effective_catalog_url = explicit_remote_url or DEFAULT_CATALOG_URL
-    effective_sha256 = catalog_sha256 or os.environ.get("VERICRATE_CATALOG_SHA256") or None
-    effective_pubkey = catalog_pubkey or os.environ.get("VERICRATE_CATALOG_PUBKEY") or None
+    effective_sha256 = (
+        catalog_sha256 if catalog_sha256 is not None else (os.environ.get("VERICRATE_CATALOG_SHA256") or None)
+    )
+    effective_pubkey = (
+        catalog_pubkey if catalog_pubkey is not None else (os.environ.get("VERICRATE_CATALOG_PUBKEY") or None)
+    )
     effective_sig_url = catalog_sig_url or os.environ.get("VERICRATE_CATALOG_SIG_URL") or None
-    if effective_sig_url and not effective_pubkey:
-        raise ValueError(
-            "--catalog-sig-url requires --catalog-pubkey (or env VERICRATE_CATALOG_PUBKEY)"
+    eff_min_seq = parse_min_catalog_seq(min_catalog_seq)
+    eff_state_path = resolve_catalog_state_path(state_path=catalog_state_path)
+    if effective_sig_url and effective_pubkey is None:
+        raise ValueError("--catalog-sig-url requires --catalog-pubkey (or env VERICRATE_CATALOG_PUBKEY)")
+    require_catalog_file = bool(effective_sha256 is not None or effective_pubkey is not None or eff_min_seq is not None)
+
+    def _finish(doc: dict[str, Any], src: str, meta: dict[str, Any]) -> tuple[dict[str, Any], str, dict[str, Any]]:
+        check_catalog_meta_rollback(
+            meta, state_path=eff_state_path, base_dir=state_base_dir, receipt_dest=receipt_dest, min_catalog_seq=eff_min_seq
         )
-    require_catalog_file = bool(effective_sha256 or effective_pubkey)
+        return doc, src, meta
+
+    def _guard_unsigned(scopes: list[str]) -> None:
+        guard_unsigned_local_scopes(
+            scopes, state_path=eff_state_path, base_dir=state_base_dir, receipt_dest=receipt_dest, min_catalog_seq=eff_min_seq
+        )
 
     if source_root is not None:
-        if _is_link_or_junction(source_root):
-            raise ValueError(f"Symlink or junction rejected for local source: {source_root}")
+        guard_path_no_symlink_ancestors(source_root, label="local source", is_link_fn=_is_link_or_junction)
         sr = source_root.resolve()
         if sr.is_file():
+            if effective_pubkey is None:
+                _guard_unsigned([normalize_catalog_scope(sr), *_guarded_local_scopes(sr.parent, include_ancestors=True)[1]])
             doc, meta = _load_local_catalog_file(
-                sr,
-                catalog_sha256=effective_sha256,
-                catalog_pubkey=effective_pubkey,
-                catalog_sig_url=effective_sig_url,
-                timeout=timeout,
+                sr, catalog_sha256=effective_sha256, catalog_pubkey=effective_pubkey,
+                catalog_sig_url=effective_sig_url, timeout=timeout,
             )
-            return doc, "local", meta
-        for candidate in (
-            sr / "catalog.json",
-            sr / "dist" / "public" / "catalog.json",
-            sr / "packages" / "web" / "public" / "catalog.json",
-        ):
-            if _is_link_or_junction(candidate):
-                raise ValueError(f"Symlink or junction rejected for local catalog file: {candidate}")
+            return _finish(doc, "local", meta)
+        local_cands, local_scopes = _guarded_local_scopes(sr, include_ancestors=True)
+        for candidate in local_cands:
             if candidate.is_file():
+                if effective_pubkey is None:
+                    _guard_unsigned(local_scopes)
                 doc, meta = _load_local_catalog_file(
-                    candidate,
-                    catalog_sha256=effective_sha256,
-                    catalog_pubkey=effective_pubkey,
-                    catalog_sig_url=effective_sig_url,
-                    timeout=timeout,
+                    candidate, catalog_sha256=effective_sha256, catalog_pubkey=effective_pubkey,
+                    catalog_sig_url=effective_sig_url, timeout=timeout,
                 )
-                return doc, "local", meta
+                return _finish(doc, "local", meta)
         if require_catalog_file:
-            raise FileNotFoundError(
-                f"Cannot verify --catalog-sha256 / --catalog-pubkey: no catalog.json found under {sr}"
-            )
+            raise FileNotFoundError(f"Cannot verify --catalog-sha256 / --catalog-pubkey: no catalog.json found under {sr}")
         scanned = _scan_local_manifests(sr)
         if scanned:
-            return (
-                {"items": scanned},
-                "local",
-                {"catalog_sha256": None, "sha256_pinned": False, "signature_verified": False, "key_id": None},
-            )
+            _guard_unsigned(local_scopes)
+            return ({"items": scanned}, "local", {"catalog_sha256": None, "sha256_pinned": False, "signature_verified": False, "key_id": None})
         fallback_catalog = sr / "packages" / "mcp" / "catalog.fallback.json"
+        guard_path_no_symlink_ancestors(fallback_catalog, label="local catalog file", base_dir=sr, is_link_fn=_is_link_or_junction)
         if fallback_catalog.is_file():
+            _guard_unsigned([*local_scopes, normalize_catalog_scope(fallback_catalog)])
             doc, meta = _load_local_catalog_file(fallback_catalog, timeout=timeout)
-            return doc, "local", meta
+            return _finish(doc, "local", meta)
         raise FileNotFoundError(f"No VeriCrate catalog or manifests found under {sr}")
 
     if explicit_remote_url is None and not require_catalog_file:
         repo_root = _find_repo_root()
         if repo_root is not None:
-            for local_catalog in (
-                repo_root / "packages" / "web" / "public" / "catalog.json",
-                repo_root / "dist" / "public" / "catalog.json",
-            ):
-                if _is_link_or_junction(local_catalog):
-                    raise ValueError(f"Symlink or junction rejected for local catalog file: {local_catalog}")
+            repo_cands, rc_scopes = _guarded_local_scopes(repo_root)
+            repo_scopes = [OFFICIAL_CANONICAL_SCOPE, *rc_scopes]
+            for local_catalog in (repo_cands[2], repo_cands[1]):
                 if local_catalog.is_file():
+                    _guard_unsigned(repo_scopes)
                     doc, meta = _load_local_catalog_file(local_catalog, timeout=timeout)
-                    return doc, "local", meta
+                    return _finish(doc, "local", meta)
             scanned = _scan_local_manifests(repo_root)
             if scanned:
-                return (
-                    {"items": scanned},
-                    "local",
-                    {"catalog_sha256": None, "sha256_pinned": False, "signature_verified": False, "key_id": None},
-                )
+                _guard_unsigned(repo_scopes)
+                return ({"items": scanned}, "local", {"catalog_sha256": None, "sha256_pinned": False, "signature_verified": False, "key_id": None})
             fallback_catalog = repo_root / "packages" / "mcp" / "catalog.fallback.json"
+            guard_path_no_symlink_ancestors(fallback_catalog, label="local catalog file", base_dir=repo_root, is_link_fn=_is_link_or_junction)
             if fallback_catalog.is_file():
+                _guard_unsigned([*repo_scopes, normalize_catalog_scope(fallback_catalog)])
                 doc, meta = _load_local_catalog_file(fallback_catalog, timeout=timeout)
-                return doc, "local", meta
+                return _finish(doc, "local", meta)
 
     doc, meta = _fetch_remote_catalog_with_meta(
-        effective_catalog_url,
-        timeout=timeout,
-        catalog_sha256=effective_sha256,
-        catalog_pubkey=effective_pubkey,
-        catalog_sig_url=effective_sig_url,
+        effective_catalog_url, timeout=timeout, catalog_sha256=effective_sha256,
+        catalog_pubkey=effective_pubkey, catalog_sig_url=effective_sig_url,
     )
-    return doc, "remote", meta
+    return _finish(doc, "remote", meta)
 
 
 def load_catalog(
@@ -1776,18 +1786,17 @@ def load_catalog(
     source_root: Path | None = None,
     catalog_url: str | None = None,
     catalog_sha256: str | None = None,
-    catalog_pubkey: str | None = None,
+    catalog_pubkey: Any = None,
     catalog_sig_url: str | None = None,
+    min_catalog_seq: int | None = None,
+    catalog_state_path: Path | None = None,
     timeout: int = 20,
 ) -> tuple[dict[str, Any], str]:
     """Load catalog.json from an explicit source, local monorepo, or remote URL."""
     doc, source_mode, _ = _load_catalog_with_meta(
-        source_root=source_root,
-        catalog_url=catalog_url,
-        catalog_sha256=catalog_sha256,
-        catalog_pubkey=catalog_pubkey,
-        catalog_sig_url=catalog_sig_url,
-        timeout=timeout,
+        source_root=source_root, catalog_url=catalog_url, catalog_sha256=catalog_sha256,
+        catalog_pubkey=catalog_pubkey, catalog_sig_url=catalog_sig_url,
+        min_catalog_seq=min_catalog_seq, catalog_state_path=catalog_state_path, timeout=timeout,
     )
     return doc, source_mode
 
@@ -1799,8 +1808,10 @@ def list_catalog_items(
     source_root: Path | None = None,
     catalog_url: str | None = None,
     catalog_sha256: str | None = None,
-    catalog_pubkey: str | None = None,
+    catalog_pubkey: Any = None,
     catalog_sig_url: str | None = None,
+    min_catalog_seq: int | None = None,
+    catalog_state_path: Path | None = None,
     timeout: int = 20,
 ) -> dict[str, Any]:
     """List and filter verified VeriCrate items from local or remote catalog.json."""
@@ -1808,12 +1819,9 @@ def list_catalog_items(
         raise ValueError(f"Unsupported kind {kind!r}; choose from 'pack', 'registry'")
 
     doc, source_mode, catalog_meta = _load_catalog_with_meta(
-        source_root=source_root,
-        catalog_url=catalog_url,
-        catalog_sha256=catalog_sha256,
-        catalog_pubkey=catalog_pubkey,
-        catalog_sig_url=catalog_sig_url,
-        timeout=timeout,
+        source_root=source_root, catalog_url=catalog_url, catalog_sha256=catalog_sha256,
+        catalog_pubkey=catalog_pubkey, catalog_sig_url=catalog_sig_url,
+        min_catalog_seq=min_catalog_seq, catalog_state_path=catalog_state_path, timeout=timeout,
     )
     items = doc.get("items") or []
     tokens = [tok for tok in (query or "").strip().lower().split() if tok]
@@ -1893,19 +1901,18 @@ def get_item_info(
     source_root: Path | None = None,
     catalog_url: str | None = None,
     catalog_sha256: str | None = None,
-    catalog_pubkey: str | None = None,
+    catalog_pubkey: Any = None,
     catalog_sig_url: str | None = None,
+    min_catalog_seq: int | None = None,
+    catalog_state_path: Path | None = None,
     timeout: int = 20,
 ) -> dict[str, Any]:
     """Return pre-install metadata, permissions, tier, SHA-256, and install commands for a slug."""
     _validate_slug(slug)
     doc, source_mode, catalog_meta = _load_catalog_with_meta(
-        source_root=source_root,
-        catalog_url=catalog_url,
-        catalog_sha256=catalog_sha256,
-        catalog_pubkey=catalog_pubkey,
-        catalog_sig_url=catalog_sig_url,
-        timeout=timeout,
+        source_root=source_root, catalog_url=catalog_url, catalog_sha256=catalog_sha256,
+        catalog_pubkey=catalog_pubkey, catalog_sig_url=catalog_sig_url,
+        min_catalog_seq=min_catalog_seq, catalog_state_path=catalog_state_path, timeout=timeout,
     )
     item = next((entry for entry in (doc.get("items") or []) if entry.get("id") == slug), None)
     if item is None:

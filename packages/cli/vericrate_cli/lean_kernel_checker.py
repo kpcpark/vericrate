@@ -1601,6 +1601,9 @@ def check_lean_kernel(
     comparator_mode = "not_applicable"
     lean4checker_mode = "not_run"
     transitive_fresh_replay = False
+    export_axioms_list: list[str] = []
+    export_extra_standard_axioms: list[str] = []
+    export_axiom_dual_verified = False
     src_dir_errors: list[dict[str, Any]] = []
     if repo_dir.is_dir():
         src_roots = discover_lake_src_dirs(repo_dir, errors=src_dir_errors)
@@ -1638,6 +1641,9 @@ def check_lean_kernel(
         metrics["require_lean4checker"] = bool(require_lean4checker)
         metrics["lean4checker_fresh_policy"] = fresh_policy
         metrics["transitive_fresh_replay"] = bool(transitive_fresh_replay)
+        metrics["export_axioms"] = list(export_axioms_list)
+        metrics["export_extra_standard_axioms"] = list(export_extra_standard_axioms)
+        metrics["export_axiom_dual_verified"] = bool(export_axiom_dual_verified)
         metrics["comparator_mode"] = comparator_mode
         metrics["src_dirs"] = src_dir_rels
         metrics["audited_modules"] = list(audited_modules)
@@ -1906,6 +1912,9 @@ def check_lean_kernel(
     lean4checker_passed = replay.passed
     lean4checker_failed = replay.failed
     transitive_fresh_replay = replay.transitive_fresh_replay
+    export_axioms_list = list(replay.exported_axioms)
+    for exp_bad_ax in replay.export_disallowed_axioms:
+        disallowed_axioms.append({"theorem": "<leanexport>", "axiom": exp_bad_ax})
     commands.extend(replay.commands)
     findings.extend(replay.findings)
 
@@ -2023,6 +2032,42 @@ def check_lean_kernel(
                     axiom_audit_ok = True
                 else:
                     checks["axiom_audit"] = "fail"
+                if axiom_audit_ok and lean4checker_mode == "lake-env-leanchecker-export" and lean4checker_passed:
+                    print_axioms_set = {ax for axs in axioms_by_theorem.values() for ax in axs}
+                    export_axioms_set = set(export_axioms_list)
+                    missing_in_export = sorted(print_axioms_set - export_axioms_set)
+                    unexpected_in_export = sorted(export_axioms_set - ALLOWED_STANDARD_AXIOMS)
+                    if missing_in_export:
+                        checks["axiom_audit"] = "fail"
+                        axiom_audit_ok = False
+                        findings.append(
+                            {
+                                "severity": "error",
+                                "code": "export_axiom_mismatch",
+                                "file": ".",
+                                "line": 1,
+                                "message": (
+                                    "`#print axioms` reported axiom(s) missing from `leanexport` NDJSON: "
+                                    f"{', '.join(missing_in_export)} (fail-closed)"
+                                ),
+                            }
+                        )
+                    for bad_ax in unexpected_in_export:
+                        checks["axiom_audit"] = "fail"
+                        axiom_audit_ok = False
+                        disallowed_axioms.append({"theorem": "<leanexport>", "axiom": bad_ax})
+                        findings.append(
+                            {
+                                "severity": "error",
+                                "code": "disallowed_export_axiom",
+                                "file": ".",
+                                "line": 1,
+                                "message": f"`leanexport` NDJSON contains non-standard axiom {bad_ax!r} (fail-closed)",
+                            }
+                        )
+                    if axiom_audit_ok:
+                        export_extra_standard_axioms = sorted(export_axioms_set - print_axioms_set)
+                        export_axiom_dual_verified = True
     else:
         checks["axiom_audit"] = "fail"
         findings.append(

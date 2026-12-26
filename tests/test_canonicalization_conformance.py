@@ -312,6 +312,34 @@ class TestCanonicalizationConformance(unittest.TestCase):
         for token in sorted(IGNORED_DIRS | IGNORED_FILES | TEXT_EXTENSIONS | TEXT_FILENAMES | MANIFEST_NAMES):
             self.assertIn(f"`{token}`", doc_text, f"docs/CANONICALIZATION.md missing normative constant `{token}`")
 
+    def test_docs_canonicalization_tier1_nongoals_and_key_rotation_spec(self) -> None:
+        doc_text = CANON_DOC_PATH.read_text(encoding="utf-8")
+        for expected in (
+            "Four-Layer Tier 0 + Tier 1 Verification Composition",
+            "_sanitized_child_env",
+            "RLIMIT_CPU",
+            "RLIMIT_FSIZE",
+            "_ImmutableBuiltins",
+            "sys.addaudithook",
+            "Explicit Non-Goal",
+            "NOT",
+            "OS, kernel",
+            ".so",
+            ".pyd",
+            ".dll",
+            "RLIMIT_AS",
+            "RLIMIT_NPROC",
+            "CLONE_NEWNET",
+            "python3 verify.py",
+            "--network=none",
+            "seccomp",
+            "vericrate-catalog-keyring-v1",
+            "catalog_seq",
+            ".vericrate/catalog-state.json",
+            "--min-catalog-seq",
+        ):
+            self.assertIn(expected, doc_text, f"docs/CANONICALIZATION.md missing required spec token: {expected!r}")
+
 
 if __name__ == "__main__":
     unittest.main()

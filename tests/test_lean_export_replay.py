@@ -44,6 +44,7 @@ def _build_ndjson_export(
     *,
     include_meta: bool = True,
     include_expr_noise: bool = True,
+    axioms: list[str] | None = None,
     extra_decls: list[tuple[str, str]] | None = None,
 ) -> str:
     """Construct a realistic Lean 4.35+ NDJSON export stream covering the given declarations."""
@@ -93,6 +94,15 @@ def _build_ndjson_export(
         lines.append('{"il":1,"succ":0}')
         lines.append('{"ie":0,"sort":0}')
         lines.append('{"app":{"arg":0,"fn":0},"ie":1}')
+
+    for ax in axioms or ():
+        nidx = _intern_name(ax)
+        lines.append(
+            json.dumps(
+                {"axiom": {"isUnsafe": False, "levelParams": [], "name": nidx, "type": 0}},
+                separators=(",", ":"),
+            )
+        )
 
     for thm in theorems:
         nidx = _intern_name(thm)
@@ -203,7 +213,7 @@ class TestLeanExportReplay(unittest.TestCase):
                 if cmd[:3] == ["lake", "env", "leanexport"]:
                     sep = cmd.index("--")
                     thms = cmd[sep + 1 :]
-                    return CommandResult(cmd, 0, _build_ndjson_export(thms), "")
+                    return CommandResult(cmd, 0, _build_ndjson_export(thms, axioms=["propext"]), "")
                 if cmd[:4] == ["lake", "env", "leanchecker", "--from-export"]:
                     ep = Path(cmd[4])
                     export_paths_seen.append(ep)
@@ -266,7 +276,7 @@ class TestLeanExportReplay(unittest.TestCase):
                     return CommandResult(cmd, 255, "", "could not execute external process 'lean4checker'\n")
                 if cmd[:3] == ["lake", "env", "leanexport"]:
                     sep = cmd.index("--")
-                    return CommandResult(cmd, 0, _build_ndjson_export(cmd[sep + 1 :]), "")
+                    return CommandResult(cmd, 0, _build_ndjson_export(cmd[sep + 1 :], axioms=["propext"]), "")
                 if cmd[:4] == ["lake", "env", "leanchecker", "--from-export"]:
                     return CommandResult(cmd, 0, "Lean default kernel accepts the solution\n", "")
                 if cmd[:3] == ["lake", "env", "leanchecker"]:
@@ -311,7 +321,12 @@ class TestLeanExportReplay(unittest.TestCase):
             if cmd[:3] == ["lake", "env", "leanexport"]:
                 seen_export.append(list(cmd))
                 sep = cmd.index("--")
-                return CommandResult(cmd, 0, _build_ndjson_export(cmd[sep + 1 :]), "")
+                return CommandResult(
+                    cmd,
+                    0,
+                    _build_ndjson_export(cmd[sep + 1 :], axioms=["propext", "Classical.choice", "Quot.sound"]),
+                    "",
+                )
             if cmd[:4] == ["lake", "env", "leanchecker", "--from-export"]:
                 return CommandResult(cmd, 0, "Lean default kernel accepts the solution\n", "")
             if cmd[:3] == ["lake", "env", "lean"]:
@@ -1451,6 +1466,477 @@ class TestLeanExportReplay(unittest.TestCase):
             for chunk in posix_chunks:
                 cmd_len = sum(len(a) + 1 for a in ["lake", "env", "leanexport", "M", *chunk]) + 4
                 self.assertLessEqual(cmd_len, 128_000)
+
+    def test_ndjson_dual_axiom_verification_and_adversarial_bypass_vectors(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tdir = Path(tmp)
+
+            # 1. Layer 1 direct NDJSON adversarial bypass vectors
+            meta_line = '{"meta":{"format":{"version":"3.1.0"}}}'
+            base_thm_lines = (
+                '{"in":1,"str":{"pre":0,"str":"Demo"}}\n'
+                '{"in":2,"str":{"pre":1,"str":"ok_thm"}}\n'
+                '{"thm":{"all":[2],"levelParams":[],"name":2,"type":0,"value":0}}\n'
+            )
+
+            adversarial_cases: list[tuple[str, str, list[str], str]] = [
+                (
+                    "unicode_escape_axiom_bypasses_fast_skip",
+                    meta_line + "\n" + base_thm_lines + '{"in":3,"str":{"pre":0,"str":"sorryAx"}}\n{"\\u0061xiom":{"isUnsafe":false,"name":3,"type":0}}\n',
+                    ["Demo.ok_thm"],
+                    "disallowed axiom",
+                ),
+                (
+                    "unicode_escape_shadowed_in_ie_line",
+                    meta_line + "\n" + base_thm_lines + '{"in":3,"str":{"pre":0,"str":"sorryAx"}}\n{"ie":0,"\\u0061xiom":{"isUnsafe":false,"name":3,"type":0}}\n',
+                    ["Demo.ok_thm"],
+                    "cardinality",
+                ),
+                (
+                    "multi_key_ie_and_axiom_shadowing",
+                    meta_line + "\n" + base_thm_lines + '{"in":3,"str":{"pre":0,"str":"sorryAx"}}\n{"ie":0,"axiom":{"isUnsafe":false,"name":3,"type":0}}\n',
+                    ["Demo.ok_thm"],
+                    "cardinality",
+                ),
+                (
+                    "multi_key_thm_and_axiom_shadowing",
+                    meta_line + "\n" + base_thm_lines + '{"in":3,"str":{"pre":0,"str":"sorryAx"}}\n{"thm":{"name":2},"axiom":{"isUnsafe":false,"name":3}}\n',
+                    ["Demo.ok_thm"],
+                    "exactly 1 key",
+                ),
+                (
+                    "extra_key_on_line1_meta",
+                    '{"meta":{"format":{"version":"3.1.0"}},"axiom":{"isUnsafe":false,"name":1}}\n' + base_thm_lines,
+                    ["Demo.ok_thm"],
+                    "single `meta`",
+                ),
+                (
+                    "duplicate_meta_line",
+                    meta_line + "\n" + meta_line + "\n" + base_thm_lines,
+                    ["Demo.ok_thm"],
+                    "duplicate `meta`",
+                ),
+                (
+                    "duplicate_json_key_top_level",
+                    meta_line + "\n" + base_thm_lines + '{"in":3,"str":{"pre":0,"str":"propext"}}\n{"in":4,"str":{"pre":0,"str":"sorryAx"}}\n{"axiom":{"isUnsafe":false,"name":4},"axiom":{"isUnsafe":false,"name":3}}\n',
+                    ["Demo.ok_thm"],
+                    "duplicate json object key",
+                ),
+                (
+                    "duplicate_json_key_nested",
+                    meta_line + "\n" + '{"in":1,"str":{"pre":0,"str":"Demo"}}\n{"in":2,"str":{"pre":1,"str":"ok_thm"}}\n{"thm":{"name":1,"name":2}}\n',
+                    ["Demo.ok_thm"],
+                    "duplicate json object key",
+                ),
+                (
+                    "duplicate_declaration_name",
+                    meta_line + "\n" + base_thm_lines + '{"thm":{"all":[2],"levelParams":[],"name":2,"type":0,"value":0}}\n',
+                    ["Demo.ok_thm"],
+                    "duplicate declaration name",
+                ),
+                (
+                    "in_record_both_str_and_num",
+                    meta_line + "\n" + '{"in":1,"str":{"pre":0,"str":"Demo"},"num":{"pre":0,"i":1}}\n',
+                    [],
+                    "invalid `in` record",
+                ),
+                (
+                    "empty_str_segment_spoof_propext",
+                    meta_line + "\n" + base_thm_lines + '{"in":3,"str":{"pre":0,"str":""}}\n{"in":4,"str":{"pre":3,"str":"propext"}}\n{"axiom":{"isUnsafe":false,"name":4,"type":0}}\n',
+                    ["Demo.ok_thm"],
+                    "malformed `in` name",
+                ),
+                (
+                    "dot_in_segment_spoof_classical_choice",
+                    meta_line + "\n" + base_thm_lines + '{"in":3,"str":{"pre":0,"str":"Classical.choice"}}\n{"axiom":{"isUnsafe":false,"name":3,"type":0}}\n',
+                    ["Demo.ok_thm"],
+                    "disallowed axiom",
+                ),
+                (
+                    "axiom_substituting_for_expected_theorem",
+                    meta_line + "\n" + '{"in":1,"str":{"pre":0,"str":"propext"}}\n{"axiom":{"isUnsafe":false,"name":1,"type":0}}\n',
+                    ["propext"],
+                    "declared audited theorem(s) as `axiom`",
+                ),
+                (
+                    "axiom_is_unsafe_true",
+                    meta_line + "\n" + base_thm_lines + '{"in":3,"str":{"pre":0,"str":"propext"}}\n{"axiom":{"isUnsafe":true,"name":3,"type":0}}\n',
+                    ["Demo.ok_thm"],
+                    "isunsafe=false",
+                ),
+                (
+                    "axiom_missing_is_unsafe",
+                    meta_line + "\n" + base_thm_lines + '{"in":3,"str":{"pre":0,"str":"propext"}}\n{"axiom":{"name":3,"type":0}}\n',
+                    ["Demo.ok_thm"],
+                    "isunsafe=false",
+                ),
+                (
+                    "axiom_non_bool_is_unsafe",
+                    meta_line + "\n" + base_thm_lines + '{"in":3,"str":{"pre":0,"str":"propext"}}\n{"axiom":{"isUnsafe":0,"name":3,"type":0}}\n',
+                    ["Demo.ok_thm"],
+                    "isunsafe=false",
+                ),
+                (
+                    "def_is_unsafe_true",
+                    meta_line + "\n" + base_thm_lines + '{"in":3,"str":{"pre":0,"str":"badDef"}}\n{"def":{"isUnsafe":true,"name":3,"type":0}}\n',
+                    ["Demo.ok_thm"],
+                    "isunsafe",
+                ),
+                (
+                    "opaque_safety_unsafe",
+                    meta_line + "\n" + base_thm_lines + '{"in":3,"str":{"pre":0,"str":"badOp"}}\n{"opaque":{"safety":"unsafe","name":3,"type":0}}\n',
+                    ["Demo.ok_thm"],
+                    "safety",
+                ),
+                (
+                    "inductive_ctor_is_unsafe_true",
+                    meta_line + "\n" + base_thm_lines + '{"in":3,"str":{"pre":0,"str":"BadInd"}}\n{"in":4,"str":{"pre":3,"str":"mk"}}\n{"inductive":{"types":[{"name":3,"type":0}],"ctors":[{"name":4,"isUnsafe":true}],"recs":[]}}\n',
+                    ["Demo.ok_thm"],
+                    "isunsafe",
+                ),
+                (
+                    "inductive_safety_non_str",
+                    meta_line + "\n" + base_thm_lines + '{"in":3,"str":{"pre":0,"str":"BadInd"}}\n{"inductive":{"safety":123,"types":[{"name":3,"type":0}],"ctors":[],"recs":[]}}\n',
+                    ["Demo.ok_thm"],
+                    "safety",
+                ),
+            ]
+            for label, payload, exp_thms, exp_sub in adversarial_cases:
+                with self.subTest(bypass=label):
+                    fp = tdir / f"{label}.ndjson"
+                    fp.write_text(payload, encoding="utf-8")
+                    out_ax: set[str] = set()
+                    out_bad: set[str] = set()
+                    ok, err, _ = validate_ndjson_export(
+                        fp,
+                        expected_theorems=exp_thms,
+                        exported_axioms_out=out_ax,
+                        disallowed_axioms_out=out_bad,
+                    )
+                    self.assertFalse(ok, f"{label} MUST fail closed")
+                    self.assertIn(exp_sub, str(err).lower(), f"{label}: got {err!r}")
+
+            # 2. Layer 1 + Layer 2 end-to-end: disallowed export axioms fail BEFORE leanchecker --from-export
+            repo = _create_multi_module_mathlib_repo(tdir)
+            for bad_ax in ("sorryAx", "Lean.ofReduceBool", "Lean.trustCompiler", "Evil.customAxiom"):
+                with self.subTest(disallowed_ax=bad_ax):
+                    checker_called = False
+
+                    def bad_ax_runner(cmd: list[str], cwd: Path, timeout_sec: int) -> CommandResult:
+                        nonlocal checker_called
+                        if cmd == ["lake", "build", "TwoCnfAmo"]:
+                            return CommandResult(cmd, 0, "ok", "")
+                        if cmd[:3] == ["lake", "exe", "lean4checker"]:
+                            return CommandResult(cmd, 1, "", "unknown executable lean4checker")
+                        if cmd[:3] == ["lake", "env", "lean4checker"]:
+                            return CommandResult(cmd, 255, "", "could not execute external process 'lean4checker'\n")
+                        if cmd[:3] == ["lake", "env", "leanexport"]:
+                            sep = cmd.index("--")
+                            return CommandResult(
+                                cmd,
+                                0,
+                                _build_ndjson_export(cmd[sep + 1 :], axioms=["propext", bad_ax]),
+                                "",
+                            )
+                        if cmd[:4] == ["lake", "env", "leanchecker", "--from-export"]:
+                            checker_called = True
+                            return CommandResult(cmd, 0, "Lean default kernel accepts the solution\n", "")
+                        if cmd[:3] == ["lake", "env", "lean"]:
+                            return CommandResult(
+                                cmd,
+                                0,
+                                "'TwoCnfAmo.main_summary' depends on axioms: [propext]\n"
+                                "'TwoCnfAmo.model_ok' does not depend on any axioms\n"
+                                "'TwoCnfAmo.pot_bound' does not depend on any axioms\n",
+                                "",
+                            )
+                        return CommandResult(cmd, 127, "", "not found", not_found=True)
+
+                    res = check_lean_kernel(repo, runner=bad_ax_runner, allow_meta_scripts=True, oidc_env={})
+                    self.assertFalse(res["ok"])
+                    self.assertFalse(checker_called, f"{bad_ax}: must fail closed BEFORE leanchecker --from-export")
+                    self.assertEqual(res["checks"]["axiom_audit"], "fail")
+                    self.assertIn("disallowed_export_axiom", {f["code"] for f in res["findings"]})
+                    self.assertIn(bad_ax, {d["axiom"] for d in res["disallowed_axioms"]})
+                    self.assertFalse(res["metrics"]["export_axiom_dual_verified"])
+
+            # 3. `#print axioms` missing from export -> export_axiom_mismatch + axiom_audit == fail
+            def missing_ax_runner(cmd: list[str], cwd: Path, timeout_sec: int) -> CommandResult:
+                if cmd == ["lake", "build", "TwoCnfAmo"]:
+                    return CommandResult(cmd, 0, "ok", "")
+                if cmd[:3] == ["lake", "exe", "lean4checker"]:
+                    return CommandResult(cmd, 1, "", "unknown executable lean4checker")
+                if cmd[:3] == ["lake", "env", "lean4checker"]:
+                    return CommandResult(cmd, 255, "", "could not execute external process 'lean4checker'\n")
+                if cmd[:3] == ["lake", "env", "leanexport"]:
+                    sep = cmd.index("--")
+                    return CommandResult(cmd, 0, _build_ndjson_export(cmd[sep + 1 :], axioms=[]), "")
+                if cmd[:4] == ["lake", "env", "leanchecker", "--from-export"]:
+                    return CommandResult(cmd, 0, "Lean default kernel accepts the solution\n", "")
+                if cmd[:3] == ["lake", "env", "lean"]:
+                    return CommandResult(
+                        cmd,
+                        0,
+                        "'TwoCnfAmo.main_summary' depends on axioms: [propext]\n"
+                        "'TwoCnfAmo.model_ok' does not depend on any axioms\n"
+                        "'TwoCnfAmo.pot_bound' does not depend on any axioms\n",
+                        "",
+                    )
+                return CommandResult(cmd, 127, "", "not found", not_found=True)
+
+            res_miss = check_lean_kernel(repo, runner=missing_ax_runner, allow_meta_scripts=True, oidc_env={})
+            self.assertFalse(res_miss["ok"])
+            self.assertEqual(res_miss["checks"]["axiom_audit"], "fail")
+            self.assertIn("export_axiom_mismatch", {f["code"] for f in res_miss["findings"]})
+            self.assertFalse(res_miss["metrics"]["export_axiom_dual_verified"])
+
+            # 4. Valid mutual-inductive / dependency extra standard axiom PASSES cleanly
+            def extra_std_ax_runner(cmd: list[str], cwd: Path, timeout_sec: int) -> CommandResult:
+                if cmd == ["lake", "build", "TwoCnfAmo"]:
+                    return CommandResult(cmd, 0, "ok", "")
+                if cmd[:3] == ["lake", "exe", "lean4checker"]:
+                    return CommandResult(cmd, 1, "", "unknown executable lean4checker")
+                if cmd[:3] == ["lake", "env", "lean4checker"]:
+                    return CommandResult(cmd, 255, "", "could not execute external process 'lean4checker'\n")
+                if cmd[:3] == ["lake", "env", "leanexport"]:
+                    sep = cmd.index("--")
+                    return CommandResult(
+                        cmd,
+                        0,
+                        _build_ndjson_export(cmd[sep + 1 :], axioms=["propext", "Classical.choice", "Quot.sound"]),
+                        "",
+                    )
+                if cmd[:4] == ["lake", "env", "leanchecker", "--from-export"]:
+                    return CommandResult(cmd, 0, "Lean default kernel accepts the solution\n", "")
+                if cmd[:3] == ["lake", "env", "lean"]:
+                    return CommandResult(
+                        cmd,
+                        0,
+                        "'TwoCnfAmo.main_summary' depends on axioms: [propext]\n"
+                        "'TwoCnfAmo.model_ok' does not depend on any axioms\n"
+                        "'TwoCnfAmo.pot_bound' does not depend on any axioms\n",
+                        "",
+                    )
+                return CommandResult(cmd, 127, "", "not found", not_found=True)
+
+            res_extra = check_lean_kernel(repo, runner=extra_std_ax_runner, allow_meta_scripts=True, oidc_env={})
+            self.assertTrue(res_extra["ok"], res_extra)
+            self.assertEqual(res_extra["checks"]["axiom_audit"], "pass")
+            self.assertEqual(res_extra["metrics"]["export_axioms"], ["Classical.choice", "Quot.sound", "propext"])
+            self.assertEqual(res_extra["metrics"]["export_extra_standard_axioms"], ["Classical.choice", "Quot.sound"])
+            self.assertTrue(res_extra["metrics"]["export_axiom_dual_verified"])
+
+            # 5. Multi-batch early failure still populates exported_axioms_out & disallowed_axioms_out
+            batch_seen_n = 0
+
+            def multi_fail_runner(cmd: list[str], cwd: Path, timeout_sec: int) -> CommandResult:
+                nonlocal batch_seen_n
+                if cmd[:3] == ["lake", "env", "leanexport"]:
+                    batch_seen_n += 1
+                    sep = cmd.index("--")
+                    axs = ["propext"] if batch_seen_n == 1 else ["Classical.choice", "sorryAx"]
+                    return CommandResult(cmd, 0, _build_ndjson_export(cmd[sep + 1 :], axioms=axs), "")
+                if cmd[:4] == ["lake", "env", "leanchecker", "--from-export"]:
+                    return CommandResult(cmd, 0, "Lean default kernel accepts the solution\n", "")
+                return CommandResult(cmd, 127, "", "not found", not_found=True)
+
+            exp_out: set[str] = set()
+            dis_out: set[str] = set()
+            with mock.patch(
+                "vericrate_cli.lean_export_replay.chunk_theorems_for_cli",
+                return_value=[["M.t1"], ["M.t2"]],
+            ):
+                st_mf, _, f_mf = run_export_replay(
+                    tdir,
+                    exec_cmd=multi_fail_runner,
+                    exec_cmd_to_file=None,
+                    record_command=_record_command,
+                    is_missing_exe=_is_missing_lake_executable,
+                    is_unknown_opt=_is_unknown_option_error,
+                    export_modules=["M"],
+                    export_theorems=["M.t1", "M.t2"],
+                    timeout_sec=10,
+                    exported_axioms_out=exp_out,
+                    disallowed_axioms_out=dis_out,
+                )
+            self.assertEqual(st_mf, "failed")
+            self.assertIn("disallowed_export_axiom", {f["code"] for f in f_mf})
+            self.assertEqual(exp_out, {"propext", "Classical.choice", "sorryAx"})
+            self.assertEqual(dis_out, {"sorryAx"})
+
+    def test_ndjson_strict_ie_il_parsing_dot_segment_thm_spoof_and_unsafe_axiom_audit_propagation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tdir = Path(tmp)
+            meta_line = '{"meta":{"format":{"version":"3.1.0"}}}\n'
+            base_thm = (
+                '{"in":1,"str":{"pre":0,"str":"Demo"}}\n'
+                '{"in":2,"str":{"pre":1,"str":"t"}}\n'
+                '{"thm":{"all":[2],"levelParams":[],"name":2,"type":0,"value":0}}\n'
+            )
+
+            # 1. Pure ie/il bypass vectors that previously slipped past substring fast-skip MUST fail closed
+            strict_ie_il_cases: list[tuple[str, str, list[str], str]] = [
+                ("mixed_ie_and_il", meta_line + base_thm + '{"ie":1,"il":2}\n', ["Demo.t"], "cardinality"),
+                ("dup_top_ie_key", meta_line + base_thm + '{"ie":1,"ie":2}\n', ["Demo.t"], "duplicate json object key"),
+                ("nested_dup_in_ie", meta_line + base_thm + '{"ie":1,"app":{"fn":0,"fn":1}}\n', ["Demo.t"], "duplicate json object key"),
+                ("ie_three_keys", meta_line + base_thm + '{"ie":1,"bvar":0,"extra":99}\n', ["Demo.t"], "cardinality"),
+                ("ie_negative_idx", meta_line + base_thm + '{"ie":-1,"bvar":0}\n', ["Demo.t"], "invalid `ie` index"),
+                ("ie_bool_idx", meta_line + base_thm + '{"ie":true,"bvar":0}\n', ["Demo.t"], "invalid `ie` index"),
+                ("unknown_key_with_ie_value", meta_line + base_thm + '{"unknown_decl":"ie"}\n', ["Demo.t"], "unrecognized record"),
+                ("malformed_json_with_ie", meta_line + base_thm + '{"ie":1,"bvar":0} GARBAGE {"ie":2}\n', ["Demo.t"], "parse error"),
+                (
+                    "dot_segment_spoofs_expected_theorem",
+                    meta_line + '{"in":1,"str":{"pre":0,"str":"Demo.t"}}\n{"thm":{"all":[1],"levelParams":[],"name":1,"type":0,"value":0}}\n',
+                    ["Demo.t"],
+                    "missing audited theorem",
+                ),
+                (
+                    "thm_with_is_unsafe_true",
+                    meta_line + '{"in":1,"str":{"pre":0,"str":"Demo"}}\n{"in":2,"str":{"pre":1,"str":"t"}}\n{"thm":{"all":[2],"isUnsafe":true,"levelParams":[],"name":2,"type":0,"value":0}}\n',
+                    ["Demo.t"],
+                    "isunsafe",
+                ),
+                (
+                    "axiom_with_safety_unsafe",
+                    meta_line + base_thm + '{"in":3,"str":{"pre":0,"str":"propext"}}\n{"axiom":{"isUnsafe":false,"safety":"unsafe","levelParams":[],"name":3,"type":0}}\n',
+                    ["Demo.t"],
+                    "safety",
+                ),
+            ]
+            for label, payload, exp_thms, exp_sub in strict_ie_il_cases:
+                with self.subTest(strict_ndjson=label):
+                    fp = tdir / f"{label}.ndjson"
+                    fp.write_text(payload, encoding="utf-8")
+                    out_ax: set[str] = set()
+                    out_bad: set[str] = set()
+                    ok, err, _ = validate_ndjson_export(
+                        fp,
+                        expected_theorems=exp_thms,
+                        exported_axioms_out=out_ax,
+                        disallowed_axioms_out=out_bad,
+                    )
+                    self.assertFalse(ok, f"{label} MUST fail closed")
+                    self.assertIn(exp_sub, str(err).lower(), f"{label}: got {err!r}")
+                    if label == "axiom_with_safety_unsafe":
+                        self.assertEqual(out_bad, {"propext"})
+
+            # 2. Unsafe axiom (isUnsafe=true) populates disallowed_axioms_out AND fails Layer 2 checks["axiom_audit"]
+            unsafe_ax_ndjson = (
+                meta_line
+                + base_thm
+                + '{"in":3,"str":{"pre":0,"str":"propext"}}\n'
+                + '{"axiom":{"isUnsafe":true,"levelParams":[],"name":3,"type":0}}\n'
+            )
+            fp_unsafe = tdir / "unsafe_ax.ndjson"
+            fp_unsafe.write_text(unsafe_ax_ndjson, encoding="utf-8")
+            exp_u, dis_u = set(), set()
+            ok_u, err_u, _ = validate_ndjson_export(
+                fp_unsafe, expected_theorems=["Demo.t"], exported_axioms_out=exp_u, disallowed_axioms_out=dis_u
+            )
+            self.assertFalse(ok_u)
+            self.assertIn("isunsafe=false", str(err_u).lower())
+            self.assertEqual(dis_u, {"propext"})
+
+            repo = _create_multi_module_mathlib_repo(tdir)
+
+            def unsafe_ax_runner(cmd: list[str], cwd: Path, timeout_sec: int) -> CommandResult:
+                if cmd == ["lake", "build", "TwoCnfAmo"]:
+                    return CommandResult(cmd, 0, "ok", "")
+                if cmd[:3] == ["lake", "exe", "lean4checker"]:
+                    return CommandResult(cmd, 1, "", "unknown executable lean4checker")
+                if cmd[:3] == ["lake", "env", "lean4checker"]:
+                    return CommandResult(cmd, 255, "", "could not execute external process 'lean4checker'\n")
+                if cmd[:3] == ["lake", "env", "leanexport"]:
+                    sep = cmd.index("--")
+                    raw_exp = _build_ndjson_export(cmd[sep + 1 :], axioms=["propext"]).replace(
+                        '"isUnsafe":false', '"isUnsafe":true'
+                    )
+                    return CommandResult(cmd, 0, raw_exp, "")
+                if cmd[:3] == ["lake", "env", "lean"]:
+                    return CommandResult(cmd, 0, "'TwoCnfAmo.main_summary' depends on axioms: [propext]\n", "")
+                return CommandResult(cmd, 127, "", "not found", not_found=True)
+
+            res_u = check_lean_kernel(repo, runner=unsafe_ax_runner, allow_meta_scripts=True, oidc_env={})
+            self.assertFalse(res_u["ok"])
+            self.assertEqual(res_u["checks"]["axiom_audit"], "fail")
+            self.assertIn("disallowed_export_axiom", {f["code"] for f in res_u["findings"]})
+
+    def test_round1_audit_safety_allowlist_and_unavailable_clean_outsets(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tdir = Path(tmp)
+            meta_line = '{"meta":{"format":{"version":"3.1.0"}}}\n'
+            base_thm = (
+                '{"in":1,"str":{"pre":0,"str":"Demo"}}\n'
+                '{"in":2,"str":{"pre":1,"str":"t"}}\n'
+                '{"thm":{"all":[2],"levelParams":[],"name":2,"type":0,"value":0}}\n'
+                '{"in":3,"str":{"pre":1,"str":"helper"}}\n'
+            )
+
+            # 1. Strict safety allowlist: "safe" and "partial" pass; any other value fails closed
+            for allowed_safety in ("safe", "partial"):
+                fp = tdir / f"safety_{allowed_safety}.ndjson"
+                fp.write_text(
+                    meta_line + base_thm + json.dumps({"def": {"name": 3, "type": 0, "safety": allowed_safety}}) + "\n",
+                    encoding="utf-8",
+                )
+                ok, err, _ = validate_ndjson_export(fp, expected_theorems=["Demo.t"])
+                self.assertTrue(ok, f"safety={allowed_safety!r} must be accepted, got {err!r}")
+
+            for bad_safety in ("unsafe", "Unsafe", "", "bogus", None, True, 0):
+                fp = tdir / f"safety_bad_{type(bad_safety).__name__}_{str(bad_safety).lower()}.ndjson"
+                fp.write_text(
+                    meta_line + base_thm + json.dumps({"opaque": {"name": 3, "type": 0, "safety": bad_safety}}) + "\n",
+                    encoding="utf-8",
+                )
+                ok, err, _ = validate_ndjson_export(fp, expected_theorems=["Demo.t"])
+                self.assertFalse(ok, f"safety={bad_safety!r} must fail closed")
+                self.assertIn("safety", str(err).lower())
+
+            # 2. Direct run_export_replay returning "unavailable" leaves exported_axioms_out & disallowed_axioms_out clean
+            for mode_label, checker_res_fn in (
+                (
+                    "pre_v435_olean_error",
+                    lambda cmd: CommandResult(cmd, 1, "", f"Could not find any oleans for: {cmd[4]}\n"),
+                ),
+                (
+                    "missing_leanchecker",
+                    lambda cmd: CommandResult(cmd, 127, "", "not found", not_found=True),
+                ),
+            ):
+                with self.subTest(unavailable_mode=mode_label):
+                    def unavail_runner(cmd: list[str], cwd: Path, timeout_sec: int) -> CommandResult:
+                        if cmd[:3] == ["lake", "env", "leanexport"]:
+                            sep = cmd.index("--")
+                            return CommandResult(
+                                cmd,
+                                0,
+                                _build_ndjson_export(cmd[sep + 1 :], axioms=["propext", "Classical.choice"]),
+                                "",
+                            )
+                        if cmd[:4] == ["lake", "env", "leanchecker", "--from-export"]:
+                            return checker_res_fn(cmd)
+                        return CommandResult(cmd, 127, "", "not found", not_found=True)
+
+                    exp_out: set[str] = set()
+                    dis_out: set[str] = set()
+                    st, cmds, findings = run_export_replay(
+                        tdir,
+                        exec_cmd=unavail_runner,
+                        exec_cmd_to_file=None,
+                        record_command=_record_command,
+                        is_missing_exe=_is_missing_lake_executable,
+                        is_unknown_opt=_is_unknown_option_error,
+                        export_modules=["M"],
+                        export_theorems=["M.t1"],
+                        timeout_sec=10,
+                        exported_axioms_out=exp_out,
+                        disallowed_axioms_out=dis_out,
+                    )
+                    self.assertEqual(st, "unavailable")
+                    self.assertEqual(cmds, [])
+                    self.assertEqual(findings, [])
+                    self.assertEqual(exp_out, set(), f"{mode_label}: exported_axioms_out must stay clean on unavailable")
+                    self.assertEqual(dis_out, set(), f"{mode_label}: disallowed_axioms_out must stay clean on unavailable")
 
 
 if __name__ == "__main__":

@@ -31,6 +31,8 @@ from __future__ import annotations
 
 import argparse
 import fnmatch
+import hashlib
+import hmac
 import json
 import re
 import stat
@@ -100,6 +102,14 @@ ELIGIBLE_OSS_SPDX: frozenset[str] = frozenset(
 )
 GATED_FORBIDDEN_KEYS: tuple[str, ...] = ("public_files", "public_preview", "files")
 ENGINE_VERSION_RE = re.compile(r"^vericrate-cli/\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$")
+MAX_CATALOG_SEQ = (1 << 53) - 1
+GATE_HEALTH_PARITY_FIELDS: tuple[str, ...] = (
+    "version",
+    "catalog_base_url",
+    "kv_bound",
+    "signing_configured",
+    "email_delivery_configured",
+)
 
 SHA_RE = re.compile(r"^[0-9a-fA-F]{7,40}$")
 VERSION_RE = re.compile(r"^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$")
@@ -817,83 +827,124 @@ def check_catalog_subset_parity(
     }
 
 
+def _lower_headers(headers: dict[str, str] | None) -> dict[str, str]:
+    return {str(k).lower(): str(v) for k, v in (headers or {}).items()}
+
+
 def _inspect_web_origin(
     origin: str,
     expected_engine: str,
     local_fb: dict[str, Any] | None,
     do_fetch: FetchFn,
-) -> tuple[dict[str, Any], dict[str, Any] | None]:
+) -> tuple[dict[str, Any], dict[str, Any] | None, dict[str, Any]]:
     root_url = f"{origin}/"
     cat_url = f"{origin}/catalog.json"
     og_url = f"{origin}/og-card.png"
 
     root_res = _call_fetch(do_fetch, root_url, {"Accept": "text/html"}, allow_redirects=False)
-    cat_res = _call_fetch(do_fetch, cat_url, {"Accept": "application/json"}, allow_redirects=False)
+    cat_res = _call_fetch(
+        do_fetch,
+        cat_url,
+        {"Accept": "application/json", "Accept-Encoding": "identity"},
+        allow_redirects=False,
+    )
     og_res = _call_fetch(do_fetch, og_url, {"Accept": "image/png"}, allow_redirects=False)
 
+    root_headers_low = _lower_headers(root_res.headers)
+    cat_headers_low = _lower_headers(cat_res.headers)
+    og_headers_low = _lower_headers(og_res.headers)
+
     redirect_issues: list[str] = []
-    for label, res in (("/", root_res), ("/catalog.json", cat_res), ("/og-card.png", og_res)):
+    for label, res, hlow in (
+        ("/", root_res, root_headers_low),
+        ("/catalog.json", cat_res, cat_headers_low),
+        ("/og-card.png", og_res, og_headers_low),
+    ):
         if res.status is not None and 300 <= res.status < 400:
-            loc = res.headers.get("location", "")
+            loc = hlow.get("location", "")
             redirect_issues.append(f"{origin}{label} returned forbidden HTTP {res.status} redirect -> {loc!r}")
 
     root_info: dict[str, Any] = {
         "url": root_url,
         "http_status": root_res.status,
-        "ok": root_res.status == 200,
+        "ok": root_res.status == 200 and root_res.error is None,
     }
     if root_res.status is not None and 300 <= root_res.status < 400:
-        root_info["location"] = root_res.headers.get("location")
-    if root_res.error and root_res.status != 200:
+        root_info["location"] = root_headers_low.get("location")
+    if root_res.error and (root_res.status != 200 or not root_info["ok"]):
         root_info["error"] = root_res.error
 
     cat_info: dict[str, Any] = {"url": cat_url, "http_status": cat_res.status}
     parsed_cat: dict[str, Any] | None = None
     stale_engine = False
     cat_hard_fail = False
+    cat_encoding = cat_headers_low.get("content-encoding", "").strip().lower()
 
     if cat_res.status == 200:
-        try:
-            live_cat = json.loads(cat_res.body.decode("utf-8"))
-            if not isinstance(live_cat, dict):
-                raise ValueError("Catalog JSON root must be a JSON object")
-            parsed_cat = live_cat
-            got_engine = live_cat.get("engine_version")
-            cat_info["engine_version"] = got_engine
-            cat_info["total_items"] = (live_cat.get("counts") or {}).get("total")
-            cat_info["base_url"] = live_cat.get("base_url")
-            cat_info["gate_url"] = live_cat.get("gate_url")
-
-            if got_engine == expected_engine:
-                parity = check_catalog_subset_parity(live_cat, local_fb)
-                cat_info["fallback_semantic_parity"] = parity["ok"] if local_fb is not None else None
-                cat_info["parity_mode"] = parity["parity_mode"]
-                cat_info["public_count"] = parity["public_count"]
-                cat_info["gated_count"] = parity["gated_count"]
-                if parity["issues"]:
-                    cat_info["issues"] = parity["issues"]
-                    cat_hard_fail = True
-            else:
-                # Always run structural/leak checks even when live site still serves older version
-                struct_check = check_catalog_subset_parity(live_cat, None)
-                cat_info["fallback_semantic_parity"] = False
-                cat_info["parity_mode"] = struct_check["parity_mode"]
-                cat_info["public_count"] = struct_check["public_count"]
-                cat_info["gated_count"] = struct_check["gated_count"]
-                if struct_check["issues"]:
-                    cat_info["issues"] = struct_check["issues"]
-                    cat_hard_fail = True
-                elif isinstance(got_engine, str) and ENGINE_VERSION_RE.fullmatch(got_engine):
-                    stale_engine = True
-                else:
-                    cat_info["error"] = f"Unexpected engine_version {got_engine!r}"
-                    cat_hard_fail = True
-        except Exception as exc:
-            cat_info["error"] = str(exc)
+        if cat_encoding not in ("", "identity"):
+            cat_info["error"] = (
+                f"Unexpected Content-Encoding {cat_encoding!r} on /catalog.json (expected identity for raw-byte SHA-256 parity)"
+            )
             cat_hard_fail = True
+        elif cat_res.error is not None:
+            cat_info["error"] = cat_res.error
+            cat_hard_fail = True
+        elif len(cat_res.body) == 0:
+            cat_info["error"] = "Empty /catalog.json response body"
+            cat_hard_fail = True
+        else:
+            cat_info["raw_sha256"] = hashlib.sha256(cat_res.body).hexdigest()
+            cat_info["bytes"] = len(cat_res.body)
+            try:
+                live_cat = json.loads(cat_res.body.decode("utf-8"))
+                if not isinstance(live_cat, dict):
+                    raise ValueError("Catalog JSON root must be a JSON object")
+                parsed_cat = live_cat
+                got_engine = live_cat.get("engine_version")
+                cat_info["engine_version"] = got_engine
+                cat_info["total_items"] = (live_cat.get("counts") or {}).get("total")
+                cat_info["base_url"] = live_cat.get("base_url")
+                cat_info["gate_url"] = live_cat.get("gate_url")
+
+                if "catalog_seq" in live_cat:
+                    seq_val = live_cat["catalog_seq"]
+                    if isinstance(seq_val, bool) or not isinstance(seq_val, int) or seq_val < 1 or seq_val > MAX_CATALOG_SEQ:
+                        cat_info["error"] = f"Malformed catalog_seq {seq_val!r} in live /catalog.json"
+                        cat_hard_fail = True
+                    else:
+                        cat_info["catalog_seq"] = seq_val
+
+                if not cat_hard_fail:
+                    if got_engine == expected_engine:
+                        parity = check_catalog_subset_parity(live_cat, local_fb)
+                        cat_info["fallback_semantic_parity"] = parity["ok"] if local_fb is not None else None
+                        cat_info["parity_mode"] = parity["parity_mode"]
+                        cat_info["public_count"] = parity["public_count"]
+                        cat_info["gated_count"] = parity["gated_count"]
+                        if parity["issues"]:
+                            cat_info["issues"] = parity["issues"]
+                            cat_hard_fail = True
+                    else:
+                        # Always run structural/leak checks even when live site still serves older version
+                        struct_check = check_catalog_subset_parity(live_cat, None)
+                        cat_info["fallback_semantic_parity"] = False
+                        cat_info["parity_mode"] = struct_check["parity_mode"]
+                        cat_info["public_count"] = struct_check["public_count"]
+                        cat_info["gated_count"] = struct_check["gated_count"]
+                        if struct_check["issues"]:
+                            cat_info["issues"] = struct_check["issues"]
+                            cat_hard_fail = True
+                        elif isinstance(got_engine, str) and ENGINE_VERSION_RE.fullmatch(got_engine):
+                            stale_engine = True
+                        else:
+                            cat_info["error"] = f"Unexpected engine_version {got_engine!r}"
+                            cat_hard_fail = True
+            except Exception as exc:
+                cat_info["error"] = str(exc)
+                cat_hard_fail = True
     else:
         if cat_res.status is not None and 300 <= cat_res.status < 400:
-            cat_info["location"] = cat_res.headers.get("location")
+            cat_info["location"] = cat_headers_low.get("location")
         if cat_res.error:
             cat_info["error"] = cat_res.error
         cat_hard_fail = True
@@ -901,22 +952,23 @@ def _inspect_web_origin(
     og_info: dict[str, Any] = {
         "url": og_url,
         "http_status": og_res.status,
-        "content_type": og_res.headers.get("content-type"),
+        "content_type": og_headers_low.get("content-type"),
         "bytes": len(og_res.body),
     }
     og_ok = False
-    if og_res.status == 200:
-        ct = (og_res.headers.get("content-type") or "").lower()
+    if og_res.status == 200 and og_res.error is None:
+        ct = (og_headers_low.get("content-type") or "").lower()
         dims = parse_png_dimensions(og_res.body)
         if dims is not None:
             og_info["dimensions"] = f"{dims[0]}x{dims[1]}"
         og_ok = ct.startswith("image/png") and dims == (1200, 630)
     else:
         if og_res.status is not None and 300 <= og_res.status < 400:
-            og_info["location"] = og_res.headers.get("location")
+            og_info["location"] = og_headers_low.get("location")
         if og_res.error:
             og_info["error"] = og_res.error
 
+    no_301 = len(redirect_issues) == 0
     if redirect_issues or not root_info["ok"] or cat_hard_fail or not og_ok:
         origin_status = "FAIL"
     elif stale_engine:
@@ -924,33 +976,48 @@ def _inspect_web_origin(
     else:
         origin_status = "LIVE"
 
+    raw_cat_meta: dict[str, Any] = {
+        "eligible": bool(
+            cat_res.status == 200
+            and no_301
+            and cat_res.error is None
+            and len(cat_res.body) > 0
+            and cat_encoding in ("", "identity")
+            and parsed_cat is not None
+        ),
+        "sha256": cat_info.get("raw_sha256"),
+        "bytes": cat_info.get("bytes"),
+    }
+
     return (
         {
             "origin": origin,
             "status": origin_status,
-            "no_301": len(redirect_issues) == 0,
+            "no_301": no_301,
             "redirect_issues": redirect_issues,
             "root": root_info,
             "catalog": cat_info,
             "og_card": og_info,
         },
         parsed_cat,
+        raw_cat_meta,
     )
 
 
 def _inspect_gate_origin(origin: str, do_fetch: FetchFn) -> dict[str, Any]:
     health_url = f"{origin}/health"
     res = _call_fetch(do_fetch, health_url, {"Accept": "application/json"}, allow_redirects=False)
+    hlow = _lower_headers(res.headers)
     info: dict[str, Any] = {"origin": origin, "url": health_url, "http_status": res.status, "no_301": True}
     if res.status is not None and 300 <= res.status < 400:
         info["no_301"] = False
-        info["location"] = res.headers.get("location")
+        info["location"] = hlow.get("location")
         info["status"] = "FAIL"
-        info["error"] = f"Forbidden HTTP {res.status} redirect on License Gate -> {res.headers.get('location')!r}"
+        info["error"] = f"Forbidden HTTP {res.status} redirect on License Gate -> {hlow.get('location')!r}"
         return info
-    if res.status != 200:
+    if res.status != 200 or res.error is not None or len(res.body) == 0:
         info["status"] = "FAIL"
-        info["error"] = res.error or f"HTTP {res.status}"
+        info["error"] = res.error or ("Empty /health response body" if res.status == 200 else f"HTTP {res.status}")
         return info
     try:
         doc = json.loads(res.body.decode("utf-8"))
@@ -1011,14 +1078,32 @@ def _check_stage6_hosted_web(
 
     origins_report: dict[str, dict[str, Any]] = {}
     parsed_catalogs: dict[str, dict[str, Any]] = {}
+    raw_catalogs: dict[str, dict[str, Any]] = {}
     for origin in WEB_ORIGINS:
-        rep, parsed = _inspect_web_origin(origin, expected_engine, local_fb, do_fetch)
+        rep, parsed, raw_meta = _inspect_web_origin(origin, expected_engine, local_fb, do_fetch)
         origins_report[origin] = rep
+        raw_catalogs[origin] = raw_meta
         if parsed is not None:
             parsed_catalogs[origin] = parsed
 
-    cross_origin_parity: bool | None = None
-    cross_origin_issue: str | None = None
+    raw_a = raw_catalogs.get(PRIMARY_WEB_ORIGIN)
+    raw_b = raw_catalogs.get(LEGACY_WEB_ORIGIN)
+    if (
+        raw_a is not None
+        and raw_b is not None
+        and raw_a["eligible"]
+        and raw_b["eligible"]
+        and isinstance(raw_a.get("sha256"), str)
+        and isinstance(raw_b.get("sha256"), str)
+    ):
+        cross_origin_raw_sha256_parity = bool(
+            raw_a["bytes"] == raw_b["bytes"]
+            and hmac.compare_digest(raw_a["sha256"], raw_b["sha256"])
+        )
+    else:
+        cross_origin_raw_sha256_parity = False
+
+    parsed_parity = False
     if (
         len(parsed_catalogs) == len(WEB_ORIGINS)
         and isinstance(parsed_catalogs[PRIMARY_WEB_ORIGIN], dict)
@@ -1028,13 +1113,47 @@ def _check_stage6_hosted_web(
         b = dict(parsed_catalogs[LEGACY_WEB_ORIGIN])
         a.pop("generated_at", None)
         b.pop("generated_at", None)
-        cross_origin_parity = a == b
-        if not cross_origin_parity:
-            cross_origin_issue = f"Catalog divergence between {PRIMARY_WEB_ORIGIN} and {LEGACY_WEB_ORIGIN}"
+        parsed_parity = a == b
+
+    cross_origin_parity = bool(cross_origin_raw_sha256_parity and parsed_parity)
+    cross_origin_issue: str | None = None
+    if not cross_origin_parity:
+        if raw_a is not None and raw_b is not None and raw_a["eligible"] and raw_b["eligible"] and not cross_origin_raw_sha256_parity:
+            cross_origin_issue = (
+                f"/catalog.json raw-byte SHA-256 mismatch between {PRIMARY_WEB_ORIGIN} "
+                f"({str(raw_a.get('sha256') or '')[:16]}..., {raw_a.get('bytes')}B) and {LEGACY_WEB_ORIGIN} "
+                f"({str(raw_b.get('sha256') or '')[:16]}..., {raw_b.get('bytes')}B)"
+            )
+        else:
+            cross_origin_issue = f"Catalog divergence or invalid response between {PRIMARY_WEB_ORIGIN} and {LEGACY_WEB_ORIGIN}"
 
     gate_report: dict[str, dict[str, Any]] = {
         origin: _inspect_gate_origin(origin, do_fetch) for origin in GATE_ORIGINS
     }
+    gate_a = gate_report[PRIMARY_GATE_ORIGIN]
+    gate_b = gate_report[LEGACY_GATE_ORIGIN]
+    gate_both_valid = all(
+        g.get("http_status") == 200 and g.get("no_301") is True and g.get("status") in ("LIVE", "PENDING")
+        for g in (gate_a, gate_b)
+    )
+    gate_diffs = [
+        f
+        for f in GATE_HEALTH_PARITY_FIELDS
+        if gate_a.get(f) != gate_b.get(f) or type(gate_a.get(f)) is not type(gate_b.get(f))
+    ]
+    gate_cross_origin_parity = bool(gate_both_valid and not gate_diffs)
+    gate_cross_origin_issue: str | None = None
+    if not gate_cross_origin_parity:
+        if not gate_both_valid:
+            gate_cross_origin_issue = (
+                f"License Gate /health failed or unavailable on one or both origins "
+                f"({PRIMARY_GATE_ORIGIN}, {LEGACY_GATE_ORIGIN})"
+            )
+        else:
+            gate_cross_origin_issue = (
+                f"License Gate /health structural field divergence between "
+                f"{PRIMARY_GATE_ORIGIN} and {LEGACY_GATE_ORIGIN}: {gate_diffs}"
+            )
 
     web_statuses = [r["status"] for r in origins_report.values()]
     gate_statuses = [r["status"] for r in gate_report.values()]
@@ -1044,7 +1163,9 @@ def _check_stage6_hosted_web(
 
     if (
         fallback_load_error
-        or cross_origin_parity is False
+        or not cross_origin_raw_sha256_parity
+        or not cross_origin_parity
+        or not gate_cross_origin_parity
         or any(s == "FAIL" for s in web_statuses)
         or any(s == "FAIL" for s in gate_statuses)
     ):
@@ -1059,7 +1180,9 @@ def _check_stage6_hosted_web(
         "status": status,
         "expected_engine_version": expected_engine,
         "dual_domain_no_301": dual_domain_no_301,
+        "cross_origin_raw_sha256_parity": cross_origin_raw_sha256_parity,
         "cross_origin_parity": cross_origin_parity,
+        "gate_cross_origin_parity": gate_cross_origin_parity,
         "catalog": primary_rep["catalog"],
         "og_card": primary_rep["og_card"],
         "origins": origins_report,
@@ -1069,6 +1192,8 @@ def _check_stage6_hosted_web(
         out["fallback_load_error"] = fallback_load_error
     if cross_origin_issue:
         out["cross_origin_issue"] = cross_origin_issue
+    if gate_cross_origin_issue:
+        out["gate_cross_origin_issue"] = gate_cross_origin_issue
     return out
 
 

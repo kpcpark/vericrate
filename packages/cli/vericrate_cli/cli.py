@@ -32,6 +32,14 @@ from .receipt_store import verify_installed_drift
 from .semantic_checker import SUPPORTED_PROVIDERS, check_semantic, get_open_rubric
 
 
+def _normalize_pubkey_cli_arg(raw_vals: list[str] | None) -> str | list[str] | None:
+    if raw_vals is None:
+        return None
+    if len(raw_vals) == 0:
+        return []
+    return raw_vals[0] if len(raw_vals) == 1 else list(raw_vals)
+
+
 def _write_receipt_file(path: Path, data: dict[str, Any]) -> None:
     """Write a deterministic UTF-8 LF-normalized JSON verification receipt."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -240,6 +248,8 @@ def _print_result(data: dict[str, Any], as_json: bool, kind: str) -> None:
             print(f"  Output Dir:    {data.get('out_dir')}")
             if data.get("catalog_sha256"):
                 print(f"  Catalog SHA:   {data.get('catalog_sha256')}")
+            if data.get("catalog_seq") is not None:
+                print(f"  Catalog Seq:   {data.get('catalog_seq')}")
             if data.get("signed"):
                 print(f"  Signature:     {data.get('catalog_sig_path')} (key_id={data.get('key_id')})")
         else:
@@ -258,10 +268,14 @@ def _print_result(data: dict[str, Any], as_json: bool, kind: str) -> None:
         print(f"  Signature:     {data.get('sig_path')}")
         print(f"  Key ID:        {data.get('key_id')}")
         print(f"  Catalog SHA:   {data.get('catalog_sha256')}")
+        if data.get("catalog_seq") is not None:
+            print(f"  Catalog Seq:   {data.get('catalog_seq')}")
 
     elif kind == "catalog verify":
         print(f"  Catalog:       {data.get('catalog_path')}")
         print(f"  Catalog SHA:   {data.get('catalog_sha256')}")
+        if data.get("catalog_seq") is not None:
+            print(f"  Catalog Seq:   {data.get('catalog_seq')}")
         print(
             f"  Checks:        sha256_pinned={data.get('sha256_pinned')} | "
             f"signature_verified={data.get('signature_verified')}"
@@ -346,18 +360,41 @@ def build_parser() -> argparse.ArgumentParser:
     p_lk.add_argument("--receipt-out", type=Path, help="Write Tier 2 JSON receipt to file (for OIDC attestation)")
     p_lk.add_argument("--json", action="store_true", help="Emit JSON receipt to stdout")
 
-    def _add_catalog_pin_args(p: argparse.ArgumentParser) -> None:
+    def _add_catalog_pin_args(p: argparse.ArgumentParser, *, has_dest: bool = False) -> None:
         p.add_argument(
             "--catalog-sha256",
             help="Pin expected 64-hex SHA-256 of catalog.json bytes (or set VERICRATE_CATALOG_SHA256)",
         )
         p.add_argument(
             "--catalog-pubkey",
-            help="Trusted Ed25519 public key (inline or file path) to verify catalog.json.sig (or set VERICRATE_CATALOG_PUBKEY)",
+            action="append",
+            default=None,
+            help="Trusted Ed25519 public key or keyring JSON (inline or file path; repeatable up to 2 active keys; or set VERICRATE_CATALOG_PUBKEY)",
         )
         p.add_argument(
             "--catalog-sig-url",
             help="Optional explicit URL or local path for catalog.json.sig (default: <catalog>.sig)",
+        )
+        p.add_argument(
+            "--min-catalog-seq",
+            type=int,
+            default=None,
+            help="Require verified signed catalog_seq >= N (for ephemeral CI runners; or set VERICRATE_MIN_CATALOG_SEQ)",
+        )
+        state_help = (
+            "Override anti-rollback catalog state file path "
+            "(default: <dest>/.vericrate/catalog-state.json or VERICRATE_CATALOG_STATE_PATH)"
+            if has_dest
+            else "Optional anti-rollback catalog state file path for read-only sequence check "
+            "(enforced only when --catalog-state/--state-file or VERICRATE_CATALOG_STATE_PATH is explicitly set)"
+        )
+        p.add_argument(
+            "--catalog-state",
+            "--state-file",
+            dest="catalog_state",
+            type=Path,
+            default=None,
+            help=state_help,
         )
 
     def _add_drift_args(p: argparse.ArgumentParser) -> None:
@@ -370,7 +407,7 @@ def build_parser() -> argparse.ArgumentParser:
         )
         p.add_argument("--source", type=Path, help="Optional local catalog.json or repo root for pin cross-check")
         p.add_argument("--catalog-url", help="Optional remote catalog.json URL for pin cross-check")
-        _add_catalog_pin_args(p)
+        _add_catalog_pin_args(p, has_dest=True)
         p.add_argument("--json", action="store_true", help="Emit JSON drift report to stdout")
 
     p_drift = check_sub.add_parser(
@@ -429,7 +466,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--catalog-url",
         help="Remote VeriCrate catalog.json URL (default: env VERICRATE_CATALOG_URL or https://vericrate.dev/catalog.json)",
     )
-    _add_catalog_pin_args(p_add)
+    _add_catalog_pin_args(p_add, has_dest=True)
     p_add.add_argument(
         "--gate-url",
         help="License Gate base URL for gated packs (default: env VERICRATE_GATE_URL or catalog gate_url)",
@@ -513,6 +550,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--sign-key",
         help="Optional offline Ed25519 private key file or inline seed (or env VERICRATE_CATALOG_SIGNING_KEY_FILE / VERICRATE_CATALOG_SIGNING_KEY) to emit catalog.json.sig",
     )
+    p_build.add_argument(
+        "--catalog-seq",
+        type=int,
+        default=None,
+        help="Optional monotonic positive integer sequence number embedded in catalog.json and catalog.json.sig",
+    )
     p_build.add_argument("--json", action="store_true", help="Emit JSON output")
 
     # `vericrate catalog keygen|sign|verify`
@@ -531,6 +574,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Ed25519 private key file path or inline seed (default: env VERICRATE_CATALOG_SIGNING_KEY_FILE / VERICRATE_CATALOG_SIGNING_KEY)",
     )
     p_cat_sign.add_argument("--out", type=Path, help="Output signature path (default: <catalog_path>.sig)")
+    p_cat_sign.add_argument(
+        "--catalog-seq",
+        type=int,
+        default=None,
+        help="Optional monotonic positive integer sequence number bound into catalog.json.sig",
+    )
     p_cat_sign.add_argument("--json", action="store_true", help="Emit JSON output")
 
     p_cat_ver = cat_sub.add_parser("verify", help="Verify catalog.json offline via --catalog-sha256 and/or Ed25519 --pubkey")
@@ -538,11 +587,32 @@ def build_parser() -> argparse.ArgumentParser:
     p_cat_ver.add_argument("--sig", type=Path, help="Detached signature file path (default: <catalog_path>.sig)")
     p_cat_ver.add_argument(
         "--pubkey",
-        help="Trusted Ed25519 public key (inline or file path; or env VERICRATE_CATALOG_PUBKEY)",
+        action="append",
+        default=None,
+        help="Trusted Ed25519 public key or keyring JSON (inline or file path; repeatable up to 2 active keys; or env VERICRATE_CATALOG_PUBKEY)",
     )
     p_cat_ver.add_argument(
         "--catalog-sha256",
         help="Expected 64-hex SHA-256 of catalog.json bytes (or env VERICRATE_CATALOG_SHA256)",
+    )
+    p_cat_ver.add_argument(
+        "--min-catalog-seq",
+        type=int,
+        default=None,
+        help="Require verified signed catalog_seq >= N (or env VERICRATE_MIN_CATALOG_SEQ)",
+    )
+    p_cat_ver.add_argument(
+        "--catalog-state",
+        "--state-file",
+        dest="catalog_state",
+        type=Path,
+        default=None,
+        help="Optional anti-rollback catalog state file path for read-only sequence check (or env VERICRATE_CATALOG_STATE_PATH)",
+    )
+    p_cat_ver.add_argument(
+        "--scope",
+        default=None,
+        help="Optional catalog scope URL or path override for anti-rollback state lookup (default: local catalog path)",
     )
     p_cat_ver.add_argument("--json", action="store_true", help="Emit JSON output")
 
@@ -605,8 +675,10 @@ def main(argv: list[str] | None = None) -> int:
                     source_root=args.source,
                     catalog_url=args.catalog_url,
                     catalog_sha256=args.catalog_sha256,
-                    catalog_pubkey=args.catalog_pubkey,
+                    catalog_pubkey=_normalize_pubkey_cli_arg(args.catalog_pubkey),
                     catalog_sig_url=args.catalog_sig_url,
+                    min_catalog_seq=args.min_catalog_seq,
+                    catalog_state_path=args.catalog_state,
                 )
                 _print_result(result, args.json, "check drift")
                 return 0 if result["ok"] else 1
@@ -667,8 +739,10 @@ def main(argv: list[str] | None = None) -> int:
                 license_token=args.license_token,
                 catalog_url=args.catalog_url,
                 catalog_sha256=args.catalog_sha256,
-                catalog_pubkey=args.catalog_pubkey,
+                catalog_pubkey=_normalize_pubkey_cli_arg(args.catalog_pubkey),
                 catalog_sig_url=args.catalog_sig_url,
+                min_catalog_seq=args.min_catalog_seq,
+                catalog_state_path=args.catalog_state,
                 gate_url=args.gate_url,
             )
             _print_result(result, args.json, "add")
@@ -682,8 +756,10 @@ def main(argv: list[str] | None = None) -> int:
                 source_root=args.source,
                 catalog_url=args.catalog_url,
                 catalog_sha256=args.catalog_sha256,
-                catalog_pubkey=args.catalog_pubkey,
+                catalog_pubkey=_normalize_pubkey_cli_arg(args.catalog_pubkey),
                 catalog_sig_url=args.catalog_sig_url,
+                min_catalog_seq=args.min_catalog_seq,
+                catalog_state_path=args.catalog_state,
             )
             _print_result(result, args.json, "check drift")
             return 0 if result["ok"] else 1
@@ -695,8 +771,10 @@ def main(argv: list[str] | None = None) -> int:
                 source_root=args.source,
                 catalog_url=args.catalog_url,
                 catalog_sha256=args.catalog_sha256,
-                catalog_pubkey=args.catalog_pubkey,
+                catalog_pubkey=_normalize_pubkey_cli_arg(args.catalog_pubkey),
                 catalog_sig_url=args.catalog_sig_url,
+                min_catalog_seq=args.min_catalog_seq,
+                catalog_state_path=args.catalog_state,
             )
             _print_result(result, args.json, "list")
             return 0 if result["ok"] else 1
@@ -707,8 +785,10 @@ def main(argv: list[str] | None = None) -> int:
                 source_root=args.source,
                 catalog_url=args.catalog_url,
                 catalog_sha256=args.catalog_sha256,
-                catalog_pubkey=args.catalog_pubkey,
+                catalog_pubkey=_normalize_pubkey_cli_arg(args.catalog_pubkey),
                 catalog_sig_url=args.catalog_sig_url,
+                min_catalog_seq=args.min_catalog_seq,
+                catalog_state_path=args.catalog_state,
             )
             _print_result(result, args.json, "info")
             return 0 if result["ok"] else 1
@@ -736,6 +816,7 @@ def main(argv: list[str] | None = None) -> int:
                 base_url=args.base_url,
                 gate_url=args.gate_url,
                 signing_key=sign_key,
+                catalog_seq=args.catalog_seq,
             )
             _print_result(result, args.json, "build-catalog")
             return 0 if result["ok"] else 1
@@ -758,17 +839,30 @@ def main(argv: list[str] | None = None) -> int:
                     parser.error(
                         "catalog sign requires --key (or env VERICRATE_CATALOG_SIGNING_KEY_FILE / VERICRATE_CATALOG_SIGNING_KEY)"
                     )
-                result = sign_catalog_file(args.catalog_path, key_arg, out_sig_path=args.out)
+                result = sign_catalog_file(
+                    args.catalog_path,
+                    key_arg,
+                    out_sig_path=args.out,
+                    catalog_seq=args.catalog_seq,
+                )
                 _print_result(result, args.json, "catalog sign")
                 return 0
             if args.catalog_cmd == "verify":
-                pubkey_arg = args.pubkey or os.environ.get("VERICRATE_CATALOG_PUBKEY") or None
-                sha_arg = args.catalog_sha256 or os.environ.get("VERICRATE_CATALOG_SHA256") or None
+                cli_pub = _normalize_pubkey_cli_arg(args.pubkey)
+                pubkey_arg = cli_pub if cli_pub is not None else (os.environ.get("VERICRATE_CATALOG_PUBKEY") or None)
+                sha_arg = (
+                    args.catalog_sha256
+                    if args.catalog_sha256 is not None
+                    else (os.environ.get("VERICRATE_CATALOG_SHA256") or None)
+                )
                 result = verify_catalog_file(
                     args.catalog_path,
                     sig_path=args.sig,
                     pubkey=pubkey_arg,
                     expected_sha256=sha_arg,
+                    min_catalog_seq=args.min_catalog_seq,
+                    state_path=args.catalog_state,
+                    scope=args.scope,
                 )
                 _print_result(result, args.json, "catalog verify")
                 return 0

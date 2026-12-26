@@ -1045,6 +1045,266 @@ class CheckReleaseLiveSecurityAndOfflineTests(unittest.TestCase):
             rc3 = crl.main(["--check-inbox"])
         self.assertEqual(rc3, 2)
 
+    def test_stage6_raw_byte_sha256_parity_content_encoding_catalog_seq_and_gate_parity(self) -> None:
+        import hashlib
+
+        ver = "0.3.3"
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            fb_dir = ws / "packages" / "mcp"
+            fb_dir.mkdir(parents=True)
+            pub_item = {
+                "id": "demo-free-pack",
+                "kind": "pack",
+                "track": "enterprise-sop",
+                "payload": {"gated": False, "entrypoint": "SKILL.md"},
+            }
+            base_cat = {
+                "schema_version": "1.0",
+                "generated_at": "2026-12-26T00:00:00Z",
+                "engine_version": f"vericrate-cli/{ver}",
+                "base_url": "https://vericrate.dev",
+                "gate_url": "https://gate.vericrate.dev",
+                "counts": {
+                    "total": 1,
+                    "registry": 0,
+                    "library": 1,
+                    "formal_spec": 0,
+                    "enterprise_sop": 1,
+                    "technical_verification": 0,
+                },
+                "items": [pub_item],
+            }
+            (fb_dir / "catalog.fallback.json").write_text(json.dumps(base_cat), encoding="utf-8")
+
+            cat_bytes_a = (json.dumps({**base_cat, "catalog_seq": 7}, indent=2) + "\n").encode("utf-8")
+            # Different whitespace / generated_at (identical parsed JSON after popping generated_at!)
+            cat_bytes_b_diff_raw = (
+                json.dumps({**base_cat, "catalog_seq": 7, "generated_at": "2026-12-26T00:00:01Z"}) + "\n"
+            ).encode("utf-8")
+            png_a = _make_png_bytes(1200, 630)
+            png_b = png_a + b"\x00" * 14  # Live 14B OG-card difference MUST remain allowed!
+            gate_ok = {
+                "ok": True,
+                "service": "vericrate-gate",
+                "version": ver,
+                "catalog_base_url": "https://vericrate.dev",
+                "kv_bound": True,
+                "signing_configured": True,
+                "email_delivery_configured": False,
+            }
+
+            seen_cat_headers: dict[str, dict[str, str]] = {}
+
+            def _make_fetcher(
+                *,
+                pages_cat_bytes: bytes = cat_bytes_a,
+                dev_cat_bytes: bytes = cat_bytes_a,
+                dev_cat_headers: dict[str, str] | None = None,
+                pages_gate: dict[str, object] | None = None,
+            ):
+                def _fetch(url: str, headers: dict[str, str] | None = None) -> crl.HttpResult:
+                    if url.endswith(f"/releases/tags/v{ver}"):
+                        body = json.dumps(
+                            {
+                                "tag_name": f"v{ver}",
+                                "draft": False,
+                                "prerelease": False,
+                                "assets": [
+                                    {"name": f"vericrate-{ver}-py3-none-any.whl"},
+                                    {"name": f"vericrate-{ver}.tar.gz"},
+                                    {"name": f"vericrate-{ver}.tgz"},
+                                    {"name": f"vericrate-mcp-{ver}.tgz"},
+                                    {"name": "SHA256SUMS.txt"},
+                                ],
+                            }
+                        ).encode("utf-8")
+                        return crl.HttpResult(url=url, status=200, headers={}, body=body)
+                    if url == f"https://pypi.org/pypi/vericrate/{ver}/json":
+                        return crl.HttpResult(url=url, status=200, headers={}, body=json.dumps({"info": {"version": ver}}).encode("utf-8"))
+                    if url in ("https://registry.npmjs.org/vericrate", "https://registry.npmjs.org/@vericrate%2Fmcp"):
+                        return crl.HttpResult(url=url, status=200, headers={}, body=json.dumps({"dist-tags": {"latest": ver}, "versions": {ver: {}}}).encode("utf-8"))
+                    if url.startswith("https://registry.modelcontextprotocol.io/"):
+                        return crl.HttpResult(url=url, status=200, headers={}, body=json.dumps({"servers": [{"server": {"name": "io.github.kpcpark/vericrate", "version": ver}}]}).encode("utf-8"))
+                    if url in ("https://vericrate.dev/", "https://vericrate.pages.dev/"):
+                        return crl.HttpResult(url=url, status=200, headers={"content-type": "text/html"}, body=b"<html></html>")
+                    if url == "https://vericrate.dev/catalog.json":
+                        seen_cat_headers[url] = dict(headers or {})
+                        return crl.HttpResult(url=url, status=200, headers=dict(dev_cat_headers or {}), body=dev_cat_bytes)
+                    if url == "https://vericrate.pages.dev/catalog.json":
+                        seen_cat_headers[url] = dict(headers or {})
+                        return crl.HttpResult(url=url, status=200, headers={}, body=pages_cat_bytes)
+                    if url == "https://vericrate.dev/og-card.png":
+                        return crl.HttpResult(url=url, status=200, headers={"content-type": "image/png"}, body=png_a)
+                    if url == "https://vericrate.pages.dev/og-card.png":
+                        return crl.HttpResult(url=url, status=200, headers={"content-type": "image/png"}, body=png_b)
+                    if url == "https://gate.vericrate.dev/health":
+                        return crl.HttpResult(url=url, status=200, headers={"content-type": "application/json"}, body=json.dumps(gate_ok).encode("utf-8"))
+                    if url == "https://vericrate-gate.kpcpark.workers.dev/health":
+                        return crl.HttpResult(url=url, status=200, headers={"content-type": "application/json"}, body=json.dumps(pages_gate or gate_ok).encode("utf-8"))
+                    raise AssertionError(f"Unexpected URL: {url}")
+
+                return _fetch
+
+            # 1. Exact raw-byte SHA-256 parity passes (even when /og-card.png differs by 14 B!), exposes raw_sha256, bytes, catalog_seq
+            rep_ok = crl.inspect_release_live(ver, repo_root=ws, fetch_fn=_make_fetcher())
+            self.assertEqual(rep_ok["overall"], "live", rep_ok)
+            s6 = rep_ok["stages"]["stage_6_hosted_web_sync"]
+            self.assertEqual(s6["status"], "LIVE")
+            self.assertTrue(s6["cross_origin_raw_sha256_parity"])
+            self.assertTrue(s6["cross_origin_parity"])
+            self.assertTrue(s6["gate_cross_origin_parity"])
+            self.assertEqual(s6["catalog"]["raw_sha256"], hashlib.sha256(cat_bytes_a).hexdigest())
+            self.assertEqual(s6["catalog"]["bytes"], len(cat_bytes_a))
+            self.assertEqual(s6["catalog"]["catalog_seq"], 7)
+            self.assertEqual(seen_cat_headers["https://vericrate.dev/catalog.json"].get("Accept-Encoding"), "identity")
+            self.assertEqual(seen_cat_headers["https://vericrate.pages.dev/catalog.json"].get("Accept-Encoding"), "identity")
+
+            # 2. Raw-byte divergence across origins -> hard FAIL (never PENDING), even when parsed JSON matches!
+            rep_raw_diff = crl.inspect_release_live(ver, repo_root=ws, fetch_fn=_make_fetcher(pages_cat_bytes=cat_bytes_b_diff_raw))
+            s6_diff = rep_raw_diff["stages"]["stage_6_hosted_web_sync"]
+            self.assertEqual(s6_diff["status"], "FAIL")
+            self.assertFalse(s6_diff["cross_origin_raw_sha256_parity"])
+            self.assertFalse(s6_diff["cross_origin_parity"])
+
+            # 3. Raw-byte divergence on older engine_version -> FAIL (never masked as PENDING!)
+            stale_a = json.dumps({**base_cat, "engine_version": "vericrate-cli/0.3.2"}).encode("utf-8")
+            stale_b = json.dumps({**base_cat, "engine_version": "vericrate-cli/0.3.2"}, indent=2).encode("utf-8")
+            rep_stale_diff = crl.inspect_release_live(
+                ver, repo_root=ws, fetch_fn=_make_fetcher(dev_cat_bytes=stale_a, pages_cat_bytes=stale_b)
+            )
+            self.assertEqual(rep_stale_diff["stages"]["stage_6_hosted_web_sync"]["status"], "FAIL")
+            self.assertFalse(rep_stale_diff["stages"]["stage_6_hosted_web_sync"]["cross_origin_raw_sha256_parity"])
+
+            # 4. Identical raw bytes on older valid engine_version -> PENDING
+            rep_stale_same = crl.inspect_release_live(
+                ver, repo_root=ws, fetch_fn=_make_fetcher(dev_cat_bytes=stale_a, pages_cat_bytes=stale_a)
+            )
+            self.assertEqual(rep_stale_same["stages"]["stage_6_hosted_web_sync"]["status"], "PENDING")
+            self.assertTrue(rep_stale_same["stages"]["stage_6_hosted_web_sync"]["cross_origin_raw_sha256_parity"])
+
+            # 5. Compressed Content-Encoding (mixed-case header) on /catalog.json -> hard FAIL
+            rep_gzip = crl.inspect_release_live(
+                ver, repo_root=ws, fetch_fn=_make_fetcher(dev_cat_headers={"Content-Encoding": "gzip"})
+            )
+            self.assertEqual(rep_gzip["stages"]["stage_6_hosted_web_sync"]["status"], "FAIL")
+            self.assertFalse(rep_gzip["stages"]["stage_6_hosted_web_sync"]["cross_origin_raw_sha256_parity"])
+
+            # 6. Empty /catalog.json body with HTTP 200 -> hard FAIL
+            rep_empty = crl.inspect_release_live(
+                ver, repo_root=ws, fetch_fn=_make_fetcher(dev_cat_bytes=b"", pages_cat_bytes=b"")
+            )
+            self.assertEqual(rep_empty["stages"]["stage_6_hosted_web_sync"]["status"], "FAIL")
+            self.assertFalse(rep_empty["stages"]["stage_6_hosted_web_sync"]["cross_origin_raw_sha256_parity"])
+
+            # 7. Malformed catalog_seq in live /catalog.json -> hard FAIL
+            for bad_seq in (0, -1, True, "7", None, 1 << 53):
+                bad_bytes = json.dumps({**base_cat, "catalog_seq": bad_seq}).encode("utf-8")
+                rep_bad_seq = crl.inspect_release_live(
+                    ver, repo_root=ws, fetch_fn=_make_fetcher(dev_cat_bytes=bad_bytes, pages_cat_bytes=bad_bytes)
+                )
+                self.assertEqual(
+                    rep_bad_seq["stages"]["stage_6_hosted_web_sync"]["status"],
+                    "FAIL",
+                    f"Malformed catalog_seq={bad_seq!r} must fail closed",
+                )
+
+            # 8. License Gate /health divergence on any of the 5 deterministic fields -> hard FAIL
+            for field, alt_val in (
+                ("version", "0.3.2"),
+                ("catalog_base_url", "https://vericrate.pages.dev"),
+                ("kv_bound", False),
+                ("signing_configured", False),
+                ("email_delivery_configured", True),
+            ):
+                with self.subTest(gate_field=field):
+                    diverged_gate = dict(gate_ok)
+                    diverged_gate[field] = alt_val
+                    rep_gate = crl.inspect_release_live(
+                        ver, repo_root=ws, fetch_fn=_make_fetcher(pages_gate=diverged_gate)
+                    )
+                    s6_g = rep_gate["stages"]["stage_6_hosted_web_sync"]
+                    self.assertEqual(s6_g["status"], "FAIL")
+                    self.assertFalse(s6_g["gate_cross_origin_parity"])
+
+    def test_stage6_edge_cases_301_with_matching_body_identity_encoding_mixed_case_headers_and_gate_error(self) -> None:
+        ver = "0.3.3"
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            fb_dir = ws / "packages" / "mcp"
+            fb_dir.mkdir(parents=True)
+            base_cat = {
+                "schema_version": "1.0",
+                "generated_at": "2026-12-26T00:00:00Z",
+                "engine_version": f"vericrate-cli/{ver}",
+                "base_url": "https://vericrate.dev",
+                "gate_url": "https://gate.vericrate.dev",
+                "counts": {
+                    "total": 1,
+                    "registry": 0,
+                    "library": 1,
+                    "formal_spec": 0,
+                    "enterprise_sop": 1,
+                    "technical_verification": 0,
+                },
+                "items": [{"id": "demo-pack", "kind": "pack", "track": "enterprise-sop", "payload": {"gated": False, "entrypoint": "SKILL.md"}}],
+            }
+            cat_bytes = (json.dumps(base_cat) + "\n").encode("utf-8")
+            (fb_dir / "catalog.fallback.json").write_bytes(cat_bytes)
+            png_bytes = _make_png_bytes(1200, 630)
+            gate_body = json.dumps(
+                {
+                    "ok": True,
+                    "service": "vericrate-gate",
+                    "version": ver,
+                    "catalog_base_url": "https://vericrate.dev",
+                    "kv_bound": True,
+                    "signing_configured": True,
+                    "email_delivery_configured": True,
+                }
+            ).encode("utf-8")
+
+            # 1. Explicit `Content-Encoding: identity` + mixed-case `Content-Type: image/png` MUST pass Stage 6 LIVE
+            def _fetch_identity_and_mixed_case(url: str, headers: dict[str, str] | None = None, **kw: object) -> crl.HttpResult:
+                if url.endswith("/catalog.json"):
+                    return crl.HttpResult(url=url, status=200, headers={"Content-Encoding": "IDENTITY"}, body=cat_bytes)
+                if url.endswith("/og-card.png"):
+                    return crl.HttpResult(url=url, status=200, headers={"Content-Type": "image/png"}, body=png_bytes)
+                if url.endswith("/health"):
+                    return crl.HttpResult(url=url, status=200, headers={"Content-Type": "application/json"}, body=gate_body)
+                return crl.HttpResult(url=url, status=200, headers={"Content-Type": "text/html"}, body=b"<html></html>")
+
+            s6_id = crl._check_stage6_hosted_web(ver, ws, _fetch_identity_and_mixed_case)
+            self.assertEqual(s6_id["status"], "LIVE", s6_id)
+            self.assertTrue(s6_id["cross_origin_raw_sha256_parity"])
+            self.assertTrue(s6_id["gate_cross_origin_parity"])
+
+            # 2. HTTP 301 on vericrate.pages.dev WITH identical catalog body bytes -> cross_origin_raw_sha256_parity=False & FAIL
+            def _fetch_301_same_body(url: str, headers: dict[str, str] | None = None, **kw: object) -> crl.HttpResult:
+                if url == "https://vericrate.pages.dev/":
+                    return crl.HttpResult(url=url, status=301, headers={"Location": "https://vericrate.dev/"}, body=b"")
+                return _fetch_identity_and_mixed_case(url, headers, **kw)
+
+            s6_301 = crl._check_stage6_hosted_web(ver, ws, _fetch_301_same_body)
+            self.assertEqual(s6_301["status"], "FAIL")
+            self.assertFalse(s6_301["dual_domain_no_301"])
+            self.assertFalse(s6_301["cross_origin_raw_sha256_parity"])
+            self.assertEqual(
+                s6_301["origins"]["https://vericrate.pages.dev"]["root"]["location"],
+                "https://vericrate.dev/",
+            )
+
+            # 3. License Gate HTTP 200 carrying non-None res.error (e.g., truncated read) -> FAIL
+            def _fetch_gate_200_error(url: str, headers: dict[str, str] | None = None, **kw: object) -> crl.HttpResult:
+                if url == "https://gate.vericrate.dev/health":
+                    return crl.HttpResult(url=url, status=200, headers={}, body=gate_body, error="truncated read")
+                return _fetch_identity_and_mixed_case(url, headers, **kw)
+
+            s6_gerr = crl._check_stage6_hosted_web(ver, ws, _fetch_gate_200_error)
+            self.assertEqual(s6_gerr["status"], "FAIL")
+            self.assertFalse(s6_gerr["gate_cross_origin_parity"])
+            self.assertEqual(s6_gerr["gate"]["https://gate.vericrate.dev"]["status"], "FAIL")
+
 
 if __name__ == "__main__":
     unittest.main()

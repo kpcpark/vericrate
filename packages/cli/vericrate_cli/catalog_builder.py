@@ -14,6 +14,7 @@ from urllib.parse import urlparse
 
 from . import ENGINE_VERSION
 from .catalog_signing import load_ed25519_private_seed, sign_catalog_bytes
+from .catalog_state import validate_catalog_seq
 from .hashing import compute_bundle_sha256
 from .installer import _guard_managed_path, _is_link_or_junction, _safe_remove_path
 from .pack_checker import check_pack
@@ -223,8 +224,10 @@ def build_catalog(
     gate_url: str = DEFAULT_GATE_URL,
     schema_path: Path | None = None,
     signing_key: str | Path | None = None,
+    catalog_seq: int | None = None,
 ) -> dict[str, Any]:
     """Validate all registry/ and packs/ items and generate deterministic static artifacts."""
+    validated_seq: int | None = validate_catalog_seq(catalog_seq) if catalog_seq is not None else None
     signing_seed: bytes | None = None
     if signing_key is not None:
         signing_seed = load_ed25519_private_seed(signing_key)
@@ -466,7 +469,7 @@ def build_catalog(
         ),
     }
 
-    catalog_doc = {
+    catalog_doc: dict[str, Any] = {
         "schema_version": "1.0",
         "generated_at": now_iso,
         "engine_version": ENGINE_VERSION,
@@ -475,6 +478,8 @@ def build_catalog(
         "counts": counts,
         "items": catalog_items,
     }
+    if validated_seq is not None:
+        catalog_doc["catalog_seq"] = validated_seq
     catalog_text = json.dumps(catalog_doc, indent=2, ensure_ascii=False) + "\n"
     catalog_path = out_root / "catalog.json"
     _write_text_guarded(catalog_path, catalog_text)
@@ -484,7 +489,12 @@ def build_catalog(
     sig_path = out_root / "catalog.json.sig"
     sig_envelope: dict[str, Any] | None = None
     if signing_seed is not None:
-        sig_envelope = sign_catalog_bytes(catalog_raw_bytes, signing_seed, signed_at=now_iso)
+        sig_envelope = sign_catalog_bytes(
+            catalog_raw_bytes,
+            signing_seed,
+            signed_at=now_iso,
+            catalog_seq=validated_seq,
+        )
         _write_text_guarded(
             sig_path,
             json.dumps(sig_envelope, indent=2, ensure_ascii=False) + "\n",
@@ -525,12 +535,15 @@ def build_catalog(
         "counts": counts,
     }
     if sig_envelope is not None:
-        well_known["catalog_signing"] = {
+        well_known_signing: dict[str, Any] = {
             "algorithm": "ed25519",
             "key_id": sig_envelope["key_id"],
             "public_key": sig_envelope["public_key"],
             "catalog_sha256": catalog_sha256,
         }
+        if validated_seq is not None:
+            well_known_signing["catalog_seq"] = validated_seq
+        well_known["catalog_signing"] = well_known_signing
     _write_text_guarded(
         well_known_dir / "vericrate.json",
         json.dumps(well_known, indent=2, ensure_ascii=False) + "\n",
@@ -544,6 +557,8 @@ def build_catalog(
         "catalog_sha256": catalog_sha256,
         "counts": counts,
     }
+    if validated_seq is not None:
+        result["catalog_seq"] = validated_seq
     if sig_envelope is not None:
         result["signed"] = True
         result["catalog_sig_path"] = str(sig_path)

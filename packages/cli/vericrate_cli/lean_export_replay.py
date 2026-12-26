@@ -26,6 +26,8 @@ from dataclasses import dataclass
 from pathlib import Path, PurePath
 from typing import Any, Callable
 
+from .lean_common import ALLOWED_STANDARD_AXIOMS
+
 
 @dataclass(frozen=True)
 class ExportCommandResult:
@@ -223,14 +225,41 @@ def run_command_to_file(
 _ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 _LEAN_PANIC_RE = re.compile(r"(?im)(?:^|error:\s*)(?:internal\s+)?panic(?:\s+at\b|:)")
 _EXPORT_DECL_SCALAR_KEYS: tuple[str, ...] = ("thm", "def", "axiom", "opaque", "quot")
-_EXPORT_DECL_JSON_TOKENS: tuple[str, ...] = (
-    '"thm"',
-    '"def"',
-    '"axiom"',
-    '"opaque"',
-    '"quot"',
-    '"inductive"',
+_EXPORT_NON_EXPR_KEYS: frozenset[str] = frozenset(
+    {"in", "meta", "inductive", *_EXPORT_DECL_SCALAR_KEYS}
 )
+
+
+def _strict_no_dup_pairs_hook(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """Fail-closed JSON object decoder rejecting duplicate keys at any nesting depth."""
+    out: dict[str, Any] = {}
+    for key, val in pairs:
+        if key in out:
+            raise ValueError(f"duplicate JSON object key {key!r}")
+        out[key] = val
+    return out
+
+
+def _parse_json_line_strict(raw_line: str) -> Any:
+    return json.loads(raw_line, object_pairs_hook=_strict_no_dup_pairs_hook)
+
+
+def _format_name_parts_for_display(parts: tuple[str | int, ...]) -> str:
+    return ".".join(
+        f"«{p}»" if isinstance(p, str) and "." in p else str(p) for p in parts
+    )
+
+
+def _check_optional_unsafe_fields(entry: dict[str, Any], label: str, line_no: int) -> str | None:
+    if "isUnsafe" in entry:
+        val = entry["isUnsafe"]
+        if not isinstance(val, bool) or val is not False:
+            return f"leanexport NDJSON line {line_no} `{label}` has disallowed isUnsafe={val!r} (fail-closed)"
+    if "safety" in entry:
+        safety = entry["safety"]
+        if not isinstance(safety, str) or safety not in ("safe", "partial"):
+            return f"leanexport NDJSON line {line_no} `{label}` has disallowed safety={safety!r} (fail-closed)"
+    return None
 
 
 def is_safe_export_arg(name: Any) -> bool:
@@ -317,11 +346,16 @@ def validate_ndjson_export(
     export_path: Path,
     *,
     expected_theorems: list[str],
+    allowed_axioms: frozenset[str] = ALLOWED_STANDARD_AXIOMS,
+    exported_axioms_out: set[str] | None = None,
+    disallowed_axioms_out: set[str] | None = None,
 ) -> tuple[bool, str | None, int]:
-    """Stream-validate Lean 4 NDJSON export integrity, non-emptiness, and theorem coverage.
+    """Stream-validate Lean 4 NDJSON export integrity, axiom allowlist, safety, and theorem coverage.
 
-    Skips expression (`ie`) and level (`il`) lines without full-file buffering while reconstructing
-    `in` name tables and verifying that every expected audited theorem appears as an exported declaration.
+    Streams line-by-line in O(1) memory for expression (`ie`) and level (`il`) graphs while strictly
+    JSON-parsing every record with duplicate-key rejection, record cardinality checks, canonical
+    component-tuple name tables, mandatory `isUnsafe: false` on `axiom` records, and standard-axiom
+    allowlist verification.
     """
     try:
         if export_path.is_symlink() or not export_path.is_file():
@@ -331,14 +365,32 @@ def validate_ndjson_export(
     except OSError as exc:
         return False, f"unable to stat leanexport NDJSON file: {exc}", 0
 
+    allowed_axiom_tuples: frozenset[tuple[str, ...]] = frozenset(
+        tuple(ax.split(".")) for ax in allowed_axioms
+    )
     has_meta = False
     decl_count = 0
     name_map: dict[int, str] = {0: ""}
+    name_parts: dict[int, tuple[str | int, ...]] = {0: ()}
+    seen_decl_tuples: set[tuple[str | int, ...]] = set()
+    seen_decl_names: set[str] = set()
     exported_decls: set[str] = set()
+    exported_axiom_names: set[str] = set()
     first_seen = False
 
     def _is_strict_int(val: Any) -> bool:
         return isinstance(val, int) and not isinstance(val, bool)
+
+    def _register_decl_name(n_idx: Any, label: str, line_no: int) -> tuple[tuple[str | int, ...] | None, str | None]:
+        if not (_is_strict_int(n_idx) and n_idx > 0 and n_idx in name_map and name_map[n_idx]):
+            return None, f"leanexport NDJSON line {line_no} `{label}` references unknown name index {n_idx!r}"
+        parts = name_parts[n_idx]
+        dotted = name_map[n_idx]
+        if parts in seen_decl_tuples or dotted in seen_decl_names:
+            return None, f"leanexport NDJSON line {line_no} declares duplicate declaration name {dotted!r} (fail-closed)"
+        seen_decl_tuples.add(parts)
+        seen_decl_names.add(dotted)
+        return parts, None
 
     try:
         with export_path.open("r", encoding="utf-8", errors="strict") as fh:
@@ -349,82 +401,146 @@ def validate_ndjson_export(
                     if not stripped:
                         return False, "leanexport NDJSON line 1 is blank; expected leading `meta` header (fail-closed)", 0
                     try:
-                        header = json.loads(stripped)
-                    except json.JSONDecodeError as exc:
+                        header = _parse_json_line_strict(stripped)
+                    except (json.JSONDecodeError, ValueError) as exc:
                         return False, f"leanexport header line {line_no} is not valid JSON: {exc}", 0
-                    if not isinstance(header, dict) or not isinstance(header.get("meta"), dict):
-                        return False, "leanexport NDJSON missing leading `meta` object header (fail-closed)", 0
+                    if (
+                        not isinstance(header, dict)
+                        or set(header.keys()) != {"meta"}
+                        or not isinstance(header.get("meta"), dict)
+                    ):
+                        return False, "leanexport NDJSON line 1 must contain strictly a single `meta` object header (fail-closed)", 0
                     has_meta = True
                     continue
 
                 if not stripped:
                     continue
 
-                # Sound O(1) fast-skip for expression (`ie`) and level (`il`) records:
-                # never skips `"in"` name records, declaration records, or truncated lines.
-                if (
-                    stripped.startswith("{")
-                    and stripped.endswith("}")
-                    and '"in"' not in stripped
-                    and not any(tok in stripped for tok in _EXPORT_DECL_JSON_TOKENS)
-                    and ('"ie"' in stripped or '"il"' in stripped)
-                ):
-                    continue
-
                 try:
-                    obj = json.loads(stripped)
-                except json.JSONDecodeError as exc:
+                    obj = _parse_json_line_strict(stripped)
+                except (json.JSONDecodeError, ValueError) as exc:
                     return False, f"leanexport NDJSON parse error on line {line_no}: {exc}", decl_count
                 if not isinstance(obj, dict):
                     return False, f"leanexport NDJSON line {line_no} is not a JSON object", decl_count
 
+                if "meta" in obj:
+                    return False, f"leanexport NDJSON line {line_no} contains duplicate `meta` record (fail-closed)", decl_count
+
                 if "ie" in obj or "il" in obj:
+                    if len(obj) != 2 or ("ie" in obj and "il" in obj) or any(k in obj for k in _EXPORT_NON_EXPR_KEYS):
+                        return (
+                            False,
+                            f"leanexport NDJSON line {line_no} has invalid `ie`/`il` record cardinality or mixed keys {sorted(obj.keys())}",
+                            decl_count,
+                        )
+                    idx_key = "ie" if "ie" in obj else "il"
+                    if not _is_strict_int(obj[idx_key]) or obj[idx_key] < 0:
+                        return False, f"leanexport NDJSON line {line_no} has invalid `{idx_key}` index {obj[idx_key]!r}", decl_count
                     continue
 
                 if "in" in obj:
+                    if len(obj) != 2 or (("str" in obj) == ("num" in obj)):
+                        return (
+                            False,
+                            f"leanexport NDJSON line {line_no} has invalid `in` record keys {sorted(obj.keys())} (expected exactly one of `str` or `num`)",
+                            decl_count,
+                        )
                     idx = obj.get("in")
                     if not _is_strict_int(idx) or idx <= 0:
                         return False, f"leanexport NDJSON line {line_no} has invalid name index {idx!r}", decl_count
                     if idx in name_map:
                         return False, f"leanexport NDJSON line {line_no} binds duplicate name index {idx}", decl_count
-                    str_part = obj.get("str")
-                    num_part = obj.get("num")
-                    if isinstance(str_part, dict):
-                        pre = str_part.get("pre")
-                        seg = str_part.get("str")
-                        if _is_strict_int(pre) and isinstance(seg, str) and pre in name_map:
-                            parent = name_map[pre]
-                            name_map[idx] = f"{parent}.{seg}" if parent else seg
-                            continue
-                    elif isinstance(num_part, dict):
-                        pre = num_part.get("pre")
-                        num_i = num_part.get("i")
-                        if _is_strict_int(pre) and _is_strict_int(num_i) and num_i >= 0 and pre in name_map:
-                            parent = name_map[pre]
-                            name_map[idx] = f"{parent}.{num_i}" if parent else str(num_i)
-                            continue
+                    if "str" in obj:
+                        str_part = obj["str"]
+                        if isinstance(str_part, dict):
+                            pre = str_part.get("pre")
+                            seg = str_part.get("str")
+                            if _is_strict_int(pre) and isinstance(seg, str) and len(seg) > 0 and pre in name_map:
+                                parent = name_map[pre]
+                                name_parts[idx] = (*name_parts[pre], seg)
+                                name_map[idx] = f"{parent}.{seg}" if parent else seg
+                                continue
+                    else:
+                        num_part = obj["num"]
+                        if isinstance(num_part, dict):
+                            pre = num_part.get("pre")
+                            num_i = num_part.get("i")
+                            if _is_strict_int(pre) and _is_strict_int(num_i) and num_i >= 0 and pre in name_map:
+                                parent = name_map[pre]
+                                name_parts[idx] = (*name_parts[pre], num_i)
+                                name_map[idx] = f"{parent}.{num_i}" if parent else str(num_i)
+                                continue
                     return False, f"leanexport NDJSON line {line_no} has malformed `in` name record", decl_count
 
-                matched_decl = False
-                for dk in _EXPORT_DECL_SCALAR_KEYS:
-                    if dk in obj:
-                        entry = obj.get(dk)
+                decl_keys_present = [k for k in (*_EXPORT_DECL_SCALAR_KEYS, "inductive") if k in obj]
+                if decl_keys_present:
+                    if len(obj) != 1:
+                        return (
+                            False,
+                            f"leanexport NDJSON line {line_no} declaration record must have exactly 1 key, got {sorted(obj.keys())}",
+                            decl_count,
+                        )
+                    dk = decl_keys_present[0]
+                    if dk == "axiom":
+                        entry = obj["axiom"]
+                        if not isinstance(entry, dict):
+                            return False, f"leanexport NDJSON line {line_no} has invalid `axiom` declaration", decl_count
+                        parts, reg_err = _register_decl_name(entry.get("name"), "axiom", line_no)
+                        if reg_err or parts is None:
+                            return False, reg_err, decl_count
+                        display_ax = _format_name_parts_for_display(parts)
+                        if "isUnsafe" not in entry or not isinstance(entry["isUnsafe"], bool) or entry["isUnsafe"] is not False:
+                            if exported_axioms_out is not None:
+                                exported_axioms_out.add(display_ax)
+                            if disallowed_axioms_out is not None:
+                                disallowed_axioms_out.add(display_ax)
+                            return (
+                                False,
+                                f"leanexport NDJSON line {line_no} `axiom` {display_ax!r} requires explicit boolean isUnsafe=false (got {entry.get('isUnsafe')!r})",
+                                decl_count,
+                            )
+                        unsafe_ax_err = _check_optional_unsafe_fields(entry, "axiom", line_no)
+                        if unsafe_ax_err:
+                            if exported_axioms_out is not None:
+                                exported_axioms_out.add(display_ax)
+                            if disallowed_axioms_out is not None:
+                                disallowed_axioms_out.add(display_ax)
+                            return False, unsafe_ax_err, decl_count
+                        decl_count += 1
+                        exported_axiom_names.add(display_ax)
+                        if exported_axioms_out is not None:
+                            exported_axioms_out.add(display_ax)
+                        if parts not in allowed_axiom_tuples:
+                            if disallowed_axioms_out is not None:
+                                disallowed_axioms_out.add(display_ax)
+                            return (
+                                False,
+                                f"leanexport NDJSON line {line_no} exports disallowed axiom {display_ax!r}; allowed axioms: {sorted(allowed_axioms)}",
+                                decl_count,
+                            )
+                        continue
+
+                    if dk in _EXPORT_DECL_SCALAR_KEYS:
+                        entry = obj[dk]
                         if not isinstance(entry, dict):
                             return False, f"leanexport NDJSON line {line_no} has invalid `{dk}` declaration", decl_count
-                        n_idx = entry.get("name")
-                        if not (_is_strict_int(n_idx) and n_idx in name_map and name_map[n_idx]):
-                            return False, f"leanexport NDJSON line {line_no} `{dk}` references unknown name index {n_idx!r}", decl_count
+                        unsafe_err = _check_optional_unsafe_fields(entry, dk, line_no)
+                        if unsafe_err:
+                            return False, unsafe_err, decl_count
+                        parts, reg_err = _register_decl_name(entry.get("name"), dk, line_no)
+                        if reg_err or parts is None:
+                            return False, reg_err, decl_count
                         decl_count += 1
-                        exported_decls.add(name_map[n_idx])
-                        matched_decl = True
-                        break
-                if matched_decl:
-                    continue
+                        exported_decls.add(_format_name_parts_for_display(parts))
+                        continue
 
-                if "inductive" in obj:
-                    ind = obj.get("inductive")
+                    # dk == "inductive"
+                    ind = obj["inductive"]
                     if not isinstance(ind, dict):
                         return False, f"leanexport NDJSON line {line_no} has invalid `inductive` record", decl_count
+                    unsafe_ind_err = _check_optional_unsafe_fields(ind, "inductive", line_no)
+                    if unsafe_ind_err:
+                        return False, unsafe_ind_err, decl_count
                     types_list = ind.get("types")
                     if not isinstance(types_list, list) or not types_list:
                         return False, f"leanexport NDJSON line {line_no} `inductive` record has empty `types`", decl_count
@@ -437,10 +553,13 @@ def validate_ndjson_export(
                         for item in items:
                             if not isinstance(item, dict):
                                 return False, f"leanexport NDJSON line {line_no} `inductive.{subk}` entry invalid", decl_count
-                            n_idx = item.get("name")
-                            if not (_is_strict_int(n_idx) and n_idx in name_map and name_map[n_idx]):
-                                return False, f"leanexport NDJSON line {line_no} `inductive.{subk}` references unknown name {n_idx!r}", decl_count
-                            exported_decls.add(name_map[n_idx])
+                            sub_unsafe_err = _check_optional_unsafe_fields(item, f"inductive.{subk}", line_no)
+                            if sub_unsafe_err:
+                                return False, sub_unsafe_err, decl_count
+                            parts, reg_err = _register_decl_name(item.get("name"), f"inductive.{subk}", line_no)
+                            if reg_err or parts is None:
+                                return False, reg_err, decl_count
+                            exported_decls.add(_format_name_parts_for_display(parts))
                     decl_count += 1
                     continue
 
@@ -459,6 +578,14 @@ def validate_ndjson_export(
     if decl_count == 0:
         return False, "leanexport produced zero declarations (empty export rejected fail-closed)", 0
     if expected_theorems:
+        axiom_subst = [thm for thm in expected_theorems if thm in exported_axiom_names]
+        if axiom_subst:
+            preview = ", ".join(axiom_subst[:5]) + (f" (+{len(axiom_subst) - 5} more)" if len(axiom_subst) > 5 else "")
+            return (
+                False,
+                f"leanexport NDJSON declared audited theorem(s) as `axiom`: {preview} (fail-closed)",
+                decl_count,
+            )
         missing = [thm for thm in expected_theorems if thm not in exported_decls]
         if missing:
             preview = ", ".join(missing[:5]) + (f" (+{len(missing) - 5} more)" if len(missing) > 5 else "")
@@ -509,6 +636,9 @@ def run_export_replay(
     export_modules: list[str],
     export_theorems: list[str],
     timeout_sec: int,
+    allowed_axioms: frozenset[str] = ALLOWED_STANDARD_AXIOMS,
+    exported_axioms_out: set[str] | None = None,
+    disallowed_axioms_out: set[str] | None = None,
 ) -> tuple[str, list[dict[str, Any]], list[dict[str, Any]]]:
     """Run Lean 4.35+ `lake env leanexport` + `lake env leanchecker --from-export` replay.
 
@@ -618,14 +748,24 @@ def run_export_replay(
                         )
                         return "failed", commands, findings
 
+                    batch_exported: set[str] = set()
+                    batch_disallowed: set[str] = set()
                     valid_export, validation_err, _ = validate_ndjson_export(
-                        export_path, expected_theorems=batch_theorems
+                        export_path,
+                        expected_theorems=batch_theorems,
+                        allowed_axioms=allowed_axioms,
+                        exported_axioms_out=batch_exported,
+                        disallowed_axioms_out=batch_disallowed,
                     )
                     if not valid_export:
+                        if exported_axioms_out is not None:
+                            exported_axioms_out.update(batch_exported)
+                        if disallowed_axioms_out is not None:
+                            disallowed_axioms_out.update(batch_disallowed)
                         findings.append(
                             {
                                 "severity": "error",
-                                "code": "lean4checker_failed",
+                                "code": "disallowed_export_axiom" if batch_disallowed else "lean4checker_failed",
                                 "file": ".",
                                 "line": 1,
                                 "message": str(validation_err),
@@ -644,6 +784,10 @@ def run_export_replay(
                     ):
                         return "unavailable", [], []
 
+                    if exported_axioms_out is not None:
+                        exported_axioms_out.update(batch_exported)
+                    if disallowed_axioms_out is not None:
+                        disallowed_axioms_out.update(batch_disallowed)
                     commands.append(record_command("lean4checker", check_res))
 
                     if check_res.not_found or check_res.timed_out or check_res.returncode != 0:

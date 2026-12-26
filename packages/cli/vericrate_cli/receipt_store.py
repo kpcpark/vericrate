@@ -15,6 +15,15 @@ from typing import Any, Callable
 from urllib.parse import urlparse
 
 from . import ENGINE_VERSION
+from .catalog_state import (
+    CATALOG_STATE_REL_PATH,
+    CatalogStateError,
+    load_catalog_state,
+    loads_strict_json,
+    parse_min_catalog_seq,
+    resolve_catalog_state_path,
+    validate_catalog_seq,
+)
 from .hashing import compute_bundle_sha256, compute_bundle_sha256_with_overrides
 
 RECEIPT_REL_PATH = ".vericrate/receipt.json"
@@ -79,14 +88,34 @@ def _atomic_write_json(
     if is_link_fn(target_path):
         raise ValueError(f"Refusing to write receipt through symlink or junction: {target_path}")
     target_path.parent.mkdir(parents=True, exist_ok=True)
-    if is_link_fn(target_path.parent):
+    if is_link_fn(target_path.parent) or is_link_fn(target_path):
         raise ValueError(f"Refusing to write receipt inside symlink or junction directory: {target_path.parent}")
     payload = (json.dumps(doc, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
     tmp_path = target_path.parent / f".receipt.{os.getpid()}.{secrets.token_hex(6)}.tmp"
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    if hasattr(os, "O_BINARY"):
+        flags |= os.O_BINARY
+    fd: int | None = None
     try:
-        tmp_path.write_bytes(payload)
+        fd = os.open(str(tmp_path), flags, 0o600)
+        with os.fdopen(fd, "wb") as fh:
+            fd = None
+            fh.write(payload)
+            fh.flush()
+        if os.name != "nt":
+            try:
+                os.chmod(tmp_path, 0o600)
+            except OSError:
+                pass
+        if is_link_fn(target_path):
+            raise ValueError(f"Refusing to overwrite symlink or junction receipt: {target_path}")
         os.replace(tmp_path, target_path)
     except Exception:
+        if fd is not None:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
         try:
             if tmp_path.exists():
                 tmp_path.unlink()
@@ -107,7 +136,7 @@ def _load_existing_installs(
     if not receipt_path.is_file():
         raise ValueError(f"Install receipt path is not a regular file: {receipt_path}")
     try:
-        doc = json.loads(receipt_path.read_text(encoding="utf-8-sig"))
+        doc = loads_strict_json(receipt_path.read_text(encoding="utf-8-sig"))
     except Exception as exc:
         raise ValueError(f"Existing install receipt {receipt_path} is corrupted JSON: {exc}") from exc
     if (
@@ -188,6 +217,8 @@ def record_install_receipt(
     catalog_sha256: str | None = None,
     catalog_signature_verified: bool = False,
     catalog_key_id: str | None = None,
+    catalog_seq: int | None = None,
+    catalog_scope: str | None = None,
 ) -> Path:
     """Record or update an installed pack entry inside `<dest>/.vericrate/receipt.json`."""
     from . import installer as _installer
@@ -253,6 +284,10 @@ def record_install_receipt(
         }
     if mcp_catalog_url is not None:
         entry["mcp_catalog_url"] = mcp_catalog_url
+    if catalog_seq is not None:
+        entry["catalog_seq"] = validate_catalog_seq(catalog_seq)
+    if catalog_scope is not None and catalog_url is None and (catalog_signature_verified or catalog_seq is not None):
+        entry["catalog_scope"] = catalog_scope
     entry["entry_sha256"] = _compute_entry_sha256(entry)
 
     existing = _load_existing_installs(
@@ -384,8 +419,10 @@ def verify_installed_drift(
     source_root: Path | None = None,
     catalog_url: str | None = None,
     catalog_sha256: str | None = None,
-    catalog_pubkey: str | None = None,
+    catalog_pubkey: Any = None,
     catalog_sig_url: str | None = None,
+    min_catalog_seq: int | None = None,
+    catalog_state_path: Path | None = None,
     timeout: int = 20,
 ) -> dict[str, Any]:
     """Fast offline (or optionally catalog-cross-checked) session drift verification against `.vericrate/receipt.json`."""
@@ -461,7 +498,7 @@ def verify_installed_drift(
         return _finish(False)
 
     try:
-        doc = json.loads(receipt_path.read_text(encoding="utf-8-sig"))
+        doc = loads_strict_json(receipt_path.read_text(encoding="utf-8-sig"))
     except Exception as exc:
         _add_finding("receipt_invalid", RECEIPT_REL_PATH, f"Malformed receipt JSON: {exc}")
         return _finish(False)
@@ -489,16 +526,47 @@ def verify_installed_drift(
         )
         return _finish(False)
 
+    # Validate `.vericrate/catalog-state.json` integrity if present (or symlinked)
+    eff_state_path = resolve_catalog_state_path(dest_dir=dest, state_path=catalog_state_path)
+    state_base_dir = (
+        dest if (catalog_state_path is None and not (os.environ.get("VERICRATE_CATALOG_STATE_PATH") or "").strip()) else None
+    )
+    if eff_state_path is not None:
+        try:
+            load_catalog_state(eff_state_path, base_dir=state_base_dir)
+        except CatalogStateError as exc:
+            _add_finding(exc.code, CATALOG_STATE_REL_PATH, str(exc))
+            return _finish(False)
+        except ValueError as exc:
+            _add_finding("catalog_state_invalid", CATALOG_STATE_REL_PATH, str(exc))
+            return _finish(False)
+
     # Optional catalog cross-check (honoring CLI flags AND VERICRATE_CATALOG_* env vars)
-    eff_catalog_sha256 = catalog_sha256 or os.environ.get("VERICRATE_CATALOG_SHA256") or None
-    eff_catalog_pubkey = catalog_pubkey or os.environ.get("VERICRATE_CATALOG_PUBKEY") or None
+    eff_catalog_sha256 = (
+        catalog_sha256 if catalog_sha256 is not None else (os.environ.get("VERICRATE_CATALOG_SHA256") or None)
+    )
+    eff_catalog_pubkey = (
+        catalog_pubkey if catalog_pubkey is not None else (os.environ.get("VERICRATE_CATALOG_PUBKEY") or None)
+    )
     eff_catalog_sig_url = catalog_sig_url or os.environ.get("VERICRATE_CATALOG_SIG_URL") or None
+    try:
+        eff_min_catalog_seq = parse_min_catalog_seq(min_catalog_seq)
+    except ValueError as exc:
+        _add_finding("catalog_verification_failed", RECEIPT_REL_PATH, str(exc))
+        return _finish(False, catalog_checked=True)
     catalog_items_by_slug: dict[str, dict[str, Any]] | None = None
     catalog_meta: dict[str, Any] | None = None
     verified_mcp_urls: set[str] | None = None
     want_catalog_check = any(
         x is not None
-        for x in (source_root, catalog_url, eff_catalog_sha256, eff_catalog_pubkey, eff_catalog_sig_url)
+        for x in (
+            source_root,
+            catalog_url,
+            eff_catalog_sha256,
+            eff_catalog_pubkey,
+            eff_catalog_sig_url,
+            eff_min_catalog_seq,
+        )
     )
     if want_catalog_check:
         try:
@@ -508,6 +576,10 @@ def verify_installed_drift(
                 catalog_sha256=eff_catalog_sha256,
                 catalog_pubkey=eff_catalog_pubkey,
                 catalog_sig_url=eff_catalog_sig_url,
+                min_catalog_seq=eff_min_catalog_seq,
+                catalog_state_path=eff_state_path,
+                state_base_dir=state_base_dir,
+                receipt_dest=dest,
                 timeout=timeout,
             )
             catalog_meta = dict(cat_ver)
@@ -597,6 +669,11 @@ def verify_installed_drift(
                 f"Invalid slug/target/bundle_sha256 in receipt entry ({e_slug!r}, {e_target!r})",
                 item_findings=item_findings,
             )
+        if "catalog_seq" in entry:
+            try:
+                validate_catalog_seq(entry["catalog_seq"], field_name="receipt.catalog_seq")
+            except ValueError as exc:
+                _add_finding("receipt_invalid", RECEIPT_REL_PATH, str(exc), item_findings=item_findings)
 
         expected_mount_root, required_files, required_managed_blocks = (
             _expected_target_layout(e_slug, e_target)

@@ -161,7 +161,7 @@ Include this exact **7-Stage E2E Release Status Table** in every release readine
 | **Stage 6** | Dual-domain hosted web & gate sync (`vericrate.dev` + `vericrate.pages.dev` HTTP `200` no-301, public subset parity, `og-card.png`, `gate.vericrate.dev/health`) | `LIVE / FAIL / PENDING` | Live `engine_version`, no-301, subset parity, `og-card.png` `1200x630`, Gate health |
 | **Stage 7** | Live smoke tests (`uvx` / `npx.cmd` / `@vericrate/mcp`), `--check-registry-candidates` & `ROADMAP.md` closure | `PASS / FAIL / PENDING` | Clean `%TEMP%` smoke outputs, candidate scan, `ROADMAP.md` status, final E2E verdict |
 
-- **Fail-Closed Stage 6 Gate:** When Stage 5 finishes and Stage 6 is `PENDING`, **never** close the release as E2E complete. Read-only inspect sibling workspace folders at chat response time (never record private repo names or personal local absolute paths in tracked files) and automatically output the hosting repository folder name and Stage 6 starting prompt in `[다음 단계 안내]`.
+- **Fail-Closed Stage 6 Gate:** When Stage 5 finishes and Stage 6 is `PENDING`, **never** close the release as E2E complete. Read-only inspect sibling workspace folders at chat response time (never record private repo names or personal local absolute paths in tracked files), output the hosting repository folder name and Stage 6 starting prompt (`Part 1`) in `### [다음 단계 안내]`, and upfront emit Stage 7 (live smoke + `ROADMAP.md` closure back in `vericrate`) as an independent `#### [후속 파트 안내: Part 2 / 2]` block (or `Part k / N` when additional parts apply) per `AGENTS.md` §4.3 and `.agents/refs/session-and-release-ops.md` §2.
 
 ---
 

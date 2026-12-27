@@ -1305,6 +1305,218 @@ class CheckReleaseLiveSecurityAndOfflineTests(unittest.TestCase):
             self.assertFalse(s6_gerr["gate_cross_origin_parity"])
             self.assertEqual(s6_gerr["gate"]["https://gate.vericrate.dev"]["status"], "FAIL")
 
+    def test_inspect_repo_inbox_title_prefix_fallback_only_without_tracked_labels(self) -> None:
+        issues_payload = [
+            {
+                # Unlabeled [Registry Spec] (mixed case + leading/internal whitespace) -> registry-spec-submission
+                "number": 201,
+                "title": "  \n [rEgIsTrY   sPeC] External Lean 4 Proof",
+                "body": "SECRET_BODY_201_MUST_NOT_LEAK",
+                "labels": [],
+                "user": {"login": "ext-author"},
+                "comments": 0,
+                "updated_at": "2026-12-27T01:00:00Z",
+                "html_url": "https://github.com/kpcpark/vericrate/issues/201",
+            },
+            {
+                # Only untracked labels + [Pack Submission] prefix -> pack-submission
+                "number": 202,
+                "title": "[PACK SUBMISSION] Multilingual audit pack",
+                "body": "SECRET_BODY_202_MUST_NOT_LEAK",
+                "labels": [{"name": "triage"}, {"name": "community"}],
+                "user": {"login": "pack-author"},
+                "comments": 1,
+                "updated_at": "2026-12-27T02:00:00Z",
+                "html_url": "https://github.com/kpcpark/vericrate/issues/202",
+            },
+            {
+                # Unlabeled [Wanted Pack] lowercase -> wanted-pack
+                "number": 203,
+                "title": "[wanted pack] SQL migration safety verifier",
+                "body": "SECRET_BODY_203_MUST_NOT_LEAK",
+                "labels": [],
+                "user": {"login": "requester"},
+                "comments": 0,
+                "updated_at": "2026-12-27T03:00:00Z",
+                "html_url": "https://github.com/kpcpark/vericrate/issues/203",
+            },
+            {
+                # Tracked label MUST take precedence over conflicting title prefix!
+                "number": 204,
+                "title": "[Pack Submission] Actually a wanted request",
+                "body": "[Registry Spec] body must never influence classification",
+                "labels": [{"name": "wanted-pack"}],
+                "user": {"login": "triager"},
+                "comments": 0,
+                "updated_at": "2026-12-27T04:00:00Z",
+                "html_url": "https://github.com/kpcpark/vericrate/issues/204",
+            },
+            {
+                # Body containing [Registry Spec] with unrelated title & no tracked labels -> other
+                "number": 205,
+                "title": "Question about Lean toolchain",
+                "body": "[Registry Spec] Do not classify from untrusted body",
+                "labels": [{"name": "question"}],
+                "user": {"login": "curious"},
+                "comments": 0,
+                "updated_at": "2026-12-27T05:00:00Z",
+                "html_url": "https://github.com/kpcpark/vericrate/issues/205",
+            },
+            {
+                # Mid-title prefix or non-exact bracket prefix -> other
+                "number": 206,
+                "title": "Discussion: [Registry Spec] format ideas",
+                "labels": [],
+                "user": {"login": "dev1"},
+                "comments": 0,
+                "updated_at": "2026-12-27T06:00:00Z",
+                "html_url": "https://github.com/kpcpark/vericrate/issues/206",
+            },
+            {
+                "number": 207,
+                "title": "[Registry Spec Extra] Not a match",
+                "labels": [],
+                "user": {"login": "dev2"},
+                "comments": 0,
+                "updated_at": "2026-12-27T07:00:00Z",
+                "html_url": "https://github.com/kpcpark/vericrate/issues/207",
+            },
+            {
+                "number": 208,
+                "title": None,
+                "labels": [],
+                "user": {"login": "dev3"},
+                "comments": 0,
+                "updated_at": "2026-12-27T08:00:00Z",
+                "html_url": "https://github.com/kpcpark/vericrate/issues/208",
+            },
+            {
+                # >20 untracked labels + 1 tracked label MUST still beat conflicting title prefix
+                "number": 209,
+                "title": "[Wanted Pack] Actually labeled as registry submission",
+                "labels": [{"name": f"extra-{i:02d}"} for i in range(25)] + [{"name": "registry-submission"}],
+                "user": {"login": "dev4"},
+                "comments": 0,
+                "updated_at": "2026-12-27T09:00:00Z",
+                "html_url": "https://github.com/kpcpark/vericrate/issues/209",
+            },
+            {
+                # Unicode NBSP inside prefix + colon suffix + null labels -> registry-spec-submission
+                "number": 210,
+                "title": "\u00a0[Registry\u00a0Spec]: Unicode whitespace title",
+                "labels": None,
+                "user": {"login": "dev5"},
+                "comments": 0,
+                "updated_at": "2026-12-27T10:00:00Z",
+                "html_url": "https://github.com/kpcpark/vericrate/issues/210",
+            },
+            {
+                # Bare prefix with no trailing text -> wanted-pack
+                "number": 211,
+                "title": "[Wanted Pack]",
+                "labels": [],
+                "user": {"login": "dev6"},
+                "comments": 0,
+                "updated_at": "2026-12-27T11:00:00Z",
+                "html_url": "https://github.com/kpcpark/vericrate/issues/211",
+            },
+            {
+                # Prefix glued to alphanumeric char without boundary -> other (classified_by="none")
+                "number": 212,
+                "title": "[Registry Spec]foo glued text",
+                "labels": [],
+                "user": {"login": "dev7"},
+                "comments": 0,
+                "updated_at": "2026-12-27T12:00:00Z",
+                "html_url": "https://github.com/kpcpark/vericrate/issues/212",
+            },
+            {
+                # Demotion label without tracked label suppresses title-prefix fallback -> other
+                "number": 213,
+                "title": "[Registry Spec] Duplicate submission",
+                "labels": [{"name": "duplicate"}],
+                "user": {"login": "dev8"},
+                "comments": 0,
+                "updated_at": "2026-12-27T13:00:00Z",
+                "html_url": "https://github.com/kpcpark/vericrate/issues/213",
+            },
+            {
+                # Demotion label WITH tracked label: tracked label still wins (classified_by="label")
+                "number": 214,
+                "title": "Needs clarification",
+                "labels": [{"name": "question"}, {"name": "pack-submission"}],
+                "user": {"login": "dev9"},
+                "comments": 0,
+                "updated_at": "2026-12-27T14:00:00Z",
+                "html_url": "https://github.com/kpcpark/vericrate/issues/214",
+            },
+            {
+                # Control chars + Bidi/ZW/Tag Unicode stripped cleanly before prefix & output bounding
+                "number": 215,
+                "title": "\x1b\u202e[Pack\u200b Submission] Clean\x07\U000e0041 Title\x9f",
+                "labels": [{"name": "triage\u202e\x00"}],
+                "user": {"login": "dev\u206610\ufeff"},
+                "comments": 0,
+                "updated_at": "2026-12-27T15:00:00Z",
+                "html_url": "https://github.com/kpcpark/vericrate/issues/215",
+            },
+        ]
+
+        def fetch_inbox(url: str, headers: dict[str, str] | None = None) -> crl.HttpResult:
+            _, host = crl.validate_allowed_url(url)
+            self.assertEqual(host, "api.github.com")
+            if "/issues?" in url:
+                return crl.HttpResult(url=url, status=200, headers={}, body=json.dumps(issues_payload).encode("utf-8"))
+            if "/pulls?" in url:
+                return crl.HttpResult(url=url, status=200, headers={}, body=b"[]")
+            raise AssertionError(f"Unexpected URL: {url}")
+
+        res = crl.inspect_repo_inbox(repo="kpcpark/vericrate", fetch_fn=fetch_inbox)
+        self.assertEqual(res["status"], "ok")
+        self.assertEqual(len(crl.ALLOWED_HOSTS), 8)
+
+        dumped = json.dumps(res)
+        self.assertNotIn("SECRET_BODY_", dumped)
+        self.assertNotIn("Do not classify from untrusted body", dumped)
+
+        by_tracked = {i["number"]: i for i in res["issues"]}
+        by_other = {i["number"]: i for i in res["other_issues"]}
+        self.assertEqual(set(by_tracked.keys()), {201, 202, 203, 204, 209, 210, 211, 214, 215})
+        self.assertEqual(set(by_other.keys()), {205, 206, 207, 208, 212, 213})
+        self.assertEqual(by_tracked[201]["category"], "registry-spec-submission")
+        self.assertEqual(by_tracked[201]["classified_by"], "title_prefix")
+        self.assertEqual(by_tracked[202]["category"], "pack-submission")
+        self.assertEqual(by_tracked[202]["classified_by"], "title_prefix")
+        self.assertEqual(by_tracked[203]["category"], "wanted-pack")
+        self.assertEqual(by_tracked[203]["classified_by"], "title_prefix")
+        self.assertEqual(by_tracked[204]["category"], "wanted-pack")
+        self.assertEqual(by_tracked[204]["classified_by"], "label")
+        self.assertEqual(by_tracked[209]["category"], "registry-spec-submission")
+        self.assertEqual(by_tracked[209]["classified_by"], "label")
+        self.assertIn("registry-submission", by_tracked[209]["labels"])
+        self.assertEqual(len(by_tracked[209]["labels"]), crl.MAX_INBOX_LABELS)
+        self.assertEqual(by_tracked[210]["category"], "registry-spec-submission")
+        self.assertEqual(by_tracked[210]["classified_by"], "title_prefix")
+        self.assertEqual(by_tracked[211]["category"], "wanted-pack")
+        self.assertEqual(by_tracked[211]["classified_by"], "title_prefix")
+        self.assertEqual(by_tracked[214]["category"], "pack-submission")
+        self.assertEqual(by_tracked[214]["classified_by"], "label")
+        self.assertEqual(by_tracked[215]["category"], "pack-submission")
+        self.assertEqual(by_tracked[215]["classified_by"], "title_prefix")
+        self.assertEqual(by_tracked[215]["title"], "[Pack Submission] Clean Title")
+        self.assertEqual(by_tracked[215]["author"], "dev10")
+        self.assertEqual(by_tracked[215]["labels"], ["triage"])
+        for num in (205, 206, 207, 208, 212, 213):
+            self.assertEqual(by_other[num]["classified_by"], "none")
+
+        counts = res["counts"]
+        self.assertEqual(counts["open_issues"], 15)
+        self.assertEqual(counts["tracked_issues"], 9)
+        self.assertEqual(counts["registry_spec_submission"], 3)
+        self.assertEqual(counts["pack_submission"], 3)
+        self.assertEqual(counts["wanted_pack"], 3)
+        self.assertEqual(counts["other_issues"], 6)
+
 
 if __name__ == "__main__":
     unittest.main()

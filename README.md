@@ -143,6 +143,13 @@ Target mount layouts:
 # Build catalog.json, receipts/*.json, badge/*.svg, llms.txt, sitemap.xml, .well-known/vericrate.json -> dist/public/
 PYTHONPATH=packages/cli python -m vericrate_cli build-catalog --root . --out dist/public
 
+# Public open-core update: rebuild and atomically sync both offline fallback catalogs (fail-closed if gated/extra/signed/custom URL)
+PYTHONPATH=packages/cli python -m vericrate_cli build-catalog --root . --out tmp/ci-catalog --sync-fallbacks
+
+# Scaffold and canonically re-seal a /registry Lean 4 record (see CONTRIBUTING.md)
+PYTHONPATH=packages/cli python -m vericrate_cli init ./my-lean-repo --kind registry --slug my-spec --output registry/my-spec.json
+PYTHONPATH=packages/cli python -m vericrate_cli registry seal registry/my-spec.json
+
 # Optional: merge additional local pack directories via repeatable --extra-packs-dir or sign catalog.json offline (Ed25519 via `build-catalog --sign-key` or `catalog sign`)
 PYTHONPATH=packages/cli python -m vericrate_cli build-catalog --root . --extra-packs-dir ./my-extra-packs --out dist/public
 PYTHONPATH=packages/cli python -m vericrate_cli catalog keygen --out-private tmp/catalog.key.json --out-public tmp/catalog.pub.json
@@ -150,7 +157,7 @@ PYTHONPATH=packages/cli python -m vericrate_cli build-catalog --root . --sign-ke
 PYTHONPATH=packages/cli python -m vericrate_cli catalog verify dist/public/catalog.json --pubkey tmp/catalog.pub.json
 ```
 
-The hosted web catalog & browser Tier 0 linter is served at https://vericrate.dev (coexisting with legacy https://vericrate.pages.dev without 301 redirects, deployed separately from this minimal MIT open-core repository). After updating `/registry` or `/library`, refresh both bundled offline snapshots at `packages/mcp/catalog.fallback.json` and `plugins/vericrate/scripts/catalog.fallback.json` from `dist/public/catalog.json` so CI semantic and byte-exact parity checks stay green.
+The hosted web catalog & browser Tier 0 linter is served at https://vericrate.dev (coexisting with legacy https://vericrate.pages.dev without 301 redirects, deployed separately from this minimal MIT open-core repository). After updating `/registry` or `/library`, run `build-catalog --sync-fallbacks` to refresh both bundled offline snapshots (`packages/mcp/catalog.fallback.json` and `plugins/vericrate/scripts/catalog.fallback.json`) atomically with identical UTF-8 LF bytes so CI semantic and byte-exact parity checks stay green. See [`CONTRIBUTING.md`](CONTRIBUTING.md) for the full `/registry` and `/library` submission workflow.
 
 ### 4. Connect the Read-Only MCP Discovery Server (`@vericrate/mcp`)
 
@@ -196,6 +203,7 @@ AI agent packs and Lean 4 formal specifications use purpose-built verification g
 ```text
 vericrate/
 ├── AGENTS.md                         # Standalone clean-room rules & safety invariants
+├── CONTRIBUTING.md                   # Contributor guide for /registry Lean 4 specs & /library packs
 ├── action.yml                        # Reusable composite GitHub Action (kpcpark/vericrate@v0.3.3)
 ├── server.json                       # Official MCP Registry manifest (io.github.kpcpark/vericrate)
 ├── glama.json                        # Glama MCP directory ownership manifest
@@ -204,6 +212,7 @@ vericrate/
 ├── docs/
 │   └── CANONICALIZATION.md           # Normative bundle_sha256 canonicalization & Tier 0 spec
 ├── .github/
+│   ├── PULL_REQUEST_TEMPLATE.md      # Verification & clean-room checklist for external PRs
 │   ├── ISSUE_TEMPLATE/               # Structured forms for /library, /registry, and /wanted
 │   └── workflows/
 │       ├── ci.yml                    # Automated CI verification, Action test & fallback catalog parity
@@ -222,7 +231,7 @@ vericrate/
 ├── registry/                         # 29 commit-pinned public MIT Lean 4 formalizations
 ├── packs/                            # 12 production audit-ready AI packs (English seed catalog; community packs in any language welcome via PR)
 ├── scripts/                          # Offline governance audit (vc_audit.py), live release check & badge rollout
-└── tests/                            # 320 automated open-core tests (298 Python + 22 Node: 13 workspace guard + 9 MCP server tests)
+└── tests/                            # 332 automated open-core tests (310 Python + 22 Node: 13 workspace guard + 9 MCP server tests)
 ```
 
 ---

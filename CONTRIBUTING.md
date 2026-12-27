@@ -1,0 +1,158 @@
+# Contributing to VeriCrate
+
+Thank you for helping grow the open-source VeriCrate registry and package manager (`MIT` license).
+All contributions are reviewed asynchronously via GitHub Issues and Pull Requests.
+
+VeriCrate uses one unified `VerifiedItem` v1 schema ([`schemas/verified-item.schema.json`](schemas/verified-item.schema.json)) and enforces fail-closed integrity across two public wings:
+
+- **`/registry` (`registry/<slug>.json`)** — Commit-SHA pinned, public OSI-licensed Lean 4 formal specifications (`0 sorry`, standard axioms only).
+- **`/library` (`packs/<slug>/`)** — Audit-ready AI agent packs (Track A Enterprise SOP or Track B Technical Verification, in any BCP-47 language) verified by the mandatory Tier 0 Safety Gate and deterministic Python stdlib `verify.py --self-test`.
+
+---
+
+## Local CLI Setup
+
+From a clone of this repository, invoke the CLI directly with Python 3.11+ (CI runs 3.12; no external packages required):
+
+**Linux / macOS (bash / zsh):**
+```bash
+export PYTHONPATH="$PWD/packages/cli"
+python -m vericrate_cli --version
+```
+
+**Windows PowerShell 5.1:**
+```powershell
+$env:PYTHONPATH = "$PWD\packages\cli"
+uv run --no-project python -m vericrate_cli --version
+```
+
+Outside this repository, published releases can also be run zero-install via `uvx vericrate ...` or `npx vericrate ...`.
+In the examples below, `vericrate` refers to `python -m vericrate_cli` (with `PYTHONPATH=packages/cli`) or an installed `vericrate` binary.
+
+---
+
+## 1. Submitting a `/registry` Formal Specification
+
+### Requirements
+
+- Public repository under an OSI-approved open-source license (e.g., `MIT`, `Apache-2.0`, `BSD-2-Clause`, `BSD-3-Clause`, `ISC`).
+- `0 sorry`, standard Lean axioms only (`propext`, `Classical.choice`, `Quot.sound`), and no unchecked meta-overrides (`native_decide`, `unsafe`, `implemented_by`, `@[extern]`).
+- Record filename MUST match `registry/<slug>.json` where `<slug>` equals the manifest `id` (`^[a-z0-9][a-z0-9-]{2,63}$`).
+- Invariants enforced fail-closed by `validate_registry_record_integrity`:
+  - `kind: "registry"`, `track: "formal-spec"`, `targets` subset of `["lean4", "mcp"]` containing `"lean4"`.
+  - `permissions.secrets_access: false`, `payload.gated: false`.
+  - `repository.url`: canonical public `https://` repository URL (no userinfo/credentials, query, fragment, localhost, IP literals, or shell metacharacters).
+  - `repository.commit_sha`: exact non-zero 40-character lowercase hexadecimal Git commit SHA.
+  - `bundle_sha256`: canonical SHA-256 digest computed via `vericrate registry seal` (see [`docs/CANONICALIZATION.md`](docs/CANONICALIZATION.md)).
+
+### Step-by-Step Workflow
+
+1. **Pre-flight your Lean 4 repository:**
+   ```bash
+   vericrate check lean /path/to/your-lean-repo --json
+   ```
+   *(Optional Tier 2 kernel & OIDC provenance: run `vericrate check lean-kernel /path/to/your-lean-repo --receipt-out tier2-receipt.json --json` or use the `kpcpark/vericrate@v0.3.3` GitHub Action.)*
+
+2. **Scaffold and seal a starter `/registry` record:**
+   - **From a local Git checkout:**
+     ```bash
+     vericrate init /path/to/your-lean-repo --kind registry --slug <slug> --output registry/<slug>.json
+     ```
+     SSH remotes (`git@host:owner/repo.git` or `ssh://...`) are normalized to `https://` automatically, and any URL userinfo/credentials, query strings, or fragments are stripped (never written or printed).
+   - **From a non-Git directory (or local-only remote):**
+     `vericrate init` refuses to fabricate placeholder URLs or all-zero commit SHAs. Pass `--repo-url` and `--commit-sha` explicitly:
+     ```bash
+     vericrate init /path/to/your-lean-repo --kind registry --slug <slug> \
+       --repo-url https://github.com/<owner>/<repo> \
+       --commit-sha <40-hex-commit-sha> \
+       --output registry/<slug>.json
+     ```
+   - **From a public GitHub URL:**
+     ```bash
+     vericrate init https://github.com/<owner>/<repo> --kind registry --slug <slug> --output registry/<slug>.json
+     ```
+   - **Repositories without an auto-detected OSI `LICENSE` file:**
+     `vericrate init --kind registry` refuses to fabricate a default license. Add an OSI `LICENSE` file or pass `--license <SPDX>` (e.g., `--license MIT` or `--license Apache-2.0`) explicitly.
+
+3. **Review and enrich `registry/<slug>.json`:**
+   Update `title`, `summary`, `author` (optional `orcid`), `license`, `verification` (`tier_reached`, `toolchain`, `checks`, `metrics`), `public_spec`, `tags`, and optional `repository.tag`, `repository.statement_path`, or `external_refs` (Zenodo DOI, arXiv IDs, Palomar ID/URL).
+
+4. **Validate and canonically re-seal `bundle_sha256`:**
+   ```bash
+   vericrate registry seal registry/<slug>.json
+   ```
+   Use `--dry-run` to preview the digest without writing, or `--check` to verify the existing digest fail-closed.
+
+5. **Rebuild the catalog and atomically sync both offline fallback snapshots:**
+   ```bash
+   vericrate build-catalog --root . --out tmp/ci-catalog --sync-fallbacks
+   ```
+   `--sync-fallbacks` verifies every record and pack, enforces public-only isolation (refusing with 0 bytes written if extra pack directories, gated items, signing keys, sequence numbers, non-default URLs, or symlinks/junctions are present), and atomically writes identical UTF-8 LF bytes to both `packages/mcp/catalog.fallback.json` and `plugins/vericrate/scripts/catalog.fallback.json`.
+
+6. **Verify locally and open a Pull Request** (see [Local Verification](#3-local-verification-before-opening-a-pr)).
+   If you prefer an issue-based intake first, use the **`[Registry Spec]`** issue form under `.github/ISSUE_TEMPLATE/`.
+
+---
+
+## 2. Submitting a `/library` AI Agent Pack
+
+### Requirements
+
+- Placed under `packs/<slug>/` where directory name matches `vericrate.json` `id`.
+- Must pass the mandatory **Tier 0 Safety Gate** (`permissions.secrets_access: false`, extension allowlist, zero hidden Unicode/bidi controls, zero prompt-injection triggers, AST blocker for RCE/reflection/undeclared network/`.env` access) and **Tier 1 deterministic `verify.py --self-test`** (pure Python stdlib, passing and failing fixtures under `examples/`).
+- Community packs in any language are welcome (set BCP-47 tags in `languages`, e.g. `["en"]`, `["ko"]`, `["ja"]`, `["de"]`, `["es"]`).
+- All public open-core submissions must have `payload.gated: false`.
+
+### Step-by-Step Workflow
+
+1. **Create `packs/<slug>/` with `SKILL.md`, `verify.py`, and `examples/pass_*` / `examples/fail_*` fixtures.**
+2. **Generate a starter pack manifest (`packs/<slug>/vericrate.json`):**
+   ```bash
+   vericrate init packs/<slug> --kind pack
+   ```
+3. **Run Tier 0 + Tier 1 checks and seal `bundle_sha256`:**
+   ```bash
+   vericrate check pack packs/<slug> --update-hash --json
+   ```
+4. **Rebuild the catalog and sync both offline fallback snapshots:**
+   ```bash
+   vericrate build-catalog --root . --out tmp/ci-catalog --sync-fallbacks
+   ```
+5. **Verify locally and open a Pull Request** (or start via the **`[Pack Submission]`** / **`[Wanted Pack]`** issue forms).
+
+---
+
+## 3. Local Verification Before Opening a PR
+
+Run these contributor-safe checks from the repository root before submitting your PR *(maintainers additionally run `scripts/vc_audit.py` during release/governance review)*:
+
+```bash
+# 1. Verify your record seal (for /registry) or Tier 0+1 pack checks (for /library)
+PYTHONPATH=packages/cli python -m vericrate_cli registry seal registry/<slug>.json --check --json
+# or for /library packs:
+# PYTHONPATH=packages/cli python -m vericrate_cli check pack packs/<slug> --json
+
+# 2. Rebuild static catalog & atomically sync both offline fallback snapshots
+PYTHONPATH=packages/cli python -m vericrate_cli build-catalog --root . --out tmp/ci-catalog --sync-fallbacks
+
+# 3. PR submission verifier on your changed file(s)
+PYTHONPATH=packages/cli python -m vericrate_cli.pr_verifier \
+  --repo-root . \
+  --changed-file registry/<slug>.json
+
+# 4. Full Python unit & integration suite
+PYTHONPATH=packages/cli python -m unittest discover -s tests -v
+
+# 5. Node MCP discovery server & guard tests
+node --test tests/test_mcp_server.mjs
+node --test tests/test_agent_guard.mjs
+```
+
+---
+
+## 4. Policies & Boundaries
+
+- **Zero Pay-to-Win:** Verification criteria are deterministic, reproducible, and identical for every submission.
+- **Public Open-Core Scope:** Do not include secrets, tokens, `.env` files, private credentials, or gated payloads in PRs. Keep `docs/` limited to the normative [`docs/CANONICALIZATION.md`](docs/CANONICALIZATION.md) specification.
+- **Factual Attribution & Independence:** Keep claims factual and verifiable. Do not imply official affiliation with or endorsement by any university, company, or external registry.
+- **License:** By submitting a pull request to this repository, you agree that your contribution is licensed under the repository's [MIT License](LICENSE).

@@ -4,10 +4,11 @@ description: >-
   Run the full 1:1 Windows PowerShell 5.1 local verification parity suite matching
   .github/workflows/ci.yml (offline governance audit via scripts/vc_audit.py,
   serial local default Python 3.15 & CI Python 3.12 unittest incl. 5-mode Action
-  runner tests, 29 /registry schema checks, 12 /library check pack runs,
-  build-catalog to temp dir with packages/mcp/catalog.fallback.json semantic
-  parity, and Node guard/MCP tests). Use before commits, PRs, releases, or after
-  any multi-package change.
+  runner tests, /registry validate_registry_record_integrity checks, /library
+  check pack runs, build-catalog to temp dir with dual fallback byte parity
+  (packages/mcp/catalog.fallback.json == plugins/vericrate/scripts/catalog.fallback.json),
+  and Node guard/MCP tests). Use before commits, PRs, releases, or after any
+  multi-package change.
 ---
 
 # VeriCrate Local CI Parity Runbook (`vc-verify-all`)
@@ -38,8 +39,8 @@ $env:PYTHONPATH = "$PWD\packages\cli"
 uv run --no-project python -m unittest discover -s tests -v
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-# 2. Validate every /registry/*.json record against VerifiedItem v1 schema
-uv run --no-project python -c "import json; from pathlib import Path; from vericrate_cli.schema_validator import validate_verified_item; files = sorted(Path('registry').glob('*.json')); assert files, 'No registry files'; [(_ for _ in ()).throw(AssertionError(f'{rf.name}: {errs}')) for rf in files if (errs := validate_verified_item(json.loads(rf.read_text(encoding='utf-8-sig'))))]; print(f'Validated {len(files)} /registry records successfully.')"
+# 2. Validate every /registry/*.json record against VerifiedItem v1 schema & fail-closed integrity rules
+uv run --no-project python -c "from pathlib import Path; from vericrate_cli.hashing import _is_link_or_junction; from vericrate_cli.registry_record import load_registry_record_json, validate_registry_record_integrity; reg_dir = Path('registry'); assert not _is_link_or_junction(reg_dir), 'registry/: symlink/junction rejected'; files = sorted(reg_dir.glob('*.json')); assert files, 'No registry files'; [(_ for _ in ()).throw(AssertionError(f'{rf.name}: symlink/junction or non-file')) for rf in files if _is_link_or_junction(rf) or not rf.is_file()]; [(_ for _ in ()).throw(AssertionError(f'{rf.name}: {errs}')) for rf in files if (errs := validate_registry_record_integrity(load_registry_record_json(rf.read_bytes()), record_path=rf, check_schema=True, check_hash=True))]; print(f'Validated {len(files)} /registry records successfully.')"
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 # 3. Run Tier 0 Safety Gate + Tier 1 deterministic self-tests on every /library pack
@@ -49,12 +50,12 @@ Get-ChildItem packs -Directory | Sort-Object Name | ForEach-Object {
   if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 
-# 4. Build static catalog into gitignored tmp/ & verify MCP fallback semantic parity + static endpoints
+# 4. Build static catalog into gitignored tmp/ & verify dual fallback semantic + byte-exact parity + static endpoints
 if (Test-Path -LiteralPath tmp\ci-catalog) { Remove-Item -Recurse -Force tmp\ci-catalog }
 uv run --no-project python -m vericrate_cli build-catalog --root . --out tmp/ci-catalog
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-uv run --no-project python -c "import json; from pathlib import Path; out = Path('tmp/ci-catalog'); [(_ for _ in ()).throw(AssertionError(f'Missing {r}')) for r in ('catalog.json','llms.txt','sitemap.xml','.well-known/vericrate.json') if not ((out/r).is_file() and (out/r).stat().st_size > 0)]; fresh = json.loads((out/'catalog.json').read_text(encoding='utf-8-sig')); fb = json.loads(Path('packages/mcp/catalog.fallback.json').read_text(encoding='utf-8-sig')); assert fresh.pop('generated_at', None) and fb.pop('generated_at', None); assert fresh == fb, 'packages/mcp/catalog.fallback.json out of sync with build-catalog'; n = fresh['counts']['total']; print(f'Verified build-catalog outputs & MCP fallback semantic parity ({n} items).')"
+uv run --no-project python -c "import json; from pathlib import Path; out = Path('tmp/ci-catalog'); [(_ for _ in ()).throw(AssertionError(f'Missing {r}')) for r in ('catalog.json','llms.txt','sitemap.xml','.well-known/vericrate.json') if not ((out/r).is_file() and (out/r).stat().st_size > 0)]; fresh = json.loads((out/'catalog.json').read_text(encoding='utf-8-sig')); mcp_bytes = Path('packages/mcp/catalog.fallback.json').read_bytes(); plugin_bytes = Path('plugins/vericrate/scripts/catalog.fallback.json').read_bytes(); assert not mcp_bytes.startswith(b'\xef\xbb\xbf') and b'\r' not in mcp_bytes, 'packages/mcp/catalog.fallback.json must be strict UTF-8 LF without BOM'; fb = json.loads(mcp_bytes.decode('utf-8')); assert fresh.pop('generated_at', None) and fb.pop('generated_at', None); assert fresh == fb, 'packages/mcp/catalog.fallback.json out of sync with build-catalog (refresh via build-catalog --sync-fallbacks)'; assert plugin_bytes == mcp_bytes, 'plugins/vericrate/scripts/catalog.fallback.json differs from packages/mcp/catalog.fallback.json (refresh via build-catalog --sync-fallbacks)'; n = fresh['counts']['total']; print(f'Verified build-catalog outputs & dual fallback byte parity ({n} items).')"
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 ```
 
@@ -100,5 +101,5 @@ git status --porcelain
 - `scripts/vc_audit.py` exits `0` with zero `FAIL` checks.
 - Local default Python (3.15) and Python 3.12 suites (run serially) plus both Node test suites exit `0` with zero failures.
 - All `/registry` records validate cleanly and all `/library` packs reach Tier 1.
-- `build-catalog` generates `catalog.json`, `llms.txt`, `sitemap.xml`, and `.well-known/vericrate.json` and matches `packages/mcp/catalog.fallback.json` semantically (ignoring `generated_at`).
+- `build-catalog` generates `catalog.json`, `llms.txt`, `sitemap.xml`, and `.well-known/vericrate.json`, matches `packages/mcp/catalog.fallback.json` semantically (ignoring `generated_at`), and matches `plugins/vericrate/scripts/catalog.fallback.json` byte-for-byte.
 - `git status --porcelain` shows zero `.agents/local/`, `.env`, or gated bundle leaks.

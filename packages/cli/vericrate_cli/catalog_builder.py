@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import contextlib
+import errno
 import hashlib
 import html
 import json
 import os
+import secrets
 import shutil
+import stat
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -19,6 +23,7 @@ from .hashing import compute_bundle_sha256
 from .installer import _guard_managed_path, _is_link_or_junction, _safe_remove_path
 from .pack_checker import check_pack
 from .registry_record import (
+    _is_path_component_linked,
     _is_registry_path_linked,
     build_install_snippets,
     load_registry_record_json,
@@ -26,8 +31,28 @@ from .registry_record import (
 )
 from .schema_validator import default_schema_path
 
+_default_is_link_or_junction = _is_link_or_junction
+
+
+def _is_sync_path_linked(path: Path) -> bool:
+    """OneDrive-safe symlink/NTFS-junction check for `--sync-fallbacks` preserving mockability."""
+    p = Path(path)
+    if _is_link_or_junction is not _default_is_link_or_junction:
+        if _is_link_or_junction(p):
+            return True
+        cur = p.parent
+        while cur != cur.parent:
+            if _is_link_or_junction(cur):
+                return True
+            cur = cur.parent
+    return _is_registry_path_linked(p)
+
 DEFAULT_BASE_URL = "https://vericrate.dev"
 DEFAULT_GATE_URL = "https://gate.vericrate.dev"
+FALLBACK_CATALOG_REL_PATHS: tuple[tuple[str, ...], ...] = (
+    ("packages", "mcp", "catalog.fallback.json"),
+    ("plugins", "vericrate", "scripts", "catalog.fallback.json"),
+)
 
 TIER_COLORS: dict[int, str] = {
     0: "#d97706",  # Amber — Tier 0 Safety Gate
@@ -198,6 +223,276 @@ def _write_text_guarded(path: Path, content: str) -> None:
     path.write_bytes(content.replace("\r\n", "\n").encode("utf-8"))
 
 
+def _validate_sync_fallback_targets(
+    raw_repo_path: Path,
+    orig_repo_abs: Path,
+    repo_root: Path,
+    *,
+    extra_packs_dirs: list[Path] | tuple[Path, ...] | None,
+    base_url: str,
+    gate_url: str,
+    signing_key: str | Path | None,
+    catalog_seq: int | None,
+) -> tuple[Path, Path]:
+    """Fail-closed pre-check for `build-catalog --sync-fallbacks` (0 bytes written on any violation)."""
+    if extra_packs_dirs:
+        raise ValueError(
+            "Refusing --sync-fallbacks when --extra-packs-dir is provided (public/paid isolation; 0 bytes written)"
+        )
+    if signing_key is not None:
+        raise ValueError(
+            "Refusing --sync-fallbacks when catalog signing key is provided (0 bytes written)"
+        )
+    if catalog_seq is not None:
+        raise ValueError(
+            "Refusing --sync-fallbacks when --catalog-seq is provided (0 bytes written)"
+        )
+    if base_url != DEFAULT_BASE_URL:
+        raise ValueError(
+            f"Refusing --sync-fallbacks with non-default base_url {base_url!r} (expected {DEFAULT_BASE_URL!r}; 0 bytes written)"
+        )
+    if gate_url != DEFAULT_GATE_URL:
+        raise ValueError(
+            f"Refusing --sync-fallbacks with non-default gate_url {gate_url!r} (expected {DEFAULT_GATE_URL!r}; 0 bytes written)"
+        )
+    if _is_sync_path_linked(raw_repo_path) or _is_sync_path_linked(orig_repo_abs):
+        raise ValueError(
+            f"Refusing --sync-fallbacks: repository root is or traverses a symlink/junction: {raw_repo_path}"
+        )
+
+    targets: list[Path] = []
+    for rel_parts in FALLBACK_CATALOG_REL_PATHS:
+        cur = repo_root
+        for dir_part in rel_parts[:-1]:
+            cur = cur / dir_part
+            if _is_sync_path_linked(cur) or _is_path_component_linked(cur):
+                raise ValueError(
+                    f"Refusing --sync-fallbacks: symlink or junction rejected in fallback directory: {cur}"
+                )
+            try:
+                st_dir = os.lstat(cur)
+            except FileNotFoundError as exc:
+                raise ValueError(
+                    f"Refusing --sync-fallbacks: required fallback directory does not exist: {cur}"
+                ) from exc
+            except OSError as exc:
+                raise ValueError(
+                    f"Refusing --sync-fallbacks: cannot stat fallback directory {cur}: {exc}"
+                ) from exc
+            if not stat.S_ISDIR(st_dir.st_mode):
+                raise ValueError(
+                    f"Refusing --sync-fallbacks: fallback parent path is not a directory: {cur}"
+                )
+
+        target = cur / rel_parts[-1]
+        if _is_sync_path_linked(target) or _is_path_component_linked(target):
+            raise ValueError(
+                f"Refusing --sync-fallbacks: symlink or junction rejected for fallback target: {target}"
+            )
+        try:
+            st_file = os.lstat(target)
+        except FileNotFoundError:
+            pass
+        except OSError as exc:
+            raise ValueError(
+                f"Refusing --sync-fallbacks: cannot stat fallback target {target}: {exc}"
+            ) from exc
+        else:
+            if stat.S_ISLNK(st_file.st_mode):
+                raise ValueError(
+                    f"Refusing --sync-fallbacks: symlink rejected for fallback target: {target}"
+                )
+            if not stat.S_ISREG(st_file.st_mode):
+                raise ValueError(
+                    f"Refusing --sync-fallbacks: fallback target is not a regular file: {target}"
+                )
+        targets.append(target)
+
+    return targets[0], targets[1]
+
+
+MAX_FALLBACK_READ_BYTES = 20 * 1024 * 1024  # 20 MiB
+
+
+def _read_regular_file_nofollow(path: Path, *, max_bytes: int = MAX_FALLBACK_READ_BYTES) -> bytes:
+    """Read a regular file fail-closed against symlinks, FIFOs, TOCTOU swaps, and oversize reads."""
+    if _is_sync_path_linked(path):
+        raise ValueError(f"Refusing --sync-fallbacks through symlink or junction: {path}")
+    lstat_res = os.lstat(path)
+    if stat.S_ISLNK(lstat_res.st_mode) or not stat.S_ISREG(lstat_res.st_mode):
+        raise ValueError(f"Refusing --sync-fallbacks: path is not a regular file: {path}")
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    fd: int | None = None
+    try:
+        try:
+            fd = os.open(str(path), flags)
+        except OSError as exc:
+            if getattr(exc, "errno", None) == getattr(errno, "ELOOP", -1):
+                raise ValueError(f"Refusing --sync-fallbacks through symlink: {path}") from exc
+            raise
+        fstat_res = os.fstat(fd)
+        if not stat.S_ISREG(fstat_res.st_mode):
+            raise ValueError(f"Refusing --sync-fallbacks: path is not a regular file: {path}")
+        if (fstat_res.st_dev, fstat_res.st_ino) != (lstat_res.st_dev, lstat_res.st_ino):
+            raise ValueError(f"Fallback catalog changed concurrently during read (TOCTOU): {path}")
+        if fstat_res.st_size > max_bytes:
+            raise ValueError(f"Fallback catalog exceeds maximum allowed size ({fstat_res.st_size} > {max_bytes} bytes): {path}")
+        chunks: list[bytes] = []
+        total = 0
+        while True:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > max_bytes:
+                raise ValueError(f"Fallback catalog exceeds maximum allowed size ({max_bytes} bytes): {path}")
+            chunks.append(chunk)
+        return b"".join(chunks)
+    finally:
+        if fd is not None:
+            with contextlib.suppress(OSError):
+                os.close(fd)
+
+
+def _write_temp_file_exclusive(parent: Path, stem: str, raw_bytes: bytes, *, mode: int) -> Path:
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    tmp_path = parent / f".{stem}.{os.getpid()}.{secrets.token_hex(6)}.tmp"
+    fd: int | None = None
+    try:
+        fd = os.open(str(tmp_path), flags, 0o600)
+        with os.fdopen(fd, "wb") as fh:
+            fd = None
+            fh.write(raw_bytes)
+            fh.flush()
+        if os.name != "nt":
+            os.chmod(tmp_path, mode)
+    except Exception:
+        if fd is not None:
+            with contextlib.suppress(OSError):
+                os.close(fd)
+        with contextlib.suppress(OSError):
+            tmp_path.unlink(missing_ok=True)
+        raise
+    return tmp_path
+
+
+def _stage_atomic_bytes(
+    target: Path,
+    raw_bytes: bytes,
+    *,
+    capture_prev: bool = False,
+) -> tuple[Path, bytes | None, int | None]:
+    """Write `raw_bytes` to an exclusive temp file beside `target` and optionally capture previous bytes."""
+    if _is_sync_path_linked(target):
+        raise ValueError(f"Refusing --sync-fallbacks through symlink or junction: {target}")
+    existing_mode: int | None = None
+    prev_bytes: bytes | None = None
+    try:
+        st = os.lstat(target)
+    except FileNotFoundError:
+        pass
+    else:
+        if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+            raise ValueError(f"Refusing --sync-fallbacks: fallback target is not a regular file: {target}")
+        existing_mode = st.st_mode
+        if capture_prev:
+            prev_bytes = _read_regular_file_nofollow(target)
+
+    target_mode = 0o644 if existing_mode is None else ((stat.S_IMODE(existing_mode) & 0o666) | 0o600)
+    tmp_path = _write_temp_file_exclusive(target.parent, target.stem, raw_bytes, mode=target_mode)
+    return tmp_path, prev_bytes, existing_mode
+
+
+def _sync_fallback_files_atomic(
+    targets: tuple[Path, Path],
+    raw_bytes: bytes,
+    *,
+    expected_sha256: str,
+) -> None:
+    """Atomically write identical UTF-8 LF (no BOM) bytes to both fallback catalog files."""
+    if not raw_bytes:
+        raise ValueError("Refusing --sync-fallbacks: catalog bytes are empty")
+    if raw_bytes.startswith(b"\xef\xbb\xbf"):
+        raise ValueError("Refusing --sync-fallbacks: UTF-8 BOM is disallowed")
+    if b"\r" in raw_bytes:
+        raise ValueError("Refusing --sync-fallbacks: CRLF/CR line endings are disallowed")
+    if hashlib.sha256(raw_bytes).hexdigest() != expected_sha256:
+        raise ValueError("Refusing --sync-fallbacks: catalog SHA-256 digest mismatch")
+
+    staged_tmps: list[Path] = []
+    backup_tmp: Path | None = None
+    first_existed = False
+    replaced_first = False
+    replaced_second = False
+    try:
+        for idx, target in enumerate(targets):
+            tmp_path, prev_bytes, existing_mode = _stage_atomic_bytes(
+                target,
+                raw_bytes,
+                capture_prev=(idx == 0),
+            )
+            staged_tmps.append(tmp_path)
+            if _read_regular_file_nofollow(tmp_path) != raw_bytes:
+                raise RuntimeError(f"Staged fallback file byte verification failed: {tmp_path}")
+            if idx == 0 and prev_bytes is not None:
+                first_existed = True
+                rb_mode = 0o644 if existing_mode is None else ((stat.S_IMODE(existing_mode) & 0o666) | 0o600)
+                backup_tmp = _write_temp_file_exclusive(
+                    target.parent,
+                    f"{target.stem}.rollback",
+                    prev_bytes,
+                    mode=rb_mode,
+                )
+                if _read_regular_file_nofollow(backup_tmp) != prev_bytes:
+                    raise RuntimeError(f"Staged rollback backup verification failed: {backup_tmp}")
+
+        for target in targets:
+            if _is_sync_path_linked(target):
+                raise ValueError(f"Refusing --sync-fallbacks through symlink or junction: {target}")
+
+        os.replace(staged_tmps[0], targets[0])
+        replaced_first = True
+        if _read_regular_file_nofollow(targets[0]) != raw_bytes:
+            raise RuntimeError(f"Fallback catalog post-write byte-identity verification failed for {targets[0]}")
+
+        os.replace(staged_tmps[1], targets[1])
+        replaced_second = True
+        if (
+            _read_regular_file_nofollow(targets[0]) != raw_bytes
+            or _read_regular_file_nofollow(targets[1]) != raw_bytes
+        ):
+            raise RuntimeError("Fallback catalog post-write byte-identity verification failed")
+    except Exception as primary_exc:
+        if replaced_first:
+            try:
+                if not first_existed:
+                    targets[0].unlink(missing_ok=True)
+                else:
+                    assert backup_tmp is not None
+                    os.replace(backup_tmp, targets[0])
+                    backup_tmp = None
+            except Exception as rollback_exc:
+                raise RuntimeError(
+                    f"Split-brain fallback catalog divergence: primary sync error ({primary_exc}) "
+                    f"and rollback of {targets[0]} failed ({rollback_exc}); "
+                    "re-run `vericrate build-catalog --sync-fallbacks` to restore parity"
+                ) from primary_exc
+            if replaced_second:
+                raise RuntimeError(
+                    f"Split-brain fallback catalog warning: post-write verification failed ({primary_exc}) "
+                    f"after both targets were replaced; {targets[0]} was rolled back but {targets[1]} may differ; "
+                    "re-run `vericrate build-catalog --sync-fallbacks` to restore parity"
+                ) from primary_exc
+        raise
+    finally:
+        for tmp_path in staged_tmps:
+            with contextlib.suppress(OSError):
+                tmp_path.unlink(missing_ok=True)
+        if backup_tmp is not None:
+            with contextlib.suppress(OSError):
+                backup_tmp.unlink(missing_ok=True)
+
+
 def build_catalog(
     repo_root: Path,
     *,
@@ -208,15 +503,32 @@ def build_catalog(
     schema_path: Path | None = None,
     signing_key: str | Path | None = None,
     catalog_seq: int | None = None,
+    sync_fallbacks: bool = False,
 ) -> dict[str, Any]:
     """Validate all registry/ and packs/ items and generate deterministic static artifacts."""
+    base_url = _validate_http_url(base_url, "base")
+    gate_url = _validate_http_url(gate_url, "gate")
+
+    raw_repo_path = Path(repo_root)
+    orig_repo_abs = Path(os.path.abspath(str(raw_repo_path)))
+    repo_root = raw_repo_path.resolve()
+    fallback_targets: tuple[Path, Path] | None = None
+    if sync_fallbacks:
+        fallback_targets = _validate_sync_fallback_targets(
+            raw_repo_path,
+            orig_repo_abs,
+            repo_root,
+            extra_packs_dirs=extra_packs_dirs,
+            base_url=base_url,
+            gate_url=gate_url,
+            signing_key=signing_key,
+            catalog_seq=catalog_seq,
+        )
+
     validated_seq: int | None = validate_catalog_seq(catalog_seq) if catalog_seq is not None else None
     signing_seed: bytes | None = None
     if signing_key is not None:
         signing_seed = load_ed25519_private_seed(signing_key)
-
-    orig_repo_abs = Path(os.path.abspath(str(repo_root)))
-    repo_root = repo_root.resolve()
     if out_dir is not None:
         raw_out = Path(out_dir)
     elif (repo_root / "packages" / "web").is_dir():
@@ -236,8 +548,11 @@ def build_catalog(
         _guard_managed_path(base_root, abs_raw_out, label="catalog output directory")
         break
     out_root = raw_out.resolve()
-    base_url = _validate_http_url(base_url, "base")
-    gate_url = _validate_http_url(gate_url, "gate")
+    if out_root == repo_root:
+        raise ValueError(
+            f"Refusing to build catalog directly into repository root ({repo_root}); "
+            "specify a separate --out directory (e.g. --out dist/public or --out tmp/ci-catalog)"
+        )
     now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     registry_dir = repo_root / "registry"
@@ -451,6 +766,39 @@ def build_catalog(
             "errors": errors,
         }
 
+    if sync_fallbacks:
+        if not catalog_items:
+            raise ValueError(
+                "Refusing --sync-fallbacks: catalog contains 0 items (refusing to wipe public fallback catalogs; 0 bytes written)"
+            )
+        public_violations: list[str] = []
+        for i in catalog_items:
+            item_id = str(i.get("id"))
+            payload_obj = i.get("payload")
+            pricing_obj = i.get("pricing")
+            if not isinstance(payload_obj, dict) or payload_obj.get("gated") is not False:
+                public_violations.append(f"{item_id}:payload.gated!=false")
+                continue
+            if not isinstance(pricing_obj, dict):
+                public_violations.append(f"{item_id}:missing_pricing")
+                continue
+            price_usd = pricing_obj.get("price_usd")
+            price_is_zero = (
+                not isinstance(price_usd, bool)
+                and isinstance(price_usd, (int, float))
+                and price_usd == 0
+            )
+            if pricing_obj.get("mode") != "free":
+                public_violations.append(f"{item_id}:pricing.mode={pricing_obj.get('mode')!r}")
+            elif not price_is_zero:
+                public_violations.append(f"{item_id}:pricing.price_usd={price_usd!r}")
+            elif "checkout_url" in pricing_obj:
+                public_violations.append(f"{item_id}:pricing.checkout_url_present")
+        if public_violations:
+            raise ValueError(
+                f"Refusing --sync-fallbacks: non-public, gated, or paid items are disallowed in public fallback catalogs ({public_violations}; 0 bytes written)"
+            )
+
     # Deterministic ordering: packs first (Track A then Track B), then registry alphabetically
     track_order = {"enterprise-sop": 0, "technical-verification": 1, "formal-spec": 2}
     catalog_items.sort(key=lambda i: (track_order.get(i["track"], 9), i["id"]))
@@ -544,10 +892,10 @@ def build_catalog(
     }
     if validated_seq is not None:
         catalog_doc["catalog_seq"] = validated_seq
-    catalog_text = json.dumps(catalog_doc, indent=2, ensure_ascii=False) + "\n"
+    catalog_text = json.dumps(catalog_doc, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
+    catalog_raw_bytes = catalog_text.replace("\r\n", "\n").encode("utf-8")
     catalog_path = out_root / "catalog.json"
     _write_text_guarded(catalog_path, catalog_text)
-    catalog_raw_bytes = catalog_path.read_bytes()
     catalog_sha256 = hashlib.sha256(catalog_raw_bytes).hexdigest()
 
     sig_path = out_root / "catalog.json.sig"
@@ -621,6 +969,14 @@ def build_catalog(
         "catalog_sha256": catalog_sha256,
         "counts": counts,
     }
+    if fallback_targets is not None:
+        _sync_fallback_files_atomic(
+            fallback_targets,
+            catalog_raw_bytes,
+            expected_sha256=catalog_sha256,
+        )
+        result["synced_fallbacks"] = [str(fallback_targets[0]), str(fallback_targets[1])]
+        result["fallback_sha256"] = catalog_sha256
     if validated_seq is not None:
         result["catalog_seq"] = validated_seq
     if sig_envelope is not None:

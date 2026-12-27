@@ -90,8 +90,21 @@ INBOX_CATEGORY_PRIORITY: tuple[tuple[str, frozenset[str]], ...] = (
     ("registry-spec-submission", frozenset({"registry-submission", "registry-spec-submission"})),
     ("wanted-pack", frozenset({"wanted-pack"})),
 )
+INBOX_TITLE_PREFIX_RULES: tuple[tuple[str, str], ...] = (
+    ("pack-submission", "[pack submission]"),
+    ("registry-spec-submission", "[registry spec]"),
+    ("wanted-pack", "[wanted pack]"),
+)
+INBOX_DEMOTION_LABELS: frozenset[str] = frozenset(
+    {"invalid", "wontfix", "duplicate", "question"}
+)
 INBOX_TRACKED_LABELS: frozenset[str] = frozenset(
     label for _, labels in INBOX_CATEGORY_PRIORITY for label in labels
+)
+_UNTRUSTED_CONTROL_AND_HIDDEN_RE = re.compile(
+    "[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f"
+    "\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff"
+    "\U000e0000-\U000e007f]"
 )
 
 LEAN_CANDIDATE_TOPICS: frozenset[str] = frozenset(
@@ -1402,10 +1415,11 @@ def _load_registry_candidate_ignore(repo_root: Path) -> tuple[dict[tuple[str, st
 
 
 def _bound_untrusted_text(val: Any, max_len: int) -> str:
-    """Normalize control/newline whitespace and cap untrusted external text length."""
+    """Strip C0/C1 control & hidden Bidi/Tag/ZW chars, normalize whitespace, and cap external text length."""
     if not isinstance(val, str):
         return ""
-    collapsed = " ".join(val.split())
+    cleaned = _UNTRUSTED_CONTROL_AND_HIDDEN_RE.sub("", val)
+    collapsed = " ".join(cleaned.split())
     if len(collapsed) <= max_len:
         return collapsed
     return collapsed[: max(0, max_len - 3)].rstrip() + "..."
@@ -1421,7 +1435,8 @@ def _extract_normalized_labels(raw_labels: Any) -> set[str]:
         name = entry.get("name")
         if not isinstance(name, str):
             continue
-        norm = " ".join(name.split()).lower()
+        cleaned = _UNTRUSTED_CONTROL_AND_HIDDEN_RE.sub("", name)
+        norm = " ".join(cleaned.split()).lower()
         if not norm:
             continue
         out.add(norm[:MAX_INBOX_LABEL_CHARS])
@@ -1435,11 +1450,20 @@ def _cap_inbox_labels(all_labels: set[str]) -> list[str]:
     return (tracked + rest)[:MAX_INBOX_LABELS]
 
 
-def _classify_inbox_category(labels: set[str]) -> str:
+def _classify_inbox_category(labels: set[str], title: str = "") -> tuple[str, str]:
     for category, match_labels in INBOX_CATEGORY_PRIORITY:
         if labels & match_labels:
-            return category
-    return "other"
+            return category, "label"
+    if labels & INBOX_DEMOTION_LABELS:
+        return "other", "none"
+    norm_title = _bound_untrusted_text(title, MAX_INBOX_TITLE_CHARS).lower()
+    if norm_title:
+        for category, prefix in INBOX_TITLE_PREFIX_RULES:
+            if norm_title.startswith(prefix) and (
+                len(norm_title) == len(prefix) or not norm_title[len(prefix)].isalnum()
+            ):
+                return category, "title_prefix"
+    return "other", "none"
 
 
 # ---------------------------------------------------------------------------
@@ -1636,10 +1660,16 @@ def inspect_repo_inbox(
     fetch_fn: FetchFn | None = None,
     max_pages: int = MAX_INBOX_PAGES,
 ) -> dict[str, Any]:
-    """Inspect open Issues (intake labels + other) and open PRs via api.github.com only.
+    """Inspect open Issues (intake labels, title-prefix fallback, or other) and open PRs via api.github.com only.
 
-    Security boundary: omits untrusted issue/PR `body` entirely and bounds title,
-    author, label, and branch-ref strings to mitigate indirect prompt injection.
+    Classification precedence: tracked intake labels (`classified_by="label"`) win first; when no tracked
+    label is present and no demotion label (`invalid`, `wontfix`, `duplicate`, `question`) is attached,
+    case-insensitive bracket title prefixes (`[Pack Submission]`, `[Registry Spec]`, `[Wanted Pack]`
+    followed by end-of-string or a non-alphanumeric boundary) classify with `classified_by="title_prefix"`;
+    all remaining issues land in `other_issues` with `classified_by="none"`.
+
+    Security boundary: omits untrusted issue/PR `body` entirely, strips C0/C1 control and hidden
+    Bidi/Tag/zero-width Unicode characters, and bounds title, author, label, and branch-ref strings.
     """
     validate_repo_slug(repo)
     if max_pages < 1 or max_pages > 10:
@@ -1700,8 +1730,9 @@ def inspect_repo_inbox(
             continue
         seen_issue_nums.add(num)
 
+        title = _bound_untrusted_text(item.get("title"), MAX_INBOX_TITLE_CHARS)
         all_labels = _extract_normalized_labels(item.get("labels"))
-        category = _classify_inbox_category(all_labels)
+        category, classified_by = _classify_inbox_category(all_labels, title)
         labels = _cap_inbox_labels(all_labels)
         user_obj = item.get("user")
         author = _bound_untrusted_text(user_obj.get("login"), MAX_INBOX_AUTHOR_CHARS) if isinstance(user_obj, dict) else ""
@@ -1709,8 +1740,9 @@ def inspect_repo_inbox(
         comments = comments_raw if isinstance(comments_raw, int) and not isinstance(comments_raw, bool) else 0
         issue_entry = {
             "number": num,
-            "title": _bound_untrusted_text(item.get("title"), MAX_INBOX_TITLE_CHARS),
+            "title": title,
             "category": category,
+            "classified_by": classified_by,
             "labels": labels,
             "author": author or None,
             "comments": comments,
@@ -1888,7 +1920,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--check-inbox",
         action="store_true",
-        help="Inspect open Issues (wanted-pack, pack-submission, registry-submission/registry-spec-submission, other) and open PRs via api.github.com.",
+        help=(
+            "Inspect open Issues (tracked labels wanted-pack/pack-submission/registry-submission/"
+            "registry-spec-submission, case-insensitive title-prefix fallback [Wanted Pack]/"
+            "[Pack Submission]/[Registry Spec] when unlabeled & non-demoted, or other) and open PRs via api.github.com."
+        ),
     )
     parser.add_argument(
         "--check-registry-candidates",

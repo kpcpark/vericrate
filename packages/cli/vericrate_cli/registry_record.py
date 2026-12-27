@@ -22,12 +22,13 @@ from .hashing import (
     compute_bundle_sha256,
     compute_record_sha256,
 )
-from .schema_validator import validate_verified_item
+from .schema_validator import default_schema_path, validate_verified_item
 
 _is_link_or_junction = _default_is_link_or_junction
 
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{2,63}$")
 COMMIT_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+ZERO_COMMIT_SHA = "0" * 40
 _HOSTNAME_RE = re.compile(
     r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
     r"(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$"
@@ -161,7 +162,7 @@ def _is_registry_path_linked(path: Path) -> bool:
         return True
     if not p.is_absolute():
         abs_p = Path.cwd() / p
-        if abs_p.parent != abs_p and _walk_ancestors(abs_p.parent):
+        if _walk_ancestors(abs_p):
             return True
     try:
         resolved_parent = p.parent.resolve(strict=False)
@@ -282,10 +283,11 @@ def validate_registry_record_integrity(
         _add(ERR_INVALID_RECORD, ser_err)
 
     if check_schema and ser_err is None:
-        if schema_path is not None and _is_registry_path_linked(schema_path):
-            _add(ERR_SYMLINK_REJECTED, f"Symlink or junction rejected for schema path: {schema_path}")
+        effective_schema = schema_path if schema_path is not None else default_schema_path()
+        if _is_registry_path_linked(effective_schema):
+            _add(ERR_SYMLINK_REJECTED, f"Symlink or junction rejected for schema path: {effective_schema}")
         else:
-            for err in validate_verified_item(record, schema_path=schema_path):
+            for err in validate_verified_item(record, schema_path=effective_schema):
                 _add(ERR_SCHEMA_VIOLATION, err)
 
     kind = record.get("kind")
@@ -339,8 +341,15 @@ def validate_registry_record_integrity(
         except ValueError as exc:
             _add(ERR_INVALID_REPOSITORY_URL, str(exc))
         commit_sha = repo.get("commit_sha")
-        if not isinstance(commit_sha, str) or not COMMIT_SHA_RE.fullmatch(commit_sha):
-            _add(ERR_INVALID_COMMIT_SHA, f"Invalid repository.commit_sha {commit_sha!r}: must be 40 lowercase hex characters")
+        if (
+            not isinstance(commit_sha, str)
+            or not COMMIT_SHA_RE.fullmatch(commit_sha)
+            or commit_sha == ZERO_COMMIT_SHA
+        ):
+            _add(
+                ERR_INVALID_COMMIT_SHA,
+                f"Invalid repository.commit_sha {commit_sha!r}: must be a non-zero 40-character lowercase hex string",
+            )
 
     if check_hash and ser_err is None:
         declared_sha = record.get("bundle_sha256")
@@ -369,8 +378,14 @@ def build_install_snippets(item: dict[str, Any]) -> dict[str, str]:
             raise ValueError(f"Registry item {slug!r} is missing required 'repository' object (default URL fallback is disallowed)")
         base_url = normalize_registry_repository_url(repo.get("url"))
         commit_sha = repo.get("commit_sha")
-        if not isinstance(commit_sha, str) or not COMMIT_SHA_RE.fullmatch(commit_sha):
-            raise ValueError(f"Registry item {slug!r} has invalid repository.commit_sha {commit_sha!r}: expected 40 lowercase hex characters")
+        if (
+            not isinstance(commit_sha, str)
+            or not COMMIT_SHA_RE.fullmatch(commit_sha)
+            or commit_sha == ZERO_COMMIT_SHA
+        ):
+            raise ValueError(
+                f"Registry item {slug!r} has invalid repository.commit_sha {commit_sha!r}: expected non-zero 40 lowercase hex characters"
+            )
         return {
             "lean4": f"git clone {base_url}.git {slug} && cd {slug} && git checkout {commit_sha} && uvx vericrate check lean .",
             "mcp": f"uvx vericrate add {slug} --target mcp",

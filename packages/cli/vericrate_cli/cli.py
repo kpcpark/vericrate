@@ -29,6 +29,8 @@ from .lean_checker import check_lean_repo
 from .lean_kernel_checker import check_lean_kernel
 from .pack_checker import check_pack
 from .receipt_store import verify_installed_drift
+from .registry_cmd import seal_registry_command
+from .registry_record import RegistryRecordError
 from .semantic_checker import SUPPORTED_PROVIDERS, check_semantic, get_open_rubric
 
 
@@ -175,6 +177,8 @@ def _print_result(data: dict[str, Any], as_json: bool, kind: str) -> None:
 
     elif kind == "init":
         print(f"  Mode:          {data.get('mode')}")
+        if data.get("kind"):
+            print(f"  Kind:          {data.get('kind')}")
         print(f"  Output:        {data.get('output')}")
         errs = data.get("schema_errors") or []
         print(f"  Schema Valid:  {'yes' if not errs else f'no ({len(errs)} issues)'}")
@@ -252,8 +256,30 @@ def _print_result(data: dict[str, Any], as_json: bool, kind: str) -> None:
                 print(f"  Catalog Seq:   {data.get('catalog_seq')}")
             if data.get("signed"):
                 print(f"  Signature:     {data.get('catalog_sig_path')} (key_id={data.get('key_id')})")
+            for fb in data.get("synced_fallbacks") or []:
+                print(f"  Synced FB:     {fb}")
         else:
             print(json.dumps(data.get("errors", []), indent=2, ensure_ascii=False))
+
+    elif kind == "registry seal":
+        print(f"  Path:          {data.get('path')}")
+        if data.get("id"):
+            print(f"  ID:            {data.get('id')}")
+        if data.get("previous_sha256"):
+            print(f"  Previous SHA:  {data.get('previous_sha256')}")
+        if data.get("bundle_sha256"):
+            print(f"  Bundle SHA256: {data.get('bundle_sha256')}")
+        if data.get("ok"):
+            mode_note = " (dry-run)" if data.get("dry_run") else (" (check)" if data.get("check_only") else "")
+            print(
+                f"  Status:        changed={data.get('changed')} | "
+                f"needs_write={data.get('needs_write')} | written={data.get('written')}{mode_note}"
+            )
+        findings = data.get("findings") or []
+        for f in findings:
+            print(f"  - [ERROR] ({f.get('code', 'error')}): {f.get('message', '')}")
+        if not data.get("ok") and not findings and data.get("error"):
+            print(f"  Error:         {data.get('error')}")
 
     elif kind == "catalog keygen":
         print(f"  Key ID:        {data.get('key_id')}")
@@ -445,9 +471,41 @@ def build_parser() -> argparse.ArgumentParser:
     p_sem.add_argument("--json", action="store_true", help="Emit JSON receipt to stdout")
 
     # `vericrate init`
-    p_init = sub.add_parser("init", help="Generate starter vericrate.json from a dir or GitHub URL")
+    p_init = sub.add_parser("init", help="Generate starter vericrate.json or /registry/<slug>.json from a dir or GitHub URL")
     p_init.add_argument("target", help="Local directory path or GitHub repository URL")
-    p_init.add_argument("--output", type=Path, help="Explicit output path for vericrate.json")
+    p_init.add_argument(
+        "--kind",
+        choices=["auto", "registry", "pack"],
+        default="auto",
+        help=(
+            "Target wing kind: auto (default), registry (defaults to <slug>.json), "
+            "or pack (defaults to vericrate.json locally or <slug>.vericrate.json for GitHub URLs)"
+        ),
+    )
+    p_init.add_argument("--slug", default=None, help="Optional lowercase kebab-case slug override")
+    p_init.add_argument(
+        "--license",
+        default=None,
+        help="Optional OSI SPDX license ID override (e.g., MIT, Apache-2.0; required for /registry repos without an auto-detected LICENSE file)",
+    )
+    p_init.add_argument(
+        "--repo-url",
+        default=None,
+        help="Optional public https:// (or SSH git@host:owner/repo) repository URL (useful for non-git dirs)",
+    )
+    p_init.add_argument(
+        "--commit-sha",
+        default=None,
+        help="Optional 40-character lowercase hex Git commit SHA (useful for non-git dirs)",
+    )
+    p_init.add_argument(
+        "--output",
+        type=Path,
+        help=(
+            "Explicit output path (defaults: <slug>.json for registry, "
+            "vericrate.json for local pack, <slug>.vericrate.json for GitHub pack)"
+        ),
+    )
     p_init.add_argument("--force", action="store_true", help="Overwrite existing manifest")
     p_init.add_argument("--json", action="store_true", help="Emit JSON output")
 
@@ -556,7 +614,35 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Optional monotonic positive integer sequence number embedded in catalog.json and catalog.json.sig",
     )
+    p_build.add_argument(
+        "--sync-fallbacks",
+        action="store_true",
+        help="Atomically sync identical UTF-8 LF catalog bytes to packages/mcp/catalog.fallback.json and plugins/vericrate/scripts/catalog.fallback.json (public open-core default builds only; fail-closed otherwise)",
+    )
     p_build.add_argument("--json", action="store_true", help="Emit JSON output")
+
+    # `vericrate registry seal`
+    p_reg = sub.add_parser("registry", help="Validate and canonically re-seal /registry/<slug>.json records")
+    reg_sub = p_reg.add_subparsers(dest="registry_cmd", required=True)
+
+    p_reg_seal = reg_sub.add_parser(
+        "seal",
+        help="Validate integrity invariants and canonically re-seal bundle_sha256 in a registry/<slug>.json record",
+    )
+    p_reg_seal.add_argument("record_path", type=Path, help="Path to registry/<slug>.json record")
+    reg_mode = p_reg_seal.add_mutually_exclusive_group()
+    reg_mode.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Validate and compute canonical bundle_sha256 without modifying the file",
+    )
+    reg_mode.add_argument(
+        "--check",
+        action="store_true",
+        help="Read-only check: fail closed if bundle_sha256 is out of date or any invariant fails",
+    )
+    p_reg_seal.add_argument("--schema", type=Path, default=None, help="Optional explicit VerifiedItem v1 schema path")
+    p_reg_seal.add_argument("--json", action="store_true", help="Emit JSON output")
 
     # `vericrate catalog keygen|sign|verify`
     p_cat = sub.add_parser("catalog", help="Offline Ed25519 catalog key generation, signing, and verification")
@@ -725,7 +811,16 @@ def main(argv: list[str] | None = None) -> int:
                 return 0 if result["ok"] else 1
 
         elif args.command == "init":
-            result = init_manifest(args.target, output_path=args.output, force=args.force)
+            result = init_manifest(
+                args.target,
+                output_path=args.output,
+                force=args.force,
+                kind=args.kind,
+                repo_url=args.repo_url,
+                commit_sha=args.commit_sha,
+                slug=args.slug,
+                license_spdx=args.license,
+            )
             _print_result(result, args.json, "init")
             return 0 if result["ok"] and not result["schema_errors"] else 1
 
@@ -817,9 +912,21 @@ def main(argv: list[str] | None = None) -> int:
                 gate_url=args.gate_url,
                 signing_key=sign_key,
                 catalog_seq=args.catalog_seq,
+                sync_fallbacks=args.sync_fallbacks,
             )
             _print_result(result, args.json, "build-catalog")
             return 0 if result["ok"] else 1
+
+        elif args.command == "registry":
+            if args.registry_cmd == "seal":
+                result = seal_registry_command(
+                    args.record_path,
+                    schema_path=args.schema,
+                    dry_run=args.dry_run,
+                    check_only=args.check,
+                )
+                _print_result(result, args.json, "registry seal")
+                return 0 if result["ok"] else 1
 
         elif args.command == "catalog":
             if args.catalog_cmd == "keygen":
@@ -869,7 +976,10 @@ def main(argv: list[str] | None = None) -> int:
 
     except Exception as exc:
         if getattr(args, "json", False):
-            print(json.dumps({"ok": False, "error": str(exc)}, indent=2))
+            err_payload: dict[str, Any] = {"ok": False, "error": str(exc)}
+            if isinstance(exc, RegistryRecordError) and exc.findings:
+                err_payload["findings"] = list(exc.findings)
+            print(json.dumps(err_payload, indent=2, ensure_ascii=False))
         else:
             print(f"[VeriCrate ERROR] {exc}", file=sys.stderr)
         return 1

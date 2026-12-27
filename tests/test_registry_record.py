@@ -31,6 +31,7 @@ from vericrate_cli.hashing import compute_bundle_sha256, compute_record_sha256  
 from vericrate_cli.installer import _try_resolve_local_source, get_item_info, install_pack, list_catalog_items  # noqa: E402
 from vericrate_cli.pr_verifier import verify_pr_submissions  # noqa: E402
 from vericrate_cli.registry_record import (  # noqa: E402
+    ERR_INVALID_COMMIT_SHA,
     ERR_INVALID_RECORD,
     ERR_INVALID_TARGETS,
     ERR_INVALID_TRACK,
@@ -40,6 +41,7 @@ from vericrate_cli.registry_record import (  # noqa: E402
     ERR_SYMLINK_REJECTED,
     MAX_REGISTRY_RECORD_BYTES,
     SUPPORTED_PACK_TARGETS,
+    ZERO_COMMIT_SHA,
     RegistryRecordError,
     _atomic_write_utf8_lf,
     _is_registry_path_linked,
@@ -152,14 +154,23 @@ class TestRegistryRecordModule(unittest.TestCase):
                 errs = validate_registry_record_integrity(rec, check_hash=True)
                 self.assertIn("invalid_repository_url", {e["code"] for e in errs})
 
-        # 3. Invalid commit_sha cases -> fail -> fix -> pass
-        for bad_sha in ("", "abc123", "A" * 40, "g" * 40, "0" * 39, "0" * 41, None):
+        # 3. Invalid commit_sha cases (including all-zero 40-hex SHA) -> fail -> fix -> pass
+        self.assertEqual(ZERO_COMMIT_SHA, "0" * 40)
+        for bad_sha in ("", "abc123", "A" * 40, "g" * 40, "0" * 39, "0" * 41, ZERO_COMMIT_SHA, None):
             with self.subTest(bad_sha=bad_sha):
                 rec = copy.deepcopy(base)
                 rec["repository"]["commit_sha"] = bad_sha
                 rec["bundle_sha256"] = compute_record_sha256(rec)
                 errs = validate_registry_record_integrity(rec, check_hash=True)
-                self.assertIn("invalid_repository_commit_sha", {e["code"] for e in errs})
+                self.assertIn(ERR_INVALID_COMMIT_SHA, {e["code"] for e in errs})
+
+        # 4. Default schema path (schema_path=None) MUST also be symlink-checked
+        with mock.patch(
+            "vericrate_cli.registry_record._is_link_or_junction",
+            side_effect=lambda p: Path(p).name == "verified-item.schema.json",
+        ):
+            errs_def_schema = validate_registry_record_integrity(base, check_schema=True, check_hash=True)
+            self.assertIn(ERR_SYMLINK_REJECTED, {e["code"] for e in errs_def_schema})
 
     def test_validate_integrity_rejects_symlink_gated_filename_kind_and_tampered_sha_then_passes(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -233,6 +244,11 @@ class TestRegistryRecordModule(unittest.TestCase):
                 "id": "missing-repo-spec",
                 "kind": "registry",
                 "repository": {"url": "https://github.com/otherorg/repo", "commit_sha": ""},
+            },
+            {
+                "id": "zero-sha-spec",
+                "kind": "registry",
+                "repository": {"url": "https://github.com/otherorg/repo", "commit_sha": ZERO_COMMIT_SHA},
             },
             {
                 "id": "missing-repo-spec",
@@ -1280,6 +1296,27 @@ class TestRegistryRecordModule(unittest.TestCase):
             overwritten = write_registry_record_file(dst, rec_nc, schema_path=SCHEMA_PATH, force=True, write=True)
             self.assertTrue(overwritten["ok"] and overwritten["written"] and overwritten["needs_write"])
             self.assertIsNone(overwritten["previous_sha256"])
+
+            # 10. _is_registry_path_linked(Path(".")) catches linked cwd even when lstat(".") returns False (POSIX semantics)
+            real_cwd_t = t / "real-cwd-dot"
+            real_cwd_t.mkdir()
+            link_cwd_t = t / "link-cwd-dot"
+            _mk_dir_link(link_cwd_t, real_cwd_t)
+            prev_cwd = os.getcwd()
+            try:
+                os.chdir(link_cwd_t)
+                import vericrate_cli.registry_record as rr_mod
+
+                orig_comp = rr_mod._is_path_component_linked
+                with mock.patch.object(
+                    rr_mod,
+                    "_is_path_component_linked",
+                    side_effect=lambda p: False if str(p) == "." else orig_comp(p),
+                ):
+                    self.assertTrue(_is_registry_path_linked(Path(".")))
+            finally:
+                os.chdir(prev_cwd)
+                _rm_dir_link(link_cwd_t)
 
 
 if __name__ == "__main__":

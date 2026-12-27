@@ -145,6 +145,412 @@ class TestSchemaAndYaml(unittest.TestCase):
         ).read_bytes()
         self.assertEqual(bundled_schema, root_schema)
 
+    def test_oidc_anchor_schema_validation_and_integrity_invariants(self) -> None:
+        import copy
+        from vericrate_cli.hashing import compute_record_sha256
+        from vericrate_cli.registry_record import (
+            ERR_INVALID_OIDC_ANCHOR,
+            seal_registry_record,
+            validate_registry_record_integrity,
+        )
+
+        def _base_registry_record(*, oidc_attested: bool = True) -> dict:
+            rec = {
+                "schema_version": "1.0",
+                "id": "demo-oidc-spec",
+                "kind": "registry",
+                "track": "formal-spec",
+                "title": "Demo OIDC Anchored Formal Spec",
+                "summary": "A test Lean 4 formalization record verifying optional OIDC anchor invariants.",
+                "languages": ["en"],
+                "version": "1.0.0",
+                "author": {"name": "Yoon-Jong Lee", "handle": "kpcpark"},
+                "license": "MIT",
+                "repository": {
+                    "url": "https://github.com/KPCPark/Demo-Lean-Spec",
+                    "commit_sha": "a" * 40,
+                },
+                "bundle_sha256": "1" * 64,
+                "pricing": {"mode": "free", "price_usd": 0},
+                "permissions": {
+                    "network": "none",
+                    "shell": "none",
+                    "filesystem": "read-only",
+                    "secrets_access": False,
+                },
+                "targets": ["lean4", "mcp"],
+                "verification": {
+                    "tier_reached": 2,
+                    "verified_at": "2026-12-27T00:00:00Z",
+                    "engine_version": "vericrate-cli/0.3.3",
+                    "toolchain": "leanprover/lean4:v4.36.0",
+                    "toolchain_sha256": "b" * 64,
+                    "bound_receipt_digest_sha256": "c" * 64,
+                    "signer_workflow": "kpcpark/demo-lean-spec/.github/workflows/tier2-oidc.yml",
+                    "attestation_url": "https://github.com/kpcpark/demo-lean-spec/attestations/987654321",
+                    "checks": {
+                        "safety_gate": "pass",
+                        "schema_valid": "pass",
+                        "kernel_check": "pass",
+                        "oidc_attested": oidc_attested,
+                    },
+                },
+                "public_spec": {
+                    "problem": "Ensures third-party trustless re-verification of Tier 2 Lean 4 OIDC receipts.",
+                    "failure_modes_prevented": ["Tampered OIDC provenance metadata"],
+                    "install_command": "uvx vericrate check lean-kernel .",
+                },
+                "payload": {"gated": False, "entrypoint": "lakefile.toml"},
+                "tags": ["lean4", "oidc"],
+            }
+            return rec
+
+        # 1. Valid complete 4-tuple OIDC anchor (case-insensitive owner/repo match) seals & validates cleanly
+        rec_ok = _base_registry_record(oidc_attested=True)
+        sealed, sha1 = seal_registry_record(rec_ok)
+        self.assertEqual(validate_verified_item(sealed), [])
+        self.assertEqual(validate_registry_record_integrity(sealed, check_schema=True, check_hash=True), [])
+
+        # Tampering with any OIDC anchor changes canonical bundle_sha256 (hashing.py includes verification anchors)
+        tampered = copy.deepcopy(sealed)
+        tampered["verification"]["attestation_url"] = "https://github.com/kpcpark/demo-lean-spec/attestations/987654322"
+        self.assertNotEqual(compute_record_sha256(tampered), sha1)
+
+        # 2. Local Tier 2 pinning: oidc_attested=False allows toolchain_sha256 + bound_receipt_digest_sha256 without URL/workflow
+        rec_local = _base_registry_record(oidc_attested=False)
+        del rec_local["verification"]["signer_workflow"]
+        del rec_local["verification"]["attestation_url"]
+        sealed_local, _ = seal_registry_record(rec_local)
+        self.assertEqual(validate_registry_record_integrity(sealed_local, check_schema=True, check_hash=True), [])
+
+        # 3. Fail-closed rejections
+        def _assert_oidc_err(mutator) -> None:
+            bad = copy.deepcopy(sealed)
+            mutator(bad)
+            bad["bundle_sha256"] = compute_record_sha256(bad)
+            errs = validate_registry_record_integrity(bad, check_schema=True, check_hash=True)
+            self.assertIn(ERR_INVALID_OIDC_ANCHOR, {e["code"] for e in errs}, f"Expected invalid_oidc_anchor, got {errs}")
+
+        _assert_oidc_err(lambda r: r["verification"].__setitem__("toolchain_sha256", "0" * 64))
+        _assert_oidc_err(lambda r: r["verification"].__setitem__("bound_receipt_digest_sha256", "0" * 64))
+        # bound_receipt_digest_sha256 == bundle_sha256 must fail closed
+        bad_self = copy.deepcopy(sealed)
+        bad_self["verification"]["bound_receipt_digest_sha256"] = bad_self["bundle_sha256"]
+        self.assertIn(
+            ERR_INVALID_OIDC_ANCHOR,
+            {e["code"] for e in validate_registry_record_integrity(bad_self, check_schema=True, check_hash=False)},
+        )
+        # oidc_attested=False disallows attestation_url / signer_workflow
+        _assert_oidc_err(lambda r: r["verification"]["checks"].__setitem__("oidc_attested", False))
+        # Incomplete 4-tuple rejected when attestation_url or signer_workflow is present
+        _assert_oidc_err(lambda r: r["verification"].pop("signer_workflow"))
+        _assert_oidc_err(lambda r: r["verification"].pop("attestation_url"))
+        _assert_oidc_err(lambda r: r["verification"].pop("toolchain_sha256"))
+        _assert_oidc_err(lambda r: r["verification"].pop("bound_receipt_digest_sha256"))
+        # Cross-repo mismatch rejected
+        _assert_oidc_err(lambda r: r["verification"].__setitem__("attestation_url", "https://github.com/other/repo/attestations/99"))
+        _assert_oidc_err(lambda r: r["verification"].__setitem__("signer_workflow", "other/repo/.github/workflows/ci.yml"))
+        _assert_oidc_err(lambda r: r["repository"].__setitem__("url", "https://gitlab.com/kpcpark/demo-lean-spec"))
+        # Traversal ".." and invalid GitHub owner (trailing '-' or '--') rejected
+        _assert_oidc_err(lambda r: r["verification"].__setitem__("signer_workflow", "kpcpark/demo..spec/.github/workflows/ci.yml"))
+        _assert_oidc_err(lambda r: r["verification"].__setitem__("attestation_url", "https://github.com/kpcpark-/demo-lean-spec/attestations/12"))
+        _assert_oidc_err(lambda r: r["verification"].__setitem__("signer_workflow", "kpc--park/demo-lean-spec/.github/workflows/ci.yml"))
+        # Leading zero attestation ID rejected by schema & integrity
+        _assert_oidc_err(lambda r: r["verification"].__setitem__("attestation_url", "https://github.com/kpcpark/demo-lean-spec/attestations/0123"))
+
+    def test_catalog_builder_receipt_projects_oidc_anchors_and_omits_on_legacy_records(self) -> None:
+        import json
+        import tempfile
+        from vericrate_cli.catalog_builder import build_catalog
+        from vericrate_cli.registry_record import OIDC_ANCHOR_FIELDS, write_registry_record_file
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "repo"
+            (root / "registry").mkdir(parents=True)
+            out_dir = Path(tmp) / "out"
+
+            def _make_reg(slug: str, with_oidc: bool) -> dict:
+                ver: dict = {
+                    "tier_reached": 2,
+                    "verified_at": "2026-12-27T00:00:00Z",
+                    "engine_version": "vericrate-cli/0.3.3",
+                    "toolchain": "leanprover/lean4:v4.36.0",
+                    "checks": {
+                        "safety_gate": "pass",
+                        "schema_valid": "pass",
+                        "kernel_check": "pass",
+                        "oidc_attested": with_oidc,
+                    },
+                }
+                if with_oidc:
+                    ver.update(
+                        {
+                            "toolchain_sha256": "d" * 64,
+                            "bound_receipt_digest_sha256": "e" * 64,
+                            "signer_workflow": f"kpcpark/{slug}/.github/workflows/tier2.yml",
+                            "attestation_url": f"https://github.com/kpcpark/{slug}/attestations/424242",
+                        }
+                    )
+                return {
+                    "schema_version": "1.0",
+                    "id": slug,
+                    "kind": "registry",
+                    "track": "formal-spec",
+                    "title": f"Spec {slug}",
+                    "summary": "Deterministic test record for verifying receipt OIDC anchor projection.",
+                    "languages": ["en"],
+                    "version": "1.0.0",
+                    "author": {"name": "Yoon-Jong Lee", "handle": "kpcpark"},
+                    "license": "MIT",
+                    "repository": {
+                        "url": f"https://github.com/kpcpark/{slug}",
+                        "commit_sha": "f" * 40,
+                    },
+                    "bundle_sha256": "1" * 64,
+                    "pricing": {"mode": "free", "price_usd": 0},
+                    "permissions": {
+                        "network": "none",
+                        "shell": "none",
+                        "filesystem": "read-only",
+                        "secrets_access": False,
+                    },
+                    "targets": ["lean4", "mcp"],
+                    "verification": ver,
+                    "public_spec": {
+                        "problem": "Tests conditional OIDC anchor projection in generated static receipts.",
+                        "failure_modes_prevented": ["Breaking backward compatibility for legacy receipts"],
+                        "install_command": "uvx vericrate check lean-kernel .",
+                    },
+                    "payload": {"gated": False, "entrypoint": "lakefile.toml"},
+                    "tags": ["lean4"],
+                }
+
+            write_registry_record_file(root / "registry" / "legacy-spec.json", _make_reg("legacy-spec", False))
+            write_registry_record_file(root / "registry" / "oidc-spec.json", _make_reg("oidc-spec", True))
+
+            res = build_catalog(root, out_dir=out_dir)
+            self.assertTrue(res["ok"], res)
+
+            legacy_receipt = json.loads((out_dir / "receipts" / "legacy-spec.json").read_text(encoding="utf-8"))
+            for key in OIDC_ANCHOR_FIELDS:
+                self.assertNotIn(key, legacy_receipt, f"Legacy receipt must omit undeclared OIDC anchor {key!r}")
+                self.assertNotIn(key, legacy_receipt["verification"])
+
+            oidc_receipt = json.loads((out_dir / "receipts" / "oidc-spec.json").read_text(encoding="utf-8"))
+            self.assertEqual(oidc_receipt["toolchain_sha256"], "d" * 64)
+            self.assertEqual(oidc_receipt["bound_receipt_digest_sha256"], "e" * 64)
+            self.assertEqual(oidc_receipt["signer_workflow"], "kpcpark/oidc-spec/.github/workflows/tier2.yml")
+            self.assertEqual(oidc_receipt["attestation_url"], "https://github.com/kpcpark/oidc-spec/attestations/424242")
+            for key in OIDC_ANCHOR_FIELDS:
+                self.assertEqual(oidc_receipt["verification"][key], oidc_receipt[key])
+
+    def test_oidc_anchor_trailing_newline_and_repo_url_edge_cases(self) -> None:
+        import copy
+        from vericrate_cli.hashing import compute_record_sha256
+        from vericrate_cli.registry_record import (
+            ERR_INVALID_OIDC_ANCHOR,
+            RegistryRecordError,
+            seal_registry_record,
+            validate_registry_record_integrity,
+        )
+
+        base = {
+            "schema_version": "1.0",
+            "id": "demo-oidc-edge",
+            "kind": "registry",
+            "track": "formal-spec",
+            "title": "Demo OIDC Edge Spec",
+            "summary": "Tests trailing-newline schema rejection and GitHub URL normalization edge cases.",
+            "languages": ["en"],
+            "version": "1.0.0",
+            "author": {"name": "Yoon-Jong Lee", "handle": "kpcpark"},
+            "license": "MIT",
+            "repository": {
+                "url": "https://github.com/KPCPark/Demo-Edge.git",
+                "commit_sha": "a" * 40,
+            },
+            "bundle_sha256": "1" * 64,
+            "pricing": {"mode": "free", "price_usd": 0},
+            "permissions": {
+                "network": "none",
+                "shell": "none",
+                "filesystem": "read-only",
+                "secrets_access": False,
+            },
+            "targets": ["lean4", "mcp"],
+            "verification": {
+                "tier_reached": 2,
+                "verified_at": "2026-12-27T00:00:00Z",
+                "engine_version": "vericrate-cli/0.3.3",
+                "toolchain": "leanprover/lean4:v4.36.0",
+                "toolchain_sha256": "b" * 64,
+                "bound_receipt_digest_sha256": "c" * 64,
+                "signer_workflow": "kpcpark/demo-edge/.github/workflows/tier2.yml",
+                "attestation_url": "https://github.com/kpcpark/demo-edge/attestations/12345",
+                "checks": {
+                    "safety_gate": "pass",
+                    "schema_valid": "pass",
+                    "kernel_check": "pass",
+                    "oidc_attested": True,
+                },
+            },
+            "public_spec": {
+                "problem": "Tests schema trailing-newline defense and GitHub URL edge cases.",
+                "failure_modes_prevented": ["Trailing newline regex bypass"],
+                "install_command": "uvx vericrate check lean-kernel .",
+            },
+            "payload": {"gated": False, "entrypoint": "lakefile.toml"},
+            "tags": ["lean4"],
+        }
+
+        # 1. `.git` suffix and `:443` port on repository.url normalize cleanly and match OIDC anchors
+        sealed_git, _ = seal_registry_record(base)
+        self.assertEqual(validate_registry_record_integrity(sealed_git, check_schema=True, check_hash=True), [])
+
+        rec_443 = copy.deepcopy(base)
+        rec_443["repository"]["url"] = "https://github.com:443/KPCPark/Demo-Edge/"
+        sealed_443, _ = seal_registry_record(rec_443)
+        self.assertEqual(validate_registry_record_integrity(sealed_443, check_schema=True, check_hash=True), [])
+
+        # 2. Trailing newline `\n` rejected by standalone JSON Schema validator on all 4 OIDC anchor fields
+        for field in ("toolchain_sha256", "bound_receipt_digest_sha256", "signer_workflow", "attestation_url"):
+            bad_nl = copy.deepcopy(sealed_git)
+            bad_nl["verification"][field] = bad_nl["verification"][field] + "\n"
+            schema_errs = validate_verified_item(bad_nl)
+            self.assertTrue(
+                any(field in err for err in schema_errs),
+                f"validate_verified_item must reject trailing newline on {field!r}, got {schema_errs}",
+            )
+
+        # 3. Non-443 port, 3-segment GitHub URL, and `.git` inside signer_workflow rejected
+        for bad_mut in (
+            lambda r: r["repository"].__setitem__("url", "https://github.com:8443/kpcpark/demo-edge"),
+            lambda r: r["repository"].__setitem__("url", "https://github.com/kpcpark/demo-edge/tree"),
+            lambda r: r["verification"].__setitem__("signer_workflow", "kpcpark/demo-edge.git/.github/workflows/tier2.yml"),
+        ):
+            bad = copy.deepcopy(sealed_git)
+            bad_mut(bad)
+            bad["bundle_sha256"] = compute_record_sha256(bad)
+            errs = validate_registry_record_integrity(bad, check_schema=True, check_hash=True)
+            self.assertIn(ERR_INVALID_OIDC_ANCHOR, {e["code"] for e in errs}, errs)
+
+        # 4. seal_registry_record refuses to seal records with invalid OIDC anchors
+        bad_seal = copy.deepcopy(base)
+        bad_seal["verification"]["checks"]["oidc_attested"] = False
+        with self.assertRaises(RegistryRecordError) as ctx:
+            seal_registry_record(bad_seal)
+        self.assertIn(ERR_INVALID_OIDC_ANCHOR, {f["code"] for f in ctx.exception.findings})
+
+        # 5. Tier 1 / bool tier_reached / non-pass kernel_check rejected when attestation_url, signer_workflow, or bound_receipt_digest_sha256 present
+        for bad_tier_mut in (
+            lambda r: r["verification"].__setitem__("tier_reached", 1),
+            lambda r: r["verification"].__setitem__("tier_reached", True),
+            lambda r: r["verification"]["checks"].__setitem__("kernel_check", "fail"),
+            lambda r: r["verification"]["checks"].__setitem__("kernel_check", "not_applicable"),
+            lambda r: r["verification"]["checks"].pop("kernel_check", None),
+        ):
+            bad_t = copy.deepcopy(sealed_git)
+            bad_tier_mut(bad_t)
+            bad_t["bundle_sha256"] = compute_record_sha256(bad_t)
+            errs_t = validate_registry_record_integrity(bad_t, check_schema=True, check_hash=True)
+            self.assertIn(ERR_INVALID_OIDC_ANCHOR, {e["code"] for e in errs_t}, errs_t)
+
+        # 6. Local bound_receipt_digest_sha256 (without OIDC URL/workflow) ALSO requires Tier 2 + kernel_check=='pass' + toolchain_sha256
+        local_bound = copy.deepcopy(sealed_git)
+        local_bound["verification"].pop("signer_workflow")
+        local_bound["verification"].pop("attestation_url")
+        local_bound["verification"]["checks"]["oidc_attested"] = False
+        for bad_bound_mut in (
+            lambda r: r["verification"].__setitem__("tier_reached", 1),
+            lambda r: r["verification"]["checks"].__setitem__("kernel_check", "not_applicable"),
+            lambda r: r["verification"].pop("toolchain_sha256"),
+        ):
+            bad_b = copy.deepcopy(local_bound)
+            bad_bound_mut(bad_b)
+            bad_b["bundle_sha256"] = compute_record_sha256(bad_b)
+            errs_b = validate_registry_record_integrity(bad_b, check_schema=True, check_hash=True)
+            self.assertIn(ERR_INVALID_OIDC_ANCHOR, {e["code"] for e in errs_b}, errs_b)
+
+    def test_schema_pattern_normalization_non_trailing_anchors_and_char_classes(self) -> None:
+        from vericrate_cli.schema_validator import _normalize_schema_pattern, validate_against_schema
+
+        self.assertEqual(_normalize_schema_pattern(r"\$"), r"\$")
+        self.assertEqual(_normalize_schema_pattern(r"\\$"), r"\\\Z")
+        self.assertEqual(_normalize_schema_pattern(r"[$]"), r"[$]")
+        self.assertEqual(_normalize_schema_pattern(r"[]$]$"), r"[]$]\Z")
+        self.assertEqual(_normalize_schema_pattern(r"[^]$]$"), r"[^]$]\Z")
+        self.assertEqual(_normalize_schema_pattern(r"[^^]$"), r"[^^]\Z")
+        self.assertEqual(_normalize_schema_pattern(r"[\]]$"), r"[\]]\Z")
+        self.assertEqual(_normalize_schema_pattern(r"^a$|^b$"), r"^a\Z|^b\Z")
+        self.assertEqual(_normalize_schema_pattern(r"^(?:a$|b$)"), r"^(?:a\Z|b\Z)")
+
+        for pat in (r"^a$|^b$", r"^(?:a$|b$)"):
+            sch = {"type": "string", "pattern": pat}
+            self.assertEqual(validate_against_schema("a", sch), [])
+            self.assertEqual(validate_against_schema("b", sch), [])
+            self.assertNotEqual(validate_against_schema("a\n", sch), [])
+            self.assertNotEqual(validate_against_schema("b\n", sch), [])
+
+        self.assertEqual(validate_against_schema("$", {"type": "string", "pattern": r"^[$]$"}), [])
+        self.assertNotEqual(validate_against_schema("$\n", {"type": "string", "pattern": r"^[$]$"}), [])
+        self.assertEqual(validate_against_schema("\\", {"type": "string", "pattern": r"^\\$"}), [])
+        self.assertNotEqual(validate_against_schema("\\\n", {"type": "string", "pattern": r"^\\$"}), [])
+
+    def test_forged_oidc_anchors_rejected_on_library_packs(self) -> None:
+        import json
+        import shutil
+        import tempfile
+        from unittest import mock
+        from vericrate_cli.catalog_builder import build_catalog
+        from vericrate_cli.hashing import compute_bundle_sha256
+        from vericrate_cli.pack_checker import check_pack
+
+        src_pack = ROOT / "packs" / "zero-error-financial-reconciler"
+        with tempfile.TemporaryDirectory() as tmp:
+            root_tmp = Path(tmp) / "repo"
+            pack_dir = root_tmp / "packs" / "zero-error-financial-reconciler"
+            shutil.copytree(src_pack, pack_dir)
+            mpath = pack_dir / "vericrate.json"
+            manifest = json.loads(mpath.read_text(encoding="utf-8"))
+            manifest["verification"]["toolchain_sha256"] = "b" * 64
+            manifest["verification"]["bound_receipt_digest_sha256"] = "c" * 64
+            manifest["verification"]["signer_workflow"] = "kpcpark/vericrate/.github/workflows/tier2.yml"
+            manifest["verification"]["attestation_url"] = "https://github.com/kpcpark/vericrate/attestations/999"
+            mpath.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+            sha, _ = compute_bundle_sha256(pack_dir)
+            manifest["bundle_sha256"] = sha
+            mpath.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+
+            # 1. check_pack rejects forged OIDC anchors at Tier 0 (fail-closed, verify.py never runs)
+            rep = check_pack(pack_dir, update_hash=False, run_tests=True)
+            self.assertFalse(rep["ok"])
+            self.assertEqual(rep["checks"]["safety_gate"], "fail")
+            self.assertEqual(rep["checks"]["verifier_tests"], "fail")
+            self.assertIn("pack_oidc_anchor_disallowed", {f["code"] for f in rep["findings"]})
+
+            # 2. build_catalog fails closed on forged pack OIDC anchors even if check_pack is bypassed
+            out_dir = Path(tmp) / "out"
+            with mock.patch("vericrate_cli.catalog_builder.check_pack", return_value={"ok": True, "checks": {}, "findings": []}):
+                cat_res = build_catalog(root_tmp, out_dir=out_dir)
+            self.assertFalse(cat_res["ok"])
+            self.assertTrue(any("OIDC attestation anchor" in str(e) for e in cat_res.get("errors", [])), cat_res)
+            self.assertFalse((out_dir / "receipts" / "zero-error-financial-reconciler.json").exists())
+
+            # 3. Spoofing kind='registry' inside a pack's vericrate.json MUST STILL fail closed at Tier 0 in check_pack
+            manifest["kind"] = "registry"
+            manifest["repository"] = {"url": "https://github.com/kpcpark/vericrate", "commit_sha": "a" * 40}
+            mpath.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+            sha_spoof, _ = compute_bundle_sha256(pack_dir)
+            manifest["bundle_sha256"] = sha_spoof
+            mpath.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+            rep_spoof = check_pack(pack_dir, update_hash=False, run_tests=True)
+            self.assertFalse(rep_spoof["ok"])
+            self.assertEqual(rep_spoof["checks"]["safety_gate"], "fail")
+            self.assertEqual(rep_spoof["checks"]["verifier_tests"], "fail")
+            spoof_codes = {f["code"] for f in rep_spoof["findings"]}
+            self.assertIn("invalid_pack_kind", spoof_codes)
+            self.assertIn("pack_oidc_anchor_disallowed", spoof_codes)
+
 
 if __name__ == "__main__":
     unittest.main()

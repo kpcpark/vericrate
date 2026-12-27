@@ -74,6 +74,10 @@ inputs:
     description: "Lean-kernel mode only: skip Challenge/Solution comparator ('true' or 'false')."
     required: false
     default: "false"
+  require-comparator:
+    description: "Lean-kernel mode only: fail closed if external comparator is unavailable or no target exists ('true' or 'false')."
+    required: false
+    default: "false"
 
 outputs:
   ok:
@@ -128,6 +132,7 @@ runs:
         INPUT_LEAN4CHECKER_FRESH: ${{ inputs.lean4checker-fresh }}
         INPUT_ALLOW_META_SCRIPTS: ${{ inputs.allow-meta-scripts }}
         INPUT_SKIP_COMPARATOR: ${{ inputs.skip-comparator }}
+        INPUT_REQUIRE_COMPARATOR: ${{ inputs.require-comparator }}
       run: |
         set -euo pipefail
         PYTHON_BIN=""

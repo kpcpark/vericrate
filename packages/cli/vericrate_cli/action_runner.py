@@ -279,6 +279,11 @@ def render_step_summary(
         l4c_fresh_pol = str(m.get("lean4checker_fresh_policy") or "auto")
         l4c_trans_fresh = bool(m.get("transitive_fresh_replay"))
         comp_mode = str(m.get("comparator_mode") or "not_applicable")
+        comp_req = bool(m.get("require_comparator"))
+        comp_src = m.get("comparator_source")
+        comp_detail = f"{_escape_md_code(comp_mode)}, required=`{comp_req}`"
+        if comp_src:
+            comp_detail += f", source={_escape_md_code(comp_src)}"
         theorems_audited = int(m.get("theorems_audited") or len(result.get("axioms_by_theorem") or {}))
 
         lines.extend(
@@ -291,7 +296,7 @@ def render_step_summary(
                 f"| `lake build` | {_escape_md_code(checks.get('lake_build', 'unknown'))} |",
                 f"| Kernel Replay / Verification | {_escape_md_code(checks.get('kernel_check', 'unknown'))} (`lean4checker`: {_escape_md_code(l4c_mode)}, required=`{l4c_req}`, fresh_policy={_escape_md_code(l4c_fresh_pol)}, transitive_fresh=`{l4c_trans_fresh}`) |",
                 f"| Standard Axioms Only (`propext`, `Classical.choice`, `Quot.sound`) | {_escape_md_code(checks.get('axiom_audit', 'unknown'))} (`{theorems_audited}` theorem(s)) |",
-                f"| Challenge / Solution Comparator | {_escape_md_code(checks.get('comparator_check', 'not_applicable'))} ({_escape_md_code(comp_mode)}) |",
+                f"| Challenge / Solution Comparator | {_escape_md_code(checks.get('comparator_check', 'not_applicable'))} ({comp_detail}) |",
                 f"| GitHub OIDC Provenance Ready | `{oidc_available}` (attested=`{oidc_attested}`; {_escape_md_code(oidc_status)}) |",
             ]
         )
@@ -317,10 +322,26 @@ def render_step_summary(
 
         axioms_by_theorem = result.get("axioms_by_theorem") or {}
         if axioms_by_theorem:
-            allowed_set = set(result.get("allowed_axioms") or ALLOWED_STANDARD_AXIOMS)
+            raw_allowed = result.get("allowed_axioms")
+            allowed_set = set(ALLOWED_STANDARD_AXIOMS if raw_allowed is None else raw_allowed)
+            disallowed_by_thm: dict[str, list[str]] = {}
+            for entry in result.get("disallowed_axioms") or []:
+                if isinstance(entry, dict):
+                    e_thm = entry.get("theorem")
+                    e_ax = entry.get("axiom")
+                    if isinstance(e_thm, str) and isinstance(e_ax, str) and e_ax:
+                        lst = disallowed_by_thm.setdefault(e_thm, [])
+                        if e_ax not in lst:
+                            lst.append(e_ax)
+
+            def _thm_disallowed(thm: str, used: Any) -> list[str]:
+                ax_list = list(used or [])
+                extra = disallowed_by_thm.get(thm, [])
+                return list(dict.fromkeys([*extra, *(ax for ax in ax_list if ax not in allowed_set)]))
+
             ordered_theorems = sorted(
                 axioms_by_theorem.items(),
-                key=lambda item: 0 if any(ax not in allowed_set for ax in (item[1] or [])) else 1,
+                key=lambda item: 0 if _thm_disallowed(item[0], item[1]) else 1,
             )
             lines.extend(
                 [
@@ -332,7 +353,7 @@ def render_step_summary(
             )
             for thm_name, used_axioms in ordered_theorems[:30]:
                 ax_list = list(used_axioms or [])
-                disallowed = [ax for ax in ax_list if ax not in allowed_set]
+                disallowed = _thm_disallowed(thm_name, ax_list)
                 ax_display = (
                     ", ".join(_escape_md_code(ax) for ax in ax_list)
                     if ax_list
@@ -498,6 +519,7 @@ def run_action(env: dict[str, str] | None = None) -> tuple[int, dict[str, str], 
     lean4checker_fresh = normalize_fresh_policy(environ.get("INPUT_LEAN4CHECKER_FRESH"))
     allow_meta_scripts = _parse_bool(environ.get("INPUT_ALLOW_META_SCRIPTS"), default=False)
     skip_comparator = _parse_bool(environ.get("INPUT_SKIP_COMPARATOR"), default=False)
+    require_comparator = _parse_bool(environ.get("INPUT_REQUIRE_COMPARATOR"), default=False)
 
     if mode not in VALID_MODES:
         result: dict[str, Any] = {
@@ -523,6 +545,7 @@ def run_action(env: dict[str, str] | None = None) -> tuple[int, dict[str, str], 
             lean4checker_fresh=lean4checker_fresh,
             allow_meta_scripts=allow_meta_scripts,
             use_comparator=not skip_comparator,
+            require_comparator=require_comparator,
             oidc_env=environ,
         )
     else:

@@ -635,6 +635,105 @@ class TestActionRunner(unittest.TestCase):
         )
         self.assertEqual(set(outputs_decl.keys()), set(emitted_outputs.keys()))
 
+    def test_lean_kernel_action_forwards_require_comparator_and_renders_comparator_summary(self) -> None:
+        fake_pass = {
+            "ok": True,
+            "tier_reached": 2,
+            "toolchain_sha256": "b" * 64,
+            "checks": {
+                "static_preflight": "pass",
+                "lake_build": "pass",
+                "kernel_check": "pass",
+                "axiom_audit": "pass",
+                "comparator_check": "pass",
+                "oidc_attested": False,
+            },
+            "axioms_by_theorem": {"Demo.spec_thm": ["propext"]},
+            "metrics": {
+                "theorems_audited": 1,
+                "lean4checker_mode": "lake-env-leanchecker-export",
+                "comparator_mode": "lake-comparator",
+                "require_comparator": True,
+                "comparator_source": "comparator.json",
+                "comparator_config_present": True,
+            },
+            "attestation": {
+                "oidc_available": False,
+                "oidc_attested": False,
+                "receipt_digest_sha256": "a" * 64,
+                "toolchain_sha256": "b" * 64,
+                "bound_receipt_digest_sha256": "c" * 64,
+            },
+            "findings": [],
+        }
+        with mock.patch("vericrate_cli.action_runner.check_lean_kernel", return_value=fake_pass) as mocked_cmp:
+            code, outputs, summary_md = run_action(
+                {
+                    "INPUT_MODE": "lean-kernel",
+                    "INPUT_TARGET": "examples/lean-tier2-showcase",
+                    "INPUT_REQUIRE_COMPARATOR": "true",
+                    "INPUT_FAIL_ON_ERROR": "true",
+                }
+            )
+        self.assertEqual(code, 0)
+        self.assertEqual(outputs["ok"], "true")
+        self.assertTrue(mocked_cmp.call_args.kwargs["require_comparator"])
+        self.assertIn(
+            "| Challenge / Solution Comparator | `pass` (`lake-comparator`, required=`True`, source=`comparator.json`) |",
+            summary_md,
+        )
+
+        # Structural fallback (require_comparator=False) renders explicitly as structural_fallback, never pass
+        fake_fb = {
+            **fake_pass,
+            "checks": {**fake_pass["checks"], "comparator_check": "structural_fallback"},
+            "metrics": {**fake_pass["metrics"], "comparator_mode": "structural-fallback", "require_comparator": False},
+        }
+        with mock.patch("vericrate_cli.action_runner.check_lean_kernel", return_value=fake_fb) as mocked_fb:
+            code_fb, outputs_fb, summary_fb = run_action(
+                {
+                    "INPUT_MODE": "lean-kernel",
+                    "INPUT_TARGET": "examples/lean-tier2-showcase",
+                    "INPUT_REQUIRE_COMPARATOR": "false",
+                    "INPUT_FAIL_ON_ERROR": "true",
+                }
+            )
+        self.assertEqual(code_fb, 0)
+        self.assertEqual(outputs_fb["ok"], "true")
+        self.assertFalse(mocked_fb.call_args.kwargs["require_comparator"])
+        self.assertIn(
+            "| Challenge / Solution Comparator | `structural_fallback` (`structural-fallback`, required=`False`, source=`comparator.json`) |",
+            summary_fb,
+        )
+
+        # Comparator-narrowed permitted_axioms failure renders Policy as disallowed (never standard) and sorts first
+        fake_narrow = {
+            **fake_pass,
+            "ok": False,
+            "tier_reached": 0,
+            "checks": {**fake_pass["checks"], "axiom_audit": "fail", "kernel_check": "fail"},
+            "allowed_axioms": ["Classical.choice", "Quot.sound", "propext"],
+            "axioms_by_theorem": {
+                "Demo.ok_thm": ["propext"],
+                "Demo.spec_thm": ["propext", "Classical.choice"],
+            },
+            "disallowed_axioms": [{"theorem": "Demo.spec_thm", "axiom": "Classical.choice"}],
+        }
+        narrow_md = render_step_summary("lean-kernel", "examples/lean-tier2-showcase", fake_narrow, 0)
+        self.assertIn("| `Demo.spec_thm` | `propext`, `Classical.choice` | ❌ disallowed (Classical.choice) |", narrow_md)
+        self.assertIn("| `Demo.ok_thm` | `propext` | ✅ standard |", narrow_md)
+        self.assertLess(narrow_md.index("`Demo.spec_thm`"), narrow_md.index("`Demo.ok_thm`"))
+
+        # Explicit empty allowed_axioms=[] is honored (never silently replaced with ALLOWED_STANDARD_AXIOMS)
+        fake_zero_allowed = {
+            **fake_narrow,
+            "allowed_axioms": [],
+            "axioms_by_theorem": {"Demo.spec_thm": ["propext"]},
+            "disallowed_axioms": [],
+        }
+        zero_md = render_step_summary("lean-kernel", "examples/lean-tier2-showcase", fake_zero_allowed, 0)
+        self.assertIn("| `Demo.spec_thm` | `propext` | ❌ disallowed (propext) |", zero_md)
+
 
 if __name__ == "__main__":
     unittest.main()

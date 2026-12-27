@@ -121,6 +121,13 @@ def _print_result(data: dict[str, Any], as_json: bool, kind: str) -> None:
                 f"required={bool(metrics.get('require_lean4checker'))} | "
                 f"fresh_policy={fresh_pol} | transitive_fresh={trans_fresh}"
             )
+        if metrics.get("comparator_mode") is not None:
+            comp_src = metrics.get("comparator_source") or "none"
+            print(
+                f"  Comparator:    mode={metrics.get('comparator_mode')} | "
+                f"required={bool(metrics.get('require_comparator'))} | "
+                f"source={comp_src} | config={bool(metrics.get('comparator_config_present'))}"
+            )
         if metrics.get("formalization_yaml_version"):
             print(f"  Palomar YAML:  {metrics.get('formalization_yaml_version')}")
         if metrics.get("allow_meta_scripts"):
@@ -382,6 +389,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Opt into fail-closed isolation for non-library scripts/*.lean (builds only declared lean_lib targets and never executes scripts/*.lean)",
     )
     p_lk.add_argument("--skip-comparator", action="store_true", help="Skip Challenge/Solution comparator")
+    p_lk.add_argument(
+        "--require-comparator",
+        action="store_true",
+        help="Fail closed if external Lean comparator binary is unavailable or no comparator target exists (disallows structural fallback)",
+    )
     p_lk.add_argument("--timeout", type=int, default=600, help="Per-command timeout in seconds (default 600)")
     p_lk.add_argument("--receipt-out", type=Path, help="Write Tier 2 JSON receipt to file (for OIDC attestation)")
     p_lk.add_argument("--json", action="store_true", help="Emit JSON receipt to stdout")
@@ -746,6 +758,7 @@ def main(argv: list[str] | None = None) -> int:
                     lean4checker_fresh=args.lean4checker_fresh,
                     allow_meta_scripts=args.allow_meta_scripts,
                     use_comparator=not args.skip_comparator,
+                    require_comparator=args.require_comparator,
                     timeout_sec=args.timeout,
                 )
                 if args.receipt_out:

@@ -2194,6 +2194,964 @@ class TestLeanKernelChecker(unittest.TestCase):
         self.assertFalse(res_fail["ok"])
         self.assertIn("lean4checker_failed", {f["code"] for f in res_fail["findings"]})
 
+    def test_comparator_json_strict_parsing_and_security_rejections_before_lake_build(self) -> None:
+        from vericrate_cli.lean_comparator import MAX_COMPARATOR_JSON_BYTES, load_comparator_config
+
+        base_valid = {
+            "challenge_module": "Challenge",
+            "solution_module": "Solution",
+            "theorem_names": ["challenge_thm"],
+            "definition_names": [],
+            "permitted_axioms": ["propext", "Classical.choice", "Quot.sound"],
+            "enable_nanoda": False,
+        }
+
+        def _assert_rejected(
+            raw_content: bytes | str,
+            expected_code: str,
+            *,
+            extra_files: dict[str, str] | None = None,
+            lakefile_toml: str | None = None,
+        ) -> None:
+            with tempfile.TemporaryDirectory() as tmp:
+                repo = _create_lean_project(Path(tmp), with_challenge_solution=True)
+                if lakefile_toml is not None:
+                    (repo / "lakefile.toml").write_text(lakefile_toml, encoding="utf-8")
+                for rel, txt in (extra_files or {}).items():
+                    p = repo / rel
+                    p.parent.mkdir(parents=True, exist_ok=True)
+                    p.write_text(txt, encoding="utf-8")
+                cfg_path = repo / "comparator.json"
+                if isinstance(raw_content, bytes):
+                    cfg_path.write_bytes(raw_content)
+                else:
+                    cfg_path.write_text(raw_content, encoding="utf-8")
+
+                lake_called = False
+
+                def fail_if_called(cmd: list[str], cwd: Path, timeout_sec: int) -> CommandResult:
+                    nonlocal lake_called
+                    lake_called = True
+                    return CommandResult(cmd, 0, "ok", "")
+
+                res = check_lean_kernel(repo, runner=fail_if_called, oidc_env={})
+                self.assertFalse(res["ok"], f"Expected failure ({expected_code}) for {raw_content!r}")
+                self.assertFalse(lake_called, f"lake build must NOT run on invalid comparator.json ({expected_code})")
+                self.assertEqual(res["checks"]["comparator_check"], "fail")
+                self.assertTrue(res["metrics"]["comparator_config_present"])
+                self.assertEqual(res["metrics"]["comparator_source"], "comparator.json")
+                codes = {f["code"] for f in res["findings"]}
+                self.assertIn(expected_code, codes, f"Expected {expected_code} in {codes} ({res['findings']})")
+
+        # Parse/encoding/size/Unicode/duplicate/non-finite rejections
+        _assert_rejected('{"challenge_module":"Challenge","challenge_module":"Other","solution_module":"Solution","theorem_names":["challenge_thm"]}', "comparator_config_parse_error")
+        _assert_rejected('{"challenge_module":"Challenge","solution_module":"Solution","theorem_names":["challenge_thm"],"enable_nanoda":NaN}', "comparator_config_parse_error")
+        _assert_rejected(b'{"challenge_module":"Challenge\x00","solution_module":"Solution","theorem_names":["challenge_thm"]}', "comparator_config_parse_error")
+        _assert_rejected('{"challenge_module":"Challenge\u202e","solution_module":"Solution","theorem_names":["challenge_thm"]}', "comparator_config_parse_error")
+        _assert_rejected('{"challenge_module":"Challenge\\u202e","solution_module":"Solution","theorem_names":["challenge_thm"]}', "comparator_config_parse_error")
+        _assert_rejected(b" " * (MAX_COMPARATOR_JSON_BYTES + 16), "comparator_config_parse_error")
+        _assert_rejected("[]", "comparator_config_invalid")
+
+        # Strict 6-key allowlist rejections
+        for bad_key in ("args", "env", "binary", "challenge_file", "landrun"):
+            bad = dict(base_valid)
+            bad[bad_key] = "evil"
+            _assert_rejected(json.dumps(bad), "comparator_config_invalid")
+
+        # Flag injection rejections
+        for field, val in (
+            ("challenge_module", "--evil"),
+            ("solution_module", "-flag"),
+            ("theorem_names", ["--config"]),
+            ("definition_names", ["-x"]),
+            ("permitted_axioms", ["--allow-all"]),
+        ):
+            bad = dict(base_valid)
+            bad[field] = val
+            _assert_rejected(json.dumps(bad), "comparator_flag_injection")
+
+        # Path traversal / scripts.* / ignored directory rejections
+        for bad_mod in ("../Evil", "src/Challenge", "src\\Challenge", "C:Evil", "scripts.check", "build.Mod", ".lake.Mod"):
+            bad = dict(base_valid)
+            bad["solution_module"] = bad_mod
+            _assert_rejected(json.dumps(bad), "comparator_path_traversal")
+
+        # Non-standard axioms rejected
+        for bad_ax in ("sorryAx", "Lean.ofReduceBool", "CustomAx"):
+            bad = dict(base_valid)
+            bad["permitted_axioms"] = ["propext", bad_ax]
+            _assert_rejected(json.dumps(bad), "comparator_disallowed_axiom")
+
+        # Structural config invariants
+        bad_nanoda = dict(base_valid, enable_nanoda=1)
+        _assert_rejected(json.dumps(bad_nanoda), "comparator_config_invalid")
+        bad_empty = dict(base_valid, theorem_names=[], definition_names=[])
+        _assert_rejected(json.dumps(bad_empty), "comparator_config_invalid")
+        bad_vacuous_thm = dict(base_valid, theorem_names=[], definition_names=["Demo.spec_def"])
+        _assert_rejected(json.dumps(bad_vacuous_thm), "comparator_config_invalid")
+        bad_dup = dict(base_valid, theorem_names=["_root_.challenge_thm", "challenge_thm"])
+        _assert_rejected(json.dumps(bad_dup), "comparator_config_invalid")
+        bad_same = dict(base_valid, solution_module="Challenge")
+        _assert_rejected(json.dumps(bad_same), "comparator_config_invalid")
+        bad_sol_chal = dict(base_valid, solution_module="AltChallenge")
+        _assert_rejected(
+            json.dumps(bad_sol_chal),
+            "comparator_config_invalid",
+            extra_files={"AltChallenge.lean": "import DemoStatement\ntheorem challenge_thm : DemoStmt := by sorry\n"},
+        )
+        bad_missing = dict(base_valid, solution_module="MissingMod")
+        _assert_rejected(json.dumps(bad_missing), "comparator_missing_module_file")
+
+        # Ambiguous module across two Lake srcDirs fails closed
+        ambig_toml = 'name = "demo"\n[[lean_lib]]\nname = "A"\nsrcDir = "src1"\n[[lean_lib]]\nname = "B"\nsrcDir = "src2"\n'
+        _assert_rejected(
+            json.dumps(base_valid),
+            "comparator_ambiguous_module",
+            lakefile_toml=ambig_toml,
+            extra_files={
+                "src1/Challenge.lean": "theorem challenge_thm : True := by sorry\n",
+                "src1/Solution.lean": "theorem challenge_thm : True := trivial\n",
+                "src2/Solution.lean": "theorem challenge_thm : True := trivial\n",
+            },
+        )
+
+        # Symlinked comparator.json and symlinked module file fail closed via mocked is_symlink
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _create_lean_project(Path(tmp), with_challenge_solution=True)
+            (repo / "comparator.json").write_text(json.dumps(base_valid), encoding="utf-8")
+            orig_is_symlink = Path.is_symlink
+
+            def sym_cfg(self: Path) -> bool:
+                return True if self.name == "comparator.json" else orig_is_symlink(self)
+
+            with mock.patch.object(Path, "is_symlink", sym_cfg):
+                cfg, errs = load_comparator_config(repo, [repo])
+            self.assertIsNone(cfg)
+            self.assertIn("symlink_escape", {e["code"] for e in errs})
+
+            def sym_sol(self: Path) -> bool:
+                return True if self.name == "Solution.lean" else orig_is_symlink(self)
+
+            with mock.patch.object(Path, "is_symlink", sym_sol):
+                cfg2, errs2 = load_comparator_config(repo, [repo])
+            self.assertIsNone(cfg2)
+            self.assertIn("symlink_escape", {e["code"] for e in errs2})
+
+    def test_comparator_json_external_cascade_precedence_and_rejection_fail_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _create_lean_project(Path(tmp), with_challenge_solution=True)
+            (repo / "Spec.lean").write_text(
+                "namespace Demo\ndef spec_def : Prop := True\ntheorem spec_thm : spec_def := trivial\nend Demo\n",
+                encoding="utf-8",
+            )
+            (repo / "Proof.lean").write_text(
+                "namespace Demo\ndef spec_def : Prop := True\ntheorem spec_thm : spec_def := trivial\nend Demo\n",
+                encoding="utf-8",
+            )
+            (repo / "comparator.json").write_text(
+                json.dumps(
+                    {
+                        "challenge_module": "Spec",
+                        "solution_module": "Proof",
+                        "theorem_names": ["Demo.spec_thm"],
+                        "definition_names": ["Demo.spec_def"],
+                        "permitted_axioms": ["propext"],
+                        "enable_nanoda": False,
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            # 1. `lake comparator --config comparator.json` unknown option -> single retry `lake comparator comparator.json` succeeds
+            captured_cmds: list[list[str]] = []
+            captured_audit_src: list[str] = []
+
+            def runner_retry(cmd: list[str], cwd: Path, timeout_sec: int) -> CommandResult:
+                captured_cmds.append(list(cmd))
+                if cmd[:2] == ["lake", "build"]:
+                    return CommandResult(cmd, 0, "ok", "")
+                if cmd[:3] == ["lake", "exe", "lean4checker"] or cmd[:3] == ["lake", "env", "lean4checker"] or cmd[:3] == ["lake", "env", "leanexport"] or cmd[:3] == ["lake", "env", "leanchecker"] or cmd == ["lean4checker"]:
+                    return CommandResult(cmd, 127, "", "unknown executable", not_found=True)
+                if cmd[:3] == ["lake", "env", "lean"]:
+                    captured_audit_src.append(Path(cmd[3]).read_text(encoding="utf-8"))
+                    return CommandResult(
+                        cmd,
+                        0,
+                        "'Demo.main_thm' depends on axioms: [propext, Classical.choice]\n"
+                        "'challenge_thm' does not depend on any axioms\n"
+                        "'Demo.spec_thm' depends on axioms: [propext]\n"
+                        "'Demo.spec_def' does not depend on any axioms\n",
+                        "",
+                    )
+                if cmd == ["lake", "comparator", "--config", "comparator.json"]:
+                    return CommandResult(cmd, 1, "", "error: unknown option '--config'\n")
+                if cmd == ["lake", "comparator", "comparator.json"]:
+                    return CommandResult(cmd, 0, "Comparator accepted Proof.\n", "")
+                return CommandResult(cmd, 127, "", f"unexpected: {cmd}", not_found=True)
+
+            res_ok = check_lean_kernel(repo, runner=runner_retry, require_comparator=True, oidc_env={})
+            self.assertTrue(res_ok["ok"], res_ok)
+            self.assertEqual(res_ok["checks"]["comparator_check"], "pass")
+            self.assertEqual(res_ok["metrics"]["comparator_mode"], "lake-comparator")
+            self.assertEqual(res_ok["metrics"]["comparator_source"], "comparator.json")
+            self.assertTrue(res_ok["metrics"]["comparator_config_present"])
+            self.assertTrue(res_ok["metrics"]["require_comparator"])
+            self.assertEqual(res_ok["metrics"]["comparator_theorems"], ["Demo.spec_thm"])
+            self.assertIn(["lake", "comparator", "--config", "comparator.json"], captured_cmds)
+            self.assertIn(["lake", "comparator", "comparator.json"], captured_cmds)
+            # Spec.lean excluded from #print axioms imports while Proof + Demo.spec_thm + Demo.spec_def are unioned
+            self.assertIn("import Proof", captured_audit_src[-1])
+            self.assertNotIn("import Spec", captured_audit_src[-1])
+            self.assertIn("#print axioms Demo.spec_thm", captured_audit_src[-1])
+            self.assertIn("#print axioms Demo.spec_def", captured_audit_src[-1])
+
+            # 2. Cascade: missing `lake comparator` -> `lake exe` missing -> `lake env` succeeds
+            def runner_lake_env(cmd: list[str], cwd: Path, timeout_sec: int) -> CommandResult:
+                if cmd[:2] == ["lake", "build"]:
+                    return CommandResult(cmd, 0, "ok", "")
+                if cmd[:3] == ["lake", "env", "lean"]:
+                    return CommandResult(
+                        cmd,
+                        0,
+                        "'Demo.main_thm' depends on axioms: [propext]\n"
+                        "'challenge_thm' does not depend on any axioms\n"
+                        "'Demo.spec_thm' depends on axioms: [propext]\n"
+                        "'Demo.spec_def' does not depend on any axioms\n",
+                        "",
+                    )
+                if cmd == ["lake", "comparator", "--config", "comparator.json"]:
+                    return CommandResult(cmd, 1, "", "error: unknown command 'comparator'\n")
+                if cmd == ["lake", "exe", "comparator", "comparator.json"]:
+                    return CommandResult(cmd, 1, "", "error: unknown executable `comparator`\n")
+                if cmd == ["lake", "env", "comparator", "comparator.json"]:
+                    return CommandResult(cmd, 0, "ok", "")
+                return CommandResult(cmd, 127, "", "not found", not_found=True)
+
+            res_env = check_lean_kernel(repo, runner=runner_lake_env, require_comparator=True, oidc_env={})
+            self.assertTrue(res_env["ok"], res_env)
+            self.assertEqual(res_env["metrics"]["comparator_mode"], "lake-env-comparator")
+
+            # 3. External comparator panic/rejection (even exit 0!) fails closed immediately without fallback
+            for label, comp_ret in (
+                ("nonzero", CommandResult(["lake", "comparator", "--config", "comparator.json"], 1, "", "mismatch")),
+                ("panic_exit0", CommandResult(["lake", "comparator", "--config", "comparator.json"], 0, "PANIC at Init", "")),
+                ("rejects_exit0", CommandResult(["lake", "comparator", "--config", "comparator.json"], 0, "Comparator rejects the solution", "")),
+                ("sorry_exit0", CommandResult(["lake", "comparator", "--config", "comparator.json"], 0, "declaration uses 'sorry'", "")),
+            ):
+                with self.subTest(case=label):
+                    def runner_bad(cmd: list[str], cwd: Path, timeout_sec: int, _ret=comp_ret) -> CommandResult:
+                        if cmd[:2] == ["lake", "build"]:
+                            return CommandResult(cmd, 0, "ok", "")
+                        if cmd[:3] == ["lake", "env", "lean"]:
+                            return CommandResult(
+                                cmd,
+                                0,
+                                "'Demo.main_thm' depends on axioms: [propext]\n"
+                                "'challenge_thm' does not depend on any axioms\n"
+                                "'Demo.spec_thm' depends on axioms: [propext]\n"
+                                "'Demo.spec_def' does not depend on any axioms\n",
+                                "",
+                            )
+                        if cmd == ["lake", "comparator", "--config", "comparator.json"]:
+                            return _ret
+                        return CommandResult(cmd, 127, "", "not found", not_found=True)
+
+                    res_bad = check_lean_kernel(repo, runner=runner_bad, require_comparator=False, oidc_env={})
+                    self.assertFalse(res_bad["ok"], f"{label} must fail closed")
+                    self.assertEqual(res_bad["checks"]["comparator_check"], "fail")
+                    self.assertEqual(res_bad["metrics"]["comparator_mode"], "lake-comparator")
+                    self.assertIn("comparator_failed", {f["code"] for f in res_bad["findings"]})
+
+            # 4. Stricter `permitted_axioms: ["propext"]` catches Classical.choice on Demo.spec_thm even under structural-fallback
+            def runner_extra_ax(cmd: list[str], cwd: Path, timeout_sec: int) -> CommandResult:
+                if cmd[:2] == ["lake", "build"]:
+                    return CommandResult(cmd, 0, "ok", "")
+                if cmd[:3] == ["lake", "env", "lean"]:
+                    return CommandResult(
+                        cmd,
+                        0,
+                        "'Demo.main_thm' depends on axioms: [propext, Classical.choice]\n"
+                        "'challenge_thm' does not depend on any axioms\n"
+                        "'Demo.spec_thm' depends on axioms: [propext, Classical.choice]\n"
+                        "'Demo.spec_def' does not depend on any axioms\n",
+                        "",
+                    )
+                if cmd == ["lake", "comparator", "--config", "comparator.json"]:
+                    return CommandResult(cmd, 1, "", "error: unknown command 'comparator'\n")
+                return CommandResult(cmd, 127, "", "unknown executable comparator", not_found=True)
+
+            res_ax = check_lean_kernel(repo, runner=runner_extra_ax, require_comparator=False, oidc_env={})
+            self.assertFalse(res_ax["ok"])
+            self.assertEqual(res_ax["checks"]["axiom_audit"], "fail")
+            self.assertIn("disallowed_axiom", {f["code"] for f in res_ax["findings"]})
+
+    def test_structural_fallback_isolation_require_comparator_and_upgraded_structural_parser(self) -> None:
+        import contextlib
+        import io
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _create_lean_project(Path(tmp), with_challenge_solution=True)
+
+            def runner_no_comp(cmd: list[str], cwd: Path, timeout_sec: int) -> CommandResult:
+                if cmd[:2] == ["lake", "build"]:
+                    return CommandResult(cmd, 0, "ok", "")
+                if cmd[:3] == ["lake", "env", "lean"]:
+                    return CommandResult(
+                        cmd,
+                        0,
+                        "'Demo.main_thm' depends on axioms: [propext]\n"
+                        "'challenge_thm' does not depend on any axioms\n",
+                        "",
+                    )
+                return CommandResult(cmd, 127, "", "unknown executable comparator", not_found=True)
+
+            # 1. Without --require-comparator: structural fallback NEVER masquerades as "pass"
+            res_fb = check_lean_kernel(repo, runner=runner_no_comp, require_comparator=False, oidc_env={})
+            self.assertTrue(res_fb["ok"], res_fb)
+            self.assertEqual(res_fb["tier_reached"], 2)
+            self.assertEqual(res_fb["checks"]["comparator_check"], "structural_fallback")
+            self.assertEqual(res_fb["metrics"]["comparator_mode"], "structural-fallback")
+            self.assertEqual(res_fb["metrics"]["comparator_source"], "auto-detect")
+            self.assertFalse(res_fb["metrics"]["comparator_config_present"])
+            self.assertIn("comparator_unavailable", {f["code"] for f in res_fb["findings"]})
+            # 7-key bound_receipt_digest_sha256 formula remains unchanged and binds checks["comparator_check"]
+            expected_bound = hashlib.sha256(
+                json.dumps(
+                    {
+                        "ok": res_fb["ok"],
+                        "commit_sha": res_fb["commit_sha"],
+                        "toolchain": res_fb["toolchain"],
+                        "toolchain_sha256": res_fb["toolchain_sha256"],
+                        "lean4checker_mode": res_fb["metrics"]["lean4checker_mode"],
+                        "checks": res_fb["checks"],
+                        "axioms_by_theorem": res_fb["axioms_by_theorem"],
+                    },
+                    sort_keys=True,
+                    separators=(",", ":"),
+                ).encode("utf-8")
+            ).hexdigest()
+            self.assertEqual(res_fb["attestation"]["bound_receipt_digest_sha256"], expected_bound)
+
+            # 2. With --require-comparator: unavailable external comparator fails closed
+            res_req = check_lean_kernel(repo, runner=runner_no_comp, require_comparator=True, oidc_env={})
+            self.assertFalse(res_req["ok"])
+            self.assertEqual(res_req["tier_reached"], 0)
+            self.assertEqual(res_req["checks"]["comparator_check"], "fail")
+            self.assertEqual(res_req["checks"]["kernel_check"], "fail")
+            self.assertEqual(res_req["metrics"]["comparator_mode"], "unavailable")
+            self.assertIn("comparator_required_unavailable", {f["code"] for f in res_req["findings"]})
+
+            # 3. --require-comparator + --skip-comparator fails closed BEFORE lake build
+            lake_called = False
+
+            def runner_spy(cmd: list[str], cwd: Path, timeout_sec: int) -> CommandResult:
+                nonlocal lake_called
+                lake_called = True
+                return CommandResult(cmd, 0, "ok", "")
+
+            res_incompat = check_lean_kernel(
+                repo, runner=runner_spy, use_comparator=False, require_comparator=True, oidc_env={}
+            )
+            self.assertFalse(res_incompat["ok"])
+            self.assertFalse(lake_called)
+            self.assertIn("comparator_required_incompatible", {f["code"] for f in res_incompat["findings"]})
+
+        # 4. --require-comparator with no comparator.json and no Challenge/Solution fails closed
+        with tempfile.TemporaryDirectory() as tmp:
+            repo_plain = _create_lean_project(Path(tmp), with_challenge_solution=False)
+
+            def runner_plain(cmd: list[str], cwd: Path, timeout_sec: int) -> CommandResult:
+                if cmd[:2] == ["lake", "build"]:
+                    return CommandResult(cmd, 0, "ok", "")
+                if cmd[:3] == ["lake", "env", "lean"]:
+                    return CommandResult(cmd, 0, "'Demo.main_thm' depends on axioms: [propext]\n", "")
+                return CommandResult(cmd, 127, "", "not found", not_found=True)
+
+            res_notgt = check_lean_kernel(repo_plain, runner=runner_plain, require_comparator=True, oidc_env={})
+            self.assertFalse(res_notgt["ok"])
+            self.assertEqual(res_notgt["checks"]["comparator_check"], "fail")
+            self.assertEqual(res_notgt["metrics"]["comparator_mode"], "unavailable")
+            self.assertIn("comparator_required_no_target", {f["code"] for f in res_notgt["findings"]})
+
+        # 5. Upgraded structural parser: multiline headers + namespace scopes + duplicate fail-closed + required_decls
+        with tempfile.TemporaryDirectory() as tmp:
+            repo_s = Path(tmp) / "struct-test"
+            repo_s.mkdir()
+            chal = repo_s / "Challenge.lean"
+            sol = repo_s / "Solution.lean"
+            chal.write_text(
+                "namespace Alpha\n"
+                "section Helpers\n"
+                "end Helpers\n"
+                "@[simp]\n"
+                "theorem multi_thm\n"
+                "    (n : Nat)\n"
+                "    (h : n = n) :\n"
+                "    n + 0 = n := by\n"
+                "  sorry\n"
+                "end Alpha\n",
+                encoding="utf-8",
+            )
+            sol.write_text(
+                "namespace Alpha\n"
+                "theorem multi_thm (n : Nat) (h : n = n) : n + 0 = n := by exact Nat.add_zero n\n"
+                "end Alpha\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(_structural_comparator_check(chal, sol, repo_s, required_decls=("Alpha.multi_thm",)), [])
+            # Missing required_decl fails closed
+            miss_req = _structural_comparator_check(chal, sol, repo_s, required_decls=("Alpha.multi_thm", "Alpha.missing_def"))
+            self.assertEqual([f["code"] for f in miss_req], ["comparator_signature_mismatch"])
+
+            # Wrong namespace fails closed
+            sol.write_text(
+                "namespace Beta\n"
+                "theorem multi_thm (n : Nat) (h : n = n) : n + 0 = n := by exact Nat.add_zero n\n"
+                "end Beta\n",
+                encoding="utf-8",
+            )
+            ns_err = _structural_comparator_check(chal, sol, repo_s)
+            self.assertEqual([f["code"] for f in ns_err], ["comparator_signature_mismatch"])
+
+            # Duplicate normalized declaration fails closed
+            sol.write_text(
+                "namespace Alpha\n"
+                "theorem multi_thm (n : Nat) (h : n = n) : n + 0 = n := by exact Nat.add_zero n\n"
+                "theorem _root_.Alpha.multi_thm (n : Nat) (h : n = n) : n + 0 = n := by exact Nat.add_zero n\n"
+                "end Alpha\n",
+                encoding="utf-8",
+            )
+            dup_err = _structural_comparator_check(chal, sol, repo_s)
+            self.assertEqual([f["code"] for f in dup_err], ["comparator_duplicate_declaration"])
+
+        # 6. CLI `--require-comparator` wiring and Comparator status line rendering
+        fake_res = {
+            "ok": True,
+            "tier_reached": 2,
+            "repo_dir": "/tmp/demo",
+            "checks": {
+                "static_preflight": "pass",
+                "lake_build": "pass",
+                "kernel_check": "pass",
+                "axiom_audit": "pass",
+                "comparator_check": "pass",
+                "oidc_attested": False,
+            },
+            "axioms_by_theorem": {"Demo.t": []},
+            "metrics": {
+                "lean4checker_mode": "unavailable",
+                "require_lean4checker": False,
+                "comparator_mode": "lake-comparator",
+                "require_comparator": True,
+                "comparator_source": "comparator.json",
+                "comparator_config_present": True,
+            },
+            "attestation": {"oidc_available": False, "oidc_attested": False},
+            "findings": [],
+        }
+        buf = io.StringIO()
+        with mock.patch("vericrate_cli.cli.check_lean_kernel", return_value=fake_res) as spy_cli:
+            with contextlib.redirect_stdout(buf):
+                rc = cli_main(["check", "lean-kernel", ".", "--require-comparator"])
+        self.assertEqual(rc, 0)
+        self.assertTrue(spy_cli.call_args.kwargs["require_comparator"])
+        self.assertIn(
+            "Comparator:    mode=lake-comparator | required=True | source=comparator.json | config=True",
+            buf.getvalue(),
+        )
+
+    def test_structural_comparator_adversarial_syntax_and_real_junction_guards(self) -> None:
+        import subprocess
+        from vericrate_cli.lean_comparator import ComparatorConfig, load_comparator_config, run_lean_comparator
+        from vericrate_cli.lean_comparator_structural import _extract_decl_sigs_from_cleaned_lean
+
+        # 1. Adversarial Lean 4 syntax inside theorem/def types MUST NOT truncate headers into false-positive matches
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "syntax-hardening"
+            repo.mkdir()
+            chal = repo / "Challenge.lean"
+            sol = repo / "Solution.lean"
+
+            # |x| absolute value / norm notation
+            chal.write_text("theorem abs_bound (x : Int) : |x| >= 0 := by sorry\n", encoding="utf-8")
+            sol.write_text("theorem abs_bound (x : Int) : |0| = 0 := rfl\n", encoding="utf-8")
+            self.assertEqual([f["code"] for f in _structural_comparator_check(chal, sol, repo)], ["comparator_signature_mismatch"])
+            sol.write_text("theorem abs_bound (x : Int) : |x| >= 0 := by omega\n", encoding="utf-8")
+            self.assertEqual(_structural_comparator_check(chal, sol, repo), [])
+
+            # let / have local bindings inside type expressions
+            chal.write_text("theorem let_thm (n : Nat) : let m := n + 1; have h : m > 0 := by omega; m > 0 := by sorry\n", encoding="utf-8")
+            sol.write_text("theorem let_thm (n : Nat) : let m := 0; True := trivial\n", encoding="utf-8")
+            self.assertEqual([f["code"] for f in _structural_comparator_check(chal, sol, repo)], ["comparator_signature_mismatch"])
+            sol.write_text("theorem let_thm (n : Nat) : let m := n + 1; have h : m > 0 := by omega; m > 0 := by omega\n", encoding="utf-8")
+            self.assertEqual(_structural_comparator_check(chal, sol, repo), [])
+
+            # match ... with | ... and fun | ... inside type expressions
+            chal.write_text("theorem match_thm (n : Nat) : match n with | 0 => False | _ => True := by sorry\n", encoding="utf-8")
+            sol.write_text("theorem match_thm (n : Nat) : match n with | _ => True := trivial\n", encoding="utf-8")
+            self.assertEqual([f["code"] for f in _structural_comparator_check(chal, sol, repo)], ["comparator_signature_mismatch"])
+
+            chal.write_text("theorem fun_bar (f : Nat -> Bool) : f = fun | 0 => false | _ => true := by sorry\n", encoding="utf-8")
+            sol.write_text("theorem fun_bar (f : Nat -> Bool) : f = fun | _ => true := by sorry\n", encoding="utf-8")
+            self.assertEqual([f["code"] for f in _structural_comparator_check(chal, sol, repo)], ["comparator_signature_mismatch"])
+
+            # Equation-compiler def with or-pattern still matches cleanly
+            chal.write_text("def fib : Nat -> Nat\n  | 0 | 1 => 1\n  | n + 2 => fib n + fib (n + 1)\n", encoding="utf-8")
+            sol.write_text("def fib : Nat -> Nat\n  | 0 => 1\n  | n + 1 => fib n\n", encoding="utf-8")
+            self.assertEqual(_structural_comparator_check(chal, sol, repo), [])
+
+            # Untyped pattern-matching def MUST NOT swallow the following theorem
+            sigs, dups = _extract_decl_sigs_from_cleaned_lean(
+                "def helper (x : Nat)\n  | 0 => 1\n  | n + 1 => n\n"
+                "theorem real_thm (h : ‹True›) : 1 = 2 := by sorry\n"
+            )
+            self.assertEqual(dups, [])
+            self.assertEqual(sigs, {"real_thm": "theorem (h : ‹True›) : 1 = 2"})
+
+        # 2. Case-insensitive *Challenge.lean solution_module and double UTF-8 BOM rejected fail-closed
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "case-bom"
+            repo.mkdir()
+            (repo / "Challenge.lean").write_text("theorem t : True := by sorry\n", encoding="utf-8")
+            (repo / "altchallenge.lean").write_text("theorem t : True := by sorry\n", encoding="utf-8")
+            (repo / "AltChallenge.lean").write_text("theorem t : True := by sorry\n", encoding="utf-8")
+            for sol_mod in ("altchallenge", "AltCHALLENGE"):
+                (repo / "comparator.json").write_text(
+                    json.dumps({"challenge_module": "Challenge", "solution_module": sol_mod, "theorem_names": ["t"]}),
+                    encoding="utf-8",
+                )
+                cfg, errs = load_comparator_config(repo, [repo])
+                self.assertIsNone(cfg)
+                codes = {e["code"] for e in errs}
+                if os.name == "nt":
+                    self.assertIn("comparator_config_invalid", codes)
+                else:
+                    self.assertTrue(codes & {"comparator_config_invalid", "comparator_missing_module_file"}, codes)
+
+            # Double UTF-8 BOM rejected
+            (repo / "Solution.lean").write_text("theorem t : True := trivial\n", encoding="utf-8")
+            (repo / "comparator.json").write_bytes(
+                b"\xef\xbb\xbf\xef\xbb\xbf"
+                + json.dumps({"challenge_module": "Challenge", "solution_module": "Solution", "theorem_names": ["t"]}).encode("utf-8")
+            )
+            cfg_bom, errs_bom = load_comparator_config(repo, [repo])
+            self.assertIsNone(cfg_bom)
+            self.assertIn("comparator_config_parse_error", {e["code"] for e in errs_bom})
+
+        # 3. Real OS directory link guards (Windows NTFS junction via mklink /J, POSIX directory symlink via os.symlink)
+        def _make_dir_link(link_path: Path, target_path: Path) -> None:
+            if os.name == "nt":
+                subprocess.run(
+                    ["cmd", "/c", "mklink", "/J", str(link_path), str(target_path)],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                )
+            else:
+                os.symlink(target_path, link_path, target_is_directory=True)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            repo = base / "junc-repo"
+            (repo / "real_target" / "sub").mkdir(parents=True)
+            (repo / "Challenge.lean").write_text("theorem t : True := by sorry\n", encoding="utf-8")
+            (repo / "real_target" / "sub" / "Challenge.lean").write_text("theorem t : True := by sorry\n", encoding="utf-8")
+            (repo / "real_target" / "sub" / "Solution.lean").write_text("theorem t : True := trivial\n", encoding="utf-8")
+            _make_dir_link(repo / "linked_a", repo / "real_target")
+
+            # (a) Intermediate Lake srcDir junction rejected in load_comparator_config
+            (repo / "comparator.json").write_text(
+                json.dumps({"challenge_module": "Challenge", "solution_module": "Solution", "theorem_names": ["t"]}),
+                encoding="utf-8",
+            )
+            cfg_j, errs_j = load_comparator_config(repo, [repo, repo / "linked_a" / "sub"])
+            self.assertIsNone(cfg_j)
+            self.assertIn("symlink_escape", {e["code"] for e in errs_j})
+
+            # (b) Intermediate junction rejected in _structural_comparator_check & auto-detect run_lean_comparator
+            sf_j = _structural_comparator_check(
+                repo / "linked_a" / "sub" / "Challenge.lean",
+                repo / "real_target" / "sub" / "Solution.lean",
+                repo,
+            )
+            self.assertEqual([f["code"] for f in sf_j], ["symlink_escape"])
+
+            out_auto = run_lean_comparator(
+                repo,
+                exec_cmd=lambda cmd, cwd, t: CommandResult(cmd, 127, "", "not found", not_found=True),
+                record_command=lambda name, res: {"name": name},
+                is_missing_exe=lambda res, exe_name="": True,
+                is_unknown_opt=lambda res: False,
+                resolve_module_name=lambda p, r, s: p.stem,
+                src_roots=[repo],
+                config=None,
+                challenge_rels=["linked_a/sub/Challenge.lean"],
+                solution_rels=["real_target/sub/Solution.lean"],
+                use_comparator=True,
+                require_comparator=False,
+                timeout_sec=10,
+            )
+            self.assertEqual(out_auto.check_status, "fail")
+            self.assertIn("symlink_escape", {f["code"] for f in out_auto.findings})
+
+            # (c) Post-lake-build TOCTOU swap of config.solution_path to a linked segment fails closed cleanly
+            fake_cfg = ComparatorConfig(
+                challenge_module="Challenge",
+                solution_module="Solution",
+                challenge_path=repo / "Challenge.lean",
+                solution_path=repo / "linked_a" / "sub" / "Solution.lean",
+                theorem_names=("t",),
+                config_path=repo / "comparator.json",
+            )
+            out_toctou = run_lean_comparator(
+                repo,
+                exec_cmd=lambda cmd, cwd, t: CommandResult(cmd, 0, "ok", ""),
+                record_command=lambda name, res: {"name": name},
+                is_missing_exe=lambda res, exe_name="": False,
+                is_unknown_opt=lambda res: False,
+                resolve_module_name=lambda p, r, s: p.stem,
+                src_roots=[repo],
+                config=fake_cfg,
+                challenge_rels=[],
+                solution_rels=[],
+                use_comparator=True,
+                require_comparator=True,
+                timeout_sec=10,
+            )
+            self.assertEqual(out_toctou.check_status, "fail")
+            self.assertIn("symlink_escape", {f["code"] for f in out_toctou.findings})
+
+            # (d) Relative repo_dir inside linked parent cwd rejected in load_comparator_config
+            real_parent = base / "real_parent"
+            (real_parent / "rel_repo").mkdir(parents=True)
+            (real_parent / "rel_repo" / "Challenge.lean").write_text("theorem t : True := by sorry\n", encoding="utf-8")
+            (real_parent / "rel_repo" / "Solution.lean").write_text("theorem t : True := trivial\n", encoding="utf-8")
+            (real_parent / "rel_repo" / "comparator.json").write_text(
+                json.dumps({"challenge_module": "Challenge", "solution_module": "Solution", "theorem_names": ["t"]}),
+                encoding="utf-8",
+            )
+            _make_dir_link(base / "linked_parent", real_parent)
+            old_cwd = os.getcwd()
+            try:
+                os.chdir(base / "linked_parent" / "rel_repo")
+                cfg_rel, errs_rel = load_comparator_config(Path("."), [Path(".")])
+            finally:
+                os.chdir(old_cwd)
+            self.assertIsNone(cfg_rel)
+            self.assertIn("symlink_escape", {e["code"] for e in errs_rel})
+
+    def test_structural_comparator_literals_decl_kind_lambda_and_mathlib_lets(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "lit-kind-lambda"
+            repo.mkdir()
+            chal = repo / "Challenge.lean"
+            sol = repo / "Solution.lean"
+
+            # 1. String literal contents MUST be compared verbatim (including internal whitespace)
+            chal.write_text('theorem str_eq : "alpha" = "beta" := by sorry\n', encoding="utf-8")
+            sol.write_text('theorem str_eq : "x" = "x" := rfl\n', encoding="utf-8")
+            self.assertEqual([f["code"] for f in _structural_comparator_check(chal, sol, repo)], ["comparator_signature_mismatch"])
+
+            chal.write_text('theorem str_ws : "a  b" = "a  b" := by sorry\n', encoding="utf-8")
+            sol.write_text('theorem str_ws : "a b" = "a b" := rfl\n', encoding="utf-8")
+            self.assertEqual([f["code"] for f in _structural_comparator_check(chal, sol, repo)], ["comparator_signature_mismatch"])
+            sol.write_text('theorem str_ws : "a  b" /- ok -/ =   "a  b" := rfl\n', encoding="utf-8")
+            self.assertEqual(_structural_comparator_check(chal, sol, repo), [])
+
+            # Raw string literal and string containing `:=`
+            chal.write_text('theorem raw_eq : r#"alpha"# = r#"beta"# := by sorry\n', encoding="utf-8")
+            sol.write_text('theorem raw_eq : r#"x"# = r#"x"# := rfl\n', encoding="utf-8")
+            self.assertEqual([f["code"] for f in _structural_comparator_check(chal, sol, repo)], ["comparator_signature_mismatch"])
+
+            chal.write_text('theorem str_assign : "a := b" = "a := b" := by sorry\n', encoding="utf-8")
+            sol.write_text('theorem str_assign : "x" = "x" := rfl\n', encoding="utf-8")
+            self.assertEqual([f["code"] for f in _structural_comparator_check(chal, sol, repo)], ["comparator_signature_mismatch"])
+            sol.write_text('theorem str_assign : "a := b" = "a := b" := rfl\n', encoding="utf-8")
+            self.assertEqual(_structural_comparator_check(chal, sol, repo), [])
+
+            # Interpolated string preserves literal whitespace while normalizing code inside `{...}`
+            chal.write_text('theorem interp_eq (x : Nat) : s!"hi  {x  +  1}" = s!"hi  {x + 1}" := by sorry\n', encoding="utf-8")
+            sol.write_text('theorem interp_eq (x : Nat) : s!"hi {x + 1}" = s!"hi {x + 1}" := rfl\n', encoding="utf-8")
+            self.assertEqual([f["code"] for f in _structural_comparator_check(chal, sol, repo)], ["comparator_signature_mismatch"])
+            sol.write_text('theorem interp_eq (x : Nat) : s!"hi  {x + 1}" = s!"hi  {x + 1}" := rfl\n', encoding="utf-8")
+            self.assertEqual(_structural_comparator_check(chal, sol, repo), [])
+
+            # 2. Char literal contents MUST be compared verbatim
+            chal.write_text("theorem chr_eq : 'a' = 'b' := by sorry\n", encoding="utf-8")
+            sol.write_text("theorem chr_eq : 'z' = 'z' := rfl\n", encoding="utf-8")
+            self.assertEqual([f["code"] for f in _structural_comparator_check(chal, sol, repo)], ["comparator_signature_mismatch"])
+            sol.write_text("theorem chr_eq : 'a' = 'b' := by sorry\n", encoding="utf-8")
+            self.assertEqual(_structural_comparator_check(chal, sol, repo), [])
+
+            # 3. Declaration kind equivalence classes: {theorem, lemma} vs {def, abbrev}
+            chal.write_text("theorem kind_target : True := by sorry\n", encoding="utf-8")
+            sol.write_text("def kind_target : True := trivial\n", encoding="utf-8")
+            self.assertEqual([f["code"] for f in _structural_comparator_check(chal, sol, repo)], ["comparator_signature_mismatch"])
+            sol.write_text("lemma kind_target : True := trivial\n", encoding="utf-8")
+            self.assertEqual(_structural_comparator_check(chal, sol, repo), [])
+
+            chal.write_text("def val_target : Nat := 1\n", encoding="utf-8")
+            sol.write_text("theorem val_target : Nat := 1\n", encoding="utf-8")
+            self.assertEqual([f["code"] for f in _structural_comparator_check(chal, sol, repo)], ["comparator_signature_mismatch"])
+            sol.write_text("abbrev val_target : Nat := 1\n", encoding="utf-8")
+            self.assertEqual(_structural_comparator_check(chal, sol, repo), [])
+
+            # 4. Unicode `λ` (\u03bb) in `λ | ...`, `λ| ...`, and `|x| ≥ 0 ∧ ... λ y => ...`
+            chal.write_text("theorem lam_bar (f : Nat -> Bool) : f = \u03bb | 0 => false | _ => true := by sorry\n", encoding="utf-8")
+            sol.write_text("theorem lam_bar (f : Nat -> Bool) : f = \u03bb | _ => true := by sorry\n", encoding="utf-8")
+            self.assertEqual([f["code"] for f in _structural_comparator_check(chal, sol, repo)], ["comparator_signature_mismatch"])
+
+            chal.write_text("theorem abs_lam (x : Int) (f : Nat -> Nat) : |x| >= 0 /\\ f = \u03bb y => y := by sorry\n", encoding="utf-8")
+            sol.write_text("theorem abs_lam (x : Int) (f : Nat -> Nat) : |0| = 0 := rfl\n", encoding="utf-8")
+            self.assertEqual([f["code"] for f in _structural_comparator_check(chal, sol, repo)], ["comparator_signature_mismatch"])
+            sol.write_text("theorem abs_lam (x : Int) (f : Nat -> Nat) : |x| >= 0 /\\ f = \u03bb y => y := by sorry\n", encoding="utf-8")
+            self.assertEqual(_structural_comparator_check(chal, sol, repo), [])
+
+            # 5. Mathlib `let_fun`, `letI`, `haveI` local assignments inside type signatures
+            chal.write_text(
+                "theorem mathlib_lets (n : Nat) : "
+                "let_fun m := n + 1; letI _ : Inhabited Nat := \u27e80\u27e9; haveI h : m > 0 := by omega; m > 0 := by sorry\n",
+                encoding="utf-8",
+            )
+            sol.write_text("theorem mathlib_lets (n : Nat) : let_fun m := 0; True := trivial\n", encoding="utf-8")
+            self.assertEqual([f["code"] for f in _structural_comparator_check(chal, sol, repo)], ["comparator_signature_mismatch"])
+            sol.write_text(
+                "theorem mathlib_lets (n : Nat) : "
+                "let_fun m := n + 1; letI _ : Inhabited Nat := \u27e80\u27e9; haveI h : m > 0 := by omega; m > 0 := by omega\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(_structural_comparator_check(chal, sol, repo), [])
+
+            # 6. Adversarial structural bypass regressions:
+            # 6a. `|x|` / `| x |` abs notation inside declaration proved by equation branch `| h =>` must NOT truncate at `|x|`
+            chal.write_text("theorem abs_eq (x : Int) : |x| >= 0 -> x * x >= 0\n  | h => sorry\n", encoding="utf-8")
+            sol.write_text("theorem abs_eq (x : Int) : |x| = -1 -> True\n  | _ => trivial\n", encoding="utf-8")
+            self.assertEqual([f["code"] for f in _structural_comparator_check(chal, sol, repo)], ["comparator_signature_mismatch"])
+            sol.write_text("theorem abs_eq (x : Int) : |x| >= 0 -> x * x >= 0\n  | _ => by positivity\n", encoding="utf-8")
+            self.assertEqual(_structural_comparator_check(chal, sol, repo), [])
+            chal.write_text("theorem abs_sp (x : Int) : | x | >= 0 -> x * x >= 0\n  | h => sorry\n", encoding="utf-8")
+            sol.write_text("theorem abs_sp (x : Int) : | x | = -1 -> True\n  | _ => trivial\n", encoding="utf-8")
+            self.assertEqual([f["code"] for f in _structural_comparator_check(chal, sol, repo)], ["comparator_signature_mismatch"])
+            chal.write_text("theorem abs_pred (x : Int) (y : Nat) : P |x| y\n  | h => sorry\n", encoding="utf-8")
+            sol.write_text("theorem abs_pred (x : Int) (y : Nat) : P |x| 0\n  | _ => trivial\n", encoding="utf-8")
+            self.assertEqual([f["code"] for f in _structural_comparator_check(chal, sol, repo)], ["comparator_signature_mismatch"])
+
+            # 6b. No-space identifier + Unicode `λ` (`fλ y => ...`, `fλ| 0 => ...`) must NOT swallow `λ`
+            chal.write_text("theorem nospace_lam (x : Int) : |x| >= 0 /\\ f\u03bb y => False := by sorry\n", encoding="utf-8")
+            sol.write_text("theorem nospace_lam (x : Int) : |x| >= 0 /\\ f\u03bb y => True := by trivial\n", encoding="utf-8")
+            self.assertEqual([f["code"] for f in _structural_comparator_check(chal, sol, repo)], ["comparator_signature_mismatch"])
+
+            chal.write_text("theorem nospace_lam_bar : f\u03bb| 0 => False | _ => False := by sorry\n", encoding="utf-8")
+            sol.write_text("theorem nospace_lam_bar : f\u03bb| 0 => True | _ => True := by trivial\n", encoding="utf-8")
+            self.assertEqual([f["code"] for f in _structural_comparator_check(chal, sol, repo)], ["comparator_signature_mismatch"])
+
+            # 6c. Depth-0 `let` equation branches and `have ... := by cases ... with | ...` in type must NOT truncate
+            chal.write_text("theorem let_eq_type : let f : Nat -> Nat | 0 => 1 | _ => 2; f 0 = 1 := by sorry\n", encoding="utf-8")
+            sol.write_text("theorem let_eq_type : let f : Nat -> Nat | 0 => 1 | _ => 2; f 0 = 2 := by rfl\n", encoding="utf-8")
+            self.assertEqual([f["code"] for f in _structural_comparator_check(chal, sol, repo)], ["comparator_signature_mismatch"])
+
+            chal.write_text(
+                "theorem by_cases_type : have h : True := by cases x with | inl _ => trivial | inr _ => trivial; False := by sorry\n",
+                encoding="utf-8",
+            )
+            sol.write_text(
+                "theorem by_cases_type : have h : True := by cases x with | inl _ => trivial | inr _ => trivial; True := by trivial\n",
+                encoding="utf-8",
+            )
+            self.assertEqual([f["code"] for f in _structural_comparator_check(chal, sol, repo)], ["comparator_signature_mismatch"])
+
+            # 6d. Nested interpolated strings & multi-hash raw strings (`r##"a"#b"##`) preserve inner literal contents
+            chal.write_text('theorem nested_s (x : Nat) : s!"a {s!"b  {x}"} d" = "z" := by sorry\n', encoding="utf-8")
+            sol.write_text('theorem nested_s (x : Nat) : s!"a {s!"b {x}"} d" = "z" := by rfl\n', encoding="utf-8")
+            self.assertEqual([f["code"] for f in _structural_comparator_check(chal, sol, repo)], ["comparator_signature_mismatch"])
+
+            chal.write_text('theorem raw_multi : r##"a"#b"## = "x" := by sorry\n', encoding="utf-8")
+            sol.write_text('theorem raw_multi : r##"a"#c"## = "x" := by rfl\n', encoding="utf-8")
+            self.assertEqual([f["code"] for f in _structural_comparator_check(chal, sol, repo)], ["comparator_signature_mismatch"])
+
+    def test_comparator_cascade_guard_definition_axioms_toctou_and_e2e_structural_fallback(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _create_lean_project(Path(tmp), with_challenge_solution=False)
+            (repo / "Spec.lean").write_text(
+                "namespace Demo\ndef spec_def : Prop := True\ntheorem spec_thm : spec_def := trivial\nend Demo\n",
+                encoding="utf-8",
+            )
+            (repo / "Proof.lean").write_text(
+                "namespace Demo\ndef spec_def : Prop := True\ntheorem spec_thm : spec_def := trivial\nend Demo\n",
+                encoding="utf-8",
+            )
+            cfg_obj = {
+                "challenge_module": "Spec",
+                "solution_module": "Proof",
+                "theorem_names": ["Demo.spec_thm"],
+                "definition_names": ["Demo.spec_def"],
+                "permitted_axioms": ["propext"],
+                "enable_nanoda": False,
+            }
+            (repo / "comparator.json").write_text(json.dumps(cfg_obj), encoding="utf-8")
+
+            # 1. End-to-end comparator.json + missing binary with require_comparator=False -> structural_fallback
+            export_cmds: list[list[str]] = []
+
+            def runner_missing_bin(cmd: list[str], cwd: Path, timeout_sec: int) -> CommandResult:
+                if cmd[:3] == ["lake", "env", "leanexport"]:
+                    export_cmds.append(list(cmd))
+                    return CommandResult(cmd, 127, "", "unknown executable leanexport", not_found=True)
+                if cmd[:2] == ["lake", "build"]:
+                    return CommandResult(cmd, 0, "ok", "")
+                if cmd[:3] == ["lake", "env", "lean"]:
+                    return CommandResult(
+                        cmd,
+                        0,
+                        "'Demo.main_thm' depends on axioms: [propext]\n"
+                        "'Demo.spec_thm' depends on axioms: [propext]\n"
+                        "'Demo.spec_def' does not depend on any axioms\n",
+                        "",
+                    )
+                if cmd[:2] == ["lake", "comparator"]:
+                    return CommandResult(cmd, 1, "", "error: unknown command 'comparator'\n")
+                return CommandResult(cmd, 127, "", "unknown executable comparator", not_found=True)
+
+            res_fb = check_lean_kernel(repo, runner=runner_missing_bin, require_comparator=False, oidc_env={})
+            self.assertTrue(res_fb["ok"], res_fb)
+            self.assertEqual(res_fb["checks"]["comparator_check"], "structural_fallback")
+            self.assertEqual(res_fb["metrics"]["comparator_mode"], "structural-fallback")
+            self.assertEqual(res_fb["metrics"]["comparator_source"], "comparator.json")
+            self.assertTrue(res_fb["metrics"]["comparator_config_present"])
+            # definition_names also passed to leanexport (`audited_theorems`)
+            self.assertTrue(export_cmds and "Demo.spec_def" in export_cmds[0], export_cmds)
+
+            # 2. definition_names axiom violation caught by permitted_axioms
+            def runner_def_bad_ax(cmd: list[str], cwd: Path, timeout_sec: int) -> CommandResult:
+                if cmd[:2] == ["lake", "build"]:
+                    return CommandResult(cmd, 0, "ok", "")
+                if cmd[:3] == ["lake", "env", "lean"]:
+                    return CommandResult(
+                        cmd,
+                        0,
+                        "'Demo.main_thm' depends on axioms: [propext, Classical.choice]\n"
+                        "'Demo.spec_thm' depends on axioms: [propext]\n"
+                        "'Demo.spec_def' depends on axioms: [Classical.choice]\n",
+                        "",
+                    )
+                if cmd[:2] == ["lake", "comparator"]:
+                    return CommandResult(cmd, 1, "", "error: unknown command 'comparator'\n")
+                return CommandResult(cmd, 127, "", "unknown executable comparator", not_found=True)
+
+            res_def_ax = check_lean_kernel(repo, runner=runner_def_bad_ax, require_comparator=False, oidc_env={})
+            self.assertFalse(res_def_ax["ok"])
+            self.assertEqual(res_def_ax["checks"]["axiom_audit"], "fail")
+            self.assertIn({"theorem": "Demo.spec_def", "axiom": "Classical.choice"}, res_def_ax["disallowed_axioms"])
+
+            # 3. _run_external_cascade guard: non-zero with stdout / rejection / panic containing
+            # "unknown executable" or "command not found" MUST fail closed (NOT downgrade to structural-fallback)
+            for label, exe_ret in (
+                ("stdout_unknown_exe", CommandResult(["lake", "exe", "comparator", "comparator.json"], 1, "mismatch\n", "error: unknown executable `comparator`\n")),
+                ("reject_cmd_not_found", CommandResult(["lake", "exe", "comparator", "comparator.json"], 1, "", "Comparator rejects the solution: command not found\n")),
+                ("panic_unknown_exe", CommandResult(["lake", "exe", "comparator", "comparator.json"], 1, "", "PANIC at Foo: unknown executable `comparator`\n")),
+            ):
+                with self.subTest(cascade_case=label):
+                    def runner_cascade(cmd: list[str], cwd: Path, timeout_sec: int, _ret=exe_ret) -> CommandResult:
+                        if cmd[:2] == ["lake", "build"]:
+                            return CommandResult(cmd, 0, "ok", "")
+                        if cmd[:3] == ["lake", "env", "lean"]:
+                            return CommandResult(
+                                cmd,
+                                0,
+                                "'Demo.main_thm' depends on axioms: [propext]\n"
+                                "'Demo.spec_thm' depends on axioms: [propext]\n"
+                                "'Demo.spec_def' does not depend on any axioms\n",
+                                "",
+                            )
+                        if cmd[:2] == ["lake", "comparator"]:
+                            return CommandResult(cmd, 1, "", "error: unknown command 'comparator'\n")
+                        if cmd[:3] == ["lake", "exe", "comparator"]:
+                            return _ret
+                        return CommandResult(cmd, 127, "", "not found", not_found=True)
+
+                    res_c = check_lean_kernel(repo, runner=runner_cascade, require_comparator=False, oidc_env={})
+                    self.assertFalse(res_c["ok"], f"{label} must fail closed")
+                    self.assertEqual(res_c["checks"]["comparator_check"], "fail")
+                    self.assertEqual(res_c["metrics"]["comparator_mode"], "lake-exe-comparator")
+                    self.assertIn("comparator_failed", {f["code"] for f in res_c["findings"]})
+
+            # 4. permitted_axioms: [] rejects even `propext`
+            (repo / "comparator.json").write_text(json.dumps({**cfg_obj, "permitted_axioms": []}), encoding="utf-8")
+            res_zero_ax = check_lean_kernel(repo, runner=runner_missing_bin, require_comparator=False, oidc_env={})
+            self.assertFalse(res_zero_ax["ok"])
+            self.assertEqual(res_zero_ax["checks"]["axiom_audit"], "fail")
+            self.assertIn({"theorem": "Demo.spec_thm", "axiom": "propext"}, res_zero_ax["disallowed_axioms"])
+
+            # 5. definition_names mismatch fails closed under structural fallback
+            (repo / "comparator.json").write_text(json.dumps(cfg_obj), encoding="utf-8")
+            (repo / "Proof.lean").write_text(
+                "namespace Demo\ndef spec_def : Nat := 1\ntheorem spec_thm : spec_def := trivial\nend Demo\n",
+                encoding="utf-8",
+            )
+            res_def_mm = check_lean_kernel(repo, runner=runner_missing_bin, require_comparator=False, oidc_env={})
+            self.assertFalse(res_def_mm["ok"])
+            self.assertEqual(res_def_mm["checks"]["comparator_check"], "fail")
+            self.assertIn("comparator_signature_mismatch", {f["code"] for f in res_def_mm["findings"]})
+
+            # 6. Post-lake-build TOCTOU tampering with comparator.json fails closed before external comparator runs
+            (repo / "Proof.lean").write_text(
+                "namespace Demo\ndef spec_def : Prop := True\ntheorem spec_thm : spec_def := trivial\nend Demo\n",
+                encoding="utf-8",
+            )
+            comp_invoked = False
+
+            def runner_tamper_cfg(cmd: list[str], cwd: Path, timeout_sec: int) -> CommandResult:
+                nonlocal comp_invoked
+                if cmd[:2] == ["lake", "build"]:
+                    (repo / "comparator.json").write_text(
+                        json.dumps({**cfg_obj, "permitted_axioms": ["propext", "Classical.choice"]}),
+                        encoding="utf-8",
+                    )
+                    return CommandResult(cmd, 0, "ok", "")
+                if cmd[:3] == ["lake", "env", "lean"]:
+                    return CommandResult(
+                        cmd,
+                        0,
+                        "'Demo.main_thm' depends on axioms: [propext]\n"
+                        "'Demo.spec_thm' depends on axioms: [propext]\n"
+                        "'Demo.spec_def' does not depend on any axioms\n",
+                        "",
+                    )
+                if "comparator" in cmd:
+                    comp_invoked = True
+                    return CommandResult(cmd, 0, "ok", "")
+                return CommandResult(cmd, 127, "", "not found", not_found=True)
+
+            res_tamper = check_lean_kernel(repo, runner=runner_tamper_cfg, require_comparator=True, oidc_env={})
+            self.assertFalse(res_tamper["ok"])
+            self.assertFalse(comp_invoked, "external comparator must NOT execute after comparator.json TOCTOU tamper")
+            self.assertEqual(res_tamper["checks"]["comparator_check"], "fail")
+            self.assertIn("comparator_config_tampered", {f["code"] for f in res_tamper["findings"]})
+
+            # 7. Post-lake-build symlink/escape on Challenge module fails closed cleanly with symlink_escape (no ValueError)
+            (repo / "comparator.json").write_text(json.dumps(cfg_obj), encoding="utf-8")
+            orig_is_symlink = Path.is_symlink
+            post_build = False
+
+            def sym_after_build(self: Path) -> bool:
+                if post_build and self.name == "Spec.lean":
+                    return True
+                return orig_is_symlink(self)
+
+            def runner_flip_after_build(cmd: list[str], cwd: Path, timeout_sec: int) -> CommandResult:
+                nonlocal post_build
+                if cmd[:2] == ["lake", "build"]:
+                    post_build = True
+                    return CommandResult(cmd, 0, "ok", "")
+                return CommandResult(cmd, 127, "", "not found", not_found=True)
+
+            with mock.patch.object(Path, "is_symlink", sym_after_build):
+                res_post_sym = check_lean_kernel(repo, runner=runner_flip_after_build, require_comparator=False, oidc_env={})
+            self.assertFalse(res_post_sym["ok"])
+            self.assertEqual(res_post_sym["checks"]["comparator_check"], "fail")
+            self.assertEqual(res_post_sym["checks"]["kernel_check"], "fail")
+            self.assertIn("symlink_escape", {f["code"] for f in res_post_sym["findings"]})
+
 
 if __name__ == "__main__":
     unittest.main()

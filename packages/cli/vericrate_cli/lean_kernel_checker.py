@@ -5,7 +5,11 @@ Executes a Fail-Closed machine verification pipeline:
   2. Real `lake build` compilation
   3. Kernel & axiom audit via `lean4checker` and/or `#print axioms` strictly allowing
      ONLY standard Lean 4 axioms (`propext`, `Classical.choice`, `Quot.sound`)
-  4. Comparator integration when both `Challenge.lean` and `Solution.lean` exist
+  4. Comparator integration: Palomar-standard `comparator.json` (strict precedence) or
+     `Challenge.lean`/`Solution.lean` auto-detect, explicit `structural-fallback` isolation,
+     and `--require-comparator` fail-closed (note: Tier 1 `lean_checker.py` only exempts
+     `*Challenge.lean` from `lean_sorry`, so non-`*Challenge.lean` challenge modules declared
+     in `comparator.json` must be sorry-free)
   5. Deterministic Tier 2 JSON verification receipt compatible with GitHub Actions
      OIDC attestation (`actions/attest-build-provenance`).
 """
@@ -45,6 +49,16 @@ from .lean_common import (
     WINDOWS_DRIVE_RE,
     is_variation_selector as _is_variation_selector,
 )
+from .lean_comparator import (
+    CHALLENGE_DECL_SIG_RE,  # Legacy compatibility re-export; active fallback uses scope-aware parser
+    ComparatorConfig,
+    ComparatorOutcome,
+    _has_linked_segment_within,
+    _normalize_sig,
+    _structural_comparator_check as _lean_structural_comparator_check,
+    load_comparator_config,
+    run_lean_comparator,
+)
 from .lean_export_replay import (
     run_command_captured as _run_command_captured,
     run_command_to_file as _run_command_to_file,
@@ -82,10 +96,6 @@ AXIOMS_ENTRY_RE = re.compile(
     r"(does[ \t]+not[ \t]+depend[ \t]+on[ \t]+any[ \t]+axioms)"
     r")[ \t]*$",
     re.MULTILINE,
-)
-
-CHALLENGE_DECL_SIG_RE = re.compile(
-    rf"^\s*(?:@\[[^\]]*\]\s*)*(?:(?:protected|noncomputable)\s+)*(?:theorem|lemma|def)\s+({LEAN_IDENT_PATTERN})(?=$|[\s:({{\[⦃<]|\.\{{)([^:\n]*:[^\n:=]+)"
 )
 
 
@@ -894,6 +904,7 @@ def discover_lean_theorems(
     src_roots: list[Path] | None = None,
     errors: list[dict[str, Any]] | None = None,
     excluded_rel_paths: frozenset[str] = frozenset(),
+    challenge_rel_paths: frozenset[str] = frozenset(),
 ) -> tuple[list[str], list[tuple[str, str]]]:
     """Discover importable Lean modules and public theorem/lemma names across a repository."""
     repo_root = repo_dir.resolve()
@@ -993,7 +1004,7 @@ def discover_lean_theorems(
         safe_raw_by_rel.append((rel_posix, raw))
         if rel.parts == ("lakefile.lean",):
             continue
-        if path.name == "Challenge.lean" or path.name.endswith("Challenge.lean"):
+        if path.name == "Challenge.lean" or path.name.endswith("Challenge.lean") or rel_posix in challenge_rel_paths:
             continue
         candidate_files.append((path, rel_posix, raw))
 
@@ -1325,161 +1336,23 @@ def compute_toolchain_binding(
     return binding, errors
 
 
-def _normalize_sig(sig: str) -> str:
-    return re.sub(r"\s+", " ", sig.strip())
-
-
 def _structural_comparator_check(
     challenge_path: Path,
     solution_path: Path,
     repo_dir: Path,
     *,
     excluded_rel_paths: frozenset[str] = frozenset(),
+    required_decls: tuple[str, ...] | None = None,
 ) -> list[dict[str, Any]]:
     """Fallback deterministic structural signature match between Challenge.lean and Solution.lean."""
-    findings: list[dict[str, Any]] = []
-    resolved_repo = repo_dir.resolve()
-    for label, target_path in (("Challenge", challenge_path), ("Solution", solution_path)):
-        if not _is_within_root(target_path, resolved_repo) or not target_path.is_file():
-            try:
-                rel_name = target_path.relative_to(resolved_repo).as_posix()
-            except ValueError:
-                rel_name = target_path.name
-            findings.append(
-                {
-                    "severity": "error",
-                    "code": "symlink_escape",
-                    "file": rel_name,
-                    "line": 1,
-                    "message": f"{label} file {rel_name!r} resolves outside repository root or is unreadable (fail-closed)",
-                }
-            )
-    if findings:
-        return findings
-
-    lean_files, _, _ = _walk_repo_lean_entries(resolved_repo)
-    safe_raw_by_rel: list[tuple[str, str]] = []
-    for path in lean_files:
-        if not _is_within_root(path, resolved_repo):
-            continue
-        try:
-            if not path.is_file():
-                continue
-            rel_p = path.relative_to(resolved_repo).as_posix()
-            if rel_p in excluded_rel_paths:
-                continue
-            safe_raw_by_rel.append(
-                (
-                    rel_p,
-                    path.read_text(encoding="utf-8-sig", errors="replace"),
-                )
-            )
-        except OSError:
-            continue
-    transitive_m_files = _resolve_transitive_lean_m_files(safe_raw_by_rel)
-    frozen_repo_tokens = _collect_repo_custom_tokens(
-        resolved_repo, raw_by_rel=safe_raw_by_rel, m_files=transitive_m_files
+    return _lean_structural_comparator_check(
+        challenge_path,
+        solution_path,
+        repo_dir,
+        excluded_rel_paths=excluded_rel_paths,
+        required_decls=required_decls,
+        collect_repo_custom_tokens=_collect_repo_custom_tokens,
     )
-
-    raw_by_rel_map = dict(safe_raw_by_rel)
-    chal_rel = challenge_path.relative_to(resolved_repo).as_posix()
-    sol_rel = solution_path.relative_to(resolved_repo).as_posix()
-    chal_raw = raw_by_rel_map.get(chal_rel)
-    if chal_raw is None:
-        chal_raw = challenge_path.read_text(encoding="utf-8-sig", errors="replace")
-    sol_raw = raw_by_rel_map.get(sol_rel)
-    if sol_raw is None:
-        sol_raw = solution_path.read_text(encoding="utf-8-sig", errors="replace")
-
-    def _extract_sigs(cleaned_src: str) -> dict[str, str]:
-        sigs: dict[str, str] = {}
-        for line in cleaned_src.splitlines():
-            m = CHALLENGE_DECL_SIG_RE.match(line)
-            if m:
-                sigs[m.group(1)] = _normalize_sig(m.group(2))
-        return sigs
-
-    chal_has_m = chal_rel in transitive_m_files
-    sol_has_m = sol_rel in transitive_m_files
-    chal_clean = lex_lean_source(
-        chal_raw,
-        strip_strings=True,
-        extra_custom_tokens=frozen_repo_tokens,
-        extra_allow_m=chal_has_m,
-    ).text
-    sol_clean = lex_lean_source(
-        sol_raw,
-        strip_strings=True,
-        extra_custom_tokens=frozen_repo_tokens,
-        extra_allow_m=sol_has_m,
-    ).text
-
-    pairs: list[tuple[dict[str, str], dict[str, str]]] = [
-        (_extract_sigs(chal_clean), _extract_sigs(sol_clean))
-    ]
-    if frozen_repo_tokens:
-        chal_std = lex_lean_source(
-            chal_raw,
-            strip_strings=True,
-            extra_custom_tokens=frozenset(),
-            use_local_custom_tokens=False,
-            extra_allow_m=chal_has_m,
-        ).text
-        sol_std = lex_lean_source(
-            sol_raw,
-            strip_strings=True,
-            extra_custom_tokens=frozenset(),
-            use_local_custom_tokens=False,
-            extra_allow_m=sol_has_m,
-        ).text
-        if chal_std != chal_clean or sol_std != sol_clean:
-            pairs.append((_extract_sigs(chal_std), _extract_sigs(sol_std)))
-
-    if not any(chal_sigs for chal_sigs, _ in pairs):
-        findings.append(
-            {
-                "severity": "error",
-                "code": "comparator_no_challenge_declarations",
-                "file": chal_rel,
-                "line": 1,
-                "message": (
-                    f"Could not extract any Challenge declaration signatures from {chal_rel} "
-                    "for structural comparator fallback (fail-closed)"
-                ),
-            }
-        )
-        return findings
-
-    reported_mismatch_names: set[str] = set()
-    for chal_sigs, sol_sigs in pairs:
-        for name, expected_sig in chal_sigs.items():
-            if name in reported_mismatch_names:
-                continue
-            if name not in sol_sigs:
-                reported_mismatch_names.add(name)
-                findings.append(
-                    {
-                        "severity": "error",
-                        "code": "comparator_signature_mismatch",
-                        "file": sol_rel,
-                        "line": 1,
-                        "message": f"Challenge declaration {name!r} is missing from {sol_rel}",
-                    }
-                )
-            elif sol_sigs[name] != expected_sig:
-                reported_mismatch_names.add(name)
-                findings.append(
-                    {
-                        "severity": "error",
-                        "code": "comparator_signature_mismatch",
-                        "file": sol_rel,
-                        "line": 1,
-                        "message": (
-                            f"Declaration {name!r} signature in {sol_rel} does not match Challenge specification"
-                        ),
-                    }
-                )
-    return findings
 
 
 def _build_oidc_attestation(
@@ -1557,6 +1430,7 @@ def check_lean_kernel(
     lean4checker_fresh: str = "auto",
     allow_meta_scripts: bool = False,
     use_comparator: bool = True,
+    require_comparator: bool = False,
     timeout_sec: int = 600,
     commit_sha: str | None = None,
     oidc_env: dict[str, str] | None = None,
@@ -1599,6 +1473,9 @@ def check_lean_kernel(
         "oidc_attested": False,
     }
     comparator_mode = "not_applicable"
+    comparator_config_present = bool(repo_dir.is_dir() and os.path.lexists(repo_dir / "comparator.json"))
+    comparator_source: str | None = None
+    comparator_theorems: list[str] = []
     lean4checker_mode = "not_run"
     transitive_fresh_replay = False
     export_axioms_list: list[str] = []
@@ -1645,6 +1522,10 @@ def check_lean_kernel(
         metrics["export_extra_standard_axioms"] = list(export_extra_standard_axioms)
         metrics["export_axiom_dual_verified"] = bool(export_axiom_dual_verified)
         metrics["comparator_mode"] = comparator_mode
+        metrics["require_comparator"] = bool(require_comparator)
+        metrics["comparator_config_present"] = bool(comparator_config_present)
+        metrics["comparator_source"] = comparator_source
+        metrics["comparator_theorems"] = list(comparator_theorems)
         metrics["src_dirs"] = src_dir_rels
         metrics["audited_modules"] = list(audited_modules)
         metrics["toolchain_sha256"] = toolchain_sha256
@@ -1694,6 +1575,19 @@ def check_lean_kernel(
                 "file": ".",
                 "line": 1,
                 "message": "`--lean4checker-fresh always` cannot be combined with `--skip-lean4checker` (fail-closed)",
+            }
+        )
+        return _finalize(False)
+
+    if require_comparator and not use_comparator:
+        checks["comparator_check"] = "fail"
+        findings.append(
+            {
+                "severity": "error",
+                "code": "comparator_required_incompatible",
+                "file": ".",
+                "line": 1,
+                "message": "`--require-comparator` cannot be combined with `--skip-comparator` (fail-closed)",
             }
         )
         return _finalize(False)
@@ -1788,6 +1682,23 @@ def check_lean_kernel(
             findings.extend(lib_tgt_errors)
             return _finalize(False)
 
+    # Pre-flight `comparator.json` validation BEFORE `lake build` when comparator is enabled
+    comp_config: ComparatorConfig | None = None
+    if use_comparator:
+        comp_config, comp_cfg_errors = load_comparator_config(
+            repo_dir, src_roots, allowed_axioms=ALLOWED_STANDARD_AXIOMS
+        )
+        if comp_cfg_errors:
+            comparator_config_present = True
+            comparator_source = "comparator.json"
+            checks["comparator_check"] = "fail"
+            findings.extend(comp_cfg_errors)
+            return _finalize(False)
+        if comp_config is not None:
+            comparator_config_present = True
+            comparator_source = "comparator.json"
+            comparator_theorems = list(comp_config.theorem_names)
+
     # 2. Real `lake build`
     build_cmd = ["lake", "build", *validated_build_targets]
     build_res = exec_cmd(build_cmd, repo_dir, timeout_sec)
@@ -1834,14 +1745,44 @@ def check_lean_kernel(
 
     checks["lake_build"] = "pass"
 
+    # Post-`lake build` TOCTOU guard BEFORE resolving comparator paths relative to repo_dir
+    if comp_config is not None:
+        comp_guard_paths = [
+            p
+            for p in (comp_config.config_path, comp_config.challenge_path, comp_config.solution_path)
+            if p is not None
+        ]
+        if any(_has_linked_segment_within(p, repo_dir) or not _is_within_root(p, repo_dir) for p in comp_guard_paths):
+            checks["comparator_check"] = "fail"
+            checks["kernel_check"] = "fail"
+            findings.append(
+                {
+                    "severity": "error",
+                    "code": "symlink_escape",
+                    "file": "comparator.json",
+                    "line": 1,
+                    "message": (
+                        "comparator.json or module target became a symlink/junction or escaped "
+                        "repository root after lake build (fail-closed)"
+                    ),
+                }
+            )
+            return _finalize(False)
+
     # Discover & validate importable modules and target theorems BEFORE running lean4checker / #print axioms
     isolated_script_rels = frozenset(static_metrics.get("isolated_meta_scripts") or ())
+    comp_challenge_rels = (
+        frozenset({comp_config.challenge_path.resolve(strict=False).relative_to(repo_dir).as_posix()})
+        if comp_config is not None
+        else frozenset()
+    )
     discovery_errors: list[dict[str, Any]] = []
     modules, discovered = discover_lean_theorems(
         repo_dir,
         src_roots=src_roots,
         errors=discovery_errors,
         excluded_rel_paths=isolated_script_rels,
+        challenge_rel_paths=comp_challenge_rels,
     )
     if discovery_errors:
         findings.extend(discovery_errors)
@@ -1880,6 +1821,16 @@ def check_lean_kernel(
     else:
         theorems_to_audit = list(dict.fromkeys(full_name for _, full_name in discovered))
         modules_to_import = list(dict.fromkeys(mod for mod, _ in discovered))
+
+    if comp_config is not None:
+        if comp_config.solution_module not in modules:
+            modules.append(comp_config.solution_module)
+        if comp_config.solution_module not in modules_to_import:
+            modules_to_import.append(comp_config.solution_module)
+        for comp_decl in (*comp_config.theorem_names, *comp_config.definition_names):
+            norm_ct = _normalize_theorem_name(comp_decl)
+            if norm_ct and norm_ct not in theorems_to_audit:
+                theorems_to_audit.append(norm_ct)
 
     invalid_modules = list(
         dict.fromkeys(
@@ -1985,9 +1936,23 @@ def check_lean_kernel(
                     }
                 )
             else:
+                comp_permitted_set = frozenset(comp_config.permitted_axioms) if comp_config is not None else ALLOWED_STANDARD_AXIOMS
+                comp_thm_norm_set = (
+                    frozenset(
+                        _normalize_theorem_name(t)
+                        for t in (*comp_config.theorem_names, *comp_config.definition_names)
+                    )
+                    if comp_config is not None
+                    else frozenset()
+                )
                 for thm_name, used_axioms in axioms_by_theorem.items():
+                    allowed_for_thm = (
+                        comp_permitted_set
+                        if (comp_config is not None and _normalize_theorem_name(thm_name) in comp_thm_norm_set)
+                        else ALLOWED_STANDARD_AXIOMS
+                    )
                     for ax in used_axioms:
-                        if ax not in ALLOWED_STANDARD_AXIOMS:
+                        if ax not in allowed_for_thm:
                             disallowed_axioms.append({"theorem": thm_name, "axiom": ax})
                             findings.append(
                                 {
@@ -1997,7 +1962,7 @@ def check_lean_kernel(
                                     "line": 1,
                                     "message": (
                                         f"Theorem {thm_name!r} depends on non-standard axiom {ax!r}; "
-                                        f"allowed axioms: {sorted(ALLOWED_STANDARD_AXIOMS)}"
+                                        f"allowed axioms: {sorted(allowed_for_thm)}"
                                     ),
                                 }
                             )
@@ -2085,118 +2050,47 @@ def check_lean_kernel(
             }
         )
 
-    # 4. Comparator check when Challenge.lean and Solution.lean both exist
+    # 4. Comparator check (`comparator.json` takes strict precedence over Challenge.lean/Solution.lean auto-detect)
     challenge_rels = list(static_metrics.get("challenge_files") or [])
     solution_rels = list(static_metrics.get("solution_files") or [])
-    if use_comparator and challenge_rels and solution_rels:
-        if len(challenge_rels) > 1 or len(solution_rels) > 1:
-            checks["comparator_check"] = "fail"
-            comparator_mode = "ambiguous"
-            findings.append(
-                {
-                    "severity": "error",
-                    "code": "ambiguous_comparator_files",
-                    "file": challenge_rels[0] if len(challenge_rels) > 1 else solution_rels[0],
-                    "line": 1,
-                    "message": (
-                        f"Multiple Challenge/Solution files detected "
-                        f"(challenges={challenge_rels}, solutions={solution_rels}); "
-                        "refusing to compare only the first pair (fail-closed)"
-                    ),
-                }
-            )
-        else:
-            chal_path = repo_dir / challenge_rels[0]
-            sol_path = repo_dir / solution_rels[0]
-
-            if not _is_within_root(chal_path, repo_dir) or not _is_within_root(sol_path, repo_dir):
-                checks["comparator_check"] = "fail"
-                findings.append(
-                    {
-                        "severity": "error",
-                        "code": "symlink_escape",
-                        "file": challenge_rels[0] if not _is_within_root(chal_path, repo_dir) else solution_rels[0],
-                        "line": 1,
-                        "message": "Challenge or Solution file resolves outside repository root (fail-closed)",
-                    }
-                )
-            else:
-                chal_mod = _module_name_for_lean_file(chal_path, repo_dir, src_roots=src_roots)
-                sol_mod = _module_name_for_lean_file(sol_path, repo_dir, src_roots=src_roots)
-
-                if chal_mod is None or sol_mod is None:
-                    checks["comparator_check"] = "fail"
-                    bad_rel = challenge_rels[0] if chal_mod is None else solution_rels[0]
-                    findings.append(
-                        {
-                            "severity": "error",
-                            "code": "invalid_module_name",
-                            "file": bad_rel,
-                            "line": 1,
-                            "message": (
-                                f"Invalid Lean module identifier derived for {bad_rel!r}; "
-                                "refusing to invoke comparator (fail-closed)"
-                            ),
-                        }
-                    )
-                else:
-                    comp_res = exec_cmd(["lake", "exe", "comparator", chal_mod, sol_mod], repo_dir, timeout_sec)
-                    if _is_missing_lake_executable(comp_res, exe_name="comparator"):
-                        comp_fallback = exec_cmd(["comparator", chal_mod, sol_mod], repo_dir, timeout_sec)
-                        if not _is_missing_lake_executable(comp_fallback, exe_name="comparator"):
-                            comp_res = comp_fallback
-                            commands.append(_record_command("comparator", comp_res))
-                            comparator_mode = "path-comparator"
-                        else:
-                            comparator_mode = "structural-fallback"
-                            sig_findings = _structural_comparator_check(
-                                chal_path,
-                                sol_path,
-                                repo_dir,
-                                excluded_rel_paths=isolated_script_rels,
-                            )
-                            findings.extend(sig_findings)
-                            if sig_findings:
-                                checks["comparator_check"] = "fail"
-                            else:
-                                checks["comparator_check"] = "pass"
-                                findings.append(
-                                    {
-                                        "severity": "warning",
-                                        "code": "comparator_unavailable",
-                                        "file": challenge_rels[0],
-                                        "line": 1,
-                                        "message": (
-                                            "External Lean comparator binary not installed; verified theorem signatures structurally"
-                                        ),
-                                    }
-                                )
-                    else:
-                        commands.append(_record_command("comparator", comp_res))
-                        comparator_mode = "lake-exe-comparator"
-
-                    if comparator_mode in ("lake-exe-comparator", "path-comparator"):
-                        if comp_res.returncode == 0 and not comp_res.timed_out:
-                            checks["comparator_check"] = "pass"
-                        else:
-                            checks["comparator_check"] = "fail"
-                            findings.append(
-                                {
-                                    "severity": "error",
-                                    "code": "comparator_failed",
-                                    "file": solution_rels[0],
-                                    "line": 1,
-                                    "message": f"Comparator rejected Challenge/Solution equivalence (exit code {comp_res.returncode})",
-                                }
-                            )
+    comp_outcome = run_lean_comparator(
+        repo_dir,
+        exec_cmd=exec_cmd,
+        record_command=_record_command,
+        is_missing_exe=_is_missing_lake_executable,
+        is_unknown_opt=_is_unknown_option_error,
+        resolve_module_name=lambda p, r, s: _module_name_for_lean_file(p, r, src_roots=s),
+        src_roots=src_roots,
+        config=comp_config,
+        challenge_rels=challenge_rels,
+        solution_rels=solution_rels,
+        use_comparator=use_comparator,
+        require_comparator=require_comparator,
+        timeout_sec=timeout_sec,
+        excluded_rel_paths=isolated_script_rels,
+        collect_repo_custom_tokens=_collect_repo_custom_tokens,
+    )
+    checks["comparator_check"] = comp_outcome.check_status
+    comparator_mode = comp_outcome.mode
+    if comp_outcome.source is not None:
+        comparator_source = comp_outcome.source
+    if comp_outcome.theorems:
+        comparator_theorems = list(comp_outcome.theorems)
+    commands.extend(comp_outcome.commands)
+    findings.extend(comp_outcome.findings)
 
     has_error = any(f["severity"] == "error" for f in findings)
+    comparator_ok = (
+        checks["comparator_check"] == "pass"
+        if require_comparator
+        else checks["comparator_check"] in ("pass", "structural_fallback", "not_applicable")
+    )
     kernel_verified = (
         checks["lake_build"] == "pass"
         and not lean4checker_failed
         and (lean4checker_passed or not require_lean4checker)
         and axiom_audit_ok
-        and checks["comparator_check"] in ("pass", "not_applicable")
+        and comparator_ok
         and not has_error
     )
     checks["kernel_check"] = "pass" if kernel_verified else "fail"

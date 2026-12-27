@@ -182,6 +182,30 @@
           "type": "string",
           "maxLength": 80
         },
+        "toolchain_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "Canonical SHA-256 hex digest binding lean-toolchain, lakefile.*, and lake-manifest.json."
+        },
+        "bound_receipt_digest_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "Upstream Tier 2 attestation.bound_receipt_digest_sha256 binding the kernel receipt payload with toolchain_sha256 and lean4checker_mode (never a digest of the registry record itself)."
+        },
+        "signer_workflow": {
+          "type": "string",
+          "minLength": 25,
+          "maxLength": 260,
+          "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}/\\.github/workflows/[A-Za-z0-9][A-Za-z0-9._-]{0,127}\\.ya?ml$",
+          "description": "GitHub Actions signer workflow identity (<owner>/<repo>/.github/workflows/<file>.yml) for independent third-party `gh attestation verify` re-verification."
+        },
+        "attestation_url": {
+          "type": "string",
+          "format": "uri",
+          "maxLength": 240,
+          "pattern": "^https://github\\.com/[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}/attestations/[1-9][0-9]{0,19}$",
+          "description": "Canonical GitHub Actions OIDC attestation URL (https://github.com/<owner>/<repo>/attestations/<id>) for trustless third-party verification."
+        },
         "checks": {
           "type": "object",
           "additionalProperties": false,

@@ -23,6 +23,7 @@ from .hashing import compute_bundle_sha256
 from .installer import _guard_managed_path, _is_link_or_junction, _safe_remove_path
 from .pack_checker import check_pack
 from .registry_record import (
+    OIDC_ANCHOR_FIELDS,
     _is_path_component_linked,
     _is_registry_path_linked,
     build_install_snippets,
@@ -709,6 +710,20 @@ def build_catalog(
                     }
                 )
                 continue
+            ver_manifest = manifest.get("verification")
+            if isinstance(ver_manifest, dict):
+                forged_anchors = [k for k in OIDC_ANCHOR_FIELDS if k in ver_manifest]
+                if forged_anchors:
+                    errors.append(
+                        {
+                            "pack": pack_dir.name,
+                            "error": (
+                                f"OIDC attestation anchor field(s) {forged_anchors} are disallowed "
+                                "on /library packs (fail-closed)"
+                            ),
+                        }
+                    )
+                    continue
             item_id = manifest.get("id")
             if not isinstance(item_id, str) or item_id != pack_dir.name:
                 errors.append(
@@ -834,6 +849,16 @@ def build_catalog(
             "external_refs": item.get("external_refs"),
             "badge_url": f"{base_url}/badge/{slug}.svg",
         }
+        ver_obj = item.get("verification") or {}
+        if item["kind"] == "registry":
+            for anchor_key in OIDC_ANCHOR_FIELDS:
+                anchor_val = ver_obj.get(anchor_key)
+                if isinstance(anchor_val, str) and anchor_val:
+                    receipt[anchor_key] = anchor_val
+        elif any(anchor_key in ver_obj for anchor_key in OIDC_ANCHOR_FIELDS):
+            raise ValueError(
+                f"Refusing to emit receipt for pack {slug!r} carrying disallowed OIDC anchor field(s)"
+            )
         _write_text_guarded(
             receipts_dir / f"{slug}.json",
             json.dumps(receipt, indent=2, ensure_ascii=False) + "\n",

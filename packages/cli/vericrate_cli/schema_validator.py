@@ -60,6 +60,48 @@ def _check_format(value: str, fmt: str) -> bool:
     return True
 
 
+def _normalize_schema_pattern(pattern: str) -> str:
+    """Convert unescaped `$` anchors outside `[...]` classes to `\\Z` (ECMA-262 JSON Schema semantics)."""
+    out: list[str] = []
+    in_class = False
+    class_pos = 0  # 0: right after `[`, 1: right after `[^`, 2: inside class body
+    i = 0
+    n = len(pattern)
+    while i < n:
+        ch = pattern[i]
+        if ch == "\\" and i + 1 < n:
+            out.append(pattern[i : i + 2])
+            i += 2
+            if in_class:
+                class_pos = 2
+            continue
+        if in_class:
+            out.append(ch)
+            if ch == "^" and class_pos == 0:
+                class_pos = 1
+            elif ch == "]" and class_pos in (0, 1):
+                class_pos = 2
+            elif ch == "]":
+                in_class = False
+            else:
+                class_pos = 2
+            i += 1
+            continue
+        if ch == "[":
+            in_class = True
+            class_pos = 0
+            out.append(ch)
+            i += 1
+            continue
+        if ch == "$":
+            out.append(r"\Z")
+            i += 1
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
 def validate_against_schema(
     instance: Any,
     schema: dict[str, Any],
@@ -92,7 +134,7 @@ def validate_against_schema(
             errors.append(
                 f"{path}: length {len(instance)} > maxLength {schema['maxLength']}"
             )
-        if "pattern" in schema and re.search(schema["pattern"], instance) is None:
+        if "pattern" in schema and re.search(_normalize_schema_pattern(schema["pattern"]), instance) is None:
             errors.append(
                 f"{path}: value {instance!r} does not match pattern {schema['pattern']!r}"
             )

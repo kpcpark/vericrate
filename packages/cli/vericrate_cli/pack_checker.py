@@ -18,6 +18,7 @@ from urllib.parse import urlparse
 
 from . import ENGINE_VERSION
 from .hashing import IGNORED_DIRS, _is_link_or_junction, compute_bundle_sha256
+from .registry_record import OIDC_ANCHOR_FIELDS
 from .schema_validator import validate_verified_item
 from .yaml_lite import parse_yaml_lite
 
@@ -2042,6 +2043,33 @@ def check_pack(
                 "message": "Tier 0 Safety Gate requires permissions.secrets_access == false",
             }
         )
+
+    # 3b. Enforce kind == 'pack' and block forged Tier 2 Lean 4 OIDC anchor fields on /library packs (fail-closed)
+    if manifest.get("kind") != "pack":
+        findings.append(
+            {
+                "severity": "error",
+                "code": "invalid_pack_kind",
+                "file": manifest_path.name,
+                "line": 1,
+                "message": f"Tier 0 Safety Gate requires kind == 'pack' on /library packs, got {manifest.get('kind')!r} (fail-closed)",
+            }
+        )
+    verification_obj = manifest.get("verification") if isinstance(manifest.get("verification"), dict) else {}
+    for anchor_key in OIDC_ANCHOR_FIELDS:
+        if anchor_key in verification_obj:
+            findings.append(
+                {
+                    "severity": "error",
+                    "code": "pack_oidc_anchor_disallowed",
+                    "file": manifest_path.name,
+                    "line": 1,
+                    "message": (
+                        f"OIDC attestation anchor field verification.{anchor_key!r} is restricted "
+                        "to /registry Tier 2 Lean 4 specs and disallowed on /library packs (fail-closed)"
+                    ),
+                }
+            )
 
     # 4. Entrypoint, payload.files path-traversal check & SKILL.md presence
     def _is_unsafe_rel_path(rel_val: str) -> bool:

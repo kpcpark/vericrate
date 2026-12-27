@@ -56,6 +56,22 @@ ERR_INVALID_REPOSITORY_URL = "invalid_repository_url"
 ERR_INVALID_COMMIT_SHA = "invalid_repository_commit_sha"
 ERR_RECORD_SHA256_MISMATCH = "record_sha256_mismatch"
 ERR_RECORD_ALREADY_EXISTS = "registry_record_already_exists"
+ERR_INVALID_OIDC_ANCHOR = "invalid_oidc_anchor"
+
+OIDC_ANCHOR_FIELDS: tuple[str, ...] = (
+    "toolchain_sha256",
+    "bound_receipt_digest_sha256",
+    "signer_workflow",
+    "attestation_url",
+)
+_HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+_ZERO_SHA256 = "0" * 64
+_OIDC_SIGNER_WORKFLOW_RE = re.compile(
+    r"^([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))/([A-Za-z0-9][A-Za-z0-9_.-]{0,99})/\.github/workflows/[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.ya?ml$"
+)
+_OIDC_ATTESTATION_URL_RE = re.compile(
+    r"^https://github\.com/([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))/([A-Za-z0-9][A-Za-z0-9_.-]{0,99})/attestations/[1-9][0-9]{0,19}$"
+)
 
 _WIN_LINK_REPARSE_TAGS = frozenset(
     t for t in (getattr(stat, "IO_REPARSE_TAG_SYMLINK", 0), getattr(stat, "IO_REPARSE_TAG_MOUNT_POINT", 0)) if t
@@ -239,6 +255,142 @@ def normalize_registry_repository_url(url: Any) -> str:
     return f"https://{canonical_netloc}/{'/'.join(segments)}"
 
 
+def _is_valid_gh_owner(owner: str) -> bool:
+    return bool(owner) and not owner.endswith("-") and "--" not in owner
+
+
+def _extract_github_owner_repo(normalized_repo_url: str | None) -> str | None:
+    if not normalized_repo_url:
+        return None
+    parsed = urlparse(normalized_repo_url)
+    if parsed.scheme != "https" or (parsed.hostname or "").lower() != "github.com" or parsed.port not in (None, 443):
+        return None
+    parts = parsed.path.strip("/").split("/")
+    if len(parts) != 2 or not parts[0] or not parts[1]:
+        return None
+    return f"{parts[0]}/{parts[1]}"
+
+
+def _validate_oidc_anchors(
+    record: dict[str, Any],
+    repo_base_url: str | None,
+    add_finding: Callable[[str, str], None],
+) -> None:
+    ver = record.get("verification")
+    if not isinstance(ver, dict):
+        return
+
+    declared_bundle_sha = record.get("bundle_sha256")
+    for sha_key in ("toolchain_sha256", "bound_receipt_digest_sha256"):
+        if sha_key in ver:
+            val = ver[sha_key]
+            if not isinstance(val, str) or "\n" in val or "\r" in val or not _HEX64_RE.fullmatch(val):
+                add_finding(
+                    ERR_INVALID_OIDC_ANCHOR,
+                    f"verification.{sha_key} must be a 64-character lowercase hex SHA-256 string, got {val!r}",
+                )
+            elif val == _ZERO_SHA256:
+                add_finding(
+                    ERR_INVALID_OIDC_ANCHOR,
+                    f"verification.{sha_key} must not be the all-zero SHA-256 placeholder",
+                )
+            elif sha_key == "bound_receipt_digest_sha256" and isinstance(declared_bundle_sha, str) and val == declared_bundle_sha:
+                add_finding(
+                    ERR_INVALID_OIDC_ANCHOR,
+                    "verification.bound_receipt_digest_sha256 must be the upstream Tier 2 attestation digest and must not equal bundle_sha256",
+                )
+
+    sw_owner_repo: str | None = None
+    if "signer_workflow" in ver:
+        sw = ver["signer_workflow"]
+        m_sw = (
+            _OIDC_SIGNER_WORKFLOW_RE.fullmatch(sw)
+            if isinstance(sw, str) and 25 <= len(sw) <= 260 and "\n" not in sw and "\r" not in sw and ".." not in sw
+            else None
+        )
+        if m_sw is None or not _is_valid_gh_owner(m_sw.group(1)):
+            add_finding(
+                ERR_INVALID_OIDC_ANCHOR,
+                f"verification.signer_workflow is malformed or contains disallowed owner/traversal pattern: {sw!r}",
+            )
+        else:
+            sw_owner_repo = f"{m_sw.group(1)}/{m_sw.group(2)}"
+
+    att_owner_repo: str | None = None
+    if "attestation_url" in ver:
+        att_url = ver["attestation_url"]
+        m_att = (
+            _OIDC_ATTESTATION_URL_RE.fullmatch(att_url)
+            if isinstance(att_url, str) and len(att_url) <= 240 and "\n" not in att_url and "\r" not in att_url and ".." not in att_url
+            else None
+        )
+        if m_att is None or not _is_valid_gh_owner(m_att.group(1)):
+            add_finding(
+                ERR_INVALID_OIDC_ANCHOR,
+                f"verification.attestation_url is malformed or contains disallowed owner/traversal pattern: {att_url!r}",
+            )
+        else:
+            att_owner_repo = f"{m_att.group(1)}/{m_att.group(2)}"
+
+    checks = ver.get("checks")
+    oidc_attested = isinstance(checks, dict) and checks.get("oidc_attested") is True
+    has_oidc_url_or_wf = ("attestation_url" in ver) or ("signer_workflow" in ver)
+    has_bound_digest = "bound_receipt_digest_sha256" in ver
+
+    if has_oidc_url_or_wf or has_bound_digest:
+        tier_reached = ver.get("tier_reached")
+        if not (isinstance(tier_reached, int) and not isinstance(tier_reached, bool) and tier_reached >= 2):
+            add_finding(
+                ERR_INVALID_OIDC_ANCHOR,
+                f"Tier 2 OIDC/receipt anchor fields require verification.tier_reached >= 2, got {tier_reached!r}",
+            )
+        if not (isinstance(checks, dict) and checks.get("kernel_check") == "pass"):
+            add_finding(
+                ERR_INVALID_OIDC_ANCHOR,
+                "Tier 2 OIDC/receipt anchor fields require verification.checks.kernel_check == 'pass'",
+            )
+        if has_bound_digest and "toolchain_sha256" not in ver and not has_oidc_url_or_wf:
+            add_finding(
+                ERR_INVALID_OIDC_ANCHOR,
+                "verification.bound_receipt_digest_sha256 requires verification.toolchain_sha256",
+            )
+
+    if has_oidc_url_or_wf:
+        if not oidc_attested:
+            add_finding(
+                ERR_INVALID_OIDC_ANCHOR,
+                "verification.attestation_url and verification.signer_workflow require verification.checks.oidc_attested = true",
+            )
+        missing_anchors = [k for k in OIDC_ANCHOR_FIELDS if k not in ver]
+        if missing_anchors:
+            add_finding(
+                ERR_INVALID_OIDC_ANCHOR,
+                f"OIDC attestation anchor requires complete 4-tuple {list(OIDC_ANCHOR_FIELDS)}; missing: {missing_anchors}",
+            )
+        repo_owner_repo = _extract_github_owner_repo(repo_base_url)
+        if repo_base_url is not None and repo_owner_repo is None:
+            add_finding(
+                ERR_INVALID_OIDC_ANCHOR,
+                f"GitHub OIDC anchors require a https://github.com/<owner>/<repo> repository.url, got {repo_base_url!r}",
+            )
+        if sw_owner_repo is not None and att_owner_repo is not None and sw_owner_repo.lower() != att_owner_repo.lower():
+            add_finding(
+                ERR_INVALID_OIDC_ANCHOR,
+                f"verification.signer_workflow repo ({sw_owner_repo!r}) does not match verification.attestation_url repo ({att_owner_repo!r})",
+            )
+        if repo_owner_repo is not None:
+            if sw_owner_repo is not None and sw_owner_repo.lower() != repo_owner_repo.lower():
+                add_finding(
+                    ERR_INVALID_OIDC_ANCHOR,
+                    f"verification.signer_workflow repo ({sw_owner_repo!r}) does not match repository.url ({repo_owner_repo!r})",
+                )
+            if att_owner_repo is not None and att_owner_repo.lower() != repo_owner_repo.lower():
+                add_finding(
+                    ERR_INVALID_OIDC_ANCHOR,
+                    f"verification.attestation_url repo ({att_owner_repo!r}) does not match repository.url ({repo_owner_repo!r})",
+                )
+
+
 def validate_registry_record_integrity(
     record: Any,
     *,
@@ -332,12 +484,13 @@ def validate_registry_record_integrity(
         _add(ERR_GATED_DISALLOWED, "Registry records must declare payload.gated = false")
 
     repo = record.get("repository")
+    repo_base_url: str | None = None
     if not isinstance(repo, dict):
         _add(ERR_INVALID_REPOSITORY_URL, "Registry record is missing required 'repository' object with https:// url and 40-hex commit_sha")
         _add(ERR_INVALID_COMMIT_SHA, "Registry record is missing required 40-hex repository.commit_sha")
     else:
         try:
-            normalize_registry_repository_url(repo.get("url"))
+            repo_base_url = normalize_registry_repository_url(repo.get("url"))
         except ValueError as exc:
             _add(ERR_INVALID_REPOSITORY_URL, str(exc))
         commit_sha = repo.get("commit_sha")
@@ -350,6 +503,8 @@ def validate_registry_record_integrity(
                 ERR_INVALID_COMMIT_SHA,
                 f"Invalid repository.commit_sha {commit_sha!r}: must be a non-zero 40-character lowercase hex string",
             )
+
+    _validate_oidc_anchors(record, repo_base_url, _add)
 
     if check_hash and ser_err is None:
         declared_sha = record.get("bundle_sha256")

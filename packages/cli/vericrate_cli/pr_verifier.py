@@ -18,9 +18,17 @@ from pathlib import Path
 from typing import Any
 
 from . import ENGINE_VERSION
-from .hashing import compute_record_sha256
+from .hashing import _is_link_or_junction
 from .pack_checker import check_pack
-from .schema_validator import validate_verified_item
+from .registry_record import (
+    ERR_INVALID_RECORD,
+    ERR_JSON_PARSE,
+    ERR_RECORD_SHA256_MISMATCH,
+    ERR_SCHEMA_VIOLATION,
+    ERR_SYMLINK_REJECTED,
+    load_registry_record_json,
+    validate_registry_record_integrity,
+)
 
 
 def _escape_md(val: Any) -> str:
@@ -76,21 +84,25 @@ def classify_changed_submissions(
         parts = norm.split("/")
         if len(parts) >= 2 and parts[0] == "packs":
             slug = parts[1]
-            if (repo_root / "packs" / slug).is_dir():
+            packs_dir = repo_root / "packs"
+            pack_cand = packs_dir / slug
+            if _is_link_or_junction(packs_dir) or pack_cand.is_dir() or _is_link_or_junction(pack_cand):
                 pack_slugs.add(slug)
-        elif len(parts) == 2 and parts[0] == "registry" and parts[1].endswith(".json"):
+        elif len(parts) >= 2 and parts[0] == "registry" and parts[1].endswith(".json"):
             slug = parts[1][:-5]
-            if (repo_root / "registry" / parts[1]).is_file():
+            reg_dir = repo_root / "registry"
+            reg_cand = reg_dir / parts[1]
+            if _is_link_or_junction(reg_dir) or reg_cand.exists() or _is_link_or_junction(reg_cand):
                 registry_slugs.add(slug)
 
     if schema_changed:
         packs_dir = repo_root / "packs"
-        if packs_dir.is_dir():
+        if packs_dir.is_dir() and not _is_link_or_junction(packs_dir):
             for p in packs_dir.iterdir():
                 if p.is_dir():
                     pack_slugs.add(p.name)
         reg_dir = repo_root / "registry"
-        if reg_dir.is_dir():
+        if reg_dir.is_dir() and not _is_link_or_junction(reg_dir):
             for f in reg_dir.glob("*.json"):
                 registry_slugs.add(f.stem)
 
@@ -105,10 +117,12 @@ def _build_global_uniqueness_index(
     hash_locations: dict[str, list[str]] = {}
 
     packs_dir = repo_root / "packs"
-    if packs_dir.is_dir():
+    if packs_dir.is_dir() and not _is_link_or_junction(packs_dir):
         for pack_dir in sorted(p for p in packs_dir.iterdir() if p.is_dir()):
+            if _is_link_or_junction(pack_dir):
+                continue
             mpath = pack_dir / "vericrate.json"
-            if not mpath.is_file():
+            if _is_link_or_junction(mpath) or not mpath.is_file():
                 continue
             rel = f"packs/{pack_dir.name}/vericrate.json"
             try:
@@ -125,11 +139,13 @@ def _build_global_uniqueness_index(
                 hash_locations.setdefault(digest.lower(), []).append(rel)
 
     reg_dir = repo_root / "registry"
-    if reg_dir.is_dir():
+    if reg_dir.is_dir() and not _is_link_or_junction(reg_dir):
         for reg_file in sorted(reg_dir.glob("*.json")):
+            if _is_link_or_junction(reg_file) or not reg_file.is_file():
+                continue
             rel = f"registry/{reg_file.name}"
             try:
-                data = json.loads(reg_file.read_text(encoding="utf-8-sig"))
+                data = load_registry_record_json(reg_file.read_bytes())
             except Exception:
                 continue
             if not isinstance(data, dict):
@@ -162,6 +178,13 @@ def verify_pr_submissions(
 
     records: list[dict[str, Any]] = []
     global_errors: list[str] = []
+
+    if _is_link_or_junction(repo_root / "packs"):
+        global_errors.append("Symlink or junction rejected for packs directory: packs/")
+    if _is_link_or_junction(repo_root / "registry"):
+        global_errors.append("Symlink or junction rejected for registry directory: registry/")
+    if _is_link_or_junction(repo_root / "schemas") or _is_link_or_junction(schema):
+        global_errors.append(f"Symlink or junction rejected for schema path: {schema}")
 
     # Check global ID collisions across entire repo (always Fail-Closed)
     for item_id, locs in sorted(id_locations.items()):
@@ -199,11 +222,22 @@ def verify_pr_submissions(
         bundle_sha = str(report.get("bundle_sha256") or "").lower()
         declared_pack_sha = ""
         manifest_file = pack_dir / "vericrate.json"
-        if manifest_file.is_file():
+        if manifest_file.is_file() and not _is_link_or_junction(manifest_file):
             try:
                 m_obj = json.loads(manifest_file.read_text(encoding="utf-8-sig"))
-                if isinstance(m_obj, dict) and isinstance(m_obj.get("bundle_sha256"), str):
-                    declared_pack_sha = m_obj["bundle_sha256"].lower()
+                if isinstance(m_obj, dict):
+                    if m_obj.get("kind") != "pack":
+                        findings.append(
+                            {
+                                "severity": "error",
+                                "code": "invalid_pack_kind",
+                                "file": rel_manifest,
+                                "line": 1,
+                                "message": f"Pack manifest must have kind='pack', got {m_obj.get('kind')!r}",
+                            }
+                        )
+                    if isinstance(m_obj.get("bundle_sha256"), str):
+                        declared_pack_sha = m_obj["bundle_sha256"].lower()
             except Exception:
                 pass
         checked_shas = {s for s in (bundle_sha, declared_pack_sha) if len(s) == 64}
@@ -246,60 +280,82 @@ def verify_pr_submissions(
         tier_reached = 0
         checks: dict[str, Any] = {
             "schema_valid": "fail",
+            "registry_integrity": "fail",
             "record_hash": "fail",
             "uniqueness": "pass",
         }
 
-        try:
-            data = json.loads(reg_file.read_text(encoding="utf-8-sig"))
-        except Exception as exc:
+        data: Any = None
+        if _is_link_or_junction(reg_file.parent) or _is_link_or_junction(reg_file):
             findings.append(
                 {
                     "severity": "error",
-                    "code": "json_parse_error",
+                    "code": ERR_SYMLINK_REJECTED,
                     "file": rel_reg,
                     "line": 1,
-                    "message": f"Invalid JSON: {exc}",
+                    "message": f"Symlink or junction rejected for registry record: {rel_reg}",
                 }
             )
-            data = None
+        elif not reg_file.is_file():
+            findings.append(
+                {
+                    "severity": "error",
+                    "code": ERR_INVALID_RECORD,
+                    "file": rel_reg,
+                    "line": 1,
+                    "message": f"Registry record path is not a regular file: {rel_reg}",
+                }
+            )
+        else:
+            try:
+                data = load_registry_record_json(reg_file.read_bytes())
+            except Exception as exc:
+                findings.append(
+                    {
+                        "severity": "error",
+                        "code": ERR_JSON_PARSE,
+                        "file": rel_reg,
+                        "line": 1,
+                        "message": f"Invalid JSON: {exc}",
+                    }
+                )
+                data = None
 
         if isinstance(data, dict):
-            schema_errs = validate_verified_item(data, schema_path=schema)
-            for err in schema_errs:
+            integrity_errs = validate_registry_record_integrity(
+                data,
+                record_path=reg_file,
+                expected_slug=slug,
+                schema_path=schema,
+                check_schema=True,
+                check_hash=True,
+            )
+            for err in integrity_errs:
                 findings.append(
                     {
                         "severity": "error",
-                        "code": "schema_violation",
+                        "code": err["code"],
                         "file": rel_reg,
                         "line": 1,
-                        "message": err,
+                        "message": err["message"],
                     }
                 )
-            checks["schema_valid"] = "pass" if not schema_errs else "fail"
-
-            if data.get("kind") != "registry":
-                findings.append(
-                    {
-                        "severity": "error",
-                        "code": "invalid_registry_kind",
-                        "file": rel_reg,
-                        "line": 1,
-                        "message": f"Registry file must have kind='registry', got {data.get('kind')!r}",
-                    }
+            checks["schema_valid"] = (
+                "fail" if any(e["code"] == ERR_SCHEMA_VIOLATION for e in integrity_errs) else "pass"
+            )
+            checks["record_hash"] = (
+                "fail" if any(e["code"] == ERR_RECORD_SHA256_MISMATCH for e in integrity_errs) else "pass"
+            )
+            checks["registry_integrity"] = (
+                "fail"
+                if any(
+                    e["code"] not in (ERR_SCHEMA_VIOLATION, ERR_RECORD_SHA256_MISMATCH)
+                    for e in integrity_errs
                 )
+                else "pass"
+            )
 
             declared_id = data.get("id")
-            if declared_id != slug:
-                findings.append(
-                    {
-                        "severity": "error",
-                        "code": "slug_filename_mismatch",
-                        "file": rel_reg,
-                        "line": 1,
-                        "message": f"Record id {declared_id!r} does not match filename slug {slug!r}",
-                    }
-                )
             if isinstance(declared_id, str) and len(id_locations.get(declared_id, [])) > 1:
                 checks["uniqueness"] = "fail"
                 findings.append(
@@ -313,25 +369,7 @@ def verify_pr_submissions(
                 )
 
             declared_sha = str(data.get("bundle_sha256") or "").lower()
-            expected_sha = compute_record_sha256(data)
             bundle_sha = declared_sha
-            if declared_sha != expected_sha:
-                checks["record_hash"] = "fail"
-                findings.append(
-                    {
-                        "severity": "error",
-                        "code": "record_sha256_mismatch",
-                        "file": rel_reg,
-                        "line": 1,
-                        "message": (
-                            f"bundle_sha256 ({declared_sha}) does not match canonical record digest "
-                            f"({expected_sha})"
-                        ),
-                    }
-                )
-            else:
-                checks["record_hash"] = "pass"
-
             if declared_sha and len(hash_locations.get(declared_sha, [])) > 1:
                 others = [loc for loc in hash_locations[declared_sha] if loc != rel_reg]
                 if others:
@@ -346,7 +384,23 @@ def verify_pr_submissions(
                         }
                     )
 
-            tier_reached = int((data.get("verification") or {}).get("tier_reached", 0))
+            ver_obj = data.get("verification")
+            if (
+                isinstance(ver_obj, dict)
+                and isinstance(ver_obj.get("tier_reached"), int)
+                and not isinstance(ver_obj.get("tier_reached"), bool)
+            ):
+                tier_reached = int(ver_obj["tier_reached"])
+        elif data is not None:
+            findings.append(
+                {
+                    "severity": "error",
+                    "code": ERR_INVALID_RECORD,
+                    "file": rel_reg,
+                    "line": 1,
+                    "message": "Registry record must be a JSON object",
+                }
+            )
 
         item_ok = len(findings) == 0
         records.append(

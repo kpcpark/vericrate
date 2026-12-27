@@ -22,7 +22,7 @@
     "tag": "v1.0.0",
     "statement_path": "LowDepthTFNP/Statement.lean"
   },
-  "bundle_sha256": "33376a4dc06ea84d999ad479c4427509620d704a2494cc8b6c455f19bacce918",
+  "bundle_sha256": "22e4f93dfebd6cf2df29a0ed0132c66838c0fa1c415848bcd609957348579867",
   "pricing": {
     "mode": "free",
     "price_usd": 0
@@ -48,7 +48,7 @@
       "citation_audit": "pass",
       "verifier_tests": "not_applicable",
       "kernel_check": "pass",
-      "oidc_attested": true,
+      "oidc_attested": false,
       "semantic_audit": "not_applicable"
     },
     "metrics": {

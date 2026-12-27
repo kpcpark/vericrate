@@ -31,20 +31,32 @@ jobs:
           PYTHONPATH: packages/cli
         run: python -m unittest discover -s tests -v
 
-      - name: Validate every /registry record against VerifiedItem v1 schema
+      - name: Validate every /registry record against VerifiedItem v1 schema & integrity rules
         env:
           PYTHONPATH: packages/cli
         run: |
           python - <<'PY'
-          import json
           from pathlib import Path
-          from vericrate_cli.schema_validator import validate_verified_item
+          from vericrate_cli.hashing import _is_link_or_junction
+          from vericrate_cli.registry_record import (
+              load_registry_record_json,
+              validate_registry_record_integrity,
+          )
 
-          reg_files = sorted(Path("registry").glob("*.json"))
+          reg_dir = Path("registry")
+          assert not _is_link_or_junction(reg_dir), "registry/: symlink/junction rejected"
+          reg_files = sorted(reg_dir.glob("*.json"))
           assert len(reg_files) >= 1, "No registry files found"
           for rf in reg_files:
-              data = json.loads(rf.read_text(encoding="utf-8-sig"))
-              errs = validate_verified_item(data)
+              assert not _is_link_or_junction(rf), f"{rf.name}: symlink/junction rejected"
+              assert rf.is_file(), f"{rf.name}: not a regular file"
+              data = load_registry_record_json(rf.read_bytes())
+              errs = validate_registry_record_integrity(
+                  data,
+                  record_path=rf,
+                  check_schema=True,
+                  check_hash=True,
+              )
               assert not errs, f"{rf.name}: {errs}"
           print(f"Validated {len(reg_files)} /registry records successfully.")
           PY
@@ -74,16 +86,28 @@ jobs:
               assert p.is_file() and p.stat().st_size > 0, f"Missing or empty build-catalog artifact: {p}"
 
           fresh = json.loads((out_dir / "catalog.json").read_text(encoding="utf-8-sig"))
-          fallback = json.loads(Path("packages/mcp/catalog.fallback.json").read_text(encoding="utf-8-sig"))
+          mcp_fb_path = Path("packages/mcp/catalog.fallback.json")
+          plugin_fb_path = Path("plugins/vericrate/scripts/catalog.fallback.json")
+          mcp_fb_bytes = mcp_fb_path.read_bytes()
+          plugin_fb_bytes = plugin_fb_path.read_bytes()
+          fallback = json.loads(mcp_fb_bytes.decode("utf-8-sig"))
           assert isinstance(fresh.get("generated_at"), str) and fresh["generated_at"], "fresh catalog missing generated_at"
           assert isinstance(fallback.get("generated_at"), str) and fallback["generated_at"], "fallback catalog missing generated_at"
           fresh.pop("generated_at", None)
           fallback.pop("generated_at", None)
           assert fresh == fallback, (
-              "Committed packages/mcp/catalog.fallback.json is out of sync with fresh build-catalog output. "
-              "Refresh packages/mcp/catalog.fallback.json via vericrate build-catalog."
+              "Committed packages/mcp/catalog.fallback.json (and plugins/vericrate/scripts/catalog.fallback.json) "
+              "is out of sync with fresh build-catalog output. "
+              "Refresh both packages/mcp/catalog.fallback.json and plugins/vericrate/scripts/catalog.fallback.json via vericrate build-catalog."
           )
-          print(f"Verified build-catalog outputs and semantic parity with packages/mcp/catalog.fallback.json ({fresh['counts']['total']} items).")
+          assert plugin_fb_bytes == mcp_fb_bytes, (
+              "Committed plugins/vericrate/scripts/catalog.fallback.json differs from packages/mcp/catalog.fallback.json. "
+              "Refresh both packages/mcp/catalog.fallback.json and plugins/vericrate/scripts/catalog.fallback.json via vericrate build-catalog."
+          )
+          print(
+              f"Verified build-catalog outputs and parity with packages/mcp/catalog.fallback.json "
+              f"and plugins/vericrate/scripts/catalog.fallback.json ({fresh['counts']['total']} items)."
+          )
           PY
 
       - name: Run PreToolUse agent guard & clean-room boundary tests

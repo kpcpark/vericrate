@@ -22,7 +22,7 @@
     "tag": "v1.0.1",
     "statement_path": "Permutahedra132213/Permutahedra132213Statement.lean"
   },
-  "bundle_sha256": "f66957f8c8dbd8ea605f078a1ea4f937603c144a64ea5a8d04925bbb203cf8b9",
+  "bundle_sha256": "809a279239efb617674c65649f98822617fb6a35a091c93dbef9bc673b9f62f8",
   "pricing": {
     "mode": "free",
     "price_usd": 0
@@ -48,7 +48,7 @@
       "citation_audit": "pass",
       "verifier_tests": "not_applicable",
       "kernel_check": "pass",
-      "oidc_attested": true,
+      "oidc_attested": false,
       "semantic_audit": "not_applicable"
     },
     "metrics": {

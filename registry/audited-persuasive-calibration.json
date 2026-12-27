@@ -22,7 +22,7 @@
     "tag": "v1.0.0",
     "statement_path": "PersuasiveCal/Statement.lean"
   },
-  "bundle_sha256": "6b1b88ad5b7e82ef33a639fe97fa5bc633e6031d6bce4a48b415c135d7f4824d",
+  "bundle_sha256": "6954c9c84b100d4fd8e434d1713f726e160e4b9b5f59012998c41f81dab6ee32",
   "pricing": {
     "mode": "free",
     "price_usd": 0
@@ -48,7 +48,7 @@
       "citation_audit": "pass",
       "verifier_tests": "not_applicable",
       "kernel_check": "pass",
-      "oidc_attested": true,
+      "oidc_attested": false,
       "semantic_audit": "not_applicable"
     },
     "metrics": {

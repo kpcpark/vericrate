@@ -22,7 +22,7 @@
     "tag": "v1.0.0",
     "statement_path": "IteratedLayerings/IteratedLayeringStatement.lean"
   },
-  "bundle_sha256": "aa2439c319d3ec13918c085c7d30404d413a1c26e91d985f41ff69a3450cb798",
+  "bundle_sha256": "e64ed54d30c4cd0c28d536d88172ca5bc8c998e5c63be2b12c3af57bbbff5a3f",
   "pricing": {
     "mode": "free",
     "price_usd": 0
@@ -48,7 +48,7 @@
       "citation_audit": "pass",
       "verifier_tests": "not_applicable",
       "kernel_check": "pass",
-      "oidc_attested": true,
+      "oidc_attested": false,
       "semantic_audit": "not_applicable"
     },
     "metrics": {

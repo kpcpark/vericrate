@@ -150,7 +150,7 @@ PYTHONPATH=packages/cli python -m vericrate_cli build-catalog --root . --sign-ke
 PYTHONPATH=packages/cli python -m vericrate_cli catalog verify dist/public/catalog.json --pubkey tmp/catalog.pub.json
 ```
 
-The hosted web catalog & browser Tier 0 linter is served at https://vericrate.dev (coexisting with legacy https://vericrate.pages.dev without 301 redirects, deployed separately from this minimal MIT open-core repository). After updating `/registry` or `/library`, refresh the bundled offline snapshot at `packages/mcp/catalog.fallback.json` from `dist/public/catalog.json` so CI semantic parity checks stay green.
+The hosted web catalog & browser Tier 0 linter is served at https://vericrate.dev (coexisting with legacy https://vericrate.pages.dev without 301 redirects, deployed separately from this minimal MIT open-core repository). After updating `/registry` or `/library`, refresh both bundled offline snapshots at `packages/mcp/catalog.fallback.json` and `plugins/vericrate/scripts/catalog.fallback.json` from `dist/public/catalog.json` so CI semantic and byte-exact parity checks stay green.
 
 ### 4. Connect the Read-Only MCP Discovery Server (`@vericrate/mcp`)
 
@@ -222,7 +222,7 @@ vericrate/
 ├── registry/                         # 29 commit-pinned public MIT Lean 4 formalizations
 ├── packs/                            # 12 production audit-ready AI packs (English seed catalog; community packs in any language welcome via PR)
 ├── scripts/                          # Offline governance audit (vc_audit.py), live release check & badge rollout
-└── tests/                            # 307 automated open-core tests (285 Python + 22 Node: 13 workspace guard + 9 MCP server tests)
+└── tests/                            # 320 automated open-core tests (298 Python + 22 Node: 13 workspace guard + 9 MCP server tests)
 ```
 
 ---

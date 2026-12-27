@@ -62,10 +62,8 @@ _WIN_LINK_REPARSE_TAGS = frozenset(
     if tag
 )
 
-_CLI_ROOT_PATH = str((Path(__file__).resolve().parent.parent / "packages" / "cli").resolve())
-if _CLI_ROOT_PATH not in sys.path:
-    sys.path.insert(0, _CLI_ROOT_PATH)
-from vericrate_cli.catalog_builder import DEFAULT_BASE_URL, DEFAULT_GATE_URL  # noqa: E402
+DEFAULT_BASE_URL = "https://vericrate.dev"
+DEFAULT_GATE_URL = "https://gate.vericrate.dev"
 
 ALLOWED_ENV_TEMPLATES = frozenset({".env.example", ".env.sample", ".env.template"})
 REQUIRED_CLI_SCHEMAS = ("verified-item.schema.json", "tier0-prompt-injection-rules.json")
@@ -570,32 +568,20 @@ def check_schemas_byte_parity(repo_root: Path) -> dict[str, Any]:
 # 4. packages/mcp/catalog.fallback.json static semantic parity (0 subprocesses)
 # ---------------------------------------------------------------------------
 def _install_snippets_for_item(item: dict[str, Any]) -> dict[str, str]:
-    slug = item["id"]
-    if item["kind"] == "registry":
-        repo = item.get("repository") or {}
-        repo_url = str(repo.get("url") or f"https://github.com/kpcpark/{slug}").rstrip("/")
-        commit_sha = repo.get("commit_sha")
-        if commit_sha:
-            lean4_cmd = (
-                f"git clone {repo_url}.git && cd {slug} && "
-                f"git checkout {commit_sha} && uvx vericrate check lean ."
-            )
-        else:
-            lean4_cmd = f"git clone {repo_url}.git && cd {slug} && uvx vericrate check lean ."
-        return {"lean4": lean4_cmd, "mcp": f"uvx vericrate add {slug} --target mcp"}
-    token_flag = " --license-token <YOUR_TOKEN>" if item.get("payload", {}).get("gated") else ""
-    return {
-        "claude": f"uvx vericrate add {slug} --target claude{token_flag}",
-        "cursor": f"uvx vericrate add {slug} --target cursor{token_flag}",
-        "codex": f"uvx vericrate add {slug} --target codex{token_flag}",
-        "antigravity": f"uvx vericrate add {slug} --target antigravity{token_flag}",
-        "mcp": f"uvx vericrate add {slug} --target mcp",
-    }
+    _ensure_cli_on_path()
+    from vericrate_cli.registry_record import build_install_snippets
+
+    return build_install_snippets(item)
 
 
 def check_mcp_fallback_parity(repo_root: Path) -> dict[str, Any]:
     _ensure_cli_on_path()
     from vericrate_cli.hashing import compute_bundle_sha256
+    from vericrate_cli.registry_record import (
+        build_install_snippets,
+        load_registry_record_json,
+        validate_registry_record_integrity,
+    )
 
     fb_path = repo_root / "packages" / "mcp" / "catalog.fallback.json"
     if not fb_path.is_file() or _is_link_or_junction(fb_path):
@@ -632,30 +618,50 @@ def check_mcp_fallback_parity(repo_root: Path) -> dict[str, Any]:
     seen_ids: set[str] = set()
 
     registry_dir = repo_root / "registry"
-    if registry_dir.is_dir():
+    repo_schema = repo_root / "schemas" / "verified-item.schema.json"
+    if _is_link_or_junction(repo_schema.parent) or _is_link_or_junction(repo_schema):
+        return _make_check("mcp_fallback_parity", "FAIL", "schemas/verified-item.schema.json: symlink/junction rejected")
+    schema_for_reg = repo_schema if repo_schema.is_file() else None
+    if _is_link_or_junction(registry_dir):
+        errors.append("registry/: symlink/junction rejected")
+    elif registry_dir.is_dir():
         for rf in sorted(registry_dir.glob("*.json")):
             if _is_link_or_junction(rf):
                 errors.append(f"registry/{rf.name}: symlink/junction rejected")
                 continue
+            if not rf.is_file():
+                errors.append(f"registry/{rf.name}: not a regular file")
+                continue
             try:
-                rec = json.loads(rf.read_text(encoding="utf-8-sig"))
-                if not isinstance(rec, dict) or not isinstance(rec.get("verification"), dict):
+                rec = load_registry_record_json(rf.read_bytes())
+                integrity_errs = validate_registry_record_integrity(
+                    rec,
+                    record_path=rf,
+                    schema_path=schema_for_reg,
+                    check_schema=True,
+                    check_hash=True,
+                )
+                if integrity_errs:
+                    raise ValueError("; ".join(e["message"] for e in integrity_errs))
+                if not isinstance(rec.get("verification"), dict):
                     raise ValueError("missing verification object")
-                item_id = rec.get("id")
-                if not isinstance(item_id, str) or item_id in seen_ids:
-                    raise ValueError(f"invalid or duplicate id {item_id!r}")
+                item_id = rec["id"]
+                if item_id in seen_ids:
+                    raise ValueError(f"duplicate id {item_id!r}")
                 seen_ids.add(item_id)
                 rec["verification"]["receipt_path"] = f"/receipts/{item_id}.json"
                 rec["verification"]["badge_path"] = f"/badge/{item_id}.svg"
                 enriched = dict(rec)
-                enriched["install_snippets"] = _install_snippets_for_item(rec)
+                enriched["install_snippets"] = build_install_snippets(rec)
                 items.append(enriched)
             except Exception as exc:
                 errors.append(f"registry/{rf.name}: {exc}")
                 continue
 
     packs_dir = repo_root / "packs"
-    if packs_dir.is_dir():
+    if _is_link_or_junction(packs_dir):
+        errors.append("packs/: symlink/junction rejected")
+    elif packs_dir.is_dir():
         for pd in sorted(p for p in packs_dir.iterdir() if p.is_dir() and not p.name.startswith(".")):
             if _is_link_or_junction(pd):
                 errors.append(f"packs/{pd.name}: symlink/junction rejected")
@@ -668,9 +674,13 @@ def check_mcp_fallback_parity(repo_root: Path) -> dict[str, Any]:
                 manifest = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
                 if not isinstance(manifest, dict) or not isinstance(manifest.get("verification"), dict) or not isinstance(manifest.get("payload"), dict):
                     raise ValueError("missing verification or payload object")
+                if manifest.get("kind") != "pack":
+                    raise ValueError(f"pack manifest must have kind='pack', got {manifest.get('kind')!r}")
                 item_id = manifest.get("id")
-                if not isinstance(item_id, str) or item_id in seen_ids:
-                    raise ValueError(f"invalid or duplicate id {item_id!r}")
+                if not isinstance(item_id, str) or item_id != pd.name:
+                    raise ValueError(f"manifest id {item_id!r} does not match directory name {pd.name!r}")
+                if item_id in seen_ids:
+                    raise ValueError(f"duplicate id {item_id!r}")
                 seen_ids.add(item_id)
                 computed_sha, included_files = compute_bundle_sha256(pd)
                 if computed_sha != manifest.get("bundle_sha256"):

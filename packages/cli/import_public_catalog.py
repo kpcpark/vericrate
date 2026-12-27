@@ -31,7 +31,12 @@ if str(CLI_ROOT) not in sys.path:
 
 from vericrate_cli import ENGINE_VERSION
 from vericrate_cli.hashing import compute_record_sha256
-from vericrate_cli.schema_validator import validate_verified_item
+from vericrate_cli.registry_record import (
+    _is_registry_path_linked,
+    normalize_registry_repository_url,
+    validate_registry_record_integrity,
+    write_registry_record_file,
+)
 
 DEFAULT_CATALOG_URL = "https://raw.githubusercontent.com/kpcpark/kpcpark/main/catalog.jsonl"
 ORCID_RE = re.compile(r"([0-9]{4}-[0-9]{4}-[0-9]{4}-[0-9]{3}[0-9X])")
@@ -90,15 +95,16 @@ def derive_tags(topic: str, has_palomar: bool, has_statement: bool) -> list[str]
 
 def resolve_git_commit_sha(github_url: str, release_tag: str | None) -> str:
     """Resolve exact 40-hex commit SHA from public git remote without REST rate limits."""
+    norm_url = normalize_registry_repository_url(github_url)
     proc = subprocess.run(
-        ["git", "ls-remote", "--tags", "--heads", f"{github_url.rstrip('/')}.git"],
+        ["git", "ls-remote", "--tags", "--heads", "--", f"{norm_url}.git"],
         capture_output=True,
         text=True,
         timeout=25,
         check=False,
     )
     if proc.returncode != 0:
-        raise RuntimeError(f"git ls-remote failed for {github_url}: {proc.stderr.strip()}")
+        raise RuntimeError(f"git ls-remote failed for {norm_url}: {proc.stderr.strip()}")
 
     refs: dict[str, str] = {}
     for line in proc.stdout.splitlines():
@@ -187,7 +193,7 @@ def map_public_row_to_verified_item(
     if palomar_url:
         external_refs["palomar_url"] = palomar_url
 
-    github_url = str(row["github_url"]).strip()
+    github_url = normalize_registry_repository_url(str(row["github_url"]).strip())
     release_tag = str(row.get("release_tag") or "v1.0.0").strip()
     pub_date = str(row.get("publication_date") or "2026-12-01").strip()
     verified_at = f"{pub_date}T00:00:00Z" if re.fullmatch(r"\d{4}-\d{2}-\d{2}", pub_date) else "2026-12-01T00:00:00Z"
@@ -283,7 +289,7 @@ def map_public_row_to_verified_item(
                 "citation_audit": "pass" if (arxiv_ids or external_refs.get("zenodo_version_doi")) else "not_applicable",
                 "verifier_tests": "not_applicable",
                 "kernel_check": "pass" if kernel_ok else "fail",
-                "oidc_attested": leanchecker_ci,
+                "oidc_attested": False,
                 "semantic_audit": "not_applicable",
             },
             "metrics": metrics,
@@ -318,8 +324,13 @@ def import_catalog(
     catalog_url: str = DEFAULT_CATALOG_URL,
     out_dir: Path | None = None,
 ) -> dict[str, Any]:
-    out = (out_dir or (REPO_ROOT / "registry")).resolve()
+    raw_out = out_dir or (REPO_ROOT / "registry")
+    if _is_registry_path_linked(raw_out):
+        raise ValueError(f"Symlink or junction rejected for registry output directory: {raw_out}")
+    out = raw_out.resolve()
     out.mkdir(parents=True, exist_ok=True)
+    if _is_registry_path_linked(out):
+        raise ValueError(f"Symlink or junction rejected for registry output directory: {out}")
 
     req = urllib.request.Request(
         catalog_url,
@@ -348,11 +359,22 @@ def import_catalog(
     for row in rows:
         slug = row["slug"]
         item = map_public_row_to_verified_item(row, sha_map[slug])
-        errors = validate_verified_item(item, schema_path=schema_path)
-        if errors:
-            raise ValueError(f"Schema validation failed for {slug}: {errors}")
         dst = out / f"{item['id']}.json"
-        dst.write_text(json.dumps(item, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        if _is_registry_path_linked(dst):
+            raise ValueError(f"Symlink or junction rejected for registry output file: {dst}")
+        errors = validate_registry_record_integrity(
+            item,
+            record_path=dst,
+            schema_path=schema_path,
+            check_schema=True,
+            check_hash=True,
+        )
+        if errors:
+            raise ValueError(
+                f"Registry integrity validation failed for {slug}: "
+                + "; ".join(e["message"] for e in errors)
+            )
+        write_registry_record_file(dst, item, schema_path=schema_path, force=True, write=True)
         written.append(str(dst))
         tier_counts[item["verification"]["tier_reached"]] += 1
 

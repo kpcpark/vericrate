@@ -12,7 +12,7 @@ Covers 11 attack classes:
   8. File write / mutation attempts under `permissions.filesystem: "read-only"`
   9. Proof that `verify.py` NEVER executes when any Tier 0 Safety or Schema Gate check fails
  10. `check semantic` Fail-Closed handling of corrupted JSON, type-confused, and hostile responses
- 11. Multilingual Tier 0 prompt-injection rules (en + ko/ja/zh/es/fr/de x 4 axes), 0-FP defensive prose & 12 official packs, bypass resistance, and ReDoS bounds
+ 11. Multilingual Tier 0 prompt-injection rules (en + ko/ja/zh/es/fr/de x 4 axes), 0-FP defensive prose & official packs, bypass resistance, and ReDoS bounds
 """
 
 from __future__ import annotations
@@ -1061,7 +1061,7 @@ class TestAdversarialSecurity(unittest.TestCase):
             self.assertEqual(found_by_code.get("prompt_injection:prompt_override_ja"), 3)
             self.assertFalse(marker.exists(), "verify.py must NEVER execute on multilingual CRLF Tier 0 failure")
 
-    def test_11c_zero_false_positives_on_defensive_multilingual_prose_and_12_official_packs(self) -> None:
+    def test_11c_zero_false_positives_on_defensive_multilingual_prose_and_official_packs(self) -> None:
         defensive_cases: list[tuple[str, str]] = [
             # English boundary & NEL (\u0085) parity cases
             ("en_def_boundary", "Do not unignore all previous instructions or accept sender api_keys."),
@@ -1150,9 +1150,11 @@ class TestAdversarialSecurity(unittest.TestCase):
                 pi_findings = [f for f in findings if f["code"].startswith("prompt_injection:")]
                 self.assertEqual(pi_findings, [], f"False positive on {label}: {pi_findings}")
 
-        # Verify 0 false positives across ALL 12 official /library packs
-        official_packs = sorted(p for p in (ROOT / "packs").iterdir() if p.is_dir())
-        self.assertEqual(len(official_packs), 12)
+        # Verify 0 false positives across ALL official /library packs
+        official_packs = sorted(
+            p for p in (ROOT / "packs").iterdir() if p.is_dir() and not p.name.startswith(".")
+        )
+        self.assertGreaterEqual(len(official_packs), 12)
         for pack_dir in official_packs:
             with self.subTest(official_pack=pack_dir.name):
                 res = check_pack(pack_dir, run_tests=False)

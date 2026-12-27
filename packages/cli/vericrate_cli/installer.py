@@ -47,6 +47,13 @@ from .receipt_store import (
     remove_install_receipt_entry,
     validate_existing_receipt,
 )
+from .registry_record import (
+    build_install_snippets,
+    load_registry_record_json,
+    resolve_canonical_install_snippets,
+    scan_local_manifests,
+    validate_registry_record_integrity,
+)
 
 SUPPORTED_TARGETS = ("claude", "cursor", "codex", "antigravity", "mcp")
 DEFAULT_CATALOG_URL = "https://vericrate.dev/catalog.json"
@@ -339,29 +346,28 @@ def _find_repo_root(start: Path | None = None) -> Path | None:
 def _try_resolve_local_source(
     slug: str,
     source_root: Path | None = None,
-) -> tuple[Path, dict[str, Any]] | None:
+) -> tuple[Path, dict[str, Any], Path] | None:
     repo_root = _find_repo_root(source_root)
     candidates: list[Path] = []
     if source_root is not None:
+        guard_path_no_symlink_ancestors(source_root, label="local source", is_link_fn=_is_link_or_junction)
         sr = source_root.resolve()
         candidates.extend([sr / slug, sr / "packs" / slug])
     if repo_root is not None:
-        candidates.extend(
-            [
-                repo_root / "packs" / slug,
-                repo_root / "packages" / "web" / "public" / "packs" / slug,
-            ]
-        )
+        candidates.extend([repo_root / "packs" / slug, repo_root / "packages" / "web" / "public" / "packs" / slug])
 
     for candidate in candidates:
+        guard_path_no_symlink_ancestors(candidate.parent, label="local pack directory", is_link_fn=_is_link_or_junction)
         manifest_path = candidate / "vericrate.json"
-        if _is_link_or_junction(candidate) and manifest_path.exists():
+        if _is_link_or_junction(candidate) and (candidate.parent.name == "packs" or manifest_path.exists()):
             raise ValueError(f"Symlink rejected as local pack directory: {candidate}")
         if _is_link_or_junction(manifest_path):
             raise ValueError(f"Symlink rejected for local pack manifest: {manifest_path}")
         if manifest_path.is_file():
             manifest = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
-            return candidate, manifest
+            if not isinstance(manifest, dict):
+                raise ValueError(f"Local pack manifest must be a JSON object: {manifest_path}")
+            return candidate, manifest, manifest_path
 
     registry_candidates: list[Path] = []
     if source_root is not None:
@@ -371,11 +377,14 @@ def _try_resolve_local_source(
         registry_candidates.append(repo_root / "registry" / f"{slug}.json")
 
     for reg_file in registry_candidates:
-        if _is_link_or_junction(reg_file):
-            raise ValueError(f"Symlink rejected for local registry manifest: {reg_file}")
+        guard_path_no_symlink_ancestors(reg_file, label="local registry manifest", is_link_fn=_is_link_or_junction)
+        if reg_file.exists() and not reg_file.is_file():
+            raise ValueError(f"Local registry manifest is not a regular file: {reg_file}")
         if reg_file.is_file():
-            manifest = json.loads(reg_file.read_text(encoding="utf-8-sig"))
-            return reg_file.parent, manifest
+            manifest = load_registry_record_json(reg_file.read_bytes())
+            if not isinstance(manifest, dict):
+                raise ValueError(f"Local registry manifest must be a JSON object: {reg_file}")
+            return reg_file.parent, manifest, reg_file
 
     return None
 
@@ -1058,9 +1067,11 @@ def install_pack(
     with contextlib.ExitStack() as stack:
         pack_dir: Path | None = None
         manifest: dict[str, Any] | None = None
+        manifest_path: Path | None = None
         source_mode = "local"
         catalog_meta: dict[str, Any] | None = None
         verified_catalog_item: dict[str, Any] | None = None
+        local_base: Path | None = None
 
         # When --catalog-sha256 or --catalog-pubkey is requested with --source, verify local catalog.json first (fail-closed)
         if require_catalog_verification and source_root is not None:
@@ -1093,7 +1104,7 @@ def install_pack(
                     raise FileNotFoundError(
                         f"Could not find local pack files for {slug!r} under {local_base}"
                     )
-                pack_dir, manifest = local
+                pack_dir, manifest, manifest_path = local
                 source_mode = "local"
                 if manifest.get("version") != verified_catalog_item.get("version"):
                     raise ValueError(
@@ -1142,7 +1153,7 @@ def install_pack(
                     )
                 local = _try_resolve_local_source(slug, source_root=local_base)
                 if local is not None:
-                    pack_dir, manifest = local
+                    pack_dir, manifest, manifest_path = local
                     source_mode = "local"
                 elif source_root is not None:
                     raise FileNotFoundError(
@@ -1167,7 +1178,7 @@ def install_pack(
                     f"Could not find VeriCrate item {slug!r} locally or in remote catalog ({effective_catalog_url})"
                 )
 
-            is_gated = item.get("payload", {}).get("gated") is True
+            is_gated = isinstance(item.get("payload"), dict) and item["payload"].get("gated") is True
             if is_gated and not resolved_token and target != "mcp":
                 checkout_hint = ""
                 checkout_url = (item.get("pricing") or {}).get("checkout_url")
@@ -1180,6 +1191,12 @@ def install_pack(
             if target == "mcp":
                 manifest = item
                 source_mode = "remote-gated" if is_gated else "remote"
+                if manifest.get("kind") == "registry":
+                    reg_errs = validate_registry_record_integrity(
+                        manifest, expected_slug=slug, check_schema=False, check_hash=False
+                    )
+                    if reg_errs:
+                        raise ValueError(f"Integrity check failed for {slug!r}: {'; '.join(e['message'] for e in reg_errs)}")
             elif item.get("kind") != "pack":
                 raise ValueError(
                     f"Item {slug!r} is a /registry formal-spec record, not a mountable /library pack. "
@@ -1228,22 +1245,30 @@ def install_pack(
         else:
             # Local source path: enforce Public Spec / Gated Payload boundary & Fail-Closed SHA-256 check
             if manifest.get("id") != slug:
-                raise ValueError(
-                    f"Integrity check failed for {slug!r}: manifest id {manifest.get('id')!r} "
-                    "does not match requested slug"
-                )
-            if manifest.get("payload", {}).get("gated") is True and not resolved_token and target != "mcp":
-                raise PermissionError(
-                    f"Pack {slug!r} has a gated payload. Inspect its public_spec or pass --license-token."
-                )
-            if manifest.get("kind") == "pack" and pack_dir is not None and (pack_dir / "vericrate.json").is_file():
+                raise ValueError(f"Integrity check failed for {slug!r}: manifest id {manifest.get('id')!r} does not match requested slug")
+            payload_obj = manifest.get("payload")
+            if manifest.get("kind") == "pack" and isinstance(payload_obj, dict) and payload_obj.get("gated") is True and not resolved_token and target != "mcp":
+                raise PermissionError(f"Pack {slug!r} has a gated payload. Inspect its public_spec or pass --license-token.")
+            if manifest_path is not None and manifest_path.name == "vericrate.json":
+                if manifest.get("kind") != "pack" or pack_dir is None:
+                    raise ValueError(f"Integrity check failed for {slug!r}: pack manifest must have kind='pack', got {manifest.get('kind')!r}")
                 _collect_pack_assets(pack_dir)
                 computed_sha, _ = compute_bundle_sha256(pack_dir)
                 if computed_sha != manifest.get("bundle_sha256"):
-                    raise ValueError(
-                        f"Integrity check failed for {slug!r}: expected bundle_sha256 "
-                        f"{manifest.get('bundle_sha256')}, computed {computed_sha}"
-                    )
+                    raise ValueError(f"Integrity check failed for {slug!r}: expected bundle_sha256 {manifest.get('bundle_sha256')}, computed {computed_sha}")
+            elif manifest_path is not None or manifest.get("kind") == "registry":
+                local_schema = (local_base / "schemas" / "verified-item.schema.json") if local_base is not None else None
+                if local_schema is not None and (_is_link_or_junction(local_schema.parent) or _is_link_or_junction(local_schema)):
+                    raise ValueError(f"Symlink or junction rejected for local schema path: {local_schema}")
+                reg_errs = validate_registry_record_integrity(
+                    manifest, record_path=manifest_path, expected_slug=slug,
+                    schema_path=local_schema if (local_schema is not None and local_schema.is_file()) else None,
+                    check_schema=(verified_catalog_item is None), check_hash=(verified_catalog_item is None),
+                )
+                if reg_errs:
+                    raise ValueError(f"Integrity check failed for {slug!r}: {'; '.join(e['message'] for e in reg_errs)}")
+            elif manifest.get("kind") != "pack":
+                raise ValueError(f"Integrity check failed for {slug!r}: unsupported manifest kind {manifest.get('kind')!r}")
 
         receipt_dst = dest / ".vericrate" / "receipt.json"
         recorded_catalog_url = (
@@ -1251,6 +1276,10 @@ def install_pack(
         )
 
         if target == "mcp":
+            mcp_ver = _validate_version(str(manifest.get("version") or ""), f"manifest for {slug!r}")
+            mcp_sha = str(manifest.get("bundle_sha256") or "")
+            if not SHA256_RE.fullmatch(mcp_sha):
+                raise ValueError(f"Integrity check failed for {slug!r}: invalid bundle_sha256 {mcp_sha!r}")
             snippet = build_mcp_config_snippet(slug, manifest, catalog_url=effective_catalog_url)
             out_file = dest / ".vericrate" / "mcp-config.json"
             written_mcp: list[str] = []
@@ -1270,8 +1299,8 @@ def install_pack(
                     catalog_meta, state_path=eff_state_path, base_dir=state_base_dir, receipt_dest=dest, min_catalog_seq=eff_min_seq
                 )
                 rpath = record_install_receipt(
-                    dest, slug=slug, target="mcp", version=manifest["version"], source=source_mode,
-                    bundle_sha256=manifest["bundle_sha256"], mount_root=None, tracked_files=[out_file],
+                    dest, slug=slug, target="mcp", version=mcp_ver, source=source_mode,
+                    bundle_sha256=mcp_sha, mount_root=None, tracked_files=[out_file],
                     catalog_url=recorded_catalog_url, mcp_catalog_url=effective_catalog_url,
                     catalog_sha256=catalog_meta["catalog_sha256"] if catalog_meta else None,
                     catalog_signature_verified=bool(catalog_meta and catalog_meta["signature_verified"]),
@@ -1290,8 +1319,8 @@ def install_pack(
                 "slug": slug,
                 "target": "mcp",
                 "source": source_mode,
-                "version": manifest["version"],
-                "bundle_sha256": manifest["bundle_sha256"],
+                "version": mcp_ver,
+                "bundle_sha256": mcp_sha,
                 "written_files": written_mcp,
                 "receipt_path": written_receipt,
                 "mcp_config": snippet,
@@ -1597,33 +1626,7 @@ def remove_pack(
 
 
 def _scan_local_manifests(root: Path) -> list[dict[str, Any]]:
-    items: list[dict[str, Any]] = []
-    packs_dirs = [root / "packs"] if (root / "packs").is_dir() else [root]
-    seen: set[str] = set()
-    for pdir in packs_dirs:
-        if not pdir.is_dir():
-            continue
-        for child in sorted(pdir.iterdir()):
-            if child.name.startswith("."):
-                continue
-            mpath = child / "vericrate.json"
-            if child.is_dir() and not _is_link_or_junction(child) and not _is_link_or_junction(mpath) and mpath.is_file():
-                data = json.loads(mpath.read_text(encoding="utf-8-sig"))
-                item_id = data.get("id")
-                if item_id and item_id not in seen:
-                    seen.add(item_id)
-                    items.append(data)
-    reg_dirs = [root / "registry"] if (root / "registry").is_dir() else []
-    for rdir in reg_dirs:
-        for reg_file in sorted(rdir.glob("*.json")):
-            data = json.loads(reg_file.read_text(encoding="utf-8-sig"))
-            item_id = data.get("id")
-            if item_id and item_id not in seen:
-                seen.add(item_id)
-                items.append(data)
-    track_order = {"enterprise-sop": 0, "technical-verification": 1, "formal-spec": 2}
-    items.sort(key=lambda i: (track_order.get(i.get("track", ""), 9), str(i.get("id", ""))))
-    return items
+    return scan_local_manifests(root, is_link_fn=_is_link_or_junction)
 
 
 def _local_catalog_candidates(root: Path) -> tuple[Path, Path, Path]:
@@ -1874,25 +1877,7 @@ def list_catalog_items(
 
 
 def _fallback_install_snippets(item: dict[str, Any]) -> dict[str, str]:
-    slug = item["id"]
-    if item.get("kind") == "registry":
-        repo = item.get("repository") or {}
-        repo_url = str(repo.get("url") or f"https://github.com/kpcpark/{slug}").rstrip("/")
-        commit_sha = repo.get("commit_sha")
-        lean4_cmd = (
-            f"git clone {repo_url}.git && cd {slug} && git checkout {commit_sha} && uvx vericrate check lean ."
-            if commit_sha
-            else f"git clone {repo_url}.git && cd {slug} && uvx vericrate check lean ."
-        )
-        return {"lean4": lean4_cmd, "mcp": f"uvx vericrate add {slug} --target mcp"}
-    token_flag = " --license-token <YOUR_TOKEN>" if (item.get("payload") or {}).get("gated") else ""
-    return {
-        "claude": f"uvx vericrate add {slug} --target claude{token_flag}",
-        "cursor": f"uvx vericrate add {slug} --target cursor{token_flag}",
-        "codex": f"uvx vericrate add {slug} --target codex{token_flag}",
-        "antigravity": f"uvx vericrate add {slug} --target antigravity{token_flag}",
-        "mcp": f"uvx vericrate add {slug} --target mcp",
-    }
+    return build_install_snippets(item)
 
 
 def get_item_info(
@@ -1920,7 +1905,7 @@ def get_item_info(
 
     verification = item.get("verification") or {}
     public_spec = item.get("public_spec") or {}
-    snippets = item.get("install_snippets") or _fallback_install_snippets(item)
+    snippets = resolve_canonical_install_snippets(item)
     primary_install = (
         snippets.get("lean4")
         if item.get("kind") == "registry"

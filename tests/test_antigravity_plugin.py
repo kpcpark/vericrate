@@ -65,6 +65,32 @@ def _load_security_auditor():
     return mod
 
 
+def _live_repo_counts() -> tuple[int, int, int]:
+    reg_dir = ROOT / "registry"
+    packs_dir = ROOT / "packs"
+    assert not _is_link_or_junction(reg_dir), "registry/ must not be a symlink/junction"
+    assert not _is_link_or_junction(packs_dir), "packs/ must not be a symlink/junction"
+    reg_count = len(
+        [
+            p
+            for p in reg_dir.glob("*.json")
+            if not _is_link_or_junction(p) and p.is_file()
+        ]
+    )
+    lib_count = len(
+        [
+            p
+            for p in packs_dir.iterdir()
+            if not p.name.startswith(".")
+            and not _is_link_or_junction(p)
+            and p.is_dir()
+            and not _is_link_or_junction(p / "vericrate.json")
+            and (p / "vericrate.json").is_file()
+        ]
+    )
+    return reg_count, lib_count, reg_count + lib_count
+
+
 def _has_hidden_unicode(text: str) -> list[tuple[int, int]]:
     hits: list[tuple[int, int]] = []
     for idx, ch in enumerate(text):
@@ -279,8 +305,14 @@ class AntigravityPluginBundleTests(unittest.TestCase):
                 total_bytes += fp.stat().st_size
         self.assertLess(total_bytes, 512 * 1024, f"Plugin bundle unexpectedly large: {total_bytes} bytes")
 
+        reg_count, lib_count, total_count = _live_repo_counts()
+        self.assertGreaterEqual(reg_count, 29)
+        self.assertGreaterEqual(lib_count, 12)
         fb_doc = json.loads((PLUGIN_DIR / "scripts" / "catalog.fallback.json").read_text(encoding="utf-8"))
-        self.assertEqual(fb_doc["counts"]["total"], 41)
+        self.assertEqual(fb_doc["counts"]["registry"], reg_count)
+        self.assertEqual(fb_doc["counts"]["library"], lib_count)
+        self.assertEqual(fb_doc["counts"]["total"], total_count)
+        self.assertEqual(len(fb_doc["items"]), total_count)
         gated = [it["id"] for it in fb_doc["items"] if it.get("payload", {}).get("gated")]
         self.assertEqual(gated, [])
 
@@ -292,7 +324,7 @@ class AntigravityPluginBundleTests(unittest.TestCase):
         packs_dir = ROOT / "packs"
         pack_dirs = sorted(p for p in packs_dir.iterdir() if p.is_dir() and not p.name.startswith("."))
         pack_slugs = {p.name for p in pack_dirs}
-        self.assertEqual(len(pack_slugs), 12)
+        self.assertGreaterEqual(len(pack_slugs), 12)
 
         for sd in skill_dirs:
             self.assertNotIn(sd.name, pack_slugs)
@@ -439,8 +471,10 @@ class AntigravityPluginBundleTests(unittest.TestCase):
                 self.assertTrue(tool["annotations"]["readOnlyHint"])
                 self.assertFalse(tool["annotations"]["destructiveHint"])
 
+            _, lib_count, total_count = _live_repo_counts()
+            self.assertGreaterEqual(lib_count, 12)
             search_res = json.loads(responses[2]["result"]["content"][0]["text"])
-            self.assertEqual(search_res["total_matches"], 12)
+            self.assertEqual(search_res["total_matches"], lib_count)
 
             receipt_res = json.loads(responses[3]["result"]["content"][0]["text"])
             self.assertTrue(receipt_res["ok"])
@@ -538,7 +572,7 @@ class AntigravityPluginBundleTests(unittest.TestCase):
                 Path(fb_info["location"]).resolve(),
                 (isolated_plugin / "scripts" / "catalog.fallback.json").resolve(),
             )
-            self.assertEqual(fb_info["total"], 41)
+            self.assertEqual(fb_info["total"], total_count)
             self.assertEqual(list(work_cwd.iterdir()), [])
 
 

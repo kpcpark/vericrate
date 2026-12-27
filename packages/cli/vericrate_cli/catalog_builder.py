@@ -18,7 +18,13 @@ from .catalog_state import validate_catalog_seq
 from .hashing import compute_bundle_sha256
 from .installer import _guard_managed_path, _is_link_or_junction, _safe_remove_path
 from .pack_checker import check_pack
-from .schema_validator import default_schema_path, validate_verified_item
+from .registry_record import (
+    _is_registry_path_linked,
+    build_install_snippets,
+    load_registry_record_json,
+    validate_registry_record_integrity,
+)
+from .schema_validator import default_schema_path
 
 DEFAULT_BASE_URL = "https://vericrate.dev"
 DEFAULT_GATE_URL = "https://gate.vericrate.dev"
@@ -81,30 +87,7 @@ def render_badge_svg(item: dict[str, Any]) -> str:
 
 
 def _install_snippets_for_item(item: dict[str, Any]) -> dict[str, str]:
-    slug = item["id"]
-    if item["kind"] == "registry":
-        repo = item.get("repository") or {}
-        repo_url = str(repo.get("url") or f"https://github.com/kpcpark/{slug}").rstrip("/")
-        commit_sha = repo.get("commit_sha")
-        if commit_sha:
-            lean4_cmd = (
-                f"git clone {repo_url}.git && cd {slug} && "
-                f"git checkout {commit_sha} && uvx vericrate check lean ."
-            )
-        else:
-            lean4_cmd = f"git clone {repo_url}.git && cd {slug} && uvx vericrate check lean ."
-        return {
-            "lean4": lean4_cmd,
-            "mcp": f"uvx vericrate add {slug} --target mcp",
-        }
-    token_flag = " --license-token <YOUR_TOKEN>" if item.get("payload", {}).get("gated") else ""
-    return {
-        "claude": f"uvx vericrate add {slug} --target claude{token_flag}",
-        "cursor": f"uvx vericrate add {slug} --target cursor{token_flag}",
-        "codex": f"uvx vericrate add {slug} --target codex{token_flag}",
-        "antigravity": f"uvx vericrate add {slug} --target antigravity{token_flag}",
-        "mcp": f"uvx vericrate add {slug} --target mcp",
-    }
+    return build_install_snippets(item)
 
 
 def _render_llms_txt(
@@ -263,6 +246,18 @@ def build_catalog(
         schema = schema_path
     else:
         repo_schema = repo_root / "schemas" / "verified-item.schema.json"
+        if _is_link_or_junction(repo_schema.parent) or _is_link_or_junction(repo_schema):
+            return {
+                "ok": False,
+                "generated_at": now_iso,
+                "engine_version": ENGINE_VERSION,
+                "errors": [
+                    {
+                        "file": str(repo_schema),
+                        "error": f"Symlink or junction schema path rejected: {repo_schema}",
+                    }
+                ],
+            }
         schema = repo_schema if repo_schema.is_file() else default_schema_path()
 
     errors: list[dict[str, Any]] = []
@@ -270,16 +265,50 @@ def build_catalog(
     seen_ids: set[str] = set()
 
     # 1. Load & validate /registry JSON files
-    if registry_dir.is_dir():
+    if _is_link_or_junction(registry_dir):
+        errors.append(
+            {
+                "file": str(registry_dir),
+                "error": f"Symlink or junction registry directory rejected: {registry_dir}",
+            }
+        )
+    elif registry_dir.is_dir():
         for reg_file in sorted(registry_dir.glob("*.json")):
+            if _is_link_or_junction(reg_file):
+                errors.append(
+                    {
+                        "file": str(reg_file),
+                        "error": f"Symlink or junction registry record rejected: {reg_file}",
+                    }
+                )
+                continue
+            if not reg_file.is_file():
+                errors.append(
+                    {
+                        "file": str(reg_file),
+                        "error": f"Registry record path is not a regular file: {reg_file}",
+                    }
+                )
+                continue
             try:
-                record = json.loads(reg_file.read_text(encoding="utf-8-sig"))
+                record = load_registry_record_json(reg_file.read_bytes())
             except Exception as exc:
                 errors.append({"file": str(reg_file), "error": f"JSON parse error: {exc}"})
                 continue
-            schema_errs = validate_verified_item(record, schema_path=schema)
-            if schema_errs:
-                errors.append({"file": str(reg_file), "errors": schema_errs})
+            integrity_errs = validate_registry_record_integrity(
+                record,
+                record_path=reg_file,
+                schema_path=schema,
+                check_schema=True,
+                check_hash=True,
+            )
+            if integrity_errs:
+                errors.append(
+                    {
+                        "file": str(reg_file),
+                        "errors": [e["message"] for e in integrity_errs],
+                    }
+                )
                 continue
             item_id = record["id"]
             if item_id in seen_ids:
@@ -290,19 +319,35 @@ def build_catalog(
             record["verification"]["receipt_path"] = f"/receipts/{item_id}.json"
             record["verification"]["badge_path"] = f"/badge/{item_id}.svg"
             enriched = dict(record)
-            enriched["install_snippets"] = _install_snippets_for_item(record)
+            enriched["install_snippets"] = build_install_snippets(record)
             catalog_items.append(enriched)
 
     # 2. Validate & run Tier 0+1 checks on all /library packs (root packs/ + optional --extra-packs-dir)
     pack_sources: dict[str, Path] = {}
     pack_roots: list[Path] = []
     seen_pack_roots: set[Path] = set()
-    if packs_dir.is_dir():
+    if _is_link_or_junction(packs_dir):
+        errors.append(
+            {
+                "pack": "packs",
+                "error": f"Symlink or junction packs directory rejected: {packs_dir}",
+            }
+        )
+    elif packs_dir.is_dir():
         resolved_packs = packs_dir.resolve()
         pack_roots.append(resolved_packs)
         seen_pack_roots.add(resolved_packs)
     for raw_extra in extra_packs_dirs or []:
-        extra_resolved = Path(raw_extra).resolve()
+        raw_extra_path = Path(raw_extra)
+        if _is_link_or_junction(raw_extra_path) or _is_registry_path_linked(raw_extra_path):
+            errors.append(
+                {
+                    "extra_packs_dir": str(raw_extra_path),
+                    "error": f"Symlink or junction extra packs directory rejected: {raw_extra_path}",
+                }
+            )
+            continue
+        extra_resolved = raw_extra_path.resolve()
         if not extra_resolved.is_dir():
             errors.append(
                 {
@@ -338,7 +383,26 @@ def build_catalog(
                 )
                 continue
             manifest = json.loads((pack_dir / "vericrate.json").read_text(encoding="utf-8-sig"))
-            item_id = manifest["id"]
+            if not isinstance(manifest, dict) or manifest.get("kind") != "pack":
+                errors.append(
+                    {
+                        "pack": pack_dir.name,
+                        "error": (
+                            f"Pack manifest must have kind='pack', got "
+                            f"{manifest.get('kind') if isinstance(manifest, dict) else type(manifest).__name__!r}"
+                        ),
+                    }
+                )
+                continue
+            item_id = manifest.get("id")
+            if not isinstance(item_id, str) or item_id != pack_dir.name:
+                errors.append(
+                    {
+                        "pack": pack_dir.name,
+                        "error": f"Manifest id {item_id!r} does not match pack directory name {pack_dir.name!r}",
+                    }
+                )
+                continue
             if item_id in seen_ids:
                 errors.append({"pack": pack_dir.name, "error": f"Duplicate id {item_id!r}"})
                 continue

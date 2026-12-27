@@ -22,7 +22,7 @@
     "tag": "v1.0.0",
     "statement_path": "AuditedMultitask/Statement.lean"
   },
-  "bundle_sha256": "f665e6a8ee7f99919c6c2fd532ec06ae713c3c60c44410901c6830175a69ee75",
+  "bundle_sha256": "d7797db37e93b3a7eb92e1c80c5bc03cc0ceb32fd28b026f600d156b88281653",
   "pricing": {
     "mode": "free",
     "price_usd": 0
@@ -48,7 +48,7 @@
       "citation_audit": "pass",
       "verifier_tests": "not_applicable",
       "kernel_check": "pass",
-      "oidc_attested": true,
+      "oidc_attested": false,
       "semantic_audit": "not_applicable"
     },
     "metrics": {

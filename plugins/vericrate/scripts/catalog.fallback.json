@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0",
-  "generated_at": "2026-12-24T18:39:22Z",
+  "generated_at": "2026-12-26T23:15:33Z",
   "engine_version": "vericrate-cli/0.3.3",
   "base_url": "https://vericrate.dev",
   "gate_url": "https://gate.vericrate.dev",
@@ -1551,7 +1551,7 @@
         ]
       },
       "install_snippets": {
-        "lean4": "git clone https://github.com/kpcpark/amc-tseitin-threshold.git && cd amc-tseitin-threshold && git checkout 2adc10856eae7d191abed05feb7f3e716fe6fbc9 && uvx vericrate check lean .",
+        "lean4": "git clone https://github.com/kpcpark/amc-tseitin-threshold.git amc-tseitin-threshold && cd amc-tseitin-threshold && git checkout 2adc10856eae7d191abed05feb7f3e716fe6fbc9 && uvx vericrate check lean .",
         "mcp": "uvx vericrate add amc-tseitin-threshold --target mcp"
       }
     },
@@ -1647,7 +1647,7 @@
         "zenodo_version_doi": "10.5281/zenodo.24710808"
       },
       "install_snippets": {
-        "lean4": "git clone https://github.com/kpcpark/aprile-xd-disproof.git && cd aprile-xd-disproof && git checkout 0cb6797d3bfbf32a127d5015f607f623e10bdaa7 && uvx vericrate check lean .",
+        "lean4": "git clone https://github.com/kpcpark/aprile-xd-disproof.git aprile-xd-disproof && cd aprile-xd-disproof && git checkout 0cb6797d3bfbf32a127d5015f607f623e10bdaa7 && uvx vericrate check lean .",
         "mcp": "uvx vericrate add aprile-xd-disproof --target mcp"
       }
     },
@@ -1675,7 +1675,7 @@
         "tag": "v1.0.0",
         "statement_path": "DelegatedPlay/Statement.lean"
       },
-      "bundle_sha256": "7c3267c633407401031c03e3ace82ea0a4691a093b58d7ec883c987a870b7007",
+      "bundle_sha256": "fd39edb9d1bf432e865d87f4784cbd5f01c6d5acfd1e41373f2b86d31c262d93",
       "pricing": {
         "mode": "free",
         "price_usd": 0
@@ -1701,7 +1701,7 @@
           "citation_audit": "pass",
           "verifier_tests": "not_applicable",
           "kernel_check": "pass",
-          "oidc_attested": true,
+          "oidc_attested": false,
           "semantic_audit": "not_applicable"
         },
         "metrics": {
@@ -1752,7 +1752,7 @@
         ]
       },
       "install_snippets": {
-        "lean4": "git clone https://github.com/kpcpark/audited-delegated-play.git && cd audited-delegated-play && git checkout 57f50846f4a4c0c9f9c4aa51f6a932d4bde7b675 && uvx vericrate check lean .",
+        "lean4": "git clone https://github.com/kpcpark/audited-delegated-play.git audited-delegated-play && cd audited-delegated-play && git checkout 57f50846f4a4c0c9f9c4aa51f6a932d4bde7b675 && uvx vericrate check lean .",
         "mcp": "uvx vericrate add audited-delegated-play --target mcp"
       }
     },
@@ -1780,7 +1780,7 @@
         "tag": "v1.0.0",
         "statement_path": "AuditedMultitask/Statement.lean"
       },
-      "bundle_sha256": "f665e6a8ee7f99919c6c2fd532ec06ae713c3c60c44410901c6830175a69ee75",
+      "bundle_sha256": "d7797db37e93b3a7eb92e1c80c5bc03cc0ceb32fd28b026f600d156b88281653",
       "pricing": {
         "mode": "free",
         "price_usd": 0
@@ -1806,7 +1806,7 @@
           "citation_audit": "pass",
           "verifier_tests": "not_applicable",
           "kernel_check": "pass",
-          "oidc_attested": true,
+          "oidc_attested": false,
           "semantic_audit": "not_applicable"
         },
         "metrics": {
@@ -1860,7 +1860,7 @@
         "palomar_url": "https://palomar-registry.org/entry.html?id=PALOMAR-2026-12-14-000052"
       },
       "install_snippets": {
-        "lean4": "git clone https://github.com/kpcpark/audited-multitask-contracts.git && cd audited-multitask-contracts && git checkout ef202c83e8c3b8ae47ccab0d2db520b0bd482321 && uvx vericrate check lean .",
+        "lean4": "git clone https://github.com/kpcpark/audited-multitask-contracts.git audited-multitask-contracts && cd audited-multitask-contracts && git checkout ef202c83e8c3b8ae47ccab0d2db520b0bd482321 && uvx vericrate check lean .",
         "mcp": "uvx vericrate add audited-multitask-contracts --target mcp"
       }
     },
@@ -1888,7 +1888,7 @@
         "tag": "v1.0.0",
         "statement_path": "PersuasiveCal/Statement.lean"
       },
-      "bundle_sha256": "6b1b88ad5b7e82ef33a639fe97fa5bc633e6031d6bce4a48b415c135d7f4824d",
+      "bundle_sha256": "6954c9c84b100d4fd8e434d1713f726e160e4b9b5f59012998c41f81dab6ee32",
       "pricing": {
         "mode": "free",
         "price_usd": 0
@@ -1914,7 +1914,7 @@
           "citation_audit": "pass",
           "verifier_tests": "not_applicable",
           "kernel_check": "pass",
-          "oidc_attested": true,
+          "oidc_attested": false,
           "semantic_audit": "not_applicable"
         },
         "metrics": {
@@ -1964,7 +1964,7 @@
         ]
       },
       "install_snippets": {
-        "lean4": "git clone https://github.com/kpcpark/audited-persuasive-calibration.git && cd audited-persuasive-calibration && git checkout 95a1bcb0178e395cfdd9e383d14d2bd1e65f82ff && uvx vericrate check lean .",
+        "lean4": "git clone https://github.com/kpcpark/audited-persuasive-calibration.git audited-persuasive-calibration && cd audited-persuasive-calibration && git checkout 95a1bcb0178e395cfdd9e383d14d2bd1e65f82ff && uvx vericrate check lean .",
         "mcp": "uvx vericrate add audited-persuasive-calibration --target mcp"
       }
     },
@@ -1992,7 +1992,7 @@
         "tag": "v1.0.0",
         "statement_path": "BigDescents/BigDescentStatement.lean"
       },
-      "bundle_sha256": "0e5f5b0881d0bf254623b1f72597278cd4b9367ce45eb0512cff5297d64b17e7",
+      "bundle_sha256": "5daa1621a2c297d922905403d80f21c795876080e73e5c5a255d0deed7a44a1b",
       "pricing": {
         "mode": "free",
         "price_usd": 0
@@ -2018,7 +2018,7 @@
           "citation_audit": "pass",
           "verifier_tests": "not_applicable",
           "kernel_check": "pass",
-          "oidc_attested": true,
+          "oidc_attested": false,
           "semantic_audit": "not_applicable"
         },
         "metrics": {
@@ -2069,7 +2069,7 @@
         "palomar_url": "https://palomar-registry.org/entry.html?id=PALOMAR-2026-12-15-000054"
       },
       "install_snippets": {
-        "lean4": "git clone https://github.com/kpcpark/big-descents-real-rooted.git && cd big-descents-real-rooted && git checkout bfe4cde4e7b32bea00632372f8ba068dd31efd44 && uvx vericrate check lean .",
+        "lean4": "git clone https://github.com/kpcpark/big-descents-real-rooted.git big-descents-real-rooted && cd big-descents-real-rooted && git checkout bfe4cde4e7b32bea00632372f8ba068dd31efd44 && uvx vericrate check lean .",
         "mcp": "uvx vericrate add big-descents-real-rooted --target mcp"
       }
     },
@@ -2097,7 +2097,7 @@
         "tag": "v1.0.0",
         "statement_path": "BipartiteChoice/Statement.lean"
       },
-      "bundle_sha256": "0dc7bc1daee49a4db460b906534f73ddf1eebe6240a04a55749bc0026598e88d",
+      "bundle_sha256": "6d3d6cff02e2e72176b727dfde8bb15bea141d113d478530efe16219aebb3bbc",
       "pricing": {
         "mode": "free",
         "price_usd": 0
@@ -2123,7 +2123,7 @@
           "citation_audit": "pass",
           "verifier_tests": "not_applicable",
           "kernel_check": "pass",
-          "oidc_attested": true,
+          "oidc_attested": false,
           "semantic_audit": "not_applicable"
         },
         "metrics": {
@@ -2171,7 +2171,7 @@
         ]
       },
       "install_snippets": {
-        "lean4": "git clone https://github.com/kpcpark/bipartite-choice-threshold.git && cd bipartite-choice-threshold && git checkout b9f1a6c6117eb2aa4eee74e20d4cdba672a55579 && uvx vericrate check lean .",
+        "lean4": "git clone https://github.com/kpcpark/bipartite-choice-threshold.git bipartite-choice-threshold && cd bipartite-choice-threshold && git checkout b9f1a6c6117eb2aa4eee74e20d4cdba672a55579 && uvx vericrate check lean .",
         "mcp": "uvx vericrate add bipartite-choice-threshold --target mcp"
       }
     },
@@ -2199,7 +2199,7 @@
         "tag": "v1.0.0",
         "statement_path": "CollusionAuth/Statement.lean"
       },
-      "bundle_sha256": "173b591ddb5798b2fef187b9c74dcc4788a0d0c29a9daa751d7f4e732d6c313c",
+      "bundle_sha256": "33a7fba577ff6ecdf6108f5af3061f6256bd456d911743e36ed25924019c8da1",
       "pricing": {
         "mode": "free",
         "price_usd": 0
@@ -2225,7 +2225,7 @@
           "citation_audit": "pass",
           "verifier_tests": "not_applicable",
           "kernel_check": "pass",
-          "oidc_attested": true,
+          "oidc_attested": false,
           "semantic_audit": "not_applicable"
         },
         "metrics": {
@@ -2278,7 +2278,7 @@
         "palomar_url": "https://palomar-registry.org/entry.html?id=PALOMAR-2026-12-20-000062"
       },
       "install_snippets": {
-        "lean4": "git clone https://github.com/kpcpark/collusion-resistant-authorization.git && cd collusion-resistant-authorization && git checkout 6041a1b01d01654fe27520078e0ccf0eaf3c3ca0 && uvx vericrate check lean .",
+        "lean4": "git clone https://github.com/kpcpark/collusion-resistant-authorization.git collusion-resistant-authorization && cd collusion-resistant-authorization && git checkout 6041a1b01d01654fe27520078e0ccf0eaf3c3ca0 && uvx vericrate check lean .",
         "mcp": "uvx vericrate add collusion-resistant-authorization --target mcp"
       }
     },
@@ -2306,7 +2306,7 @@
         "tag": "v1.0.0",
         "statement_path": "ColoringChannels/Statement.lean"
       },
-      "bundle_sha256": "dcd81b34e0acb705b26b5de131157594aecebaafa816c858e4bf43fbc214c592",
+      "bundle_sha256": "6d15e47d60be9248cf513f742e71deff7c2d2a337c4cacbbbeb08789f4cdac99",
       "pricing": {
         "mode": "free",
         "price_usd": 0
@@ -2332,7 +2332,7 @@
           "citation_audit": "pass",
           "verifier_tests": "not_applicable",
           "kernel_check": "pass",
-          "oidc_attested": true,
+          "oidc_attested": false,
           "semantic_audit": "not_applicable"
         },
         "metrics": {
@@ -2381,7 +2381,7 @@
         ]
       },
       "install_snippets": {
-        "lean4": "git clone https://github.com/kpcpark/coloring-channel-capacity.git && cd coloring-channel-capacity && git checkout 0bd40f3b186ea9a621293bd1dec3c661cc7c9d98 && uvx vericrate check lean .",
+        "lean4": "git clone https://github.com/kpcpark/coloring-channel-capacity.git coloring-channel-capacity && cd coloring-channel-capacity && git checkout 0bd40f3b186ea9a621293bd1dec3c661cc7c9d98 && uvx vericrate check lean .",
         "mcp": "uvx vericrate add coloring-channel-capacity --target mcp"
       }
     },
@@ -2409,7 +2409,7 @@
         "tag": "v1.0.0",
         "statement_path": "CutwidthTwinCover/CutwidthTwinCoverStatement.lean"
       },
-      "bundle_sha256": "ba7bdda179e715b1ebd8c5ebacfc5c95ef05552ea2693e927fce92fcc599f1fb",
+      "bundle_sha256": "02178fc9a979affe144e24750bfe796b03ce02d3b745a08a5988bb9aef9ce4e1",
       "pricing": {
         "mode": "free",
         "price_usd": 0
@@ -2435,7 +2435,7 @@
           "citation_audit": "pass",
           "verifier_tests": "not_applicable",
           "kernel_check": "pass",
-          "oidc_attested": true,
+          "oidc_attested": false,
           "semantic_audit": "not_applicable"
         },
         "metrics": {
@@ -2484,7 +2484,7 @@
         ]
       },
       "install_snippets": {
-        "lean4": "git clone https://github.com/kpcpark/cutwidth-twin-cover.git && cd cutwidth-twin-cover && git checkout 7298d4f54e90dcfd9ea66f91fab118d9fa12cac8 && uvx vericrate check lean .",
+        "lean4": "git clone https://github.com/kpcpark/cutwidth-twin-cover.git cutwidth-twin-cover && cd cutwidth-twin-cover && git checkout 7298d4f54e90dcfd9ea66f91fab118d9fa12cac8 && uvx vericrate check lean .",
         "mcp": "uvx vericrate add cutwidth-twin-cover --target mcp"
       }
     },
@@ -2582,7 +2582,7 @@
         ]
       },
       "install_snippets": {
-        "lean4": "git clone https://github.com/kpcpark/dn-odd-lp.git && cd dn-odd-lp && git checkout 98f53bc60f09271b1be26f0d6001bfcce58e09b7 && uvx vericrate check lean .",
+        "lean4": "git clone https://github.com/kpcpark/dn-odd-lp.git dn-odd-lp && cd dn-odd-lp && git checkout 98f53bc60f09271b1be26f0d6001bfcce58e09b7 && uvx vericrate check lean .",
         "mcp": "uvx vericrate add dn-odd-lp --target mcp"
       }
     },
@@ -2610,7 +2610,7 @@
         "tag": "v1.0.0",
         "statement_path": "FaultTolerantOversight/Statement.lean"
       },
-      "bundle_sha256": "3d75a76b4685a0f2c50843c78b89be50f174656f7c7a279eaa8a193f059e67ed",
+      "bundle_sha256": "ae4065c461e98dd0738455e0849c8369eb5c2b25b36d334d45f841503f9f59a7",
       "pricing": {
         "mode": "free",
         "price_usd": 0
@@ -2636,7 +2636,7 @@
           "citation_audit": "pass",
           "verifier_tests": "not_applicable",
           "kernel_check": "pass",
-          "oidc_attested": true,
+          "oidc_attested": false,
           "semantic_audit": "not_applicable"
         },
         "metrics": {
@@ -2691,7 +2691,7 @@
         "palomar_url": "https://palomar-registry.org/entry.html?id=PALOMAR-2026-12-14-000002"
       },
       "install_snippets": {
-        "lean4": "git clone https://github.com/kpcpark/fault-tolerant-oversight.git && cd fault-tolerant-oversight && git checkout a73c45ec936755b6ceab2acd05f5929d5cdbc2d1 && uvx vericrate check lean .",
+        "lean4": "git clone https://github.com/kpcpark/fault-tolerant-oversight.git fault-tolerant-oversight && cd fault-tolerant-oversight && git checkout a73c45ec936755b6ceab2acd05f5929d5cdbc2d1 && uvx vericrate check lean .",
         "mcp": "uvx vericrate add fault-tolerant-oversight --target mcp"
       }
     },
@@ -2719,7 +2719,7 @@
         "tag": "v1.0.0",
         "statement_path": "InfiniteEnergy/Statement.lean"
       },
-      "bundle_sha256": "ae6c7d278673694dc017cab44174783b5638feb431f4a9d2442bf1320a7e5d32",
+      "bundle_sha256": "3c977536fd60242c9789ecd28dc58f1c685eb0dcc608319ca370387380ba7751",
       "pricing": {
         "mode": "free",
         "price_usd": 0
@@ -2745,7 +2745,7 @@
           "citation_audit": "pass",
           "verifier_tests": "not_applicable",
           "kernel_check": "pass",
-          "oidc_attested": true,
+          "oidc_attested": false,
           "semantic_audit": "not_applicable"
         },
         "metrics": {
@@ -2794,7 +2794,7 @@
         ]
       },
       "install_snippets": {
-        "lean4": "git clone https://github.com/kpcpark/infinite-energy-np.git && cd infinite-energy-np && git checkout 46f0a32639d06954cd14c9abde65a910adf1026f && uvx vericrate check lean .",
+        "lean4": "git clone https://github.com/kpcpark/infinite-energy-np.git infinite-energy-np && cd infinite-energy-np && git checkout 46f0a32639d06954cd14c9abde65a910adf1026f && uvx vericrate check lean .",
         "mcp": "uvx vericrate add infinite-energy-np --target mcp"
       }
     },
@@ -2822,7 +2822,7 @@
         "tag": "v1.0.0",
         "statement_path": "IntervalSpan/Statement.lean"
       },
-      "bundle_sha256": "9b1310cf1fbae8a4b68f3cb46c533e29fc8f9a4cfdeb44b85d6f052612e95cf3",
+      "bundle_sha256": "465920568d77e5dfc59932c47c997266081db119ef72d7c5d748fa0bfbc4dfb1",
       "pricing": {
         "mode": "free",
         "price_usd": 0
@@ -2848,7 +2848,7 @@
           "citation_audit": "pass",
           "verifier_tests": "not_applicable",
           "kernel_check": "pass",
-          "oidc_attested": true,
+          "oidc_attested": false,
           "semantic_audit": "not_applicable"
         },
         "metrics": {
@@ -2896,7 +2896,7 @@
         ]
       },
       "install_snippets": {
-        "lean4": "git clone https://github.com/kpcpark/interval-edge-coloring-span.git && cd interval-edge-coloring-span && git checkout 7731e3210892a7810f43f80a4d6ae1a659bb32d6 && uvx vericrate check lean .",
+        "lean4": "git clone https://github.com/kpcpark/interval-edge-coloring-span.git interval-edge-coloring-span && cd interval-edge-coloring-span && git checkout 7731e3210892a7810f43f80a4d6ae1a659bb32d6 && uvx vericrate check lean .",
         "mcp": "uvx vericrate add interval-edge-coloring-span --target mcp"
       }
     },
@@ -2924,7 +2924,7 @@
         "tag": "v1.0.0",
         "statement_path": "IteratedLayerings/IteratedLayeringStatement.lean"
       },
-      "bundle_sha256": "aa2439c319d3ec13918c085c7d30404d413a1c26e91d985f41ff69a3450cb798",
+      "bundle_sha256": "e64ed54d30c4cd0c28d536d88172ca5bc8c998e5c63be2b12c3af57bbbff5a3f",
       "pricing": {
         "mode": "free",
         "price_usd": 0
@@ -2950,7 +2950,7 @@
           "citation_audit": "pass",
           "verifier_tests": "not_applicable",
           "kernel_check": "pass",
-          "oidc_attested": true,
+          "oidc_attested": false,
           "semantic_audit": "not_applicable"
         },
         "metrics": {
@@ -2999,7 +2999,7 @@
         ]
       },
       "install_snippets": {
-        "lean4": "git clone https://github.com/kpcpark/iterated-layerings-bfs.git && cd iterated-layerings-bfs && git checkout 868beec32ede504fac5b97c98a67cdde26a93a88 && uvx vericrate check lean .",
+        "lean4": "git clone https://github.com/kpcpark/iterated-layerings-bfs.git iterated-layerings-bfs && cd iterated-layerings-bfs && git checkout 868beec32ede504fac5b97c98a67cdde26a93a88 && uvx vericrate check lean .",
         "mcp": "uvx vericrate add iterated-layerings-bfs --target mcp"
       }
     },
@@ -3027,7 +3027,7 @@
         "tag": "v1.0.0",
         "statement_path": "LiftedTreewidth/Statement.lean"
       },
-      "bundle_sha256": "5c905c5efb811d82ccdf949ef5f21ad594aa19795778696cc298f4c4f1c2cc4d",
+      "bundle_sha256": "1debfebd9164c074b67b3f5266d0213c07476e84846ce22b230e3447fc831067",
       "pricing": {
         "mode": "free",
         "price_usd": 0
@@ -3053,7 +3053,7 @@
           "citation_audit": "pass",
           "verifier_tests": "not_applicable",
           "kernel_check": "pass",
-          "oidc_attested": true,
+          "oidc_attested": false,
           "semantic_audit": "not_applicable"
         },
         "metrics": {
@@ -3102,7 +3102,7 @@
         ]
       },
       "install_snippets": {
-        "lean4": "git clone https://github.com/kpcpark/lifted-treewidth.git && cd lifted-treewidth && git checkout c5e22e0b05468317f48ed129775c1a1c4acbfcb9 && uvx vericrate check lean .",
+        "lean4": "git clone https://github.com/kpcpark/lifted-treewidth.git lifted-treewidth && cd lifted-treewidth && git checkout c5e22e0b05468317f48ed129775c1a1c4acbfcb9 && uvx vericrate check lean .",
         "mcp": "uvx vericrate add lifted-treewidth --target mcp"
       }
     },
@@ -3130,7 +3130,7 @@
         "tag": "v1.0.0",
         "statement_path": "LowDepthTFNP/Statement.lean"
       },
-      "bundle_sha256": "33376a4dc06ea84d999ad479c4427509620d704a2494cc8b6c455f19bacce918",
+      "bundle_sha256": "22e4f93dfebd6cf2df29a0ed0132c66838c0fa1c415848bcd609957348579867",
       "pricing": {
         "mode": "free",
         "price_usd": 0
@@ -3156,7 +3156,7 @@
           "citation_audit": "pass",
           "verifier_tests": "not_applicable",
           "kernel_check": "pass",
-          "oidc_attested": true,
+          "oidc_attested": false,
           "semantic_audit": "not_applicable"
         },
         "metrics": {
@@ -3207,7 +3207,7 @@
         "palomar_url": "https://palomar-registry.org/entry.html?id=PALOMAR-2026-12-20-000059"
       },
       "install_snippets": {
-        "lean4": "git clone https://github.com/kpcpark/low-depth-tfnp.git && cd low-depth-tfnp && git checkout 34be14024e7e12134e37bdad9662982d2f7010a3 && uvx vericrate check lean .",
+        "lean4": "git clone https://github.com/kpcpark/low-depth-tfnp.git low-depth-tfnp && cd low-depth-tfnp && git checkout 34be14024e7e12134e37bdad9662982d2f7010a3 && uvx vericrate check lean .",
         "mcp": "uvx vericrate add low-depth-tfnp --target mcp"
       }
     },
@@ -3235,7 +3235,7 @@
         "tag": "v1.0.0",
         "statement_path": "MultislopeSki/Statement.lean"
       },
-      "bundle_sha256": "a6e9362bcc5434ee2c3f1b7526d3077e3dd50b928d664f16cb336cd14b942220",
+      "bundle_sha256": "bc3bc4d03584562c06fcd5fdf7ef036b2c9476ca6d68190ca522dcc2d9377d4a",
       "pricing": {
         "mode": "free",
         "price_usd": 0
@@ -3261,7 +3261,7 @@
           "citation_audit": "pass",
           "verifier_tests": "not_applicable",
           "kernel_check": "pass",
-          "oidc_attested": true,
+          "oidc_attested": false,
           "semantic_audit": "not_applicable"
         },
         "metrics": {
@@ -3312,7 +3312,7 @@
         "palomar_url": "https://palomar-registry.org/entry.html?id=PALOMAR-2026-12-14-000044"
       },
       "install_snippets": {
-        "lean4": "git clone https://github.com/kpcpark/multislope-ski-rental.git && cd multislope-ski-rental && git checkout 9029075a1b30cbad69ffe3dfa9d2a750b974031d && uvx vericrate check lean .",
+        "lean4": "git clone https://github.com/kpcpark/multislope-ski-rental.git multislope-ski-rental && cd multislope-ski-rental && git checkout 9029075a1b30cbad69ffe3dfa9d2a750b974031d && uvx vericrate check lean .",
         "mcp": "uvx vericrate add multislope-ski-rental --target mcp"
       }
     },
@@ -3340,7 +3340,7 @@
         "tag": "v1.0.1",
         "statement_path": "Permutahedra132213/Permutahedra132213Statement.lean"
       },
-      "bundle_sha256": "f66957f8c8dbd8ea605f078a1ea4f937603c144a64ea5a8d04925bbb203cf8b9",
+      "bundle_sha256": "809a279239efb617674c65649f98822617fb6a35a091c93dbef9bc673b9f62f8",
       "pricing": {
         "mode": "free",
         "price_usd": 0
@@ -3366,7 +3366,7 @@
           "citation_audit": "pass",
           "verifier_tests": "not_applicable",
           "kernel_check": "pass",
-          "oidc_attested": true,
+          "oidc_attested": false,
           "semantic_audit": "not_applicable"
         },
         "metrics": {
@@ -3415,7 +3415,7 @@
         ]
       },
       "install_snippets": {
-        "lean4": "git clone https://github.com/kpcpark/permutahedra-132213-real-rooted.git && cd permutahedra-132213-real-rooted && git checkout 48fb457756a52e548b63e0d70b1666424939ca4c && uvx vericrate check lean .",
+        "lean4": "git clone https://github.com/kpcpark/permutahedra-132213-real-rooted.git permutahedra-132213-real-rooted && cd permutahedra-132213-real-rooted && git checkout 48fb457756a52e548b63e0d70b1666424939ca4c && uvx vericrate check lean .",
         "mcp": "uvx vericrate add permutahedra-132213-real-rooted --target mcp"
       }
     },
@@ -3513,7 +3513,7 @@
         ]
       },
       "install_snippets": {
-        "lean4": "git clone https://github.com/kpcpark/pm-scheme-eigenvalues.git && cd pm-scheme-eigenvalues && git checkout d881f2410b6eda3ff8f0147388019cb7e8278914 && uvx vericrate check lean .",
+        "lean4": "git clone https://github.com/kpcpark/pm-scheme-eigenvalues.git pm-scheme-eigenvalues && cd pm-scheme-eigenvalues && git checkout d881f2410b6eda3ff8f0147388019cb7e8278914 && uvx vericrate check lean .",
         "mcp": "uvx vericrate add pm-scheme-eigenvalues --target mcp"
       }
     },
@@ -3541,7 +3541,7 @@
         "tag": "v1.0.0",
         "statement_path": "PowerDownScheduling/Statement.lean"
       },
-      "bundle_sha256": "65cee77624a2d07f870999285266ce41fe2cbd2e34a4b92cf5801bb60060d98e",
+      "bundle_sha256": "0e7a696201fd60e4208660036f3ca92cfdb461565b7d75ce355217b82acccbdf",
       "pricing": {
         "mode": "free",
         "price_usd": 0
@@ -3567,7 +3567,7 @@
           "citation_audit": "pass",
           "verifier_tests": "not_applicable",
           "kernel_check": "pass",
-          "oidc_attested": true,
+          "oidc_attested": false,
           "semantic_audit": "not_applicable"
         },
         "metrics": {
@@ -3616,7 +3616,7 @@
         ]
       },
       "install_snippets": {
-        "lean4": "git clone https://github.com/kpcpark/power-down-scheduling.git && cd power-down-scheduling && git checkout 1082cd07cdad8c9f8e8d069f55ec05bf62ce5a9b && uvx vericrate check lean .",
+        "lean4": "git clone https://github.com/kpcpark/power-down-scheduling.git power-down-scheduling && cd power-down-scheduling && git checkout 1082cd07cdad8c9f8e8d069f55ec05bf62ce5a9b && uvx vericrate check lean .",
         "mcp": "uvx vericrate add power-down-scheduling --target mcp"
       }
     },
@@ -3644,7 +3644,7 @@
         "tag": "v1.0.0",
         "statement_path": "PreorderFilter/Statement.lean"
       },
-      "bundle_sha256": "3b21ba45bae4694bb29c3c8e3edfc79523a6b6e25a4b3bf2994de46f84abe3de",
+      "bundle_sha256": "720f51c81d6427dada1bf0f2545165bdc2bc4aa6ef9bbc937a001418e6eb3a21",
       "pricing": {
         "mode": "free",
         "price_usd": 0
@@ -3670,7 +3670,7 @@
           "citation_audit": "pass",
           "verifier_tests": "not_applicable",
           "kernel_check": "pass",
-          "oidc_attested": true,
+          "oidc_attested": false,
           "semantic_audit": "not_applicable"
         },
         "metrics": {
@@ -3720,7 +3720,7 @@
         ]
       },
       "install_snippets": {
-        "lean4": "git clone https://github.com/kpcpark/preorder-filter-polytopes.git && cd preorder-filter-polytopes && git checkout e3a19db5af4649218b94200f713fac2cffa063ef && uvx vericrate check lean .",
+        "lean4": "git clone https://github.com/kpcpark/preorder-filter-polytopes.git preorder-filter-polytopes && cd preorder-filter-polytopes && git checkout e3a19db5af4649218b94200f713fac2cffa063ef && uvx vericrate check lean .",
         "mcp": "uvx vericrate add preorder-filter-polytopes --target mcp"
       }
     },
@@ -3748,7 +3748,7 @@
         "tag": "v1.0.0",
         "statement_path": "PutinarDegree/Statement.lean"
       },
-      "bundle_sha256": "3495b5c15aa45e8ca1f2e02bf3a0c71307e1d1930ec0705f09d2a5fa3235dc07",
+      "bundle_sha256": "9f4387aeace7004d516d11c5bf061f8fe121c291a433164458128aae219f6f04",
       "pricing": {
         "mode": "free",
         "price_usd": 0
@@ -3774,7 +3774,7 @@
           "citation_audit": "pass",
           "verifier_tests": "not_applicable",
           "kernel_check": "pass",
-          "oidc_attested": true,
+          "oidc_attested": false,
           "semantic_audit": "not_applicable"
         },
         "metrics": {
@@ -3825,7 +3825,7 @@
         "palomar_url": "https://palomar-registry.org/entry.html?id=PALOMAR-2026-12-18-000002"
       },
       "install_snippets": {
-        "lean4": "git clone https://github.com/kpcpark/putinar-degree-bounds.git && cd putinar-degree-bounds && git checkout 79cf623162fdf42aae6e5261461080b8c25de82e && uvx vericrate check lean .",
+        "lean4": "git clone https://github.com/kpcpark/putinar-degree-bounds.git putinar-degree-bounds && cd putinar-degree-bounds && git checkout 79cf623162fdf42aae6e5261461080b8c25de82e && uvx vericrate check lean .",
         "mcp": "uvx vericrate add putinar-degree-bounds --target mcp"
       }
     },
@@ -3853,7 +3853,7 @@
         "tag": "v1.0.0",
         "statement_path": "RefreshCoT/Statement.lean"
       },
-      "bundle_sha256": "d3a70340a8aa1d3467af697bfb4cf405e4286a5a5e0c95dd0c5fe68729f549bc",
+      "bundle_sha256": "224f4cb5777479c2c99e8176f3d9a28a004c8c2d642c53d5fe5fa66ca31b7664",
       "pricing": {
         "mode": "free",
         "price_usd": 0
@@ -3879,7 +3879,7 @@
           "citation_audit": "pass",
           "verifier_tests": "not_applicable",
           "kernel_check": "pass",
-          "oidc_attested": true,
+          "oidc_attested": false,
           "semantic_audit": "not_applicable"
         },
         "metrics": {
@@ -3930,7 +3930,7 @@
         ]
       },
       "install_snippets": {
-        "lean4": "git clone https://github.com/kpcpark/refresh-cot-transformers.git && cd refresh-cot-transformers && git checkout 33df79b7d57001643859d3442b975ebb1022279b && uvx vericrate check lean .",
+        "lean4": "git clone https://github.com/kpcpark/refresh-cot-transformers.git refresh-cot-transformers && cd refresh-cot-transformers && git checkout 33df79b7d57001643859d3442b975ebb1022279b && uvx vericrate check lean .",
         "mcp": "uvx vericrate add refresh-cot-transformers --target mcp"
       }
     },
@@ -3958,7 +3958,7 @@
         "tag": "v1.0.0",
         "statement_path": "SelectiveEval/Statement.lean"
       },
-      "bundle_sha256": "b1fde47101b4d510a204800a86d1e533162695e7bc3f7d976517a4e0cbb74506",
+      "bundle_sha256": "36b2e31f20d6965b95ceaf687d28d028b53aa7a6ef9b2a4f7262fc797497cfbd",
       "pricing": {
         "mode": "free",
         "price_usd": 0
@@ -3984,7 +3984,7 @@
           "citation_audit": "pass",
           "verifier_tests": "not_applicable",
           "kernel_check": "pass",
-          "oidc_attested": true,
+          "oidc_attested": false,
           "semantic_audit": "not_applicable"
         },
         "metrics": {
@@ -4034,7 +4034,7 @@
         ]
       },
       "install_snippets": {
-        "lean4": "git clone https://github.com/kpcpark/selective-eval-certification.git && cd selective-eval-certification && git checkout 3bdf07fca03a948691f5a51c7be71edba1b007ee && uvx vericrate check lean .",
+        "lean4": "git clone https://github.com/kpcpark/selective-eval-certification.git selective-eval-certification && cd selective-eval-certification && git checkout 3bdf07fca03a948691f5a51c7be71edba1b007ee && uvx vericrate check lean .",
         "mcp": "uvx vericrate add selective-eval-certification --target mcp"
       }
     },
@@ -4135,7 +4135,7 @@
         ]
       },
       "install_snippets": {
-        "lean4": "git clone https://github.com/kpcpark/two-cnf-amo-lower-bound.git && cd two-cnf-amo-lower-bound && git checkout 57ac317fab5db787c67d7ae832889d96567da5e1 && uvx vericrate check lean .",
+        "lean4": "git clone https://github.com/kpcpark/two-cnf-amo-lower-bound.git two-cnf-amo-lower-bound && cd two-cnf-amo-lower-bound && git checkout 57ac317fab5db787c67d7ae832889d96567da5e1 && uvx vericrate check lean .",
         "mcp": "uvx vericrate add two-cnf-amo-lower-bound --target mcp"
       }
     },
@@ -4234,7 +4234,7 @@
         ]
       },
       "install_snippets": {
-        "lean4": "git clone https://github.com/kpcpark/unbounded-fanin-divalg.git && cd unbounded-fanin-divalg && git checkout d69df40fe60b0c3ad69edf6b41c01aa43a1eb410 && uvx vericrate check lean .",
+        "lean4": "git clone https://github.com/kpcpark/unbounded-fanin-divalg.git unbounded-fanin-divalg && cd unbounded-fanin-divalg && git checkout d69df40fe60b0c3ad69edf6b41c01aa43a1eb410 && uvx vericrate check lean .",
         "mcp": "uvx vericrate add unbounded-fanin-divalg --target mcp"
       }
     },
@@ -4333,7 +4333,7 @@
         ]
       },
       "install_snippets": {
-        "lean4": "git clone https://github.com/kpcpark/unbounded-fanin-m2.git && cd unbounded-fanin-m2 && git checkout a41c134df18ca6358981ca8960479729014aa290 && uvx vericrate check lean .",
+        "lean4": "git clone https://github.com/kpcpark/unbounded-fanin-m2.git unbounded-fanin-m2 && cd unbounded-fanin-m2 && git checkout a41c134df18ca6358981ca8960479729014aa290 && uvx vericrate check lean .",
         "mcp": "uvx vericrate add unbounded-fanin-m2 --target mcp"
       }
     },
@@ -4432,7 +4432,7 @@
         ]
       },
       "install_snippets": {
-        "lean4": "git clone https://github.com/kpcpark/zero-one-xc-nonadditivity.git && cd zero-one-xc-nonadditivity && git checkout 7f04d10ee657400df3769c9cef0ae75ed9e6fd17 && uvx vericrate check lean .",
+        "lean4": "git clone https://github.com/kpcpark/zero-one-xc-nonadditivity.git zero-one-xc-nonadditivity && cd zero-one-xc-nonadditivity && git checkout 7f04d10ee657400df3769c9cef0ae75ed9e6fd17 && uvx vericrate check lean .",
         "mcp": "uvx vericrate add zero-one-xc-nonadditivity --target mcp"
       }
     }

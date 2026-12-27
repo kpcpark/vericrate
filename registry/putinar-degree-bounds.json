@@ -22,7 +22,7 @@
     "tag": "v1.0.0",
     "statement_path": "PutinarDegree/Statement.lean"
   },
-  "bundle_sha256": "3495b5c15aa45e8ca1f2e02bf3a0c71307e1d1930ec0705f09d2a5fa3235dc07",
+  "bundle_sha256": "9f4387aeace7004d516d11c5bf061f8fe121c291a433164458128aae219f6f04",
   "pricing": {
     "mode": "free",
     "price_usd": 0
@@ -48,7 +48,7 @@
       "citation_audit": "pass",
       "verifier_tests": "not_applicable",
       "kernel_check": "pass",
-      "oidc_attested": true,
+      "oidc_attested": false,
       "semantic_audit": "not_applicable"
     },
     "metrics": {

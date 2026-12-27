@@ -22,7 +22,7 @@
     "tag": "v1.0.0",
     "statement_path": "CutwidthTwinCover/CutwidthTwinCoverStatement.lean"
   },
-  "bundle_sha256": "ba7bdda179e715b1ebd8c5ebacfc5c95ef05552ea2693e927fce92fcc599f1fb",
+  "bundle_sha256": "02178fc9a979affe144e24750bfe796b03ce02d3b745a08a5988bb9aef9ce4e1",
   "pricing": {
     "mode": "free",
     "price_usd": 0
@@ -48,7 +48,7 @@
       "citation_audit": "pass",
       "verifier_tests": "not_applicable",
       "kernel_check": "pass",
-      "oidc_attested": true,
+      "oidc_attested": false,
       "semantic_audit": "not_applicable"
     },
     "metrics": {

@@ -22,7 +22,7 @@
     "tag": "v1.0.0",
     "statement_path": "PreorderFilter/Statement.lean"
   },
-  "bundle_sha256": "3b21ba45bae4694bb29c3c8e3edfc79523a6b6e25a4b3bf2994de46f84abe3de",
+  "bundle_sha256": "720f51c81d6427dada1bf0f2545165bdc2bc4aa6ef9bbc937a001418e6eb3a21",
   "pricing": {
     "mode": "free",
     "price_usd": 0
@@ -48,7 +48,7 @@
       "citation_audit": "pass",
       "verifier_tests": "not_applicable",
       "kernel_check": "pass",
-      "oidc_attested": true,
+      "oidc_attested": false,
       "semantic_audit": "not_applicable"
     },
     "metrics": {

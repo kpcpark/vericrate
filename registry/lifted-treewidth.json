@@ -22,7 +22,7 @@
     "tag": "v1.0.0",
     "statement_path": "LiftedTreewidth/Statement.lean"
   },
-  "bundle_sha256": "5c905c5efb811d82ccdf949ef5f21ad594aa19795778696cc298f4c4f1c2cc4d",
+  "bundle_sha256": "1debfebd9164c074b67b3f5266d0213c07476e84846ce22b230e3447fc831067",
   "pricing": {
     "mode": "free",
     "price_usd": 0
@@ -48,7 +48,7 @@
       "citation_audit": "pass",
       "verifier_tests": "not_applicable",
       "kernel_check": "pass",
-      "oidc_attested": true,
+      "oidc_attested": false,
       "semantic_audit": "not_applicable"
     },
     "metrics": {

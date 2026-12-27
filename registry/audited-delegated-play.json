@@ -22,7 +22,7 @@
     "tag": "v1.0.0",
     "statement_path": "DelegatedPlay/Statement.lean"
   },
-  "bundle_sha256": "7c3267c633407401031c03e3ace82ea0a4691a093b58d7ec883c987a870b7007",
+  "bundle_sha256": "fd39edb9d1bf432e865d87f4784cbd5f01c6d5acfd1e41373f2b86d31c262d93",
   "pricing": {
     "mode": "free",
     "price_usd": 0
@@ -48,7 +48,7 @@
       "citation_audit": "pass",
       "verifier_tests": "not_applicable",
       "kernel_check": "pass",
-      "oidc_attested": true,
+      "oidc_attested": false,
       "semantic_audit": "not_applicable"
     },
     "metrics": {

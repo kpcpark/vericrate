@@ -22,7 +22,7 @@
     "tag": "v1.0.0",
     "statement_path": "MultislopeSki/Statement.lean"
   },
-  "bundle_sha256": "a6e9362bcc5434ee2c3f1b7526d3077e3dd50b928d664f16cb336cd14b942220",
+  "bundle_sha256": "bc3bc4d03584562c06fcd5fdf7ef036b2c9476ca6d68190ca522dcc2d9377d4a",
   "pricing": {
     "mode": "free",
     "price_usd": 0
@@ -48,7 +48,7 @@
       "citation_audit": "pass",
       "verifier_tests": "not_applicable",
       "kernel_check": "pass",
-      "oidc_attested": true,
+      "oidc_attested": false,
       "semantic_audit": "not_applicable"
     },
     "metrics": {

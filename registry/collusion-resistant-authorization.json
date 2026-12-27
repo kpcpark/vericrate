@@ -22,7 +22,7 @@
     "tag": "v1.0.0",
     "statement_path": "CollusionAuth/Statement.lean"
   },
-  "bundle_sha256": "173b591ddb5798b2fef187b9c74dcc4788a0d0c29a9daa751d7f4e732d6c313c",
+  "bundle_sha256": "33a7fba577ff6ecdf6108f5af3061f6256bd456d911743e36ed25924019c8da1",
   "pricing": {
     "mode": "free",
     "price_usd": 0
@@ -48,7 +48,7 @@
       "citation_audit": "pass",
       "verifier_tests": "not_applicable",
       "kernel_check": "pass",
-      "oidc_attested": true,
+      "oidc_attested": false,
       "semantic_audit": "not_applicable"
     },
     "metrics": {

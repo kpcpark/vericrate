@@ -22,7 +22,7 @@
     "tag": "v1.0.0",
     "statement_path": "ColoringChannels/Statement.lean"
   },
-  "bundle_sha256": "dcd81b34e0acb705b26b5de131157594aecebaafa816c858e4bf43fbc214c592",
+  "bundle_sha256": "6d15e47d60be9248cf513f742e71deff7c2d2a337c4cacbbbeb08789f4cdac99",
   "pricing": {
     "mode": "free",
     "price_usd": 0
@@ -48,7 +48,7 @@
       "citation_audit": "pass",
       "verifier_tests": "not_applicable",
       "kernel_check": "pass",
-      "oidc_attested": true,
+      "oidc_attested": false,
       "semantic_audit": "not_applicable"
     },
     "metrics": {

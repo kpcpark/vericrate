@@ -78,7 +78,7 @@ def canonical_manifest_for_hash(manifest: dict[str, Any]) -> bytes:
         ver.pop("engine_version", None)
         ver.pop("receipt_path", None)
         ver.pop("badge_path", None)
-    text = json.dumps(cloned, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    text = json.dumps(cloned, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
     return text.encode("utf-8")
 
 

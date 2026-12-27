@@ -27,6 +27,57 @@ const repoRoot = path.resolve(__dirname, "..");
 const serverPath = path.join(repoRoot, "packages", "mcp", "server.mjs");
 const catalogPath = DEFAULT_FALLBACK_CATALOG_PATH;
 
+function getLiveRepoCounts() {
+  const regDir = path.join(repoRoot, "registry");
+  const packsDir = path.join(repoRoot, "packs");
+  assert.equal(fs.lstatSync(regDir).isSymbolicLink(), false, "registry/ must not be a symlink");
+  assert.equal(fs.lstatSync(packsDir).isSymbolicLink(), false, "packs/ must not be a symlink");
+
+  const liveRegistryFiles = fs
+    .readdirSync(regDir, { withFileTypes: true })
+    .filter((entry) => {
+      if (!entry.name.endsWith(".json")) return false;
+      const st = fs.lstatSync(path.join(regDir, entry.name));
+      assert.equal(st.isSymbolicLink(), false, `registry/${entry.name} must not be a symlink`);
+      return st.isFile();
+    });
+
+  const livePackDirs = fs
+    .readdirSync(packsDir, { withFileTypes: true })
+    .filter((entry) => {
+      if (entry.name.startsWith(".")) return false;
+      const dirPath = path.join(packsDir, entry.name);
+      const dirSt = fs.lstatSync(dirPath);
+      assert.equal(dirSt.isSymbolicLink(), false, `packs/${entry.name} must not be a symlink`);
+      if (!dirSt.isDirectory()) return false;
+      const manifestPath = path.join(dirPath, "vericrate.json");
+      if (!fs.existsSync(manifestPath)) return false;
+      const mSt = fs.lstatSync(manifestPath);
+      assert.equal(mSt.isSymbolicLink(), false, `packs/${entry.name}/vericrate.json must not be a symlink`);
+      return mSt.isFile();
+    });
+
+  const liveRegistryCount = liveRegistryFiles.length;
+  const liveLibraryCount = livePackDirs.length;
+  const liveTotalCount = liveRegistryCount + liveLibraryCount;
+  const liveEnglishEnterpriseSopCount = livePackDirs.filter((entry) => {
+    const manifestPath = path.join(packsDir, entry.name, "vericrate.json");
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf-8").replace(/^\uFEFF/, ""));
+    return (
+      manifest.track === "enterprise-sop" &&
+      Array.isArray(manifest.languages) &&
+      manifest.languages.some((lang) => typeof lang === "string" && lang.toLowerCase() === "en")
+    );
+  }).length;
+
+  return {
+    liveRegistryCount,
+    liveLibraryCount,
+    liveTotalCount,
+    liveEnglishEnterpriseSopCount,
+  };
+}
+
 function runStdioSession(messages, { args = [], env = { VERICRATE_CATALOG_PATH: catalogPath } } = {}) {
   return new Promise((resolve, reject) => {
     const childEnv = { ...process.env };
@@ -87,6 +138,7 @@ function startCatalogMockServer(catalogJsonText, statusCode = 200) {
 }
 
 test("MCP stdio server handles initialize, tools/list, and all 3 discovery tools", async () => {
+  const { liveEnglishEnterpriseSopCount } = getLiveRepoCounts();
   const { responses } = await runStdioSession([
     { jsonrpc: "2.0", id: 1, method: "initialize", params: {} },
     { jsonrpc: "2.0", method: "notifications/initialized" },
@@ -135,7 +187,8 @@ test("MCP stdio server handles initialize, tools/list, and all 3 discovery tools
   }
 
   const searchPayload = JSON.parse(responses[2].result.content[0].text);
-  assert.equal(searchPayload.total_matches, 6);
+  assert.ok(liveEnglishEnterpriseSopCount >= 6);
+  assert.equal(searchPayload.total_matches, liveEnglishEnterpriseSopCount);
 
   const receiptPayload = JSON.parse(responses[3].result.content[0].text);
   assert.equal(receiptPayload.ok, true);
@@ -149,10 +202,14 @@ test("MCP stdio server handles initialize, tools/list, and all 3 discovery tools
 });
 
 test("MCP server enforces Public Spec / Gated Payload boundary for paid items", () => {
+  const { liveRegistryCount, liveLibraryCount, liveTotalCount } = getLiveRepoCounts();
   const realCatalog = loadCatalog(catalogPath);
-  assert.equal(realCatalog.counts.total, 41);
-  assert.equal(realCatalog.counts.registry, 29);
-  assert.equal(realCatalog.counts.library, 12);
+  assert.ok(liveRegistryCount >= 29, `Expected >= 29 /registry records, got ${liveRegistryCount}`);
+  assert.ok(liveLibraryCount >= 12, `Expected >= 12 /library packs, got ${liveLibraryCount}`);
+  assert.equal(realCatalog.counts.total, liveTotalCount);
+  assert.equal(realCatalog.counts.registry, liveRegistryCount);
+  assert.equal(realCatalog.counts.library, liveLibraryCount);
+  assert.equal(realCatalog.items.length, liveTotalCount);
 
   const syntheticCatalog = {
     generated_at: "2026-12-22T00:00:00Z",
@@ -178,6 +235,7 @@ test("MCP server enforces Public Spec / Gated Payload boundary for paid items", 
 });
 
 test("MCP server supports --catalog-url remote loading and automatic cache fallback", async () => {
+  const { liveRegistryCount, liveTotalCount } = getLiveRepoCounts();
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vericrate-mcp-test-"));
   const cacheFile = path.join(tmpDir, "catalog-cache.json");
   const catalogJson = fs.readFileSync(catalogPath, "utf-8");
@@ -191,7 +249,7 @@ test("MCP server supports --catalog-url remote loading and automatic cache fallb
       env: {},
     });
     assert.equal(remoteRes.source, "remote");
-    assert.equal(remoteRes.catalog.counts.total, 41);
+    assert.equal(remoteRes.catalog.counts.total, liveTotalCount);
     assert.equal(fs.existsSync(cacheFile), true);
 
     // 2. Stdio server invoked with --catalog-url (zero local catalog path)
@@ -212,7 +270,7 @@ test("MCP server supports --catalog-url remote loading and automatic cache fallb
     );
     assert.equal(responses[0].result.protocolVersion, "2025-03-26");
     const searchRes = JSON.parse(responses[1].result.content[0].text);
-    assert.equal(searchRes.total_matches, 29);
+    assert.equal(searchRes.total_matches, liveRegistryCount);
   } finally {
     await mock.close();
   }
@@ -226,7 +284,7 @@ test("MCP server supports --catalog-url remote loading and automatic cache fallb
       env: {},
     });
     assert.equal(cacheRes.source, "cache");
-    assert.equal(cacheRes.catalog.counts.total, 41);
+    assert.equal(cacheRes.catalog.counts.total, liveTotalCount);
     assert.match(cacheRes.warning, /HTTP 503/);
 
     const { responses, stderr } = await runStdioSession(
@@ -279,6 +337,7 @@ test("parseCliArgs parses --catalog-url, --catalog-path, --cache-path, and --htt
 });
 
 test("MCP resolveCatalog supports dual official origins (vericrate.dev & vericrate.pages.dev) with separate caches and strict custom fail-closed", async () => {
+  const { liveTotalCount } = getLiveRepoCounts();
   assert.equal(DEFAULT_CATALOG_URL, "https://vericrate.dev/catalog.json");
   assert.equal(LEGACY_CATALOG_URL, "https://vericrate.pages.dev/catalog.json");
   assert.equal(OFFICIAL_CATALOG_URLS.has(DEFAULT_CATALOG_URL), true);
@@ -299,7 +358,7 @@ test("MCP resolveCatalog supports dual official origins (vericrate.dev & vericra
         env: {},
       });
       assert.equal(fb.source, "bundled-fallback");
-      assert.equal(fb.catalog.counts.total, 41);
+      assert.equal(fb.catalog.counts.total, liveTotalCount);
     }
 
     const rejectedVariants = [
@@ -383,6 +442,7 @@ test("MCP resolveCatalog supports dual official origins (vericrate.dev & vericra
 });
 
 test("MCP discovery manifests (server.json, glama.json, smithery.yaml) match @vericrate/mcp package metadata", () => {
+  const { liveTotalCount } = getLiveRepoCounts();
   const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, "packages", "mcp", "package.json"), "utf-8"));
   const serverJson = JSON.parse(fs.readFileSync(path.join(repoRoot, "server.json"), "utf-8"));
   const glamaJson = JSON.parse(fs.readFileSync(path.join(repoRoot, "glama.json"), "utf-8"));
@@ -418,7 +478,7 @@ test("MCP discovery manifests (server.json, glama.json, smithery.yaml) match @ve
   delete process.env.VERICRATE_CATALOG_PATH;
   try {
     const defaultCatalog = loadCatalog();
-    assert.equal(defaultCatalog.counts.total, 41);
+    assert.equal(defaultCatalog.counts.total, liveTotalCount);
   } finally {
     if (prevCatalogEnv !== undefined) {
       process.env.VERICRATE_CATALOG_PATH = prevCatalogEnv;
@@ -428,10 +488,11 @@ test("MCP discovery manifests (server.json, glama.json, smithery.yaml) match @ve
 });
 
 test("MCP resolveCatalog enforces remote-first -> writable cache -> bundled fallback for default URL and fail-closed for custom URLs", async () => {
+  const { liveTotalCount } = getLiveRepoCounts();
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vericrate-mcp-fallback-"));
   const cacheFile = path.join(tmpDir, "cache.json");
   const fallbackDoc = loadCatalog(DEFAULT_FALLBACK_CATALOG_PATH);
-  assert.equal(fallbackDoc.counts.total, 41);
+  assert.equal(fallbackDoc.counts.total, liveTotalCount);
 
   try {
     // 1. Default URL offline + no cache -> falls back cleanly to bundled catalog.fallback.json
@@ -445,7 +506,7 @@ test("MCP resolveCatalog enforces remote-first -> writable cache -> bundled fall
       env: {},
     });
     assert.equal(bundledRes.source, "bundled-fallback");
-    assert.equal(bundledRes.catalog.counts.total, 41);
+    assert.equal(bundledRes.catalog.counts.total, liveTotalCount);
     assert.match(bundledRes.warning, /fallback catalog/i);
 
     // 2. Default URL online (auto mode without explicit URL) -> remote-first + writes cache
@@ -503,7 +564,7 @@ test("MCP resolveCatalog enforces remote-first -> writable cache -> bundled fall
       env: {},
     });
     assert.equal(explicitFbRes.source, "fallback");
-    assert.equal(explicitFbRes.catalog.counts.total, 41);
+    assert.equal(explicitFbRes.catalog.counts.total, liveTotalCount);
 
     // 6. parseCliArgs supports --fallback-path
     const cliOpts = parseCliArgs(["--fallback-path=/app/packages/mcp/catalog.fallback.json"]);
@@ -677,6 +738,7 @@ test("MCP default cache is URL-keyed (no cross-URL cache leakage) and container 
 });
 
 test("MCP stdio server handles malformed, null, non-object JSON-RPC, empty queries, missing slugs, and BOM catalog", async () => {
+  const { liveTotalCount } = getLiveRepoCounts();
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vericrate-mcp-edge-"));
   const bomCatalog = path.join(tmpDir, "bom-catalog.json");
   fs.writeFileSync(bomCatalog, "\uFEFF" + fs.readFileSync(catalogPath, "utf-8"), "utf-8");
@@ -720,8 +782,8 @@ test("MCP stdio server handles malformed, null, non-object JSON-RPC, empty queri
     assert.equal(responses[3].error.code, -32600);
     assert.equal(responses[4].result.isError, true);
     assert.equal(JSON.parse(responses[4].result.content[0].text).ok, false);
-    assert.equal(JSON.parse(responses[5].result.content[0].text).total_matches, 41);
-    assert.equal(JSON.parse(responses[6].result.content[0].text).total_matches, 41);
+    assert.equal(JSON.parse(responses[5].result.content[0].text).total_matches, liveTotalCount);
+    assert.equal(JSON.parse(responses[6].result.content[0].text).total_matches, liveTotalCount);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

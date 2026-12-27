@@ -22,7 +22,7 @@
     "tag": "v1.0.0",
     "statement_path": "RefreshCoT/Statement.lean"
   },
-  "bundle_sha256": "d3a70340a8aa1d3467af697bfb4cf405e4286a5a5e0c95dd0c5fe68729f549bc",
+  "bundle_sha256": "224f4cb5777479c2c99e8176f3d9a28a004c8c2d642c53d5fe5fa66ca31b7664",
   "pricing": {
     "mode": "free",
     "price_usd": 0
@@ -48,7 +48,7 @@
       "citation_audit": "pass",
       "verifier_tests": "not_applicable",
       "kernel_check": "pass",
-      "oidc_attested": true,
+      "oidc_attested": false,
       "semantic_audit": "not_applicable"
     },
     "metrics": {

@@ -22,7 +22,7 @@
     "tag": "v1.0.0",
     "statement_path": "IntervalSpan/Statement.lean"
   },
-  "bundle_sha256": "9b1310cf1fbae8a4b68f3cb46c533e29fc8f9a4cfdeb44b85d6f052612e95cf3",
+  "bundle_sha256": "465920568d77e5dfc59932c47c997266081db119ef72d7c5d748fa0bfbc4dfb1",
   "pricing": {
     "mode": "free",
     "price_usd": 0
@@ -48,7 +48,7 @@
       "citation_audit": "pass",
       "verifier_tests": "not_applicable",
       "kernel_check": "pass",
-      "oidc_attested": true,
+      "oidc_attested": false,
       "semantic_audit": "not_applicable"
     },
     "metrics": {

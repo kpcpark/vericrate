@@ -22,7 +22,7 @@
     "tag": "v1.0.0",
     "statement_path": "InfiniteEnergy/Statement.lean"
   },
-  "bundle_sha256": "ae6c7d278673694dc017cab44174783b5638feb431f4a9d2442bf1320a7e5d32",
+  "bundle_sha256": "3c977536fd60242c9789ecd28dc58f1c685eb0dcc608319ca370387380ba7751",
   "pricing": {
     "mode": "free",
     "price_usd": 0
@@ -48,7 +48,7 @@
       "citation_audit": "pass",
       "verifier_tests": "not_applicable",
       "kernel_check": "pass",
-      "oidc_attested": true,
+      "oidc_attested": false,
       "semantic_audit": "not_applicable"
     },
     "metrics": {

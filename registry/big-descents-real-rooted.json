@@ -22,7 +22,7 @@
     "tag": "v1.0.0",
     "statement_path": "BigDescents/BigDescentStatement.lean"
   },
-  "bundle_sha256": "0e5f5b0881d0bf254623b1f72597278cd4b9367ce45eb0512cff5297d64b17e7",
+  "bundle_sha256": "5daa1621a2c297d922905403d80f21c795876080e73e5c5a255d0deed7a44a1b",
   "pricing": {
     "mode": "free",
     "price_usd": 0
@@ -48,7 +48,7 @@
       "citation_audit": "pass",
       "verifier_tests": "not_applicable",
       "kernel_check": "pass",
-      "oidc_attested": true,
+      "oidc_attested": false,
       "semantic_audit": "not_applicable"
     },
     "metrics": {

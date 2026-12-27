@@ -22,7 +22,7 @@
     "tag": "v1.0.0",
     "statement_path": "PowerDownScheduling/Statement.lean"
   },
-  "bundle_sha256": "65cee77624a2d07f870999285266ce41fe2cbd2e34a4b92cf5801bb60060d98e",
+  "bundle_sha256": "0e7a696201fd60e4208660036f3ca92cfdb461565b7d75ce355217b82acccbdf",
   "pricing": {
     "mode": "free",
     "price_usd": 0
@@ -48,7 +48,7 @@
       "citation_audit": "pass",
       "verifier_tests": "not_applicable",
       "kernel_check": "pass",
-      "oidc_attested": true,
+      "oidc_attested": false,
       "semantic_audit": "not_applicable"
     },
     "metrics": {

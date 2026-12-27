@@ -1297,23 +1297,33 @@ class TestRegistryRecordModule(unittest.TestCase):
             self.assertTrue(overwritten["ok"] and overwritten["written"] and overwritten["needs_write"])
             self.assertIsNone(overwritten["previous_sha256"])
 
-            # 10. _is_registry_path_linked(Path(".")) catches linked cwd even when lstat(".") returns False (POSIX semantics)
+            # 10. _is_registry_path_linked(Path(".")) catches linked cwd even when lstat(".") returns False
+            # (On Linux/POSIX, os.chdir() resolves symlinks in getcwd(), so mock Path.cwd() cross-platform
+            # and also exercise real os.chdir() when the OS preserves the logical link path such as Windows junctions.)
             real_cwd_t = t / "real-cwd-dot"
             real_cwd_t.mkdir()
             link_cwd_t = t / "link-cwd-dot"
             _mk_dir_link(link_cwd_t, real_cwd_t)
+            import vericrate_cli.registry_record as rr_mod
+
+            orig_comp = rr_mod._is_path_component_linked
             prev_cwd = os.getcwd()
             try:
-                os.chdir(link_cwd_t)
-                import vericrate_cli.registry_record as rr_mod
-
-                orig_comp = rr_mod._is_path_component_linked
-                with mock.patch.object(
+                with mock.patch.object(Path, "cwd", return_value=link_cwd_t), mock.patch.object(
                     rr_mod,
                     "_is_path_component_linked",
                     side_effect=lambda p: False if str(p) == "." else orig_comp(p),
                 ):
                     self.assertTrue(_is_registry_path_linked(Path(".")))
+
+                os.chdir(link_cwd_t)
+                if Path.cwd() == link_cwd_t:
+                    with mock.patch.object(
+                        rr_mod,
+                        "_is_path_component_linked",
+                        side_effect=lambda p: False if str(p) == "." else orig_comp(p),
+                    ):
+                        self.assertTrue(_is_registry_path_linked(Path(".")))
             finally:
                 os.chdir(prev_cwd)
                 _rm_dir_link(link_cwd_t)

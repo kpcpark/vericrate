@@ -26,6 +26,7 @@ for _p in (str(CLI_DIR), str(SCRIPTS_DIR)):
 
 import import_public_catalog  # noqa: E402
 import vc_audit  # noqa: E402
+from vericrate_cli import __version__ as CLI_VERSION  # noqa: E402
 from vericrate_cli.catalog_builder import build_catalog  # noqa: E402
 from vericrate_cli.hashing import compute_bundle_sha256, compute_record_sha256  # noqa: E402
 from vericrate_cli.installer import _try_resolve_local_source, get_item_info, install_pack, list_catalog_items  # noqa: E402
@@ -364,7 +365,7 @@ class TestRegistryRecordModule(unittest.TestCase):
             shutil.copytree(ROOT / "schemas", repo / "schemas")
             (repo / "packages" / "cli" / "vericrate_cli").mkdir(parents=True)
             (repo / "packages" / "cli" / "vericrate_cli" / "__init__.py").write_text(
-                '__version__ = "0.3.3"\n', encoding="utf-8"
+                f'__version__ = "{CLI_VERSION}"\n', encoding="utf-8"
             )
             (repo / "packages" / "mcp").mkdir(parents=True)
 

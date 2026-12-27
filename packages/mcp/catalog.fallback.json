@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0",
-  "generated_at": "2026-12-27T04:04:56Z",
-  "engine_version": "vericrate-cli/0.3.3",
+  "generated_at": "2026-12-27T14:05:30Z",
+  "engine_version": "vericrate-cli/0.3.4",
   "base_url": "https://vericrate.dev",
   "gate_url": "https://gate.vericrate.dev",
   "counts": {

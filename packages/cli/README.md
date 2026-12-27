@@ -65,7 +65,7 @@ uvx vericrate remove zero-error-financial-reconciler --target claude
 ## 1-Step GitHub Action
 
 ```yaml
-- uses: kpcpark/vericrate@v0.3.3
+- uses: kpcpark/vericrate@v0.3.4
   with:
     mode: pack # pack | citations | lean | lean-kernel | semantic
     target: ./my-pack

@@ -23,6 +23,7 @@ for _p in (str(CLI_DIR), str(SCRIPTS_DIR), str(TESTS_DIR)):
         sys.path.insert(0, _p)
 
 import vc_audit  # noqa: E402
+from vericrate_cli import __version__ as CLI_VERSION  # noqa: E402
 from vericrate_cli.catalog_builder import build_catalog  # noqa: E402
 from vericrate_cli.catalog_signing import generate_catalog_keypair_files  # noqa: E402
 from vericrate_cli.cli import main as cli_main  # noqa: E402
@@ -111,7 +112,7 @@ def _seed_sync_repo(repo: Path, *, include_gated: bool = False) -> tuple[Path, P
     shutil.copytree(ROOT / "schemas", repo / "schemas")
     (repo / "packages" / "cli" / "vericrate_cli").mkdir(parents=True)
     (repo / "packages" / "cli" / "vericrate_cli" / "__init__.py").write_text(
-        '__version__ = "0.3.3"\n', encoding="utf-8"
+        f'__version__ = "{CLI_VERSION}"\n', encoding="utf-8"
     )
     mcp_fb = repo / "packages" / "mcp" / "catalog.fallback.json"
     plugin_fb = repo / "plugins" / "vericrate" / "scripts" / "catalog.fallback.json"

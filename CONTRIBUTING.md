@@ -51,7 +51,7 @@ In the examples below, `vericrate` refers to `python -m vericrate_cli` (with `PY
    ```bash
    vericrate check lean /path/to/your-lean-repo --json
    ```
-   *(Optional Tier 2 kernel & OIDC provenance: run `vericrate check lean-kernel /path/to/your-lean-repo --receipt-out tier2-receipt.json --json` or use the `kpcpark/vericrate@v0.3.3` GitHub Action.)*
+   *(Optional Tier 2 kernel & OIDC provenance: run `vericrate check lean-kernel /path/to/your-lean-repo --receipt-out tier2-receipt.json --json` or use the `kpcpark/vericrate@v0.3.4` GitHub Action.)*
 
 2. **Scaffold and seal a complete `/registry` record (auto-absorbs `formalization.yaml` v0.4, `check lean` metrics & optional Tier 2 receipt):**
    - **From a local Git checkout:**
@@ -67,7 +67,7 @@ In the examples below, `vericrate` refers to `python -m vericrate_cli` (with `PY
        --signer-workflow <owner>/<repo>/.github/workflows/<workflow>.yml \
        --output registry/<slug>.json
      ```
-     Recomputes and verifies `receipt_digest_sha256` and `bound_receipt_digest_sha256` against the local repo, rejects receipts with `comparator_check == "structural_fallback"` fail-closed (re-run `vericrate check lean-kernel --require-comparator` with a real Lean comparator), and enforces the Part 4 OIDC 4-tuple (`toolchain_sha256`, `bound_receipt_digest_sha256`, `signer_workflow`, `attestation_url`) plus repository match (`--signer-workflow` is optional when `github_workflow_ref` is present in the receipt; omitting `--attestation-url` keeps local Tier 2 pinning with `oidc_attested: false`). Tier 2 receipts and OIDC anchors are strictly disallowed on `/library` packs.
+     Recomputes and verifies `receipt_digest_sha256` and `bound_receipt_digest_sha256` against the local repo, rejects receipts with `comparator_check == "structural_fallback"` fail-closed (re-run `vericrate check lean-kernel --require-comparator` with a real Lean comparator), and enforces the VerifiedItem v1 OIDC 4-tuple (`toolchain_sha256`, `bound_receipt_digest_sha256`, `signer_workflow`, `attestation_url`) plus repository match (`--signer-workflow` is optional when `github_workflow_ref` is present in the receipt; omitting `--attestation-url` keeps local Tier 2 pinning with `oidc_attested: false`). Tier 2 receipts and OIDC anchors are strictly disallowed on `/library` packs.
    - **From a non-Git directory (or local-only remote):**
      `vericrate init` refuses to fabricate placeholder URLs or all-zero commit SHAs. Pass `--repo-url` and `--commit-sha` explicitly:
      ```bash

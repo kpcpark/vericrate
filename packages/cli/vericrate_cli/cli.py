@@ -511,6 +511,27 @@ def build_parser() -> argparse.ArgumentParser:
         help="Optional 40-character lowercase hex Git commit SHA (useful for non-git dirs)",
     )
     p_init.add_argument(
+        "--receipt",
+        type=Path,
+        default=None,
+        help="Optional Tier 2 `check lean-kernel` JSON receipt to validate and absorb into a /registry record",
+    )
+    p_init.add_argument(
+        "--attestation-url",
+        default=None,
+        help="Optional GitHub OIDC attestation URL paired with --receipt (https://github.com/<owner>/<repo>/attestations/<id>)",
+    )
+    p_init.add_argument(
+        "--signer-workflow",
+        default=None,
+        help="Optional GitHub Actions signer workflow paired with --receipt and --attestation-url",
+    )
+    p_init.add_argument(
+        "--allow-meta-scripts",
+        action="store_true",
+        help="Opt into fail-closed scripts/*.lean isolation during local static `check lean` pre-flight",
+    )
+    p_init.add_argument(
         "--output",
         type=Path,
         help=(
@@ -833,6 +854,10 @@ def main(argv: list[str] | None = None) -> int:
                 commit_sha=args.commit_sha,
                 slug=args.slug,
                 license_spdx=args.license,
+                receipt_path=args.receipt,
+                attestation_url=args.attestation_url,
+                signer_workflow=args.signer_workflow,
+                allow_meta_scripts=args.allow_meta_scripts,
             )
             _print_result(result, args.json, "init")
             return 0 if result["ok"] and not result["schema_errors"] else 1

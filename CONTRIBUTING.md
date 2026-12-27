@@ -53,12 +53,21 @@ In the examples below, `vericrate` refers to `python -m vericrate_cli` (with `PY
    ```
    *(Optional Tier 2 kernel & OIDC provenance: run `vericrate check lean-kernel /path/to/your-lean-repo --receipt-out tier2-receipt.json --json` or use the `kpcpark/vericrate@v0.3.3` GitHub Action.)*
 
-2. **Scaffold and seal a starter `/registry` record:**
+2. **Scaffold and seal a complete `/registry` record (auto-absorbs `formalization.yaml` v0.4, `check lean` metrics & optional Tier 2 receipt):**
    - **From a local Git checkout:**
      ```bash
      vericrate init /path/to/your-lean-repo --kind registry --slug <slug> --output registry/<slug>.json
      ```
-     SSH remotes (`git@host:owner/repo.git` or `ssh://...`) are normalized to `https://` automatically, and any URL userinfo/credentials, query strings, or fragments are stripped (never written or printed).
+     `vericrate init --kind registry` automatically runs static `check lean` (enforcing `0 sorry` outside `*Challenge.lean` and standard axioms only; pass `--allow-meta-scripts` to opt into fail-closed `scripts/*.lean` isolation), parses Palomar `formalization.yaml` `v0.4` (`project.name`, `project.description`, `authors`, `license`, `classification.arxiv`, `sources` DOI/arXiv, `status.main_results`), normalizes SSH remotes (`git@host:owner/repo.git` or `ssh://...`) to `https://` while stripping any credentials/query/fragment, and seals `bundle_sha256`.
+   - **Absorbing a Tier 2 `check lean-kernel` receipt (with optional GitHub OIDC 4-tuple):**
+     ```bash
+     vericrate init /path/to/your-lean-repo --kind registry --slug <slug> \
+       --receipt tier2-lean-kernel-receipt.json \
+       --attestation-url https://github.com/<owner>/<repo>/attestations/<id> \
+       --signer-workflow <owner>/<repo>/.github/workflows/<workflow>.yml \
+       --output registry/<slug>.json
+     ```
+     Recomputes and verifies `receipt_digest_sha256` and `bound_receipt_digest_sha256` against the local repo, rejects receipts with `comparator_check == "structural_fallback"` fail-closed (re-run `vericrate check lean-kernel --require-comparator` with a real Lean comparator), and enforces the Part 4 OIDC 4-tuple (`toolchain_sha256`, `bound_receipt_digest_sha256`, `signer_workflow`, `attestation_url`) plus repository match (`--signer-workflow` is optional when `github_workflow_ref` is present in the receipt; omitting `--attestation-url` keeps local Tier 2 pinning with `oidc_attested: false`). Tier 2 receipts and OIDC anchors are strictly disallowed on `/library` packs.
    - **From a non-Git directory (or local-only remote):**
      `vericrate init` refuses to fabricate placeholder URLs or all-zero commit SHAs. Pass `--repo-url` and `--commit-sha` explicitly:
      ```bash
@@ -71,8 +80,9 @@ In the examples below, `vericrate` refers to `python -m vericrate_cli` (with `PY
      ```bash
      vericrate init https://github.com/<owner>/<repo> --kind registry --slug <slug> --output registry/<slug>.json
      ```
+     *(Note: GitHub URL mode queries metadata via the GitHub API without cloning the repository locally, so local static `check lean` metrics and `formalization.yaml` `v0.4` fields are only absorbed in local checkout mode; passing `--receipt` in GitHub URL mode still cryptographically self-checks the receipt and OIDC 4-tuple, and PR CI always runs full remote shallow static `check lean` + OIDC cross-checks on the pinned commit.)*
    - **Repositories without an auto-detected OSI `LICENSE` file:**
-     `vericrate init --kind registry` refuses to fabricate a default license. Add an OSI `LICENSE` file or pass `--license <SPDX>` (e.g., `--license MIT` or `--license Apache-2.0`) explicitly.
+     `vericrate init --kind registry` refuses to fabricate a default license or trust `formalization.yaml` without a `LICENSE` file. Add an OSI `LICENSE` file or pass `--license <SPDX>` (e.g., `--license MIT` or `--license Apache-2.0`) explicitly (conflicting `--license` values against a detected OSI `LICENSE` file are rejected fail-closed).
 
 3. **Review and enrich `registry/<slug>.json`:**
    Update `title`, `summary`, `author` (optional `orcid`), `license`, `verification` (`tier_reached`, `toolchain`, `checks`, `metrics`), `public_spec`, `tags`, and optional `repository.tag`, `repository.statement_path`, or `external_refs` (Zenodo DOI, arXiv IDs, Palomar ID/URL).
@@ -90,7 +100,8 @@ In the examples below, `vericrate` refers to `python -m vericrate_cli` (with `PY
    `--sync-fallbacks` verifies every record and pack, enforces public-only isolation (refusing with 0 bytes written if extra pack directories, gated items, signing keys, sequence numbers, non-default URLs, or symlinks/junctions are present), and atomically writes identical UTF-8 LF bytes to both `packages/mcp/catalog.fallback.json` and `plugins/vericrate/scripts/catalog.fallback.json`.
 
 6. **Verify locally and open a Pull Request** (see [Local Verification](#3-local-verification-before-opening-a-pr)).
-   If you prefer an issue-based intake first, use the **`[Registry Spec]`** issue form under `.github/ISSUE_TEMPLATE/`.
+   Every PR touching `registry/<slug>.json` is automatically verified in read-only CI (`.github/workflows/pr-submission-verify.yml`, `pull_request` + `contents: read`) via `pr_verifier --verify-remote`: safe shallow checkout of the exact 40-hex `commit_sha` with hooks/fsmonitor/submodules/symlinks disabled and zero Lean code execution, static `check lean` metric/LICENSE cross-checking, unattested Tier 2 rejection, signer workflow file verification, and trustless GitHub OIDC Sigstore bundle & Attestations API verification whenever `oidc_attested: true` is declared.
+   If you prefer an issue-based Tier 1 intake first, use the **`[Registry Spec]`** issue form under `.github/ISSUE_TEMPLATE/`; once a maintainer applies the `intake-approved` label (or triggers `workflow_dispatch`), `.github/workflows/registry-issue-intake.yml` safely parses the issue from `GITHUB_EVENT_PATH` / inputs, runs Tier 1 static `check lean` checks, generates & seals `registry/<slug>.json`, syncs both fallback catalogs, and opens a verified PR automatically. *(For Tier 2 kernel & OIDC absorption, use `vericrate init --receipt` via the PR flow above or the maintainer CLI `python -m vericrate_cli.issue_intake --receipt <tier2-receipt.json>`.)*
 
 ---
 
@@ -135,7 +146,7 @@ PYTHONPATH=packages/cli python -m vericrate_cli registry seal registry/<slug>.js
 # 2. Rebuild static catalog & atomically sync both offline fallback snapshots
 PYTHONPATH=packages/cli python -m vericrate_cli build-catalog --root . --out tmp/ci-catalog --sync-fallbacks
 
-# 3. PR submission verifier on your changed file(s)
+# 3. PR submission verifier on your changed file(s) (add --verify-remote to also run safe remote static check lean & OIDC cross-checks)
 PYTHONPATH=packages/cli python -m vericrate_cli.pr_verifier \
   --repo-root . \
   --changed-file registry/<slug>.json

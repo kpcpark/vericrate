@@ -37,6 +37,15 @@ from .registry_record import (
     normalize_registry_repository_url,
     write_registry_record_file,
 )
+from .lean_common import IGNORED_LEAN_DIRS, WINDOWS_DRIVE_RE
+from .registry_ingest import (
+    detect_osi_license,
+    enrich_registry_manifest,
+    licenses_compatible,
+    load_and_validate_tier2_receipt,
+    parse_formalization_metadata,
+    validate_osi_spdx,
+)
 from .schema_validator import validate_verified_item
 from .yaml_lite import parse_yaml_lite
 
@@ -97,19 +106,37 @@ def _detect_license(directory: Path) -> str | None:
     return None
 
 
-def _validate_license_spdx_arg(raw_license: str) -> str:
-    if not isinstance(raw_license, str):
-        raise ValueError("--license must be a valid SPDX license identifier string")
-    val = raw_license.strip()
+def _validate_license_spdx_arg(raw_license: str, *, require_osi: bool = False) -> str:
+    return validate_osi_spdx(raw_license, require_osi=require_osi)
+
+
+def _validate_statement_path_format(raw_stmt: str) -> str:
+    if not isinstance(raw_stmt, str) or "\n" in raw_stmt or "\r" in raw_stmt:
+        raise ValueError(f"Invalid statement_path (must be single-line relative .lean path): {raw_stmt!r}")
+    cand_stmt = raw_stmt.strip().replace("\\", "/")
     if (
-        not (2 <= len(val) <= 64)
-        or not all(0x20 <= ord(ch) < 0x7F for ch in val)
-        or val.upper() in ("NOASSERTION", "NONE")
+        not cand_stmt
+        or len(cand_stmt) > 200
+        or cand_stmt.startswith("/")
+        or WINDOWS_DRIVE_RE.match(cand_stmt)
+        or "//" in cand_stmt
+        or any(ord(ch) < 0x20 or ord(ch) >= 0x7F for ch in cand_stmt)
+        or not cand_stmt.endswith(".lean")
     ):
-        raise ValueError(
-            f"Invalid --license {raw_license!r}: expected an OSI SPDX identifier (e.g., MIT, Apache-2.0, BSD-3-Clause)"
-        )
-    return val
+        raise ValueError(f"Invalid statement_path (must be a safe non-script repo-relative .lean path): {raw_stmt!r}")
+    parts = cand_stmt.split("/")
+    if any(p in ("", ".", "..") or p in IGNORED_LEAN_DIRS for p in parts) or parts[0].lower() == "scripts":
+        raise ValueError(f"Invalid statement_path (disallowed traversal/ignored/scripts path): {raw_stmt!r}")
+    return cand_stmt
+
+
+def _has_linked_component_under(target: Path, root: Path) -> bool:
+    cur = target
+    while cur != root and cur.parent != cur:
+        if _is_path_component_linked(cur):
+            return True
+        cur = cur.parent
+    return False
 
 
 def _guard_pack_output_path(out: Path, *, force: bool) -> None:
@@ -624,6 +651,7 @@ def _init_from_github_url(
     repo_url_override: str | None = None,
     commit_sha_override: str | None = None,
     license_override: str | None = None,
+    statement_path_override: str | None = None,
 ) -> tuple[dict[str, Any], str]:
     owner, repo = _parse_github_target_url(url)
     validated_commit_sha = (
@@ -637,8 +665,13 @@ def _init_from_github_url(
         else normalize_registry_repository_url(f"https://github.com/{owner}/{repo}")
     )
     validated_license = (
-        _validate_license_spdx_arg(license_override)
+        _validate_license_spdx_arg(license_override, require_osi=(kind == "registry"))
         if license_override is not None
+        else None
+    )
+    validated_stmt = (
+        _validate_statement_path_format(statement_path_override)
+        if statement_path_override is not None
         else None
     )
 
@@ -666,18 +699,23 @@ def _init_from_github_url(
     cand_spdx = raw_spdx.strip() if isinstance(raw_spdx, str) else ""
     detected_spdx: str | None = (
         cand_spdx
-        if cand_spdx and cand_spdx.upper() not in ("NOASSERTION", "NONE") and (2 <= len(cand_spdx) <= 64)
+        if cand_spdx and cand_spdx.upper() not in ("NOASSERTION", "NONE")
         else None
     )
     if resolved_kind == "registry":
-        spdx = validated_license if validated_license is not None else detected_spdx
-        if spdx is None:
+        if validated_license is not None:
+            spdx = validate_osi_spdx(validated_license, require_osi=True)
+        elif detected_spdx is not None:
+            spdx = validate_osi_spdx(detected_spdx, require_osi=True)
+        else:
             raise ValueError(
                 "Cannot initialize /registry record fail-closed: GitHub API returned no valid OSI SPDX license "
                 "(null/NOASSERTION); add an OSI LICENSE file or pass --license <SPDX> explicitly"
             )
     else:
-        spdx = validated_license if validated_license is not None else (detected_spdx or "MIT")
+        spdx = validated_license if validated_license is not None else (
+            detected_spdx if detected_spdx and (2 <= len(detected_spdx) <= 64) else "MIT"
+        )
 
     raw_desc = repo_meta.get("description")
     desc = raw_desc.strip() if isinstance(raw_desc, str) else ""
@@ -706,7 +744,8 @@ def _init_from_github_url(
             repo_url=canonical_repo_url,
             commit_sha=valid_sha,
             author=author,
-            entrypoint="README.md",
+            entrypoint=validated_stmt or "README.md",
+            statement_path=validated_stmt,
             now_iso=now_iso,
         )
         return manifest, "registry"
@@ -772,6 +811,12 @@ def init_manifest(
     commit_sha: str | None = None,
     slug: str | None = None,
     license_spdx: str | None = None,
+    receipt_path: Path | None = None,
+    attestation_url: str | None = None,
+    signer_workflow: str | None = None,
+    allow_meta_scripts: bool = False,
+    statement_path: str | None = None,
+    extra_external_refs: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Auto-detect local repo or GitHub URL and write a starter VeriCrate manifest or /registry record."""
     if kind not in VALID_INIT_KINDS:
@@ -779,7 +824,20 @@ def init_manifest(
     if slug is not None:
         if not isinstance(slug, str) or not SLUG_RE.fullmatch(slug):
             raise ValueError(f"Invalid --slug {slug!r}: must match {SLUG_RE.pattern}")
-    validated_license = _validate_license_spdx_arg(license_spdx) if license_spdx is not None else None
+    if kind == "pack" and (receipt_path is not None or attestation_url is not None or signer_workflow is not None):
+        raise ValueError("Tier 2 --receipt and OIDC anchors are disallowed on /library packs (kind='pack')")
+    if (attestation_url is not None or signer_workflow is not None) and receipt_path is None:
+        raise ValueError("--attestation-url and --signer-workflow require --receipt <tier2-receipt.json>")
+    validated_license = (
+        _validate_license_spdx_arg(license_spdx, require_osi=(kind == "registry"))
+        if license_spdx is not None
+        else None
+    )
+    validated_statement_path = (
+        _validate_statement_path_format(statement_path)
+        if statement_path is not None
+        else None
+    )
 
     target_str = str(target).strip()
     if target_str.lower().startswith(("http://", "https://")):
@@ -793,8 +851,28 @@ def init_manifest(
             repo_url_override=repo_url,
             commit_sha_override=commit_sha,
             license_override=validated_license,
+            statement_path_override=validated_statement_path,
         )
         if resolved_kind == "registry":
+            ingest_info: dict[str, Any] = {}
+            if receipt_path is not None or extra_external_refs is not None:
+                receipt_info = (
+                    load_and_validate_tier2_receipt(
+                        receipt_path,
+                        expected_commit_sha=manifest["repository"]["commit_sha"],
+                        repo_url=manifest["repository"]["url"],
+                        attestation_url=attestation_url,
+                        signer_workflow=signer_workflow,
+                    )
+                    if receipt_path is not None
+                    else None
+                )
+                manifest, ingest_info = enrich_registry_manifest(
+                    manifest,
+                    receipt_info=receipt_info,
+                    extra_external_refs=extra_external_refs,
+                    preserve_statement_path=(validated_statement_path is not None),
+                )
             out = output_path or (Path.cwd() / f"{manifest['id']}.json")
             write_res = write_registry_record_file(out, manifest, force=force, write=True)
             manifest["bundle_sha256"] = write_res["bundle_sha256"]
@@ -803,10 +881,13 @@ def init_manifest(
                 "mode": "github",
                 "kind": "registry",
                 "output": str(out),
+                "ingest": ingest_info,
                 "manifest": manifest,
                 "schema_errors": [],
             }
 
+        if receipt_path is not None or attestation_url is not None or signer_workflow is not None:
+            raise ValueError("Tier 2 --receipt and OIDC anchors are disallowed on /library packs (kind='pack')")
         out = output_path or (Path.cwd() / f"{manifest['id']}.vericrate.json")
         _write_pack_manifest_atomic(out, manifest, force=force)
         return {
@@ -848,7 +929,6 @@ def init_manifest(
     has_verify_py = _is_safe_regular_file(verify_py)
     has_formalization_yaml = _is_safe_regular_file(formalization_yaml)
 
-    ignored_dirs = frozenset({".lake", ".git"})
     statement_files: list[Path] = []
     lean_files: list[Path] = []
     for cur_root, dirnames, filenames in os.walk(directory, followlinks=False):
@@ -856,7 +936,7 @@ def init_manifest(
         dirnames[:] = [
             d
             for d in sorted(dirnames)
-            if d not in ignored_dirs and not _is_path_component_linked(cur_dir / d)
+            if d not in IGNORED_LEAN_DIRS and not _is_path_component_linked(cur_dir / d)
         ]
         for fname in sorted(filenames):
             if not fname.endswith(".lean"):
@@ -865,7 +945,8 @@ def init_manifest(
             if not _is_safe_regular_file(fpath):
                 continue
             lean_files.append(fpath)
-            if fname.endswith("Statement.lean"):
+            rel_parts = fpath.relative_to(directory).parts
+            if fname.endswith("Statement.lean") and (not rel_parts or rel_parts[0].lower() != "scripts"):
                 statement_files.append(fpath)
 
     detected_is_lean = (not has_skill_md) and bool(
@@ -886,15 +967,34 @@ def init_manifest(
         title = f"{fallback_title} {suffix}" if len(fallback_title) < 4 else fallback_title
         summary = f"Audit-ready VeriCrate specification initialized from {directory.name}."
 
-    detected_license = _detect_license(directory)
+    detected_license = detect_osi_license(directory, is_linked_fn=_is_path_component_linked) if resolved_kind == "registry" else _detect_license(directory)
+    formalization_meta: dict[str, Any] = {"present": False, "version": None}
     if resolved_kind == "registry":
-        resolved_license = validated_license if validated_license is not None else detected_license
-        if resolved_license is None:
-            raise ValueError(
-                "Cannot initialize /registry record fail-closed: no OSI SPDX LICENSE file was auto-detected "
-                "in the repository; add an OSI LICENSE file (e.g., MIT, Apache-2.0) or pass --license <SPDX> explicitly"
-            )
+        if validated_license is not None:
+            validated_license = validate_osi_spdx(validated_license, require_osi=True)
+        formalization_meta = parse_formalization_metadata(directory, check_files=True)
+        yaml_license = formalization_meta.get("license")
+        if validated_license is not None:
+            if detected_license is not None and not licenses_compatible(detected_license, validated_license):
+                raise ValueError(
+                    f"Explicit --license ({validated_license!r}) conflicts with detected OSI LICENSE file ({detected_license!r})"
+                )
+            resolved_license = validated_license
+        else:
+            if detected_license is None:
+                raise ValueError(
+                    "Cannot initialize /registry record fail-closed: no OSI SPDX LICENSE file was auto-detected "
+                    "in the repository; add an OSI LICENSE file (e.g., MIT, Apache-2.0) or pass --license <SPDX> explicitly"
+                )
+            if yaml_license is not None and not licenses_compatible(detected_license, yaml_license):
+                raise ValueError(
+                    f"License mismatch between LICENSE file ({detected_license!r}) and "
+                    f"formalization.yaml project.license ({yaml_license!r}); pass --license explicitly"
+                )
+            resolved_license = yaml_license if (yaml_license and licenses_compatible(detected_license, yaml_license)) else detected_license
     else:
+        if receipt_path is not None or attestation_url is not None or signer_workflow is not None:
+            raise ValueError("Tier 2 --receipt and OIDC anchors are disallowed on /library packs (kind='pack')")
         resolved_license = validated_license if validated_license is not None else (detected_license or "MIT")
 
     detected: dict[str, Any] = {
@@ -907,7 +1007,7 @@ def init_manifest(
         "license": resolved_license,
     }
 
-    if has_formalization_yaml:
+    if has_formalization_yaml and resolved_kind == "pack":
         try:
             fdata = parse_yaml_lite(formalization_yaml.read_text(encoding="utf-8-sig"))
             if isinstance(fdata, dict):
@@ -961,6 +1061,19 @@ def init_manifest(
         assert resolved_repo_url is not None
         assert resolved_commit_sha is not None
         statement_rel = statement_files[0].relative_to(directory).as_posix() if statement_files else None
+        if validated_statement_path is not None:
+            sp_target = directory / validated_statement_path
+            if _has_linked_component_under(sp_target, directory) or not _is_safe_regular_file(sp_target):
+                raise ValueError(f"Invalid or missing statement_path inside repository: {statement_path!r}")
+            try:
+                resolved_sp = sp_target.resolve(strict=True).relative_to(directory)
+            except (OSError, ValueError) as exc:
+                raise ValueError(f"statement_path escapes repository root: {statement_path!r}") from exc
+            if any(p in IGNORED_LEAN_DIRS for p in resolved_sp.parts) or (
+                resolved_sp.parts and resolved_sp.parts[0].lower() == "scripts"
+            ):
+                raise ValueError(f"statement_path resolves into disallowed directory: {statement_path!r}")
+            statement_rel = validated_statement_path
         if statement_rel and len(statement_rel) > 200:
             statement_rel = None
         first_short_lean = next(
@@ -990,6 +1103,26 @@ def init_manifest(
             toolchain=toolchain,
             now_iso=now_iso,
         )
+        receipt_info = (
+            load_and_validate_tier2_receipt(
+                receipt_path,
+                expected_commit_sha=resolved_commit_sha,
+                repo_url=resolved_repo_url,
+                attestation_url=attestation_url,
+                signer_workflow=signer_workflow,
+            )
+            if receipt_path is not None
+            else None
+        )
+        manifest, ingest_info = enrich_registry_manifest(
+            manifest,
+            repo_dir=directory,
+            allow_meta_scripts=allow_meta_scripts,
+            formalization_meta=formalization_meta,
+            receipt_info=receipt_info,
+            extra_external_refs=extra_external_refs,
+            preserve_statement_path=(validated_statement_path is not None),
+        )
         write_res = write_registry_record_file(out, manifest, force=force, write=True)
         manifest["bundle_sha256"] = write_res["bundle_sha256"]
         return {
@@ -998,6 +1131,7 @@ def init_manifest(
             "kind": "registry",
             "output": str(out),
             "detected": detected,
+            "ingest": ingest_info,
             "manifest": manifest,
             "schema_errors": [],
         }

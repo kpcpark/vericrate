@@ -1,0 +1,144 @@
+name: VeriCrate Registry Issue Intake
+
+on:
+  issues:
+    types: [labeled]
+  workflow_dispatch:
+    inputs:
+      issue_number:
+        description: "Optional GitHub Issue number containing a [Registry Spec] form submission"
+        required: false
+        type: string
+      repo_url:
+        description: "Optional public https:// repository URL (overrides issue body)"
+        required: false
+        type: string
+      commit_sha:
+        description: "Optional exact 40-hex Git commit SHA (overrides issue body)"
+        required: false
+        type: string
+      slug:
+        description: "Optional lowercase kebab-case registry slug override"
+        required: false
+        type: string
+      license:
+        description: "Optional OSI SPDX license override (e.g., MIT, Apache-2.0)"
+        required: false
+        type: string
+      allow_meta_scripts:
+        description: "Opt into fail-closed scripts/*.lean meta-script isolation"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: registry-issue-intake-${{ github.event.issue.number || inputs.issue_number || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  registry-intake:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'issues' && github.event.label.name == 'intake-approved')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+
+      - name: Verify maintainer approval, parse issue safely, run static check lean & sync fallbacks
+        env:
+          PYTHONPATH: packages/cli
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_SENDER: ${{ github.event.sender.login || github.actor }}
+          LABEL_NAME: ${{ github.event.label.name }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          INPUT_ISSUE_NUMBER: ${{ inputs.issue_number }}
+          INPUT_REPO_URL: ${{ inputs.repo_url }}
+          INPUT_COMMIT_SHA: ${{ inputs.commit_sha }}
+          INPUT_SLUG: ${{ inputs.slug }}
+          INPUT_LICENSE: ${{ inputs.license }}
+          INPUT_ALLOW_META_SCRIPTS: ${{ inputs.allow_meta_scripts }}
+        run: |
+          python -m vericrate_cli.issue_intake \
+            --repo-root . \
+            --result-out /tmp/vericrate-intake-result.json
+
+      - name: Create verified intake branch and pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          RESULT_FILE: /tmp/vericrate-intake-result.json
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import subprocess
+          from pathlib import Path
+
+          res = json.loads(Path(os.environ["RESULT_FILE"]).read_text(encoding="utf-8"))
+          assert res.get("ok") is True, res
+          branch = res["branch_name"]
+          slug = res["slug"]
+          pr_title = res["pr_title"]
+          pr_body = res["pr_body"]
+          changed_files = list(res["changed_files"])
+
+          def run(argv):
+              proc = subprocess.run(argv, check=False, text=True, capture_output=True)
+              if proc.returncode != 0:
+                  raise RuntimeError(f"Command {argv!r} failed ({proc.returncode}): {proc.stderr.strip() or proc.stdout.strip()}")
+              return proc.stdout.strip()
+
+          run(["git", "config", "user.name", "VeriCrate Intake Bot"])
+          run(["git", "config", "user.email", "362097895+kpcpark@users.noreply.github.com"])
+          run(["git", "checkout", "-B", branch])
+          run(["git", "add", "--", *changed_files])
+          run(["git", "commit", "-m", pr_title])
+          subprocess.run(
+              ["git", "fetch", "origin", f"refs/heads/{branch}:refs/remotes/origin/{branch}"],
+              check=False,
+              text=True,
+              capture_output=True,
+          )
+          run(["git", "push", "--force-with-lease", "origin", f"HEAD:refs/heads/{branch}"])
+
+          repo_slug = os.environ["GITHUB_REPOSITORY"]
+          body_file = Path("/tmp/vericrate-intake-pr-body.md")
+          body_file.write_text(pr_body, encoding="utf-8")
+          existing = subprocess.run(
+              ["gh", "pr", "list", "--repo", repo_slug, "--head", branch, "--state", "open", "--json", "number"],
+              check=True,
+              text=True,
+              capture_output=True,
+          ).stdout.strip()
+          open_prs = json.loads(existing) if existing else []
+          if open_prs:
+              pr_num = str(open_prs[0]["number"])
+              run(["gh", "pr", "edit", pr_num, "--repo", repo_slug, "--title", pr_title, "--body-file", str(body_file)])
+              print(f"Updated existing intake PR #{pr_num} for {slug}.")
+          else:
+              pr_url = run([
+                  "gh", "pr", "create",
+                  "--repo", repo_slug,
+                  "--base", "main",
+                  "--head", branch,
+                  "--title", pr_title,
+                  "--body-file", str(body_file),
+              ])
+              print(f"Created verified intake PR for {slug}: {pr_url}")
+          PY

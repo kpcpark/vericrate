@@ -15,20 +15,25 @@ import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from . import ENGINE_VERSION
 from .hashing import _is_link_or_junction
 from .pack_checker import check_pack
+from .pr_remote_verify import verify_remote_registry_record
 from .registry_record import (
+    ERR_INVALID_OIDC_ANCHOR,
     ERR_INVALID_RECORD,
     ERR_JSON_PARSE,
     ERR_RECORD_SHA256_MISMATCH,
     ERR_SCHEMA_VIOLATION,
     ERR_SYMLINK_REJECTED,
+    OIDC_ANCHOR_FIELDS,
     load_registry_record_json,
     validate_registry_record_integrity,
 )
+
+MAX_REMOTE_CHECKOUTS_PER_PR = 10
 
 
 def _escape_md(val: Any) -> str:
@@ -60,6 +65,26 @@ def detect_changed_files_git(repo_root: Path, base_sha: str, head_sha: str) -> l
         if proc.returncode != 0:
             raise RuntimeError(f"git diff failed ({proc.returncode}): {proc.stderr.strip()}")
     return [line.strip().replace("\\", "/") for line in proc.stdout.splitlines() if line.strip()]
+
+
+def detect_directly_changed_registry_slugs(
+    repo_root: Path,
+    changed_files: list[str],
+) -> list[str]:
+    """Return ONLY registry/<slug>.json slugs directly added/modified in `changed_files` (excludes schema_changed fan-out)."""
+    direct_slugs: set[str] = set()
+    reg_dir = repo_root / "registry"
+    for raw in changed_files:
+        norm = raw.strip().replace("\\", "/").lstrip("./")
+        if not norm:
+            continue
+        parts = norm.split("/")
+        if len(parts) == 2 and parts[0] == "registry" and parts[1].endswith(".json"):
+            slug = parts[1][:-5]
+            reg_cand = reg_dir / parts[1]
+            if _is_link_or_junction(reg_dir) or reg_cand.exists() or _is_link_or_junction(reg_cand):
+                direct_slugs.add(slug)
+    return sorted(direct_slugs)
 
 
 def classify_changed_submissions(
@@ -165,6 +190,10 @@ def verify_pr_submissions(
     changed_files: list[str],
     *,
     schema_path: Path | None = None,
+    verify_remote: bool = False,
+    receipt_files: dict[str, Path] | None = None,
+    github_token: str | None = None,
+    remote_verifier: Callable[..., dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Verify changed /library packs and /registry records in a PR."""
     repo_root = repo_root.resolve()
@@ -174,6 +203,8 @@ def verify_pr_submissions(
     pack_slugs, registry_slugs, schema_changed = classify_changed_submissions(
         repo_root, changed_files
     )
+    direct_registry_slugs = set(detect_directly_changed_registry_slugs(repo_root, changed_files))
+    remote_checked_registry = 0
     id_locations, hash_locations = _build_global_uniqueness_index(repo_root)
 
     records: list[dict[str, Any]] = []
@@ -185,6 +216,13 @@ def verify_pr_submissions(
         global_errors.append("Symlink or junction rejected for registry directory: registry/")
     if _is_link_or_junction(repo_root / "schemas") or _is_link_or_junction(schema):
         global_errors.append(f"Symlink or junction rejected for schema path: {schema}")
+
+    remote_cap_exceeded = bool(verify_remote and len(direct_registry_slugs) > MAX_REMOTE_CHECKOUTS_PER_PR)
+    if remote_cap_exceeded:
+        global_errors.append(
+            f"PR modifies {len(direct_registry_slugs)} directly changed /registry records, exceeding "
+            f"MAX_REMOTE_CHECKOUTS_PER_PR={MAX_REMOTE_CHECKOUTS_PER_PR} (fail-closed; split into smaller PRs)"
+        )
 
     # Check global ID collisions across entire repo (always Fail-Closed)
     for item_id, locs in sorted(id_locations.items()):
@@ -391,6 +429,32 @@ def verify_pr_submissions(
                 and not isinstance(ver_obj.get("tier_reached"), bool)
             ):
                 tier_reached = int(ver_obj["tier_reached"])
+
+            if slug in direct_registry_slugs and isinstance(ver_obj, dict):
+                checks_oidc = ver_obj.get("checks") if isinstance(ver_obj.get("checks"), dict) else {}
+                if checks_oidc.get("oidc_attested") is True:
+                    missing_oidc = [k for k in OIDC_ANCHOR_FIELDS if not ver_obj.get(k)]
+                    tier_v = ver_obj.get("tier_reached")
+                    bad_tier = not (isinstance(tier_v, int) and not isinstance(tier_v, bool) and tier_v >= 2)
+                    bad_kernel = checks_oidc.get("kernel_check") != "pass"
+                    if missing_oidc or bad_tier or bad_kernel:
+                        checks["registry_integrity"] = "fail"
+                        reasons: list[str] = []
+                        if missing_oidc:
+                            reasons.append(f"missing OIDC 4-tuple fields {missing_oidc}")
+                        if bad_tier:
+                            reasons.append(f"tier_reached={tier_v!r} (< 2)")
+                        if bad_kernel:
+                            reasons.append(f"checks.kernel_check={checks_oidc.get('kernel_check')!r} (!= 'pass')")
+                        findings.append(
+                            {
+                                "severity": "error",
+                                "code": ERR_INVALID_OIDC_ANCHOR,
+                                "file": rel_reg,
+                                "line": 1,
+                                "message": "Directly changed record with checks.oidc_attested=true failed symmetry check: " + "; ".join(reasons),
+                            }
+                        )
         elif data is not None:
             findings.append(
                 {
@@ -401,6 +465,43 @@ def verify_pr_submissions(
                     "message": "Registry record must be a JSON object",
                 }
             )
+
+        if verify_remote:
+            if slug not in direct_registry_slugs:
+                checks["remote_verify"] = "skipped_unchanged"
+            elif remote_cap_exceeded:
+                checks["remote_verify"] = "skipped_fanout_cap"
+            elif isinstance(data, dict) and not findings:
+                remote_checked_registry += 1
+                rpath = (receipt_files or {}).get(slug) or (receipt_files or {}).get("*")
+                vfn = remote_verifier or verify_remote_registry_record
+                remote_res = vfn(
+                    data,
+                    file_label=rel_reg,
+                    receipt_path=rpath,
+                    github_token=github_token,
+                )
+                rchecks = remote_res.get("checks") or {}
+                checks["remote_lean"] = rchecks.get("remote_lean", "fail")
+                checks["remote_oidc"] = rchecks.get("remote_oidc", "fail")
+                if "remote_oidc_binding" in rchecks:
+                    checks["remote_oidc_binding"] = rchecks["remote_oidc_binding"]
+                remote_findings = list(remote_res.get("findings") or [])
+                findings.extend(remote_findings)
+                if not remote_res.get("ok") and not any(
+                    isinstance(f, dict) and f.get("severity") == "error" for f in remote_findings
+                ):
+                    findings.append(
+                        {
+                            "severity": "error",
+                            "code": "remote_verify_failed",
+                            "file": rel_reg,
+                            "line": 1,
+                            "message": "Remote verification returned ok=false without structured error findings (fail-closed)",
+                        }
+                    )
+            else:
+                checks["remote_verify"] = "skipped_local_fail"
 
         item_ok = len(findings) == 0
         records.append(
@@ -422,8 +523,10 @@ def verify_pr_submissions(
         "verified_at": now_iso,
         "engine_version": ENGINE_VERSION,
         "schema_changed": schema_changed,
+        "verify_remote": bool(verify_remote),
         "checked_packs": len(pack_slugs),
         "checked_registry": len(registry_slugs),
+        "remote_checked_registry": remote_checked_registry,
         "global_errors": global_errors,
         "records": records,
     }
@@ -443,8 +546,25 @@ def render_pr_summary_markdown(report: dict[str, Any]) -> str:
         f"- **Verified At:** `{_escape_md(report.get('verified_at', ''))}`",
         f"- **Audited Submissions:** `{report.get('checked_packs', 0)}` `/library` pack(s), "
         f"`{report.get('checked_registry', 0)}` `/registry` record(s)",
-        "",
     ]
+    if report.get("verify_remote"):
+        lines.append(
+            f"- **Remote Verification:** `enabled` (`{report.get('remote_checked_registry', 0)}` directly changed `/registry` record(s) verified remotely)"
+        )
+        bindings = {
+            str((rec.get("checks") or {}).get("remote_oidc_binding"))
+            for rec in records
+            if (rec.get("checks") or {}).get("remote_oidc_binding") in ("provenance_only", "receipt_bound")
+        }
+        if "receipt_bound" in bindings:
+            lines.append(
+                "- **OIDC Binding (`receipt_bound`):** Tier 2 receipt bytes and `bound_receipt_digest_sha256` cryptographically bound via `gh attestation verify --deny-self-hosted-runners`."
+            )
+        if "provenance_only" in bindings:
+            lines.append(
+                "- **OIDC Binding (`provenance_only`):** GitHub-hosted Sigstore Fulcio/SLSA workflow & commit provenance verified; exact `bound_receipt_digest_sha256` receipt-byte linkage requires `--receipt-file` (`receipt_bound`)."
+            )
+    lines.append("")
 
     if report.get("global_errors"):
         lines.append("### Global Integrity Errors")
@@ -517,6 +637,17 @@ def main(argv: list[str] | None = None) -> int:
         dest="changed_files",
         help="Explicit changed relative file path (skips git diff when provided)",
     )
+    parser.add_argument(
+        "--verify-remote",
+        action="store_true",
+        help="Run safe shallow remote static `check lean` and GitHub OIDC attestation cross-verification on directly changed registry/<slug>.json records (default: offline)",
+    )
+    parser.add_argument(
+        "--receipt-file",
+        action="append",
+        dest="receipt_files",
+        help="Optional Tier 2 receipt JSON file (<slug>=<path> or <path>) for `gh attestation verify` linkage with --verify-remote",
+    )
     parser.add_argument("--summary-out", type=Path, help="Append Markdown receipt table to file")
     parser.add_argument("--comment-out", type=Path, help="Write Markdown receipt comment to file")
     parser.add_argument("--json", action="store_true", help="Emit JSON report to stdout")
@@ -529,7 +660,26 @@ def main(argv: list[str] | None = None) -> int:
     else:
         changed = []
 
-    report = verify_pr_submissions(args.repo_root, changed)
+    parsed_receipts: dict[str, Path] = {}
+    for raw_rf in args.receipt_files or []:
+        if "=" in raw_rf:
+            k, v = raw_rf.split("=", 1)
+            k_s, v_s = k.strip(), v.strip()
+            if not k_s or not v_s:
+                parser.error(f"Invalid --receipt-file value {raw_rf!r}: expected <slug>=<path> with non-empty slug and path")
+            parsed_receipts[k_s] = Path(v_s)
+        else:
+            v_s = raw_rf.strip()
+            if not v_s:
+                parser.error("Invalid empty --receipt-file path")
+            parsed_receipts["*"] = Path(v_s)
+
+    report = verify_pr_submissions(
+        args.repo_root,
+        changed,
+        verify_remote=args.verify_remote,
+        receipt_files=parsed_receipts or None,
+    )
     summary_md = render_pr_summary_markdown(report)
 
     summary_target = args.summary_out or (

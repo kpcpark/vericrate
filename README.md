@@ -146,7 +146,7 @@ PYTHONPATH=packages/cli python -m vericrate_cli build-catalog --root . --out dis
 # Public open-core update: rebuild and atomically sync both offline fallback catalogs (fail-closed if gated/extra/signed/custom URL)
 PYTHONPATH=packages/cli python -m vericrate_cli build-catalog --root . --out tmp/ci-catalog --sync-fallbacks
 
-# Scaffold and canonically re-seal a /registry Lean 4 record (see CONTRIBUTING.md)
+# Scaffold and canonically seal a /registry Lean 4 record (auto-absorbs formalization.yaml v0.4, check lean metrics & optional Tier 2 --receipt; see CONTRIBUTING.md)
 PYTHONPATH=packages/cli python -m vericrate_cli init ./my-lean-repo --kind registry --slug my-spec --output registry/my-spec.json
 PYTHONPATH=packages/cli python -m vericrate_cli registry seal registry/my-spec.json
 
@@ -216,8 +216,9 @@ vericrate/
 │   ├── ISSUE_TEMPLATE/               # Structured forms for /library, /registry, and /wanted
 │   └── workflows/
 │       ├── ci.yml                    # Automated CI verification, Action test & fallback catalog parity
-│       ├── pr-submission-verify.yml  # Safe read-only PR auto-verifier for /packs and /registry
+│       ├── pr-submission-verify.yml  # Safe read-only PR auto-verifier (--verify-remote static check lean + OIDC)
 │       ├── publish-mcp-registry.yml  # Manual SHA-pinned GitHub OIDC Official MCP Registry publisher
+│       ├── registry-issue-intake.yml # Maintainer-approved (intake-approved / workflow_dispatch) Issue -> verified PR intake
 │       ├── release.yml               # Zero-secret 4-channel v* release (GitHub, PyPI, npm, MCP Registry)
 │       └── tier2-oidc-showcase.yml   # Live Tier 2 Lean 4 kernel + GitHub OIDC attestation showcase
 ├── examples/
@@ -231,7 +232,7 @@ vericrate/
 ├── registry/                         # 29 commit-pinned public MIT Lean 4 formalizations
 ├── packs/                            # 12 production audit-ready AI packs (English seed catalog; community packs in any language welcome via PR)
 ├── scripts/                          # Offline governance audit (vc_audit.py), live release check & badge rollout
-└── tests/                            # 344 automated open-core tests (322 Python + 22 Node: 13 workspace guard + 9 MCP server tests)
+└── tests/                            # 354 automated open-core tests (332 Python + 22 Node: 13 workspace guard + 9 MCP server tests)
 ```
 
 ---

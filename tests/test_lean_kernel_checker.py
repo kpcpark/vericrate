@@ -2821,7 +2821,7 @@ class TestLeanKernelChecker(unittest.TestCase):
             self.assertEqual(out_toctou.check_status, "fail")
             self.assertIn("symlink_escape", {f["code"] for f in out_toctou.findings})
 
-            # (d) Relative repo_dir inside linked parent cwd rejected in load_comparator_config
+            # (d) Relative repo_dir traversing a linked parent (all OSes) + linked cwd (Windows)
             real_parent = base / "real_parent"
             (real_parent / "rel_repo").mkdir(parents=True)
             (real_parent / "rel_repo" / "Challenge.lean").write_text("theorem t : True := by sorry\n", encoding="utf-8")
@@ -2833,12 +2833,21 @@ class TestLeanKernelChecker(unittest.TestCase):
             _make_dir_link(base / "linked_parent", real_parent)
             old_cwd = os.getcwd()
             try:
+                os.chdir(base)
+                rel_path = Path("linked_parent") / "rel_repo"
+                cfg_rel, errs_rel = load_comparator_config(rel_path, [rel_path])
+                self.assertIsNone(cfg_rel)
+                self.assertIn("symlink_escape", {e["code"] for e in errs_rel})
+
+                # On Windows, os.chdir into an NTFS junction preserves the lexical junction in cwd;
+                # on POSIX/Linux, chdir(2) canonicalizes cwd to the physical target directory.
                 os.chdir(base / "linked_parent" / "rel_repo")
-                cfg_rel, errs_rel = load_comparator_config(Path("."), [Path(".")])
+                if "linked_parent" in Path.cwd().parts:
+                    cfg_cwd, errs_cwd = load_comparator_config(Path("."), [Path(".")])
+                    self.assertIsNone(cfg_cwd)
+                    self.assertIn("symlink_escape", {e["code"] for e in errs_cwd})
             finally:
                 os.chdir(old_cwd)
-            self.assertIsNone(cfg_rel)
-            self.assertIn("symlink_escape", {e["code"] for e in errs_rel})
 
     def test_structural_comparator_literals_decl_kind_lambda_and_mathlib_lets(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

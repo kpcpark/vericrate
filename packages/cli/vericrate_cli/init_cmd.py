@@ -16,8 +16,10 @@ from urllib.parse import quote, urlsplit
 
 from . import ENGINE_VERSION, __version__
 from .hashing import (
+    CANONICAL_PACK_MANIFEST,
     IGNORED_DIRS,
     IGNORED_FILES,
+    LEGACY_PACK_MANIFEST_NAMES,
     MANIFEST_NAMES,
     TEXT_EXTENSIONS,
     TEXT_FILENAMES,
@@ -51,6 +53,9 @@ from .yaml_lite import parse_yaml_lite
 
 VALID_INIT_KINDS: frozenset[str] = frozenset({"auto", "registry", "pack"})
 MAX_GITHUB_API_BYTES = 2 * 1024 * 1024  # 2 MiB
+_LEAN_TOPIC_ALLOWLIST: frozenset[str] = frozenset(
+    {"lean", "lean4", "lean-4", "formalization", "formal-verification"}
+)
 _STRIPPED_GIT_ENV_VARS: frozenset[str] = frozenset(
     {"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE"}
 )
@@ -140,6 +145,11 @@ def _has_linked_component_under(target: Path, root: Path) -> bool:
 
 
 def _guard_pack_output_path(out: Path, *, force: bool) -> None:
+    if out.name.lower() in LEGACY_PACK_MANIFEST_NAMES:
+        raise ValueError(
+            f"Legacy pack manifest filename {out.name!r} is unsupported; "
+            f"use canonical {CANONICAL_PACK_MANIFEST!r} instead"
+        )
     if _is_registry_path_linked(out):
         raise ValueError(f"Refusing to write manifest through symlink or junction: {out}")
     if os.path.lexists(out):
@@ -498,6 +508,7 @@ def _build_registry_manifest(
             "safety_gate": "not_applicable",
             "schema_valid": "pass",
             "verifier_tests": "not_applicable",
+            "kernel_check": "not_applicable",
             "oidc_attested": False,
         },
     }
@@ -652,6 +663,7 @@ def _init_from_github_url(
     commit_sha_override: str | None = None,
     license_override: str | None = None,
     statement_path_override: str | None = None,
+    warnings_out: list[str] | None = None,
 ) -> tuple[dict[str, Any], str]:
     owner, repo = _parse_github_target_url(url)
     validated_commit_sha = (
@@ -692,6 +704,29 @@ def _init_from_github_url(
     language = raw_lang.strip().lower() if isinstance(raw_lang, str) else ""
     detected_is_lean = language == "lean"
     resolved_kind = ("registry" if detected_is_lean else "pack") if kind == "auto" else kind
+    if kind == "auto" and resolved_kind == "pack" and warnings_out is not None:
+        safe_lang_chars = "".join(ch for ch in (raw_lang if isinstance(raw_lang, str) else "") if 0x20 <= ord(ch) < 0x7F)
+        safe_lang = " ".join(safe_lang_chars.split())[:40] or "unspecified"
+        raw_topics = repo_meta.get("topics")
+        matched_lean_topics = sorted(
+            {
+                t.strip().lower()
+                for t in (raw_topics if isinstance(raw_topics, list) else [])
+                if isinstance(t, str) and t.strip().lower() in _LEAN_TOPIC_ALLOWLIST
+            }
+        )
+        if matched_lean_topics:
+            warnings_out.append(
+                f"GitHub reported primary language {safe_lang!r} (not 'Lean'), while repository topics include "
+                f"{matched_lean_topics}; --kind auto defaulted to 'pack'. For multi-language Lean 4 repositories, "
+                "re-run with --kind registry (or initialize from a local clone for file-level .lean detection)."
+            )
+        else:
+            warnings_out.append(
+                f"GitHub reported primary language {safe_lang!r} (not 'Lean'), so --kind auto defaulted to 'pack'. "
+                "If this is a multi-language Lean 4 repository where Lean is not the top language by bytes, "
+                "re-run with --kind registry (or initialize from a local clone)."
+            )
     slug = slug_override if slug_override is not None else _slugify(repo, kind=resolved_kind)
 
     lic_obj = repo_meta.get("license")
@@ -784,7 +819,7 @@ def _init_from_github_url(
             "failure_modes_prevented": [
                 "Unverified specification or workflow drift without pinned digest"
             ],
-            "install_command": f"vericrate add {slug} --target claude",
+            "install_command": f"uvx vericrate add {slug} --target claude",
         },
         "payload": {
             "gated": False,
@@ -844,6 +879,7 @@ def init_manifest(
         if output_path is not None and _is_registry_path_linked(output_path):
             msg = f"Symlink or junction rejected for output path: {output_path}"
             raise RegistryRecordError(msg, findings=[{"code": ERR_SYMLINK_REJECTED, "message": msg}])
+        gh_warnings: list[str] = []
         manifest, resolved_kind = _init_from_github_url(
             target,
             kind=kind,
@@ -852,6 +888,7 @@ def init_manifest(
             commit_sha_override=commit_sha,
             license_override=validated_license,
             statement_path_override=validated_statement_path,
+            warnings_out=gh_warnings,
         )
         if resolved_kind == "registry":
             ingest_info: dict[str, Any] = {}
@@ -882,6 +919,7 @@ def init_manifest(
                 "kind": "registry",
                 "output": str(out),
                 "ingest": ingest_info,
+                "warnings": gh_warnings,
                 "manifest": manifest,
                 "schema_errors": [],
             }
@@ -895,6 +933,7 @@ def init_manifest(
             "mode": "github",
             "kind": "pack",
             "output": str(out),
+            "warnings": gh_warnings,
             "manifest": manifest,
             "schema_errors": [],
         }
@@ -1147,8 +1186,17 @@ def init_manifest(
             "commit_sha": _validate_commit_sha_arg(commit_sha),
         }
 
-    out = output_path or (raw_target_abs / "vericrate.json")
+    out = output_path or (raw_target_abs / CANONICAL_PACK_MANIFEST)
     _guard_pack_output_path(out, force=force)
+    with os.scandir(directory) as it:
+        legacy_existing = sorted(
+            e.name for e in it if e.name.lower() in LEGACY_PACK_MANIFEST_NAMES
+        )
+    if legacy_existing:
+        raise ValueError(
+            f"Legacy pack manifest {legacy_existing[0]!r} already exists in {directory}; "
+            f"remove or rename it to canonical {CANONICAL_PACK_MANIFEST!r} before running `vericrate init`"
+        )
 
     entrypoint = (
         "SKILL.md"
@@ -1203,7 +1251,7 @@ def init_manifest(
             "failure_modes_prevented": [
                 "Unverified agent prompt drift or missing deterministic checks"
             ],
-            "install_command": f"vericrate add {resolved_slug} --target claude",
+            "install_command": f"uvx vericrate add {resolved_slug} --target claude",
         },
         "payload": {
             "gated": False,

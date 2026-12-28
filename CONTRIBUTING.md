@@ -51,7 +51,7 @@ In the examples below, `vericrate` refers to `python -m vericrate_cli` (with `PY
    ```bash
    vericrate check lean /path/to/your-lean-repo --json
    ```
-   *(Optional Tier 2 kernel & OIDC provenance: run `vericrate check lean-kernel /path/to/your-lean-repo --receipt-out tier2-receipt.json --json` or use the `kpcpark/vericrate@v0.3.4` GitHub Action.)*
+   *(Optional Tier 2 kernel & OIDC provenance: run `vericrate check lean-kernel /path/to/your-lean-repo --receipt-out tier2-receipt.json --json` or use the `kpcpark/vericrate@v0.3.5` GitHub Action.)*
 
 2. **Scaffold and seal a complete `/registry` record (auto-absorbs `formalization.yaml` v0.4, `check lean` metrics & optional Tier 2 receipt):**
    - **From a local Git checkout:**

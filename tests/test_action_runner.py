@@ -734,6 +734,36 @@ class TestActionRunner(unittest.TestCase):
         zero_md = render_step_summary("lean-kernel", "examples/lean-tier2-showcase", fake_zero_allowed, 0)
         self.assertIn("| `Demo.spec_thm` | `propext` | ❌ disallowed (propext) |", zero_md)
 
+    def test_five_mode_meta_descriptions_and_wanted_pack_input_prefill_template(self) -> None:
+        action_text = (ROOT / "action.yml").read_text(encoding="utf-8")
+        lines = action_text.splitlines()
+        # Preserve Marketplace slug on line 1 while aligning description on line 3 to 5-mode
+        self.assertEqual(lines[0], 'name: "VeriCrate 3-in-1 Pre-Flight Gate"')
+        desc_line = next(line for line in lines if line.startswith("description:"))
+        desc = desc_line.split(":", 1)[1].strip().strip('"').strip("'")
+        self.assertIn("5-mode", desc)
+        self.assertLess(len(desc), 125)
+
+        pkg_json = json.loads((ROOT / "packages" / "cli" / "package.json").read_text(encoding="utf-8"))
+        self.assertIn("5-mode", pkg_json["description"])
+        self.assertNotIn("3-in-1", pkg_json["description"])
+
+        pyproject_text = (ROOT / "packages" / "cli" / "pyproject.toml").read_text(encoding="utf-8")
+        self.assertIn("5-mode", pyproject_text)
+        self.assertNotIn("3-in-1", pyproject_text)
+
+        # wanted-pack-request.yml uses URL-prefillable `type: input` (no `dropdown` / `options:` on action_type & track)
+        wanted_yml = (ROOT / ".github" / "ISSUE_TEMPLATE" / "wanted-pack-request.yml").read_text(encoding="utf-8")
+        self.assertNotIn("type: dropdown", wanted_yml)
+        self.assertIn("id: action_type", wanted_yml)
+        self.assertIn("id: track", wanted_yml)
+        # Ensure `options:` is only present under checkboxes (`targets`), not under input blocks
+        blocks = wanted_yml.split("\n  - type: ")
+        for blk in blocks[1:]:
+            if "id: action_type" in blk or "id: track" in blk:
+                self.assertTrue(blk.startswith("input\n"), blk)
+                self.assertNotIn("options:", blk)
+
 
 if __name__ == "__main__":
     unittest.main()

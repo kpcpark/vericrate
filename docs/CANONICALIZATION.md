@@ -25,7 +25,7 @@ Canonical hashing operates in tandem with the Tier 0 Safety Gate in `pack_checke
 
 - **Pre-hash symlink, NTFS junction & non-regular file guard:** Before reading manifests, hashing (`compute_bundle_sha256`), or executing `verify.py`, Tier 0 pre-walks `pack_dir` via `os.scandir(follow_symlinks=False)` + symlink/NTFS-junction reparse detection. Any file symlink, directory symlink, NTFS junction, broken symlink, or non-regular file (FIFO/socket/device) fails closed immediately with `path_traversal`. Every hashed file path is additionally verified to resolve within `pack_dir`.
 - **Manifest path guards:** `payload.entrypoint` and every entry in `payload.files` must be a relative path staying strictly within `pack_dir` (rejecting `..`, absolute paths, and symlink escapes).
-- **Strict extension allowlist:** Tier 0 accepts only `.md`, `.txt`, `.json`, `.yaml`, `.yml`, `.mdc`, `.csv`, `.tsv`, `.lean`, `.toml`, `.py`, and the exact filename `lean-toolchain`. Scripts/binaries (`.sh`, `.ps1`, `.js`, `.mjs`, `.exe`, etc.) and files containing NUL bytes (`\x00`) fail closed.
+- **Strict extension allowlist:** Tier 0 accepts only `.md`, `.txt`, `.json`, `.yaml`, `.yml`, `.mdc`, `.csv`, `.tsv`, `.lean`, `.toml`, `.py`, and the exact filenames `lean-toolchain` and `LICENSE`. Scripts/binaries (`.sh`, `.ps1`, `.js`, `.mjs`, `.exe`, etc.) and files containing NUL bytes (`\x00`) fail closed.
 
 ---
 
@@ -39,8 +39,8 @@ Each included file is converted to a forward-slash POSIX relative path (`rel.as_
 
 For each sorted `(rel_posix, full_path)` entry:
 
-### A. Root Manifest (`vericrate.json` or `pack.json`, `"/" not in rel_posix`)
-To keep sealing idempotent (`vericrate check pack --update-hash`), self-referential seal metadata is stripped from a deep copy of the parsed manifest before hashing:
+### A. Root Manifest (`vericrate.json`, `"/" not in rel_posix`)
+To keep sealing idempotent (`vericrate check pack --update-hash`), self-referential seal metadata is stripped from a deep copy of the parsed manifest before hashing (legacy `pack.json`/`pack.yaml`/`pack.yml` and wrong-case root manifests are rejected fail-closed across pack verification, init, catalog building, PR verification, and local installs):
 
 - Top-level key removed: `bundle_sha256`
 - Keys removed under `verification` (if dict): `verified_at`, `engine_version`, `receipt_path`, `badge_path`
@@ -48,7 +48,7 @@ To keep sealing idempotent (`vericrate check pack --update-hash`), self-referent
 The manifest is read with `utf-8-sig` (stripping a leading UTF-8 BOM if present) and serialized deterministically as:
 
 ```python
-json.dumps(cloned, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+json.dumps(cloned, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf-8")
 ```
 
 > **JSON number / floating-point portability note:** `VerifiedItem` v1 manifests use integers, strings, booleans, arrays, and objects (never floats, `NaN`, or `Infinity`). Because cross-language JSON serializers can format whole-valued floats differently (e.g., `1.0` in Python vs `1` in ECMAScript), canonical manifests MUST NOT contain `NaN`/`Infinity` and SHOULD represent numeric fields as integers or decimal strings.
@@ -56,7 +56,7 @@ json.dumps(cloned, sort_keys=True, separators=(",", ":"), ensure_ascii=False).en
 ### B. Normalized Text Files
 All files with lowercase suffix in:
 `.md`, `.txt`, `.json`, `.yaml`, `.yml`, `.py`, `.lean`, `.toml`, `.mdc`, `.svg`, `.xml`, `.csv`, `.tsv`
-or exact filename `lean-toolchain` are:
+or exact filename in `lean-toolchain`, `LICENSE` are:
 
 1. Decoded as `utf-8-sig` (stripping a single leading UTF-8 BOM `0xEF 0xBB 0xBF` so Windows-saved UTF-8 BOM files hash identically to Linux/macOS UTF-8 files; mid-file `U+FEFF` is still rejected as `hidden_unicode` by Tier 0).
 2. Line-ending normalized: `\r\n` → `\n` and standalone `\r` → `\n`.

@@ -52,7 +52,7 @@ export function defaultCachePathForUrl(catalogUrl, cacheDir = DEFAULT_CACHE_DIR)
 
 export const SERVER_INFO = {
   name: "vericrate-mcp",
-  version: "0.3.4",
+  version: "0.3.5",
 };
 
 const PROTOCOL_VERSION = "2024-11-05";
@@ -500,7 +500,7 @@ export function handleToolCall(name, args = {}, catalog) {
 
     const mountPaths = {
       claude: `.claude/skills/${slug}/SKILL.md`,
-      cursor: `.cursor/rules/${slug}.mdc`,
+      cursor: `.cursor/rules/${slug}.mdc (+ .cursor/rules/${slug}/ assets)`,
       codex: `.codex/skills/${slug}/SKILL.md (+ AGENTS.md managed block)`,
       antigravity: `.agents/skills/${slug}/SKILL.md`,
       mcp: `.vericrate/mcp-config.json`,

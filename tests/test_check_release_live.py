@@ -1517,6 +1517,86 @@ class CheckReleaseLiveSecurityAndOfflineTests(unittest.TestCase):
         self.assertEqual(counts["wanted_pack"], 3)
         self.assertEqual(counts["other_issues"], 6)
 
+    def test_inbox_terminal_demotion_overrides_tracked_template_labels_while_preserving_question(self) -> None:
+        issues_payload = [
+            {
+                # Terminal demotion `duplicate` overrides residual template label `wanted-pack`
+                "number": 301,
+                "title": "[Wanted Pack] Duplicate request",
+                "labels": [{"name": "wanted-pack"}, {"name": "duplicate"}],
+                "user": {"login": "u1"},
+                "comments": 0,
+                "updated_at": "2026-12-28T01:00:00Z",
+                "html_url": "https://github.com/kpcpark/vericrate/issues/301",
+            },
+            {
+                # Terminal demotion `invalid` overrides residual template label `pack-submission`
+                "number": 302,
+                "title": "[Pack Submission] Spam entry",
+                "labels": [{"name": "pack-submission"}, {"name": "invalid"}],
+                "user": {"login": "u2"},
+                "comments": 0,
+                "updated_at": "2026-12-28T02:00:00Z",
+                "html_url": "https://github.com/kpcpark/vericrate/issues/302",
+            },
+            {
+                # Terminal demotion `wontfix` overrides `registry-spec-submission` even with >20 extra labels,
+                # and `_cap_inbox_labels` retains BOTH the tracked label and `wontfix`
+                "number": 303,
+                "title": "[Registry Spec] Out of scope",
+                "labels": (
+                    [{"name": f"aaa-{i:02d}"} for i in range(25)]
+                    + [{"name": "registry-spec-submission"}, {"name": "wontfix"}]
+                ),
+                "user": {"login": "u3"},
+                "comments": 0,
+                "updated_at": "2026-12-28T03:00:00Z",
+                "html_url": "https://github.com/kpcpark/vericrate/issues/303",
+            },
+            {
+                # Non-terminal `question` + tracked label `pack-submission` STILL stays tracked
+                "number": 304,
+                "title": "[Pack Submission] Clarifying scope",
+                "labels": [{"name": "pack-submission"}, {"name": "question"}],
+                "user": {"login": "u4"},
+                "comments": 1,
+                "updated_at": "2026-12-28T04:00:00Z",
+                "html_url": "https://github.com/kpcpark/vericrate/issues/304",
+            },
+            {
+                # Non-terminal `question` WITHOUT tracked label still suppresses title-prefix fallback
+                "number": 305,
+                "title": "[Pack Submission] General question",
+                "labels": [{"name": "question"}],
+                "user": {"login": "u5"},
+                "comments": 0,
+                "updated_at": "2026-12-28T05:00:00Z",
+                "html_url": "https://github.com/kpcpark/vericrate/issues/305",
+            },
+        ]
+
+        def fetch_inbox(url: str, headers: dict[str, str] | None = None) -> crl.HttpResult:
+            if "/issues?" in url:
+                return crl.HttpResult(url=url, status=200, headers={}, body=json.dumps(issues_payload).encode("utf-8"))
+            if "/pulls?" in url:
+                return crl.HttpResult(url=url, status=200, headers={}, body=b"[]")
+            raise AssertionError(f"Unexpected URL: {url}")
+
+        res = crl.inspect_repo_inbox(repo="kpcpark/vericrate", fetch_fn=fetch_inbox)
+        self.assertEqual(res["status"], "ok")
+        by_tracked = {i["number"]: i for i in res["issues"]}
+        by_other = {i["number"]: i for i in res["other_issues"]}
+        self.assertEqual(set(by_tracked.keys()), {304})
+        self.assertEqual(set(by_other.keys()), {301, 302, 303, 305})
+        self.assertEqual(by_tracked[304]["category"], "pack-submission")
+        self.assertEqual(by_tracked[304]["classified_by"], "label")
+        for num in (301, 302, 303, 305):
+            self.assertEqual(by_other[num]["category"], "other")
+            self.assertEqual(by_other[num]["classified_by"], "none")
+        self.assertIn("wontfix", by_other[303]["labels"])
+        self.assertIn("registry-spec-submission", by_other[303]["labels"])
+        self.assertEqual(len(by_other[303]["labels"]), crl.MAX_INBOX_LABELS)
+
 
 if __name__ == "__main__":
     unittest.main()

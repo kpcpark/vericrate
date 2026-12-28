@@ -39,9 +39,40 @@ TEXT_EXTENSIONS = {
     ".tsv",
 }
 
-TEXT_FILENAMES = {"lean-toolchain"}
+TEXT_FILENAMES = {"lean-toolchain", "LICENSE"}
 
-MANIFEST_NAMES = {"vericrate.json", "pack.json"}
+CANONICAL_PACK_MANIFEST = "vericrate.json"
+LEGACY_PACK_MANIFEST_NAMES = frozenset({"pack.json", "pack.yaml", "pack.yml"})
+MANIFEST_NAMES = {CANONICAL_PACK_MANIFEST}
+
+
+def resolve_pack_manifest_path(pack_dir: Path) -> Path:
+    """Resolve exact-case `vericrate.json` in `pack_dir`, failing closed on legacy or wrong-case manifests."""
+    exact_present = False
+    wrong_case: list[str] = []
+    legacy_found: list[str] = []
+    with os.scandir(pack_dir) as it:
+        for entry in sorted(it, key=lambda e: e.name):
+            low = entry.name.lower()
+            if entry.name == CANONICAL_PACK_MANIFEST:
+                if entry.is_file(follow_symlinks=False):
+                    exact_present = True
+            elif low == CANONICAL_PACK_MANIFEST:
+                wrong_case.append(entry.name)
+            elif low in LEGACY_PACK_MANIFEST_NAMES:
+                legacy_found.append(entry.name)
+    if legacy_found:
+        raise ValueError(
+            f"Legacy manifest {legacy_found[0]!r} is unsupported in {pack_dir}; "
+            f"use canonical {CANONICAL_PACK_MANIFEST!r} only"
+        )
+    if wrong_case:
+        raise ValueError(
+            f"Manifest filename must be exact-case {CANONICAL_PACK_MANIFEST!r}, found {wrong_case[0]!r}"
+        )
+    if not exact_present:
+        raise FileNotFoundError(f"No {CANONICAL_PACK_MANIFEST} found in {pack_dir}")
+    return pack_dir / CANONICAL_PACK_MANIFEST
 
 
 def _is_link_or_junction(path: Path) -> bool:

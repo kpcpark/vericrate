@@ -8,14 +8,12 @@ body:
       value: |
         Use this form to propose a new verified AI agent pack for [`/wanted`](https://vericrate.dev/wanted), upvote demand for an existing request, or claim a pack to implement and submit via PR.
 
-  - type: dropdown
+  - type: input
     id: action_type
     attributes:
       label: Request Type
-      options:
-        - Propose a new verified pack
-        - Upvote an existing /wanted pack
-        - Claim a /wanted pack to build and submit via PR
+      description: "Enter one of: `Propose a new verified pack`, `Upvote an existing /wanted pack`, or `Claim a /wanted pack to build and submit via PR` (pre-filled automatically from `/wanted` links)."
+      placeholder: "e.g. Claim a /wanted pack to build and submit via PR"
     validations:
       required: true
 
@@ -28,13 +26,12 @@ body:
     validations:
       required: true
 
-  - type: dropdown
+  - type: input
     id: track
     attributes:
       label: Pack Track
-      options:
-        - enterprise-sop (Track A — Enterprise Operational SOP)
-        - technical-verification (Track B — Technical & Verification Pack)
+      description: "Enter one of: `enterprise-sop (Track A — Enterprise Operational SOP)` or `technical-verification (Track B — Technical & Verification Pack)` (pre-filled automatically from `/wanted` links)."
+      placeholder: "e.g. enterprise-sop or technical-verification"
     validations:
       required: true
 

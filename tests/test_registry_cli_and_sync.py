@@ -1341,7 +1341,8 @@ class TestRegistryInitSealAndSyncFallbacks(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             t = Path(tmp)
 
-            # 1. --kind pack with --output <dir>/pack.json (binary + CRLF + BOM + lean-toolchain) matches compute_bundle_sha256
+            # 1. --kind pack with canonical vericrate.json (binary + CRLF + BOM + lean-toolchain + LICENSE) matches compute_bundle_sha256,
+            #    while legacy pack.json / pack.yaml output names are rejected fail-closed
             p_packjson = t / "pack-json-hash-dir"
             p_packjson.mkdir()
             (p_packjson / "SKILL.md").write_bytes(
@@ -1349,12 +1350,18 @@ class TestRegistryInitSealAndSyncFallbacks(unittest.TestCase):
             )
             (p_packjson / "lean-toolchain").write_bytes(b"leanprover/lean4:v4.36.0\r\n")
             (p_packjson / "fixture.bin").write_bytes(b"\x00\x01\r\n\xff\xfe")
-            (p_packjson / "LICENSE").write_text("MIT License\nPermission is hereby granted", encoding="utf-8")
+            (p_packjson / "LICENSE").write_bytes(b"MIT License\r\nPermission is hereby granted\r\n")
 
-            res_pj = init_manifest(str(p_packjson), kind="pack", output_path=p_packjson / "pack.json")
+            for legacy_out in ("pack.json", "pack.yaml", "pack.yml"):
+                with self.assertRaises(ValueError) as ctx_leg:
+                    init_manifest(str(p_packjson), kind="pack", output_path=p_packjson / legacy_out)
+                self.assertIn("Legacy pack manifest", str(ctx_leg.exception))
+                self.assertFalse((p_packjson / legacy_out).exists())
+
+            res_pj = init_manifest(str(p_packjson), kind="pack", output_path=p_packjson / "vericrate.json")
             self.assertTrue(res_pj["ok"])
-            self.assertTrue((p_packjson / "pack.json").is_file())
-            self.assertFalse((p_packjson / "vericrate.json").exists())
+            self.assertTrue((p_packjson / "vericrate.json").is_file())
+            self.assertFalse((p_packjson / "pack.json").exists())
             self.assertEqual(res_pj["manifest"]["bundle_sha256"], compute_bundle_sha256(p_packjson)[0])
 
             # 2. Symlink / junction target directory rejected fail-closed for BOTH pack and registry default output
@@ -1441,6 +1448,109 @@ class TestRegistryInitSealAndSyncFallbacks(unittest.TestCase):
                 )
                 self.assertTrue(res_gh["ok"])
                 self.assertEqual(res_gh["kind"], "pack")
+
+    def test_init_github_auto_multilang_warning_tier1_kernel_check_and_uvx_install_command(self) -> None:
+        class _Resp:
+            def __init__(self, payload: dict) -> None:
+                self._raw = json.dumps(payload).encode("utf-8")
+
+            def read(self, n: int = -1) -> bytes:
+                return self._raw if n < 0 else self._raw[:n]
+
+            def __enter__(self) -> _Resp:
+                return self
+
+            def __exit__(self, *args: object) -> None:
+                return None
+
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+
+            # 1. Remote GitHub URL --kind auto with multi-language Lean repo (primary Python + Lean topic)
+            #    emits sanitized warning (no raw control chars / untrusted topics) and canonical uvx install_command
+            gh_payload = {
+                "default_branch": "main",
+                "language": "Python\x1b[31m",
+                "topics": ["lean4", "formal-verification", "untrusted-raw-\x07topic"],
+                "description": "Multi-language Lean 4 and Python formalization benchmark suite.",
+                "license": {"spdx_id": "MIT"},
+            }
+            out_gh = t / "multi-lang-pack.vericrate.json"
+            buf = io.StringIO()
+            with (
+                mock.patch("urllib.request.urlopen", return_value=_Resp(gh_payload)),
+                contextlib.redirect_stdout(buf),
+            ):
+                rc = cli_main(
+                    [
+                        "init",
+                        "https://github.com/ext-org/multi-lang-lean",
+                        "--kind",
+                        "auto",
+                        "--commit-sha",
+                        SAMPLE_SHA,
+                        "--output",
+                        str(out_gh),
+                    ]
+                )
+            self.assertEqual(rc, 0, buf.getvalue())
+            cli_out = buf.getvalue()
+            self.assertIn("Warning:", cli_out)
+            self.assertIn("--kind registry", cli_out)
+            self.assertIn("lean4", cli_out)
+            self.assertNotIn("untrusted-raw", cli_out)
+            self.assertNotIn("\x1b", cli_out)
+            gh_doc = json.loads(out_gh.read_text(encoding="utf-8"))
+            self.assertEqual(
+                gh_doc["public_spec"]["install_command"],
+                "uvx vericrate add multi-lang-lean --target claude",
+            )
+
+            # 2. Local --kind pack emits canonical uvx install_command
+            local_pack = t / "uvx-local-pack"
+            local_pack.mkdir()
+            (local_pack / "SKILL.md").write_text(
+                "# UVX Local Pack\n\nDeterministic verification instructions for local pack.\n",
+                encoding="utf-8",
+            )
+            res_local_pack = init_manifest(str(local_pack), kind="pack")
+            self.assertTrue(res_local_pack["ok"])
+            self.assertEqual(
+                res_local_pack["manifest"]["public_spec"]["install_command"],
+                "uvx vericrate add uvx-local-pack --target claude",
+            )
+
+            # 3. Newly initialized Tier-1 (local) and Tier-0 (remote) /registry records set kernel_check="not_applicable"
+            lean_repo = t / "tier1-kernel-check-repo"
+            _create_lean_repo(lean_repo, remote_url="https://github.com/ext-org/tier1-kernel-check.git")
+            reg_out = t / "tier1-kernel-check.json"
+            res_reg = init_manifest(
+                str(lean_repo),
+                kind="registry",
+                slug="tier1-kernel-check",
+                output_path=reg_out,
+            )
+            self.assertTrue(res_reg["ok"], res_reg)
+            self.assertEqual(res_reg["manifest"]["verification"]["tier_reached"], 1)
+            self.assertEqual(res_reg["manifest"]["verification"]["checks"]["kernel_check"], "not_applicable")
+            self.assertEqual(
+                validate_registry_record_integrity(
+                    res_reg["manifest"], record_path=reg_out, schema_path=SCHEMA_PATH
+                ),
+                [],
+            )
+
+            # Remote --kind registry also starts with kernel_check="not_applicable"
+            reg_gh_out = t / "remote-tier0-spec.json"
+            with mock.patch("urllib.request.urlopen", return_value=_Resp({**gh_payload, "language": "Lean"})):
+                res_reg_gh = init_manifest(
+                    "https://github.com/ext-org/remote-tier0-spec",
+                    kind="registry",
+                    commit_sha=SAMPLE_SHA,
+                    output_path=reg_gh_out,
+                )
+            self.assertTrue(res_reg_gh["ok"])
+            self.assertEqual(res_reg_gh["manifest"]["verification"]["checks"]["kernel_check"], "not_applicable")
 
 
 if __name__ == "__main__":

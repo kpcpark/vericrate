@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import ENGINE_VERSION
-from .hashing import _is_link_or_junction
+from .hashing import CANONICAL_PACK_MANIFEST, _is_link_or_junction
 from .pack_checker import check_pack
 from .pr_remote_verify import verify_remote_registry_record
 from .registry_record import (
@@ -146,10 +146,10 @@ def _build_global_uniqueness_index(
         for pack_dir in sorted(p for p in packs_dir.iterdir() if p.is_dir()):
             if _is_link_or_junction(pack_dir):
                 continue
-            mpath = pack_dir / "vericrate.json"
+            mpath = pack_dir / CANONICAL_PACK_MANIFEST
             if _is_link_or_junction(mpath) or not mpath.is_file():
                 continue
-            rel = f"packs/{pack_dir.name}/vericrate.json"
+            rel = f"packs/{pack_dir.name}/{CANONICAL_PACK_MANIFEST}"
             try:
                 data = json.loads(mpath.read_text(encoding="utf-8-sig"))
             except Exception:
@@ -235,7 +235,7 @@ def verify_pr_submissions(
         report = check_pack(pack_dir, schema_path=schema, update_hash=False, run_tests=True)
         findings = list(report.get("findings") or [])
         declared_id = report.get("id")
-        rel_manifest = f"packs/{slug}/vericrate.json"
+        rel_manifest = f"packs/{slug}/{CANONICAL_PACK_MANIFEST}"
 
         if declared_id and declared_id != slug:
             findings.append(
@@ -259,7 +259,7 @@ def verify_pr_submissions(
             )
         bundle_sha = str(report.get("bundle_sha256") or "").lower()
         declared_pack_sha = ""
-        manifest_file = pack_dir / "vericrate.json"
+        manifest_file = pack_dir / CANONICAL_PACK_MANIFEST
         if manifest_file.is_file() and not _is_link_or_junction(manifest_file):
             try:
                 m_obj = json.loads(manifest_file.read_text(encoding="utf-8-sig"))

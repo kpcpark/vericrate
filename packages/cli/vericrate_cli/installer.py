@@ -40,7 +40,30 @@ from .catalog_state import (
     persist_catalog_meta_state,
     resolve_catalog_state_path,
 )
-from .hashing import IGNORED_DIRS, IGNORED_FILES, _is_link_or_junction, compute_bundle_sha256
+from .hashing import (
+    CANONICAL_PACK_MANIFEST,
+    IGNORED_DIRS,
+    IGNORED_FILES,
+    _is_link_or_junction,
+    compute_bundle_sha256,
+    resolve_pack_manifest_path,
+)
+from .installer_helpers import (
+    AGENTS_MD_AUTO_STUB,
+    DEFAULT_CATALOG_URL,
+    _FRONTMATTER_RE,
+    _YAML_CTRL_RE,
+    _extract_canonical_skill_envelope,
+    _render_agent_skill,
+    _render_antigravity_skill,
+    _render_codex_agents_snippet,
+    _render_cursor_mdc,
+    _strip_frontmatter,
+    _yaml_safe_description,
+    build_mcp_config_snippet,
+    prune_empty_parent_dirs,
+    python_cli_cmd,
+)
 from .receipt_store import (
     has_other_target_entries,
     record_install_receipt,
@@ -56,13 +79,13 @@ from .registry_record import (
 )
 
 SUPPORTED_TARGETS = ("claude", "cursor", "codex", "antigravity", "mcp")
-DEFAULT_CATALOG_URL = "https://vericrate.dev/catalog.json"
 LEGACY_CATALOG_URL = "https://vericrate.pages.dev/catalog.json"
 OFFICIAL_CATALOG_URLS = frozenset({DEFAULT_CATALOG_URL, LEGACY_CATALOG_URL})
 DEFAULT_GATE_URL = "https://gate.vericrate.dev"
 LEGACY_GATE_URL = "https://vericrate-gate.kpcpark.workers.dev"
 TRUSTED_DEFAULT_GATE_URLS = frozenset({DEFAULT_GATE_URL, LEGACY_GATE_URL})
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+_PKG_DIR = Path(__file__).resolve().parent
 
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{2,63}$")
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -304,41 +327,23 @@ def _http_get_bytes(
         raise RuntimeError(f"Network error fetching {url}: {exc.reason}") from exc
 
 
-_FRONTMATTER_RE = re.compile(
-    r"\A---[ \t]*\r?\n(?:.*?\r?\n)?---[ \t]*(?:\r?\n|$)",
-    re.DOTALL,
-)
-
-
-def _strip_frontmatter(md_text: str) -> str:
-    match = _FRONTMATTER_RE.match(md_text)
-    if match:
-        return md_text[match.end() :].lstrip("\r\n")
-    return md_text
-
-
-def _extract_canonical_skill_envelope(raw_skill: str) -> dict[str, str]:
-    """Extract normalized frontmatter/whitespace prefix & suffix around trimmed SKILL.md body."""
-    norm_skill = raw_skill.replace("\r\n", "\n").replace("\r", "\n")
-    stripped_fm = _strip_frontmatter(norm_skill)
-    trimmed_body = stripped_fm.strip()
-    if trimmed_body:
-        fm_prefix_len = len(norm_skill) - len(stripped_fm)
-        leading_ws_len = len(stripped_fm) - len(stripped_fm.lstrip())
-        prefix_len = fm_prefix_len + leading_ws_len
-        prefix = norm_skill[:prefix_len]
-        suffix = norm_skill[prefix_len + len(trimmed_body) :]
-    else:
-        prefix = norm_skill
-        suffix = ""
-    return {"prefix": prefix, "suffix": suffix}
-
-
 def _find_repo_root(start: Path | None = None) -> Path | None:
     candidates = [start.resolve()] if start is not None else [Path.cwd().resolve(), Path(__file__).resolve()]
     for base in candidates:
         for parent in [base, *base.parents]:
-            if (parent / "schemas" / "verified-item.schema.json").is_file():
+            if parent == _PKG_DIR or (parent / "__init__.py").is_file():
+                continue
+            schema_dir = parent / "schemas"
+            schema_file = schema_dir / "verified-item.schema.json"
+            if (
+                not _is_link_or_junction(schema_dir)
+                and not _is_link_or_junction(schema_file)
+                and schema_file.is_file()
+                and (
+                    any((parent / d).is_dir() for d in ("packs", "registry", "dist", "packages"))
+                    or (parent / "catalog.json").is_file()
+                )
+            ):
                 return parent
     return None
 
@@ -358,16 +363,29 @@ def _try_resolve_local_source(
 
     for candidate in candidates:
         guard_path_no_symlink_ancestors(candidate.parent, label="local pack directory", is_link_fn=_is_link_or_junction)
-        manifest_path = candidate / "vericrate.json"
+        manifest_path = candidate / CANONICAL_PACK_MANIFEST
         if _is_link_or_junction(candidate) and (candidate.parent.name == "packs" or manifest_path.exists()):
             raise ValueError(f"Symlink rejected as local pack directory: {candidate}")
         if _is_link_or_junction(manifest_path):
             raise ValueError(f"Symlink rejected for local pack manifest: {manifest_path}")
-        if manifest_path.is_file():
+        if not candidate.is_dir():
+            continue
+        try:
+            manifest_path = resolve_pack_manifest_path(candidate)
+        except FileNotFoundError:
+            continue
+        if _is_link_or_junction(manifest_path):
+            raise ValueError(f"Symlink rejected for local pack manifest: {manifest_path}")
+        try:
             manifest = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
-            if not isinstance(manifest, dict):
-                raise ValueError(f"Local pack manifest must be a JSON object: {manifest_path}")
-            return candidate, manifest, manifest_path
+        except (UnicodeDecodeError, ValueError) as exc:
+            raise ValueError(
+                f"Invalid local pack manifest JSON at {manifest_path}: {exc}. "
+                "Fix the UTF-8/JSON syntax or regenerate it with `uvx vericrate init`."
+            ) from exc
+        if not isinstance(manifest, dict):
+            raise ValueError(f"Local pack manifest must be a JSON object: {manifest_path}")
+        return candidate, manifest, manifest_path
 
     registry_candidates: list[Path] = []
     if source_root is not None:
@@ -672,138 +690,6 @@ def _download_gated_pack(
     return manifest
 
 
-def _render_cursor_mdc(
-    manifest: dict[str, Any],
-    skill_body: str,
-    *,
-    has_verifier: bool = True,
-    has_examples: bool = False,
-) -> str:
-    slug = manifest["id"]
-    desc = _yaml_safe_description(manifest["summary"])
-    header = (
-        "---\n"
-        f'description: "{desc}"\n'
-        "globs: []\n"
-        "alwaysApply: false\n"
-        f'vericrate_id: "{slug}"\n'
-        f'vericrate_version: "{manifest["version"]}"\n'
-        f'vericrate_sha256: "{manifest["bundle_sha256"]}"\n'
-        "---\n\n"
-    )
-    asset_lines = [
-        f"<!-- VeriCrate pinned bundle_sha256: {manifest['bundle_sha256']} (v{manifest['version']}) -->",
-        f"> **VeriCrate Cursor Assets Directory:** `.cursor/rules/{slug}/` (`vericrate.json`"
-        + (", `verify.py`" if has_verifier else "")
-        + (", `examples/`" if has_examples else "")
-        + ")",
-    ]
-    if has_verifier:
-        asset_lines.append(
-            f"> **Run deterministic verifier:** `python .cursor/rules/{slug}/verify.py --self-test`"
-        )
-    assets_note = "\n".join(asset_lines) + "\n\n"
-    return header + assets_note + skill_body.strip() + "\n"
-
-
-_YAML_CTRL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f\ufffe\uffff]+")
-
-
-def _yaml_safe_description(summary: str) -> str:
-    cleaned = _YAML_CTRL_RE.sub(" ", str(summary))
-    return " ".join(cleaned.split()).replace("\\", "\\\\").replace('"', "'")
-
-
-def _render_agent_skill(
-    manifest: dict[str, Any],
-    skill_body: str,
-    *,
-    target_dir_rel: str,
-    has_verifier: bool = True,
-    has_examples: bool = False,
-) -> str:
-    desc = _yaml_safe_description(manifest["summary"])
-    header = (
-        "---\n"
-        f'name: {manifest["id"]}\n'
-        f'description: "{desc}"\n'
-        "---\n\n"
-    )
-    asset_lines = [
-        f"<!-- VeriCrate pinned bundle_sha256: {manifest['bundle_sha256']} (v{manifest['version']}) -->",
-        f"> **VeriCrate Skill Assets Directory:** `{target_dir_rel}/` (`vericrate.json`"
-        + (", `verify.py`" if has_verifier else "")
-        + (", `examples/`" if has_examples else "")
-        + ")",
-    ]
-    if has_verifier:
-        asset_lines.append(
-            f"> **Run deterministic verifier:** `python3 {target_dir_rel}/verify.py --self-test`"
-        )
-    assets_note = "\n".join(asset_lines) + "\n\n"
-    return header + assets_note + skill_body.strip() + "\n"
-
-
-def _render_antigravity_skill(
-    manifest: dict[str, Any],
-    skill_body: str,
-    *,
-    has_verifier: bool = True,
-    has_examples: bool = False,
-) -> str:
-    return _render_agent_skill(
-        manifest,
-        skill_body,
-        target_dir_rel=f".agents/skills/{manifest['id']}",
-        has_verifier=has_verifier,
-        has_examples=has_examples,
-    )
-
-
-def _render_codex_agents_snippet(manifest: dict[str, Any]) -> str:
-    slug = manifest["id"]
-    start_marker = f"<!-- vericrate:start:{slug} -->"
-    end_marker = f"<!-- vericrate:end:{slug} -->"
-    summary = " ".join(_YAML_CTRL_RE.sub(" ", str(manifest["summary"])).split())
-    summary = summary.replace("<!--", "< !--").replace("-->", "-- >")
-    perms = manifest["permissions"]
-    body = (
-        f"{start_marker}\n"
-        f"### VeriCrate Pack: `{slug}` (v{manifest['version']})\n"
-        f"- **Summary:** {summary}\n"
-        f"- **Pinned SHA-256:** `{manifest['bundle_sha256'][:16]}...`\n"
-        f"- **Permissions:** network=`{perms['network']}`, shell=`{perms['shell']}`, "
-        f"filesystem=`{perms['filesystem']}`, secrets_access=`{perms['secrets_access']}`\n"
-        f"- **Skill Instructions:** `.codex/skills/{slug}/SKILL.md`\n"
-        f"- **Verifier:** `python3 .codex/skills/{slug}/verify.py --self-test` (or pass an input file)\n"
-        f"{end_marker}\n"
-    )
-    return body
-
-
-def build_mcp_config_snippet(
-    slug: str | None = None,
-    manifest: dict[str, Any] | None = None,
-    *,
-    catalog_url: str = DEFAULT_CATALOG_URL,
-) -> dict[str, Any]:
-    """Generate a standard drop-in MCP client config (`mcpServers`) for VeriCrate discovery."""
-    del slug, manifest  # Server config is catalog-scoped; no unused per-item env vars
-    return {
-        "mcpServers": {
-            "vericrate": {
-                "command": "npx",
-                "args": [
-                    "-y",
-                    "@vericrate/mcp",
-                    "--catalog-url",
-                    catalog_url,
-                ],
-            }
-        }
-    }
-
-
 def _read_agents_md_state(agents_md: Path) -> tuple[str, str, bool]:
     """Read AGENTS.md raw bytes safely, returning `(lf_text, line_ending, has_bom)`."""
     if _is_link_or_junction(agents_md):
@@ -817,7 +703,19 @@ def _read_agents_md_state(agents_md: Path) -> tuple[str, str, bool]:
     crlf_count = body.count(b"\r\n")
     lf_only_count = body.count(b"\n") - crlf_count
     line_ending = "\r\n" if crlf_count > 0 and crlf_count >= lf_only_count else "\n"
-    text = body.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
+    try:
+        decoded = body.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        utf16_hint = (
+            " (detected UTF-16 BOM; PowerShell `>` / `Out-File` often writes UTF-16LE)"
+            if raw.startswith((b"\xff\xfe", b"\xfe\xff"))
+            else ""
+        )
+        raise ValueError(
+            f"Cannot read {agents_md}: file is not valid UTF-8{utf16_hint}: {exc}. "
+            "Convert AGENTS.md to UTF-8 before running Codex add/remove."
+        ) from exc
+    text = decoded.replace("\r\n", "\n").replace("\r", "\n")
     return text, line_ending, has_bom
 
 
@@ -888,7 +786,7 @@ def _upsert_managed_block(agents_md: Path, slug: str, snippet: str) -> None:
             updated = prefix + snippet_norm
     else:
         line_ending, has_bom = "\n", False
-        updated = "# Project Agent Instructions\n\n" + snippet_norm
+        updated = f"{AGENTS_MD_AUTO_STUB}\n\n" + snippet_norm
     _atomic_write_agents_md(agents_md, updated, line_ending=line_ending, has_bom=has_bom)
 
 
@@ -921,7 +819,9 @@ def _remove_managed_block(agents_md: Path, slug: str) -> tuple[bool, bool]:
     else:
         updated = ""
 
-    if not updated.strip():
+    is_empty = not updated.strip()
+    is_autogenerated_stub = (not has_bom) and (not after) and (before == AGENTS_MD_AUTO_STUB)
+    if is_empty or is_autogenerated_stub:
         if _is_link_or_junction(agents_md):
             raise ValueError(f"Refusing to modify symlink or junction target file: {agents_md}")
         agents_md.unlink()
@@ -1366,6 +1266,7 @@ def install_pack(
         mount_root_rel: str | None = None
         managed_block_file: Path | None = None
         next_step = ""
+        py_cmd = python_cli_cmd()
 
         if not dry_run:
             _guard_managed_path(dest, receipt_dst, label="install receipt")
@@ -1394,7 +1295,7 @@ def install_pack(
             else:
                 written_files.append(str(skill_dst))
             next_step = (
-                f"python3 .claude/skills/{slug}/verify.py --self-test"
+                f"{py_cmd} .claude/skills/{slug}/verify.py --self-test"
                 if has_verifier
                 else f"Inspect .claude/skills/{slug}/SKILL.md"
             )
@@ -1423,7 +1324,7 @@ def install_pack(
             else:
                 written_files.append(str(mdc_dst))
             next_step = (
-                f"python3 .cursor/rules/{slug}/verify.py --self-test"
+                f"{py_cmd} .cursor/rules/{slug}/verify.py --self-test"
                 if has_verifier
                 else f"Inspect .cursor/rules/{slug}.mdc"
             )
@@ -1458,7 +1359,7 @@ def install_pack(
             else:
                 written_files.extend([str(skill_dst), str(agents_md)])
             next_step = (
-                f"python3 .codex/skills/{slug}/verify.py --self-test"
+                f"{py_cmd} .codex/skills/{slug}/verify.py --self-test"
                 if has_verifier
                 else f"Inspect .codex/skills/{slug}/SKILL.md"
             )
@@ -1485,7 +1386,7 @@ def install_pack(
             else:
                 written_files.append(str(skill_dst))
             next_step = (
-                f"python3 .agents/skills/{slug}/verify.py --self-test"
+                f"{py_cmd} .agents/skills/{slug}/verify.py --self-test"
                 if has_verifier
                 else f"Inspect .agents/skills/{slug}/SKILL.md"
             )
@@ -1604,16 +1505,21 @@ def remove_pack(
     elif entry_removed:
         updated_files.append(str(receipt_path))
 
-    if target == "mcp":
-        try:
-            (dest / ".vericrate").rmdir()
-        except OSError:
-            pass
-
     if not removed_paths and not updated_files:
         raise FileNotFoundError(
             f"No installed VeriCrate files found for {slug!r} (target={target}) under {dest}"
         )
+
+    target_parent_chains: dict[str, tuple[Path, ...]] = {
+        "claude": (dest / ".claude" / "skills", dest / ".claude"),
+        "cursor": (dest / ".cursor" / "rules", dest / ".cursor"),
+        "codex": (dest / ".codex" / "skills", dest / ".codex"),
+        "antigravity": (dest / ".agents" / "skills", dest / ".agents"),
+    }
+    if target in target_parent_chains:
+        prune_empty_parent_dirs(dest, target_parent_chains[target], is_link_fn=_is_link_or_junction)
+    if receipt_deleted or target == "mcp":
+        prune_empty_parent_dirs(dest, (dest / ".vericrate",), is_link_fn=_is_link_or_junction)
 
     return {
         "ok": True,
@@ -1668,9 +1574,18 @@ def _load_local_catalog_file(
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     guard_path_no_symlink_ancestors(path, label="local catalog file", is_link_fn=_is_link_or_junction)
     raw = path.read_bytes()
-    doc = loads_strict_json(raw.decode("utf-8-sig"))
+    try:
+        doc = loads_strict_json(raw.decode("utf-8-sig"))
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise ValueError(
+            f"Invalid local VeriCrate catalog JSON at {path}: {exc}. "
+            "Fix the UTF-8/JSON syntax or rebuild it with `uvx vericrate build-catalog --root . --out <dir>`."
+        ) from exc
     if not isinstance(doc, dict) or not isinstance(doc.get("items"), list):
-        raise ValueError(f"Malformed VeriCrate catalog file: {path}")
+        raise ValueError(
+            f"Malformed local VeriCrate catalog file at {path}: missing 'items' list. "
+            "Rebuild it with `uvx vericrate build-catalog --root . --out <dir>`."
+        )
     meta = _verify_catalog_bytes(
         raw, doc, origin=str(path), catalog_sha256=catalog_sha256,
         catalog_pubkey=catalog_pubkey, catalog_sig_url=catalog_sig_url,
@@ -1754,7 +1669,10 @@ def _load_catalog_with_meta(
             _guard_unsigned([*local_scopes, normalize_catalog_scope(fallback_catalog)])
             doc, meta = _load_local_catalog_file(fallback_catalog, timeout=timeout)
             return _finish(doc, "local", meta)
-        raise FileNotFoundError(f"No VeriCrate catalog or manifests found under {sr}")
+        raise FileNotFoundError(
+            f"No valid VeriCrate catalog or manifests found under {sr} "
+            "(check catalog.json or vericrate.json syntax, or rebuild with `uvx vericrate build-catalog --root . --out <dir>`)"
+        )
 
     if explicit_remote_url is None and not require_catalog_file:
         repo_root = _find_repo_root()

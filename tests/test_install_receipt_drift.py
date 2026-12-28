@@ -825,6 +825,72 @@ class TestInstallReceiptAndSessionDrift(unittest.TestCase):
                 srv.shutdown()
                 srv.server_close()
 
+    def test_non_utf8_agents_md_and_unreadable_file_record_structured_drift_and_check_remaining_packs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            src_root = t / "src"
+            _create_clean_pack_with_examples(src_root, slug="alpha-codex-pack", gated=False)
+            _create_clean_pack_with_examples(src_root, slug="zeta-claude-pack", gated=False)
+
+            ws = t / "ws-nonutf8"
+            ws.mkdir()
+            install_pack("alpha-codex-pack", "codex", dest_dir=ws, source_root=src_root)
+            install_pack("zeta-claude-pack", "claude", dest_dir=ws, source_root=src_root)
+
+            # Corrupt AGENTS.md with UTF-16LE bytes (PowerShell Out-File / > failure mode)
+            agents_md = ws / "AGENTS.md"
+            agents_md.write_bytes(b"\xff\xfe#\x00 \x00N\x00o\x00n\x00-\x00U\x00T\x00F\x008\x00\r\x00\n\x00")
+
+            # 1. verify_installed_drift MUST NOT crash with UnicodeDecodeError; records structured finding
+            #    AND continues verifying remaining packs (zeta-claude-pack stays ok=True).
+            report = verify_installed_drift(ws)
+            self.assertFalse(report["ok"])
+            self.assertEqual(report["checked_count"], 2)
+            self.assertEqual(report["clean_count"], 1)
+            self.assertEqual(report["drifted_count"], 1)
+            by_slug = {r["slug"]: r for r in report["results"]}
+            self.assertFalse(by_slug["alpha-codex-pack"]["ok"])
+            self.assertIn(
+                "managed_block_unreadable",
+                {f["code"] for f in by_slug["alpha-codex-pack"]["findings"]},
+            )
+            self.assertTrue(by_slug["zeta-claude-pack"]["ok"], by_slug["zeta-claude-pack"])
+
+            # 2. installer codex add / remove fail closed with ValueError naming AGENTS.md & UTF-16 hint
+            with self.assertRaises(ValueError) as ctx_add:
+                install_pack("zeta-claude-pack", "codex", dest_dir=ws, source_root=src_root)
+            self.assertIn("AGENTS.md", str(ctx_add.exception))
+            self.assertIn("UTF-16", str(ctx_add.exception))
+            self.assertFalse((ws / ".codex" / "skills" / "zeta-claude-pack").exists())
+
+            with self.assertRaises(ValueError) as ctx_rm:
+                remove_pack("alpha-codex-pack", "codex", dest_dir=ws)
+            self.assertIn("AGENTS.md", str(ctx_rm.exception))
+            self.assertIn("UTF-8", str(ctx_rm.exception))
+            self.assertTrue((ws / ".codex" / "skills" / "alpha-codex-pack").is_dir())
+
+            # 3. Raw invalid UTF-8 (without UTF-16 BOM) also fails closed cleanly without UTF-16 hint
+            agents_md.write_bytes(b"# Broken \x80\xff bytes\n")
+            with self.assertRaises(ValueError) as ctx_raw:
+                install_pack("zeta-claude-pack", "codex", dest_dir=ws, source_root=src_root)
+            self.assertIn("AGENTS.md", str(ctx_raw.exception))
+            self.assertNotIn("UTF-16", str(ctx_raw.exception))
+
+            # 4. Unreadable tracked file (OSError) records structured file_unreadable and still checks other packs
+            orig_read_bytes = Path.read_bytes
+
+            def _fail_one_tracked(self_p: Path) -> bytes:
+                if self_p.name == "verify.py" and "alpha-codex-pack" in self_p.parts:
+                    raise PermissionError("simulated unreadable file")
+                return orig_read_bytes(self_p)
+
+            with mock.patch.object(Path, "read_bytes", _fail_one_tracked):
+                rep_unr = verify_installed_drift(ws)
+            self.assertFalse(rep_unr["ok"])
+            by_slug_unr = {r["slug"]: r for r in rep_unr["results"]}
+            self.assertIn("file_unreadable", {f["code"] for f in by_slug_unr["alpha-codex-pack"]["findings"]})
+            self.assertTrue(by_slug_unr["zeta-claude-pack"]["ok"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -189,6 +189,8 @@ def _print_result(data: dict[str, Any], as_json: bool, kind: str) -> None:
         print(f"  Output:        {data.get('output')}")
         errs = data.get("schema_errors") or []
         print(f"  Schema Valid:  {'yes' if not errs else f'no ({len(errs)} issues)'}")
+        for warn in data.get("warnings") or []:
+            print(f"  Warning:       {warn}")
 
     elif kind == "add":
         print(f"  Pack:          {data.get('slug')} -> target={data.get('target')} (source={data.get('source', 'local')})")

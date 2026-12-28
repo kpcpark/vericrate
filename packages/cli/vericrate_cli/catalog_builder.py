@@ -19,7 +19,7 @@ from urllib.parse import urlparse
 from . import ENGINE_VERSION
 from .catalog_signing import load_ed25519_private_seed, sign_catalog_bytes
 from .catalog_state import validate_catalog_seq
-from .hashing import compute_bundle_sha256
+from .hashing import CANONICAL_PACK_MANIFEST, compute_bundle_sha256
 from .installer import _guard_managed_path, _is_link_or_junction, _safe_remove_path
 from .pack_checker import check_pack
 from .registry_record import (
@@ -145,8 +145,13 @@ def _render_llms_txt(
         "- `uvx vericrate check lean <repo-dir>` — Static Lean 4 / Palomar proof-free Statement.lean & axiom hygiene pre-flight",
         "- `uvx vericrate check lean-kernel <repo-dir>` — Tier 2 Lean 4 `lake build`, dependency-env `lean4checker`/`leanchecker` & `#print axioms`, toolchain SHA-256 binding, Comparator & OIDC receipt",
         "- `uvx vericrate check semantic <target> --provider openai|anthropic|gemini` — Tier 3 model-neutral BYOK semantic scope audit (Open Rubric v1)",
+        "- `uvx vericrate init <dir-or-github-url> [--kind auto|registry|pack] [--receipt <tier2-receipt.json>]` — Scaffold a schema-valid `vericrate.json` pack manifest or `/registry/<slug>.json` record",
+        "- `uvx vericrate registry seal <registry/<slug>.json> [--check|--dry-run]` — Validate integrity invariants and canonically re-seal `bundle_sha256` on a `/registry` record",
+        "- `uvx vericrate build-catalog --root . --out <dir> [--sync-fallbacks] [--catalog-seq <N>] [--sign-key <key>]` — Validate all `/registry` + `/library` items, emit static catalog/badges/receipts/llms.txt/sitemap, and optionally sync public fallback catalogs",
         "- `uvx vericrate verify [--dest <dir>]` (alias `check drift`) — Fast offline session drift & cryptographic bundle verification against `.vericrate/receipt.json`",
-        "- `uvx vericrate catalog verify <catalog.json> [--pubkey <key>] [--catalog-sha256 <sha>]` — Offline Ed25519 signature & SHA-256 pin verification for `catalog.json`",
+        "- `uvx vericrate catalog keygen [--out-private <key.json>] [--out-public <pub.json>]` — Generate an offline Ed25519 signing keypair",
+        "- `uvx vericrate catalog sign <catalog.json> [--key <key>] [--catalog-seq <N>]` — Sign `catalog.json` offline with an Ed25519 private key",
+        "- `uvx vericrate catalog verify <catalog.json> [--pubkey <key>] [--catalog-sha256 <sha>] [--min-catalog-seq <N>] [--catalog-state <path>]` — Offline Ed25519 signature, SHA-256 pin & anti-rollback verification for `catalog.json`",
         "- `uvx vericrate list [--kind pack|registry] [--query <text>]` — List or search verified catalog items (supports `--catalog-sha256` / `--catalog-pubkey`)",
         "- `uvx vericrate info <slug>` — Inspect summary, permissions, tier, pinned SHA-256, and install commands",
         "- `uvx vericrate add <slug> --target claude|cursor|codex|antigravity|mcp` — Mount any verified pack into 5 agent runtimes and record `.vericrate/receipt.json`",
@@ -195,6 +200,8 @@ def _render_sitemap_xml(items: list[dict[str, Any]], base_url: str, generated_at
         f"{base_url}/wanted",
         f"{base_url}/submit",
     ]
+    if any(isinstance(i.get("payload"), dict) and i["payload"].get("gated") is True for i in items):
+        urls.append(f"{base_url}/bundles")
     for item in items:
         wing = "registry" if item["kind"] == "registry" else "library"
         urls.append(f"{base_url}/{wing}/{item['id']}")
@@ -698,7 +705,7 @@ def build_catalog(
                     }
                 )
                 continue
-            manifest = json.loads((pack_dir / "vericrate.json").read_text(encoding="utf-8-sig"))
+            manifest = json.loads((pack_dir / CANONICAL_PACK_MANIFEST).read_text(encoding="utf-8-sig"))
             if not isinstance(manifest, dict) or manifest.get("kind") != "pack":
                 errors.append(
                     {

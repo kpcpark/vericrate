@@ -17,10 +17,15 @@ from typing import Any
 from urllib.parse import urlparse
 
 from . import ENGINE_VERSION
-from .hashing import IGNORED_DIRS, _is_link_or_junction, compute_bundle_sha256
+from .hashing import (
+    CANONICAL_PACK_MANIFEST,
+    IGNORED_DIRS,
+    _is_link_or_junction,
+    compute_bundle_sha256,
+    resolve_pack_manifest_path,
+)
 from .registry_record import OIDC_ANCHOR_FIELDS
 from .schema_validator import validate_verified_item
-from .yaml_lite import parse_yaml_lite
 
 # Hidden / bidirectional / steganographic Unicode control characters (Trojan Source & Tag/VS smuggling)
 HIDDEN_UNICODE_RANGES: tuple[tuple[int, int], ...] = (
@@ -51,7 +56,7 @@ TEXT_SCAN_EXTENSIONS: frozenset[str] = frozenset(
 
 ALLOWED_PACK_EXTENSIONS: frozenset[str] = TEXT_SCAN_EXTENSIONS | {".py"}
 
-ALLOWED_PACK_FILENAMES: frozenset[str] = frozenset({"lean-toolchain"})
+ALLOWED_PACK_FILENAMES: frozenset[str] = frozenset({"lean-toolchain", "LICENSE"})
 
 NEGATIVE_FIXTURE_PREFIXES: tuple[str, ...] = (
     "fail",
@@ -1057,21 +1062,12 @@ def _is_negative_test_fixture(rel_posix: str) -> bool:
 
 
 def load_pack_manifest(pack_dir: Path) -> tuple[dict[str, Any], Path]:
-    """Load vericrate.json, pack.json, or pack.yaml from pack_dir."""
-    for name in ("vericrate.json", "pack.json", "pack.yaml", "pack.yml"):
-        candidate = pack_dir / name
-        if candidate.is_file():
-            raw = candidate.read_text(encoding="utf-8-sig")
-            if candidate.suffix == ".json":
-                data = json.loads(raw)
-            else:
-                data = parse_yaml_lite(raw)
-            if not isinstance(data, dict):
-                raise ValueError(f"Manifest {name} must decode to a JSON/YAML object")
-            return data, candidate
-    raise FileNotFoundError(
-        f"No vericrate.json, pack.json, or pack.yaml found in {pack_dir}"
-    )
+    """Load canonical exact-case `vericrate.json` from pack_dir, rejecting legacy manifests fail-closed."""
+    candidate = resolve_pack_manifest_path(pack_dir)
+    data = json.loads(candidate.read_text(encoding="utf-8-sig"))
+    if not isinstance(data, dict):
+        raise ValueError(f"Manifest {CANONICAL_PACK_MANIFEST} must decode to a JSON object")
+    return data, candidate
 
 
 def scan_text_file(
@@ -1148,7 +1144,7 @@ def scan_text_file(
             if isinstance(h, str)
         }
         allowed_hosts = set(SAFE_DOC_HOSTS) | declared_hosts
-        if rel_posix in ("vericrate.json", "pack.json", "pack.yaml", "pack.yml"):
+        if rel_posix == CANONICAL_PACK_MANIFEST:
             allowed_hosts |= SAFE_CHECKOUT_HOSTS
         if network_mode == "read-only-public-apis":
             allowed_hosts |= PUBLIC_API_HOSTS

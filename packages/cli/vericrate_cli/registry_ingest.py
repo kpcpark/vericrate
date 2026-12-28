@@ -579,6 +579,8 @@ def enrich_registry_manifest(
             metrics["transitive_fresh_replay"] = rm["transitive_fresh_replay"]
         metrics["standard_axioms_only"] = True
         info["tier2_receipt_absorbed"], info["oidc_attested"] = True, bool(receipt_info["oidc_attested"])
+    else:
+        ver["checks"].setdefault("kernel_check", "not_applicable")
     if metrics:
         ver["metrics"] = metrics
 

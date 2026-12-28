@@ -1,7 +1,7 @@
 {
   "name": "vericrate",
-  "version": "0.3.4",
-  "description": "VeriCrate 3-in-1 pre-flight diagnostics, 5-target AI agent pack installer, and static catalog builder.",
+  "version": "0.3.5",
+  "description": "VeriCrate 5-mode verification CLI (pack, citations, lean, lean-kernel, semantic), 5-target AI agent pack installer, and catalog builder.",
   "type": "module",
   "license": "MIT",
   "author": "Yoon-Jong Lee",

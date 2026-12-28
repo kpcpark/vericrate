@@ -1107,9 +1107,11 @@ class TestRegistryRecordModule(unittest.TestCase):
         with tempfile.TemporaryDirectory() as probe_tmp:
             pt = Path(probe_tmp)
             shutil.copytree(ROOT / "schemas", pt / "schemas")
+            from vericrate_cli import __version__ as _cli_version
+
             (pt / "packages" / "cli" / "vericrate_cli").mkdir(parents=True)
             (pt / "packages" / "cli" / "vericrate_cli" / "__init__.py").write_text(
-                '__version__ = "0.3.4"\n', encoding="utf-8"
+                f'__version__ = "{_cli_version}"\n', encoding="utf-8"
             )
             (pt / "registry").mkdir()
             syn_rec = _make_valid_registry_record(slug="probe-iso-spec")

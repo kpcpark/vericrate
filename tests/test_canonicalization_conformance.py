@@ -44,8 +44,8 @@ const TEXT_EXTS = new Set([
   '.md', '.txt', '.json', '.yaml', '.yml', '.py', '.lean', '.toml',
   '.mdc', '.svg', '.xml', '.csv', '.tsv',
 ]);
-const TEXT_FILENAMES = new Set(['lean-toolchain']);
-const MANIFEST_NAMES = new Set(['vericrate.json', 'pack.json']);
+const TEXT_FILENAMES = new Set(['lean-toolchain', 'LICENSE']);
+const MANIFEST_NAMES = new Set(['vericrate.json']);
 
 function compareCodePoints(a, b) {
   const ca = Array.from(a);
@@ -311,6 +311,42 @@ class TestCanonicalizationConformance(unittest.TestCase):
         doc_text = CANON_DOC_PATH.read_text(encoding="utf-8")
         for token in sorted(IGNORED_DIRS | IGNORED_FILES | TEXT_EXTENSIONS | TEXT_FILENAMES | MANIFEST_NAMES):
             self.assertIn(f"`{token}`", doc_text, f"docs/CANONICALIZATION.md missing normative constant `{token}`")
+
+    def test_extensionless_license_crlf_lf_parity_python_and_node(self) -> None:
+        node_bin = shutil.which("node")
+        if not node_bin:
+            self.skipTest("Node.js not available for cross-language canonicalization check")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            p_lf = Path(tmp) / "lic-lf"
+            p_crlf = Path(tmp) / "lic-crlf"
+            for d, lic_bytes in (
+                (p_lf, b"MIT License\nPermission is hereby granted.\n"),
+                (p_crlf, b"\xef\xbb\xbfMIT License\r\nPermission is hereby granted.\r\n"),
+            ):
+                d.mkdir()
+                (d / "vericrate.json").write_text('{"id":"lic-demo","kind":"pack"}\n', encoding="utf-8")
+                (d / "LICENSE").write_bytes(lic_bytes)
+
+            py_lf, inc_lf = compute_bundle_sha256(p_lf)
+            py_crlf, inc_crlf = compute_bundle_sha256(p_crlf)
+            self.assertEqual(inc_lf, ["LICENSE", "vericrate.json"])
+            self.assertEqual(inc_crlf, inc_lf)
+            self.assertEqual(py_lf, py_crlf)
+
+            for d in (p_lf, p_crlf):
+                proc = subprocess.run(
+                    [node_bin, "-e", _NODE_INDEPENDENT_HASHER],
+                    input=json.dumps({"mode": "bundle", "path": str(d)}),
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    check=False,
+                )
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                node_res = json.loads(proc.stdout)
+                self.assertEqual(node_res["included"], inc_lf)
+                self.assertEqual(node_res["sha256"], py_lf)
 
     def test_docs_canonicalization_tier1_nongoals_and_key_rotation_spec(self) -> None:
         doc_text = CANON_DOC_PATH.read_text(encoding="utf-8")

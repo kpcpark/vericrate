@@ -1,6 +1,6 @@
 name: "VeriCrate 3-in-1 Pre-Flight Gate"
 author: "Yoon-Jong Lee (@kpcpark)"
-description: "Zero-dep 3-tier gate: AI packs (Tier 0+1), live citations, Lean 4 kernel/OIDC (Tier 2), BYOK semantic audit (Tier 3)."
+description: "Zero-dep 5-mode gate: pack (Tier 0+1), citations, Lean 4 static & kernel/OIDC (Tier 2), BYOK semantic audit (Tier 3)."
 branding:
   icon: "shield"
   color: "green"

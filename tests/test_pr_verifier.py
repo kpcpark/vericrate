@@ -9,8 +9,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "packages" / "cli"))
+TESTS_DIR = Path(__file__).resolve().parent
+ROOT = TESTS_DIR.parent
+for _p in (str(TESTS_DIR), str(ROOT / "packages" / "cli")):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
 from vericrate_cli.hashing import compute_bundle_sha256, compute_record_sha256
 from vericrate_cli.pr_verifier import render_pr_summary_markdown, verify_pr_submissions

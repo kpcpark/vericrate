@@ -29,7 +29,7 @@ packs/<slug>/
     └── fail_<case>.*    # Realistic failing fixtures (must fail cleanly)
 ```
 
-- **Strict Tier 0 Extension Allowlist:** Only `.md`, `.txt`, `.json`, `.yaml`, `.yml`, `.mdc`, `.csv`, `.tsv`, `.lean`, `.toml`, `.py`, and exact filename `lean-toolchain`. Never include `.sh`, `.ps1`, `.js`, `.mjs`, binaries, NUL bytes, invalid UTF-8, or symlinks escaping `packs/<slug>/`.
+- **Strict Tier 0 Extension Allowlist:** Only `.md`, `.txt`, `.json`, `.yaml`, `.yml`, `.mdc`, `.csv`, `.tsv`, `.lean`, `.toml`, `.py`, and exact filenames `lean-toolchain` and `LICENSE`. Never include `.sh`, `.ps1`, `.js`, `.mjs`, binaries, NUL bytes, invalid UTF-8, or symlinks escaping `packs/<slug>/`.
 
 ---
 
@@ -81,10 +81,9 @@ Confirm `"ok": true`, `"tier_reached": 1`, and `"checks"` containing `"schema_va
 ```powershell
 $env:PYTHONPATH = "$PWD\packages\cli;$PWD\tests"
 
-# Build catalog into gitignored tmp/ and refresh committed MCP fallback catalog
-uv run --no-project python -m vericrate_cli build-catalog --root . --out tmp/pack-catalog
+# Build catalog into gitignored tmp/ and atomically refresh BOTH committed fallback catalogs
+uv run --no-project python -m vericrate_cli build-catalog --root . --out tmp/pack-catalog --sync-fallbacks
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-Copy-Item -Force tmp\pack-catalog\catalog.json packages\mcp\catalog.fallback.json
 
 # Run pack, adversarial security & PR verifier regression suites
 uv run --no-project python -m unittest test_pack_checker test_adversarial_security test_pr_verifier -v
@@ -99,5 +98,5 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 ## Step 5 — Final Verification & Dual Audit
 
-1. Run [`vc-verify-all`](../vc-verify-all/SKILL.md) (or invoke `vc-verifier`) so all tests pass and `packages/mcp/catalog.fallback.json` matches a fresh `build-catalog` run.
+1. Run [`vc-verify-all`](../vc-verify-all/SKILL.md) (or invoke `vc-verifier`) so all tests pass and both `packages/mcp/catalog.fallback.json` and `plugins/vericrate/scripts/catalog.fallback.json` match a fresh `build-catalog` run byte-for-byte.
 2. Run `vc-sentinel` + `egm-codebase-details` to audit Tier 0 boundary compliance, clean-room hygiene, and manifest accuracy.

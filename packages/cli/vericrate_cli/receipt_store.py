@@ -8,6 +8,7 @@ import json
 import os
 import re
 import secrets
+import stat
 import time
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
@@ -249,7 +250,12 @@ def record_install_receipt(
         _installer._guard_managed_path(dest_resolved, managed_block_file, label="managed block file")
         resolved_mb = managed_block_file.resolve()
         rel_mb = _safe_rel_posix(resolved_mb.relative_to(dest_resolved).as_posix())
-        mb_text = resolved_mb.read_text(encoding="utf-8-sig")
+        try:
+            mb_text = resolved_mb.read_text(encoding="utf-8-sig")
+        except (UnicodeDecodeError, OSError) as exc:
+            raise ValueError(
+                f"Cannot read managed block file {managed_block_file} as valid UTF-8: {exc}"
+            ) from exc
         block = extract_managed_block(mb_text, slug)
         if block is None:
             raise ValueError(f"Could not locate unique managed block for {slug!r} in {managed_block_file}")
@@ -357,10 +363,14 @@ def remove_install_receipt_entry(
 
     if not remaining:
         receipt_path.unlink()
-        try:
-            receipt_path.parent.rmdir()
-        except OSError:
-            pass
+        parent_dir = receipt_path.parent
+        if not _installer._is_link_or_junction(parent_dir):
+            try:
+                st_parent = os.lstat(parent_dir)
+                if not stat.S_ISLNK(st_parent.st_mode) and stat.S_ISDIR(st_parent.st_mode):
+                    parent_dir.rmdir()
+            except OSError:
+                pass
         return True, True
 
     now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -739,7 +749,16 @@ def verify_installed_drift(
                         item_findings=item_findings,
                     )
                     continue
-                raw_bytes = full_path.read_bytes()
+                try:
+                    raw_bytes = full_path.read_bytes()
+                except OSError as exc:
+                    _add_finding(
+                        "file_unreadable",
+                        rel_posix,
+                        f"Unable to read tracked installed file {rel_posix}: {exc}",
+                        item_findings=item_findings,
+                    )
+                    continue
                 actual_sha = hashlib.sha256(raw_bytes).hexdigest()
                 if not _const_time_str_eq(actual_sha, meta["sha256"]) or len(raw_bytes) != meta["size"]:
                     _add_finding(
@@ -1149,7 +1168,17 @@ def verify_installed_drift(
                     item_findings=item_findings,
                 )
                 continue
-            block_text = extract_managed_block(block_file.read_text(encoding="utf-8-sig"), e_slug)
+            try:
+                block_raw_text = block_file.read_text(encoding="utf-8-sig")
+            except (UnicodeDecodeError, OSError) as exc:
+                _add_finding(
+                    "managed_block_unreadable",
+                    rel_posix,
+                    f"Managed block file {rel_posix} could not be read as valid UTF-8: {exc}",
+                    item_findings=item_findings,
+                )
+                continue
+            block_text = extract_managed_block(block_raw_text, e_slug)
             if block_text is None:
                 _add_finding(
                     "managed_block_missing",

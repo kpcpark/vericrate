@@ -95,8 +95,12 @@ INBOX_TITLE_PREFIX_RULES: tuple[tuple[str, str], ...] = (
     ("registry-spec-submission", "[registry spec]"),
     ("wanted-pack", "[wanted pack]"),
 )
-INBOX_DEMOTION_LABELS: frozenset[str] = frozenset(
-    {"invalid", "wontfix", "duplicate", "question"}
+INBOX_TERMINAL_DEMOTION_LABELS: frozenset[str] = frozenset(
+    {"invalid", "wontfix", "duplicate"}
+)
+INBOX_NONTERMINAL_DEMOTION_LABELS: frozenset[str] = frozenset({"question"})
+INBOX_DEMOTION_LABELS: frozenset[str] = (
+    INBOX_TERMINAL_DEMOTION_LABELS | INBOX_NONTERMINAL_DEMOTION_LABELS
 )
 INBOX_TRACKED_LABELS: frozenset[str] = frozenset(
     label for _, labels in INBOX_CATEGORY_PRIORITY for label in labels
@@ -1444,17 +1448,20 @@ def _extract_normalized_labels(raw_labels: Any) -> set[str]:
 
 
 def _cap_inbox_labels(all_labels: set[str]) -> list[str]:
-    """Keep tracked intake labels first, then alphabetical remainder, capped at MAX_INBOX_LABELS."""
+    """Keep tracked intake labels, then demotion labels, then alphabetical remainder, capped at MAX_INBOX_LABELS."""
     tracked = sorted(all_labels & INBOX_TRACKED_LABELS)
-    rest = sorted(all_labels - INBOX_TRACKED_LABELS)
-    return (tracked + rest)[:MAX_INBOX_LABELS]
+    demoted = sorted((all_labels & INBOX_DEMOTION_LABELS) - INBOX_TRACKED_LABELS)
+    rest = sorted(all_labels - INBOX_TRACKED_LABELS - INBOX_DEMOTION_LABELS)
+    return (tracked + demoted + rest)[:MAX_INBOX_LABELS]
 
 
 def _classify_inbox_category(labels: set[str], title: str = "") -> tuple[str, str]:
+    if labels & INBOX_TERMINAL_DEMOTION_LABELS:
+        return "other", "none"
     for category, match_labels in INBOX_CATEGORY_PRIORITY:
         if labels & match_labels:
             return category, "label"
-    if labels & INBOX_DEMOTION_LABELS:
+    if labels & INBOX_NONTERMINAL_DEMOTION_LABELS:
         return "other", "none"
     norm_title = _bound_untrusted_text(title, MAX_INBOX_TITLE_CHARS).lower()
     if norm_title:
@@ -1662,8 +1669,10 @@ def inspect_repo_inbox(
 ) -> dict[str, Any]:
     """Inspect open Issues (intake labels, title-prefix fallback, or other) and open PRs via api.github.com only.
 
-    Classification precedence: tracked intake labels (`classified_by="label"`) win first; when no tracked
-    label is present and no demotion label (`invalid`, `wontfix`, `duplicate`, `question`) is attached,
+    Classification precedence: terminal demotion labels (`invalid`, `wontfix`, `duplicate`) override
+    all intake categories (even when template-applied intake labels remain attached) and route directly
+    to `other_issues` (`classified_by="none"`); otherwise tracked intake labels (`classified_by="label"`)
+    win next; when no tracked label is present and no non-terminal demotion label (`question`) is attached,
     case-insensitive bracket title prefixes (`[Pack Submission]`, `[Registry Spec]`, `[Wanted Pack]`
     followed by end-of-string or a non-alphanumeric boundary) classify with `classified_by="title_prefix"`;
     all remaining issues land in `other_issues` with `classified_by="none"`.

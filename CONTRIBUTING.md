@@ -93,11 +93,11 @@ In the examples below, `vericrate` refers to `python -m vericrate_cli` (with `PY
    ```
    Use `--dry-run` to preview the digest without writing, or `--check` to verify the existing digest fail-closed.
 
-5. **Rebuild the catalog and atomically sync both offline fallback snapshots:**
+5. **(Optional for external single-file PRs; required for `main` sync)** Rebuild the catalog and atomically sync both offline fallback snapshots:
    ```bash
    vericrate build-catalog --root . --out tmp/ci-catalog --sync-fallbacks
    ```
-   `--sync-fallbacks` verifies every record and pack, enforces public-only isolation (refusing with 0 bytes written if extra pack directories, gated items, signing keys, sequence numbers, non-default URLs, or symlinks/junctions are present), and atomically writes identical UTF-8 LF bytes to both `packages/mcp/catalog.fallback.json` and `plugins/vericrate/scripts/catalog.fallback.json`.
+   External single-file `/registry` PRs do not need to commit regenerated fallback catalogs: PR CI validates every live record and pack via a temporary `build-catalog` run, and maintainers sync both `packages/mcp/catalog.fallback.json` and `plugins/vericrate/scripts/catalog.fallback.json` on `main`. *(If a PR does modify either fallback file, PR CI strictly enforces full semantic and byte parity.)* `--sync-fallbacks` verifies every record and pack, enforces public-only isolation (refusing with 0 bytes written if extra pack directories, an empty 0-item catalog, gated items, paid/non-free items with `pricing.mode != "free"`, `price_usd != 0`, or `checkout_url`, signing keys, sequence numbers, non-default URLs, or symlinks/junctions are present), and atomically writes identical UTF-8 LF bytes to both `packages/mcp/catalog.fallback.json` and `plugins/vericrate/scripts/catalog.fallback.json`.
 
 6. **Verify locally and open a Pull Request** (see [Local Verification](#3-local-verification-before-opening-a-pr)).
    Every PR touching `registry/<slug>.json` is automatically verified in read-only CI (`.github/workflows/pr-submission-verify.yml`, `pull_request` + `contents: read`) via `pr_verifier --verify-remote`: safe shallow checkout of the exact 40-hex `commit_sha` with hooks/fsmonitor/submodules/symlinks disabled and zero Lean code execution, static `check lean` metric/LICENSE cross-checking, unattested Tier 2 rejection, signer workflow file verification, and trustless GitHub OIDC Sigstore bundle & Attestations API verification whenever `oidc_attested: true` is declared.
@@ -110,7 +110,7 @@ In the examples below, `vericrate` refers to `python -m vericrate_cli` (with `PY
 ### Requirements
 
 - Placed under `packs/<slug>/` where directory name matches `vericrate.json` `id`.
-- Must pass the mandatory **Tier 0 Safety Gate** (`permissions.secrets_access: false`, extension allowlist, zero hidden Unicode/bidi controls, zero prompt-injection triggers, AST blocker for RCE/reflection/undeclared network/`.env` access) and **Tier 1 deterministic `verify.py --self-test`** (pure Python stdlib, passing and failing fixtures under `examples/`).
+- Must pass the mandatory **Tier 0 Safety Gate** (`permissions.secrets_access: false`, extension allowlist, zero hidden Unicode/bidi controls, zero prompt-injection triggers, AST blocker for RCE/reflection/undeclared network/`.env` access) and **Tier 1 deterministic `verify.py --self-test`** (pure Python stdlib, passing and failing fixtures under `examples/`). Community packs only need to implement `verify.py --self-test` (positional malformed-JSON CLI testing applies only to the 12 official seed packs) and may include optional YAML frontmatter in `SKILL.md`.
 - Community packs in any language are welcome (set BCP-47 tags in `languages`, e.g. `["en"]`, `["ko"]`, `["ja"]`, `["de"]`, `["es"]`).
 - All public open-core submissions must have `payload.gated: false`.
 
@@ -125,10 +125,11 @@ In the examples below, `vericrate` refers to `python -m vericrate_cli` (with `PY
    ```bash
    vericrate check pack packs/<slug> --update-hash --json
    ```
-4. **Rebuild the catalog and sync both offline fallback snapshots:**
+4. **(Optional for external single-file PRs; required for `main` sync)** Rebuild the catalog and sync both offline fallback snapshots:
    ```bash
    vericrate build-catalog --root . --out tmp/ci-catalog --sync-fallbacks
    ```
+   External `/library` PRs may omit regenerated fallback catalogs and let PR CI validate the live repository via temporary `build-catalog`; maintainers sync both fallback files on `main`.
 5. **Verify locally and open a Pull Request** (or start via the **`[Pack Submission]`** / **`[Wanted Pack]`** issue forms).
 
 ---
@@ -143,19 +144,30 @@ PYTHONPATH=packages/cli python -m vericrate_cli registry seal registry/<slug>.js
 # or for /library packs:
 # PYTHONPATH=packages/cli python -m vericrate_cli check pack packs/<slug> --json
 
-# 2. Rebuild static catalog & atomically sync both offline fallback snapshots
-PYTHONPATH=packages/cli python -m vericrate_cli build-catalog --root . --out tmp/ci-catalog --sync-fallbacks
+# 2. Validate live catalog build (add --sync-fallbacks only if you also want to refresh both committed offline fallback snapshots)
+PYTHONPATH=packages/cli python -m vericrate_cli build-catalog --root . --out tmp/ci-catalog
 
 # 3. PR submission verifier on your changed file(s) (add --verify-remote to also run safe remote static check lean & OIDC cross-checks)
 PYTHONPATH=packages/cli python -m vericrate_cli.pr_verifier \
   --repo-root . \
   --changed-file registry/<slug>.json
 
-# 4. Full Python unit & integration suite
-PYTHONPATH=packages/cli python -m unittest discover -s tests -v
+# 4. Python unit & integration tests
+# Note: tests/test_vc_audit.py enforces strict local fallback-catalog parity and only relaxes
+# that live parity check inside GitHub Actions pull_request CI (GITHUB_ACTIONS=true + GITHUB_EVENT_NAME=pull_request).
+# - If you omitted --sync-fallbacks for a clean single-file PR, run the targeted contributor test modules
+#   (include `tests` on PYTHONPATH so shared test helpers resolve; on Windows PowerShell use `;` instead of `:`):
+PYTHONPATH=packages/cli:tests python -m unittest \
+  tests.test_registry_record \
+  tests.test_pack_checker \
+  tests.test_schema_and_yaml \
+  tests.test_antigravity_plugin \
+  tests.test_adversarial_security -v
+# - Or run the full discovery suite after syncing fallbacks (revert both catalog.fallback.json files before committing if submitting a single-file PR):
+# PYTHONPATH=packages/cli python -m unittest discover -s tests -v
 
-# 5. Node MCP discovery server & guard tests
-node --test tests/test_mcp_server.mjs
+# 5. Node MCP discovery server & guard tests (point VERICRATE_CI_CATALOG_PATH to your fresh tmp catalog if fallbacks are unsynced)
+VERICRATE_CI_CATALOG_PATH=tmp/ci-catalog/catalog.json node --test tests/test_mcp_server.mjs
 node --test tests/test_agent_guard.mjs
 ```
 

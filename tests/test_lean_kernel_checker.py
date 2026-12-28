@@ -3161,6 +3161,354 @@ class TestLeanKernelChecker(unittest.TestCase):
             self.assertEqual(res_post_sym["checks"]["kernel_check"], "fail")
             self.assertIn("symlink_escape", {f["code"] for f in res_post_sym["findings"]})
 
+    def test_post_build_manifest_reseal_run1_init_run2_determinism_and_tamper_fail_closed(self) -> None:
+        import copy
+        from vericrate_cli.init_cmd import init_manifest
+        from vericrate_cli.registry_ingest import load_and_validate_tier2_receipt
+
+        generated_manifest = json.dumps(
+            {"version": "1.3.0", "packages": [{"name": "batteries", "type": "git", "rev": "deadbeef1234"}]},
+            indent=2,
+        ) + "\n"
+
+        # 1. Real-incident reproduction: fresh Lean repo with NO lake-manifest.json before `lake build`.
+        #    Run 1 generates lake-manifest.json during `lake build` -> must re-seal toolchain_binding
+        #    BEFORE lean4checker replay, pass immediate `init --kind registry --receipt`, and match Run 2 identically!
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            repo = _create_lean_project(t)
+            (repo / "LICENSE").write_text("MIT License\n\nPermission is hereby granted, free of charge...\n", encoding="utf-8")
+            self.assertFalse((repo / "lake-manifest.json").exists())
+
+            seen_cmds_run1: list[list[str]] = []
+
+            def runner_creates_manifest(cmd: list[str], cwd: Path, timeout_sec: int) -> CommandResult:
+                seen_cmds_run1.append(list(cmd))
+                if cmd[:2] == ["lake", "build"]:
+                    if not (cwd / "lake-manifest.json").exists():
+                        (cwd / "lake-manifest.json").write_text(generated_manifest, encoding="utf-8")
+                    return CommandResult(cmd, 0, "Build completed successfully.", "")
+                if cmd[:3] == ["lake", "env", "lean4checker"]:
+                    return CommandResult(cmd, 0, "lean4checker ok", "")
+                if cmd[:3] == ["lake", "env", "lean"]:
+                    return CommandResult(cmd, 0, "'Demo.main_thm' depends on axioms: [propext]\n", "")
+                return CommandResult(cmd, 127, "", "not found", not_found=True)
+
+            r1 = check_lean_kernel(repo, runner=runner_creates_manifest, commit_sha="a" * 40, oidc_env={})
+            self.assertTrue(r1["ok"], r1)
+            self.assertEqual(r1["tier_reached"], 2)
+            self.assertTrue(r1["toolchain_binding"]["manifest_locked"])
+            self.assertIn("lake-manifest.json", r1["toolchain_binding"]["files"])
+            self.assertTrue(r1["metrics"]["has_external_dependencies"])
+            # Because re-sealing happened BEFORE lean4checker replay, has_external_deps=True activated `--fresh`!
+            self.assertTrue(
+                any("--fresh" in c for c in seen_cmds_run1 if "lean4checker" in c),
+                f"Expected post-build has_external_deps=True to activate --fresh replay, got {seen_cmds_run1}",
+            )
+
+            # Immediate Run 1 `check lean-kernel --receipt-out` -> `init --kind registry --receipt` MUST PASS!
+            receipt_file = t / "tier2-run1.json"
+            receipt_file.write_text(json.dumps(r1, indent=2) + "\n", encoding="utf-8")
+            out_record = t / "fresh-lean-spec.json"
+            init_res = init_manifest(
+                str(repo),
+                kind="registry",
+                slug="fresh-lean-spec",
+                repo_url="https://github.com/ext-org/fresh-lean-spec",
+                commit_sha="a" * 40,
+                receipt_path=receipt_file,
+                output_path=out_record,
+            )
+            self.assertTrue(init_res["ok"], init_res)
+            record_doc = json.loads(out_record.read_text(encoding="utf-8"))
+            self.assertEqual(record_doc["verification"]["tier_reached"], 2)
+            self.assertEqual(record_doc["verification"]["toolchain_sha256"], r1["toolchain_sha256"])
+            self.assertEqual(
+                record_doc["verification"]["bound_receipt_digest_sha256"],
+                r1["attestation"]["bound_receipt_digest_sha256"],
+            )
+
+            # Run 2 on the same repo (now lake-manifest.json already existed pre-build) MUST match Run 1 identically!
+            r2 = check_lean_kernel(repo, runner=runner_creates_manifest, commit_sha="a" * 40, oidc_env={})
+            self.assertTrue(r2["ok"], r2)
+            self.assertEqual(r1["toolchain_sha256"], r2["toolchain_sha256"])
+            self.assertEqual(r1["toolchain_binding"], r2["toolchain_binding"])
+            self.assertEqual(
+                r1["attestation"]["bound_receipt_digest_sha256"],
+                r2["attestation"]["bound_receipt_digest_sha256"],
+            )
+            self.assertEqual(
+                r1["attestation"]["receipt_digest_sha256"],
+                r2["attestation"]["receipt_digest_sha256"],
+            )
+
+            # Defense-in-depth in load_and_validate_tier2_receipt: mismatched embedded toolchain_binding.toolchain_sha256,
+            # mismatched metrics.toolchain_sha256, and forged toolchain_binding.files all fail closed.
+            bad_binding_receipt = json.loads(receipt_file.read_text(encoding="utf-8"))
+            bad_binding_receipt["toolchain_binding"]["toolchain_sha256"] = "9" * 64
+            bad_receipt_file = t / "bad-binding.json"
+            bad_receipt_file.write_text(json.dumps(bad_binding_receipt), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                load_and_validate_tier2_receipt(bad_receipt_file, expected_commit_sha="a" * 40)
+
+            bad_metrics_tc = json.loads(receipt_file.read_text(encoding="utf-8"))
+            bad_metrics_tc["metrics"]["toolchain_sha256"] = "8" * 64
+            bad_metrics_file = t / "bad-metrics-tc.json"
+            bad_metrics_file.write_text(json.dumps(bad_metrics_tc), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                load_and_validate_tier2_receipt(bad_metrics_file, expected_commit_sha="a" * 40)
+
+            forged_files_tc = json.loads(receipt_file.read_text(encoding="utf-8"))
+            forged_files_tc["toolchain_binding"]["files"]["lake-manifest.json"] = "7" * 64
+            forged_files_path = t / "forged-files-tc.json"
+            forged_files_path.write_text(json.dumps(forged_files_tc), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                load_and_validate_tier2_receipt(forged_files_path, expected_commit_sha="a" * 40)
+
+            # Even if an attacker recomputes toolchain_sha256 & receipt digests, forged toolchain_binding
+            # toolchain mismatch, unsupported schema_version, unknown file key, or non-hex64 file hash MUST fail closed!
+            from vericrate_cli.registry_ingest import recompute_tier2_receipt_digests
+
+            def _write_rehashed_receipt(name: str, mutate_binding) -> Path:
+                doc = json.loads(receipt_file.read_text(encoding="utf-8"))
+                mutate_binding(doc["toolchain_binding"])
+                tb = doc["toolchain_binding"]
+                if "files" in tb and "schema_version" in tb:
+                    new_tc_sha = hashlib.sha256(
+                        json.dumps(
+                            {"schema_version": tb["schema_version"], "toolchain": tb.get("toolchain"), "files": tb["files"]},
+                            sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+                        ).encode("utf-8")
+                    ).hexdigest()
+                    tb["toolchain_sha256"] = new_tc_sha
+                    doc["toolchain_sha256"] = new_tc_sha
+                    doc["metrics"]["toolchain_sha256"] = new_tc_sha
+                    doc["attestation"]["toolchain_sha256"] = new_tc_sha
+                    rd, bd = recompute_tier2_receipt_digests(doc)
+                    doc["attestation"]["receipt_digest_sha256"] = rd
+                    doc["attestation"]["bound_receipt_digest_sha256"] = bd
+                p = t / name
+                p.write_text(json.dumps(doc), encoding="utf-8")
+                return p
+
+            for bad_name, mut_fn in (
+                ("bad-tb-toolchain.json", lambda tb: tb.__setitem__("toolchain", "leanprover/lean4:v4.99.0")),
+                ("bad-tb-missing-toolchain.json", lambda tb: tb.pop("toolchain")),
+                ("bad-tb-schema-ver.json", lambda tb: tb.__setitem__("schema_version", "2.0")),
+                ("bad-tb-unknown-key.json", lambda tb: tb["files"].__setitem__("evil.txt", "a" * 64)),
+                ("bad-tb-non-hex64.json", lambda tb: tb["files"].__setitem__("lean-toolchain", "not-a-hex64")),
+                ("bad-tb-manifest-locked-mismatch.json", lambda tb: tb.__setitem__("manifest_locked", False)),
+                ("bad-tb-manifest-locked-nonbool.json", lambda tb: tb.__setitem__("manifest_locked", "true")),
+                ("bad-tb-minimal-toolchain-mismatch.json", lambda tb: (tb.clear(), tb.update({"toolchain_sha256": r1["toolchain_sha256"], "toolchain": "leanprover/lean4:v4.0.0"}))),
+            ):
+                with self.subTest(receipt_case=bad_name):
+                    bad_p = _write_rehashed_receipt(bad_name, mut_fn)
+                    with self.assertRaises(ValueError):
+                        load_and_validate_tier2_receipt(bad_p, expected_commit_sha="a" * 40)
+
+            # Non-string receipt.toolchain (even if matched by toolchain_binding.toolchain & rehashed) fails closed
+            non_str_tc_doc = json.loads(receipt_file.read_text(encoding="utf-8"))
+            non_str_tc_doc["toolchain"] = 123
+            non_str_tc_doc["toolchain_binding"]["toolchain"] = 123
+            tb_ns = non_str_tc_doc["toolchain_binding"]
+            ns_sha = hashlib.sha256(
+                json.dumps(
+                    {"schema_version": tb_ns["schema_version"], "toolchain": 123, "files": tb_ns["files"]},
+                    sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+                ).encode("utf-8")
+            ).hexdigest()
+            tb_ns["toolchain_sha256"] = ns_sha
+            non_str_tc_doc["toolchain_sha256"] = ns_sha
+            non_str_tc_doc["metrics"]["toolchain_sha256"] = ns_sha
+            non_str_tc_doc["attestation"]["toolchain_sha256"] = ns_sha
+            ns_rd, ns_bd = recompute_tier2_receipt_digests(non_str_tc_doc)
+            non_str_tc_doc["attestation"]["receipt_digest_sha256"] = ns_rd
+            non_str_tc_doc["attestation"]["bound_receipt_digest_sha256"] = ns_bd
+            non_str_tc_path = t / "bad-nonstring-toolchain.json"
+            non_str_tc_path.write_text(json.dumps(non_str_tc_doc), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                load_and_validate_tier2_receipt(non_str_tc_path, expected_commit_sha="a" * 40)
+
+            # verify_and_reseal_post_build_toolchain_binding exact reverse-set TOCTOU guard + _hash_normalized_text_file guards
+            from vericrate_cli.lean_toolchain_binding import (
+                _hash_normalized_text_file,
+                snapshot_toolchain_inputs,
+                verify_and_reseal_post_build_toolchain_binding,
+            )
+
+            pre_snap, snap_errs = snapshot_toolchain_inputs(repo)
+            self.assertEqual(snap_errs, [])
+            pre_bind = copy.deepcopy(r1["toolchain_binding"])
+            pre_bind["manifest_locked"] = False
+            pre_bind["files"].pop("lake-manifest.json", None)
+            pre_snap["lake-manifest.json"] = None
+            toctou_post = copy.deepcopy(r1["toolchain_binding"])
+            toctou_post["files"]["lakefile.lean"] = "c" * 64
+            with mock.patch(
+                "vericrate_cli.lean_toolchain_binding.compute_toolchain_binding",
+                return_value=(toctou_post, []),
+            ):
+                _, reseal_errs, did_reseal = verify_and_reseal_post_build_toolchain_binding(
+                    repo, r1["toolchain"], pre_snap, pre_bind
+                )
+            self.assertFalse(did_reseal)
+            self.assertIn("toolchain_input_tampered", {e["code"] for e in reseal_errs})
+
+            # _hash_normalized_text_file works on regular files and rejects directories / NUL / symlinks fail-closed
+            self.assertEqual(len(_hash_normalized_text_file(repo / "lean-toolchain")), 64)
+            with self.assertRaises(ValueError):
+                _hash_normalized_text_file(repo)
+            nul_file = t / "nul.txt"
+            nul_file.write_bytes(b"abc\x00def")
+            with self.assertRaises(ValueError):
+                _hash_normalized_text_file(nul_file)
+            with mock.patch("vericrate_cli.lean_toolchain_binding._is_link_or_ntfs_junction", return_value=True):
+                with self.assertRaises(ValueError):
+                    _hash_normalized_text_file(repo / "lean-toolchain")
+
+        # 1b. Fresh Lean repo declaring `require` in lakefile.toml WITHOUT lake-manifest.json:
+        #     Once `lake build` generates lake-manifest.json and re-seals toolchain_binding, the stale
+        #     pre-build `unpinned_lake_dependencies` warning is cleared so Run 1 findings == Run 2 findings.
+        with tempfile.TemporaryDirectory() as tmp:
+            repo_req = _create_lean_project(Path(tmp))
+            (repo_req / "lakefile.toml").write_text(
+                'name = "Demo"\n\n[[require]]\nname = "batteries"\ngit = "https://github.com/leanprover-community/batteries"\n\n[[lean_lib]]\nname = "Demo"\n',
+                encoding="utf-8",
+            )
+            r_req_1 = check_lean_kernel(repo_req, runner=runner_creates_manifest, commit_sha="b" * 40, oidc_env={})
+            self.assertTrue(r_req_1["ok"], r_req_1)
+            self.assertTrue(r_req_1["toolchain_binding"]["manifest_locked"])
+            self.assertNotIn("unpinned_lake_dependencies", {f["code"] for f in r_req_1["findings"]})
+            r_req_2 = check_lean_kernel(repo_req, runner=runner_creates_manifest, commit_sha="b" * 40, oidc_env={})
+            self.assertTrue(r_req_2["ok"], r_req_2)
+            self.assertEqual(r_req_1["toolchain_sha256"], r_req_2["toolchain_sha256"])
+            self.assertEqual(r_req_1["findings"], r_req_2["findings"])
+
+        # 2. Post-build tamper & unauthorized file creation/deletion/link-swap fail closed BEFORE replay/axioms
+        tamper_scenarios = [
+            (
+                "modify_lean_toolchain",
+                False,
+                lambda cwd: (cwd / "lean-toolchain").write_text("leanprover/lean4:v4.36.0\n# tampered\n", encoding="utf-8"),
+                "toolchain_input_tampered",
+            ),
+            (
+                "modify_lakefile_toml",
+                False,
+                lambda cwd: (cwd / "lakefile.toml").write_text('name = "Demo"\n# tampered\n', encoding="utf-8"),
+                "toolchain_input_tampered",
+            ),
+            (
+                "modify_existing_lake_manifest_1byte",
+                True,
+                lambda cwd: (cwd / "lake-manifest.json").write_text(generated_manifest.replace("deadbeef1234", "deadbeef1235"), encoding="utf-8"),
+                "toolchain_input_tampered",
+            ),
+            (
+                "modify_existing_lake_manifest_crlf",
+                True,
+                lambda cwd: (cwd / "lake-manifest.json").write_bytes(generated_manifest.replace("\n", "\r\n").encode("utf-8")),
+                "toolchain_input_tampered",
+            ),
+            (
+                "delete_lean_toolchain",
+                False,
+                lambda cwd: (cwd / "lean-toolchain").unlink(),
+                "toolchain_input_tampered",
+            ),
+            (
+                "delete_existing_lake_manifest",
+                True,
+                lambda cwd: (cwd / "lake-manifest.json").unlink(),
+                "toolchain_input_tampered",
+            ),
+            (
+                "create_unexpected_lakefile_lean",
+                False,
+                lambda cwd: (cwd / "lakefile.lean").write_text("import Lake\nopen Lake DSL\npackage Hijack\n", encoding="utf-8"),
+                "toolchain_input_tampered",
+            ),
+            (
+                "generated_manifest_is_directory",
+                False,
+                lambda cwd: (cwd / "lake-manifest.json").mkdir(),
+                "toolchain_file_not_regular",
+            ),
+            (
+                "generated_manifest_broken_json",
+                False,
+                lambda cwd: (cwd / "lake-manifest.json").write_text("{broken", encoding="utf-8"),
+                "lake_manifest_parse_error",
+            ),
+            (
+                "generated_manifest_duplicate_keys",
+                False,
+                lambda cwd: (cwd / "lake-manifest.json").write_text('{"packages": [], "packages": []}', encoding="utf-8"),
+                "lake_manifest_parse_error",
+            ),
+            (
+                "generated_manifest_nan_constant",
+                False,
+                lambda cwd: (cwd / "lake-manifest.json").write_text('{"version": NaN, "packages": []}', encoding="utf-8"),
+                "lake_manifest_parse_error",
+            ),
+            (
+                "generated_manifest_nul_byte",
+                False,
+                lambda cwd: (cwd / "lake-manifest.json").write_bytes(b'{"packages": []}\x00'),
+                "toolchain_file_read_error",
+            ),
+        ]
+
+        for label, pre_create_manifest, mutate_during_build, expected_code in tamper_scenarios:
+            with self.subTest(tamper=label), tempfile.TemporaryDirectory() as tmp:
+                repo = _create_lean_project(Path(tmp))
+                if pre_create_manifest:
+                    (repo / "lake-manifest.json").write_bytes(generated_manifest.encode("utf-8"))
+
+                after_build_called = False
+
+                def tamper_runner(cmd: list[str], cwd: Path, timeout_sec: int) -> CommandResult:
+                    nonlocal after_build_called
+                    if cmd[:2] == ["lake", "build"]:
+                        mutate_during_build(cwd)
+                        return CommandResult(cmd, 0, "ok", "")
+                    after_build_called = True
+                    return CommandResult(cmd, 0, "ok", "")
+
+                res = check_lean_kernel(repo, runner=tamper_runner, commit_sha="a" * 40, oidc_env={})
+                self.assertFalse(res["ok"], f"{label} must fail closed: {res}")
+                self.assertEqual(res["tier_reached"], 0)
+                self.assertEqual(res["checks"]["kernel_check"], "fail")
+                self.assertFalse(after_build_called, f"{label}: must abort before replay/axioms/comparator")
+                self.assertIn(expected_code, {f["code"] for f in res["findings"]}, f"{label}: {res['findings']}")
+
+        # 3. Generated lake-manifest.json that is a symlink (even pointing INSIDE repo_dir!) fails closed
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _create_lean_project(Path(tmp))
+            (repo / "inner-manifest.json").write_text(generated_manifest, encoding="utf-8")
+            post_build_flag = False
+            orig_is_symlink = Path.is_symlink
+
+            def fake_symlink(self: Path) -> bool:
+                if post_build_flag and self.name == "lake-manifest.json":
+                    return True
+                return orig_is_symlink(self)
+
+            def symlink_runner(cmd: list[str], cwd: Path, timeout_sec: int) -> CommandResult:
+                nonlocal post_build_flag
+                if cmd[:2] == ["lake", "build"]:
+                    (cwd / "lake-manifest.json").write_text(generated_manifest, encoding="utf-8")
+                    post_build_flag = True
+                    return CommandResult(cmd, 0, "ok", "")
+                raise AssertionError(f"Must fail closed before {cmd}")
+
+            with mock.patch.object(Path, "is_symlink", fake_symlink):
+                res_sym = check_lean_kernel(repo, runner=symlink_runner, commit_sha="a" * 40, oidc_env={})
+            self.assertFalse(res_sym["ok"])
+            self.assertEqual(res_sym["checks"]["kernel_check"], "fail")
+            self.assertIn("symlink_escape", {f["code"] for f in res_sym["findings"]})
+
 
 if __name__ == "__main__":
     unittest.main()

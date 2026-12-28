@@ -102,12 +102,28 @@ def _normalize_schema_pattern(pattern: str) -> str:
     return "".join(out)
 
 
+def _json_equal(a: Any, b: Any) -> bool:
+    """JSON Schema equality: never equate booleans with numbers (0 != False, 1 != True)."""
+    if isinstance(a, bool) or isinstance(b, bool):
+        return type(a) is type(b) and a is b
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+        return a == b
+    if isinstance(a, dict) and isinstance(b, dict):
+        return len(a) == len(b) and all(k in b and _json_equal(v, b[k]) for k, v in a.items())
+    if isinstance(a, list) and isinstance(b, list):
+        return len(a) == len(b) and all(_json_equal(x, y) for x, y in zip(a, b))
+    return type(a) is type(b) and a == b
+
+
 def validate_against_schema(
     instance: Any,
-    schema: dict[str, Any],
+    schema: dict[str, Any] | bool,
     path: str = "$",
 ) -> list[str]:
     """Validate an instance against a Draft 2020-12 JSON Schema subset."""
+    if isinstance(schema, bool):
+        return [] if schema else [f"{path}: value {instance!r} disallowed by false schema"]
+
     errors: list[str] = []
 
     expected_type = schema.get("type")
@@ -119,10 +135,10 @@ def validate_against_schema(
             )
             return errors
 
-    if "const" in schema and instance != schema["const"]:
+    if "const" in schema and not _json_equal(instance, schema["const"]):
         errors.append(f"{path}: must equal {schema['const']!r}, got {instance!r}")
 
-    if "enum" in schema and instance not in schema["enum"]:
+    if "enum" in schema and not any(_json_equal(instance, allowed_val) for allowed_val in schema["enum"]):
         errors.append(f"{path}: value {instance!r} not in allowed enum {schema['enum']}")
 
     if isinstance(instance, str):
@@ -159,15 +175,14 @@ def validate_against_schema(
                 f"{path}: item count {len(instance)} > maxItems {schema['maxItems']}"
             )
         if schema.get("uniqueItems"):
-            seen: list[str] = []
+            seen: list[Any] = []
             for item in instance:
-                encoded = json.dumps(item, sort_keys=True, ensure_ascii=False)
-                if encoded in seen:
+                if any(_json_equal(item, prev) for prev in seen):
                     errors.append(f"{path}: duplicate item {item!r} violates uniqueItems")
                     break
-                seen.append(encoded)
+                seen.append(item)
         item_schema = schema.get("items")
-        if isinstance(item_schema, dict):
+        if isinstance(item_schema, (dict, bool)):
             for idx, item in enumerate(instance):
                 errors.extend(
                     validate_against_schema(item, item_schema, f"{path}[{idx}]")
@@ -190,6 +205,22 @@ def validate_against_schema(
                 errors.extend(
                     validate_against_schema(val, additional, f"{path}.{key}")
                 )
+
+    all_of = schema.get("allOf")
+    if isinstance(all_of, list):
+        for subschema in all_of:
+            if isinstance(subschema, (dict, bool)):
+                errors.extend(validate_against_schema(instance, subschema, path))
+
+    if "if" in schema:
+        if_schema = schema["if"]
+        if isinstance(if_schema, (dict, bool)):
+            if_errors = validate_against_schema(instance, if_schema, path)
+            if not if_errors:
+                if "then" in schema and isinstance(schema["then"], (dict, bool)):
+                    errors.extend(validate_against_schema(instance, schema["then"], path))
+            elif "else" in schema and isinstance(schema["else"], (dict, bool)):
+                errors.extend(validate_against_schema(instance, schema["else"], path))
 
     return errors
 

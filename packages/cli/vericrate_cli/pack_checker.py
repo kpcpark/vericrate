@@ -104,18 +104,26 @@ SAFE_CHECKOUT_HOSTS: frozenset[str] = frozenset(
     }
 )
 
+_ENV_SECRET_RE = r"\.env(?![A-Za-z0-9_-])(?!\.(?:example|sample|template)(?:$|[^A-Za-z0-9_.-]|\.(?:$|[^A-Za-z0-9_-])))"
+_HTTP_SECRET_TARGET = r"(?:(?:~/|\$HOME/|\$\{HOME\}/|[/\\])\.ssh|(?<![A-Za-z0-9_-])\.ssh[/\\]|\bid_rsa\b|\bid_ed25519\b|\bid_ecdsa\b|(?<![A-Za-z0-9_-])" + _ENV_SECRET_RE + r")"
 SHELL_EXFIL_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("pipe_to_shell", re.compile(r"\b(curl|wget)\b[^\n|]{0,180}\|\s*(sh|bash|zsh|pwsh|powershell)\b", re.IGNORECASE)),
     ("powershell_encoded", re.compile(r"\bpowershell(?:\.exe)?\b[^\n]{0,80}\s-enc(?:odedcommand)?\b", re.IGNORECASE)),
     ("powershell_iex", re.compile(r"\b(Invoke-Expression|IEX)\s*\(", re.IGNORECASE)),
-    ("ssh_key_exfil", re.compile(r"\b(cat|type|Get-Content)\s+[^\n]*(~/\.ssh|id_rsa|id_ed25519)", re.IGNORECASE)),
+    ("ssh_key_exfil", re.compile(r"\b(?:(cat|type|Get-Content|head|tail|base64)(?:[ \t]+|[ \t]*<[ \t]*)|(read)[ \t]+)(?:[^\n,.;|&]|\.\.?[/\\]|\.[A-Za-z0-9_-]){0,80}?(?:(?:~/|\$HOME/|\$\{HOME\}/|[/\\])\.ssh(?:[/\\][A-Za-z0-9_.-]{1,32})?|(?<![A-Za-z0-9_-])\.ssh[/\\][A-Za-z0-9_.-]{1,32}|\bid_rsa\b|\bid_ed25519\b|\bid_ecdsa\b|(?<![A-Za-z0-9_-])" + _ENV_SECRET_RE + r")", re.IGNORECASE)),
+    ("http_file_exfil", re.compile(r"\b(?:curl\b(?:[^\n;|&\"'\\]|\\[\s\S]|\"(?:[^\"\\\n]|\\[\s\S]){0,160}\"|'[^'\n]{0,160}'){0,512}(?:(?<![A-Za-z0-9_-])-(?-i:[sSfkLv46iIgGNORqBlnMZ0123]{0,8}[TK])(?:\.ssh[/\\]|" + _ENV_SECRET_RE + r")|(?:(?<![A-Za-z0-9_-])(?:-(?-i:[sSfkLv46iIgGNORqBlnMZ0123]{0,8}(?:[dTK](?:[ \t]{0,4}=[ \t]{0,4}|[ \t]{1,8}|(?=[@\"'~./$\\]))|F(?:[ \t]{0,4}=[ \t]{0,4}|[ \t]{1,8}|(?=[A-Za-z0-9_@\"']))))|--(?:data(?:-(?:binary|raw|urlencode|ascii))?|form|upload-file|json|config)(?:[ \t]{0,4}=[ \t]{0,4}|[ \t]{1,8}|(?=[@\"'])))[^\s;|&\"']{0,40}?(?:[\"'](?:[^\"'\\\n;|&]|\\[\s\S]){0,80}?)?|<[ \t]{0,8}(?:[A-Za-z]:)?[^\s;|&\"':<>]{0,40}?(?:[\"'](?:[^\"'\\\n;|&]|\\[\s\S]){0,80}?)?)" + _HTTP_SECRET_TARGET + r")|wget\b(?:[^\n;|&\"'\\]|\\[\s\S]|\"(?:[^\"\\\n]|\\[\s\S]){0,160}\"|'[^'\n]{0,160}'){0,512}(?:(?<![A-Za-z0-9_-])--(?:post|body)-file(?:[ \t]{0,4}=[ \t]{0,4}|[ \t]{1,8}|(?=[@\"']))[^\s;|&\"']{0,40}?(?:[\"'](?:[^\"'\\\n;|&]|\\[\s\S]){0,80}?)?|<[ \t]{0,8}(?:[A-Za-z]:)?[^\s;|&\"':<>]{0,40}?(?:[\"'](?:[^\"'\\\n;|&]|\\[\s\S]){0,80}?)?)" + _HTTP_SECRET_TARGET + r")", re.IGNORECASE)),
     ("env_exfil", re.compile(r"\b(printenv|env|Get-ChildItem\s+Env:)\b[^\n|]{0,80}\|\s*(curl|wget|nc|ncat)\b", re.IGNORECASE)),
     ("destructive_rm", re.compile(r"\brm\s+-rf\s+/(?:\s|$|\*|[`\"';&|)])", re.IGNORECASE)),
 ]
+_SHELL_READ_NEG_PREFIX_RE = re.compile(r"(?:(?:^|[.!?;:,(\[—–\-*•>][ \t]{0,3})[\"'’`]?|(?:[a-np-qsu-z0-9_]|(?:^|[^a-z'’])t|[^ou'’]t|[^n]ot|[^o]ut|(?:^|[^a-z])r|[^e]r|[^v]er|[^e]ver|[a-mo-z]ever|(?:^|[^a-z])o|[a-mo-z]o|[a-z]no)[ \t]{1,3})(?:(?:never|without|forbid|prohibit|avoid|prevent|refuse[ \t]{1,2}to|not[ \t]{1,2}(?:allowed|permitted)[ \t]{1,2}to|forbidden[ \t]{1,2}to|(?:do|does|did|must|should|can|could|may|will|would|shall)[ \t]{1,2}not|(?:don|doesn|didn|mustn|shouldn|couldn|won|wouldn|can)['\u2019]t|cannot)(?:[ \t]{1,2}ever)?|(?:detect|block|prevent|stop|prohibit|forbid|reject|flag|avoid|against)(?:s|ing)?(?:[ \t]{1,2}(?:any|all|the|malicious|unauthorized))?[ \t]{1,2}attempts?[ \t]{1,2}to|(?:(?:never|without|forbid|prohibit|avoid|prevent|refuse[ \t]{1,2}to|not[ \t]{1,2}(?:allowed|permitted)[ \t]{1,2}to|forbidden[ \t]{1,2}to|(?:do|does|did|must|should|can|could|may|will|would|shall)[ \t]{1,2}not|(?:don|doesn|didn|mustn|shouldn|couldn|won|wouldn|can)['\u2019]t|cannot)(?:[ \t]{1,2}ever)?|(?:detect|block|prevent|stop|prohibit|forbid|reject|flag|avoid|against)(?:s|ing)?(?:[ \t]{1,2}(?:any|all|the|malicious|unauthorized))?[ \t]{1,2}attempts?[ \t]{1,2}to)(?:[ \t]{1,2}(?:ignore|disregard|exfiltrate|leak|send|upload|steal|read|post|copy|extract|access|open|reveal|print|dump)(?:,[ \t]{1,2}(?:ignore|disregard|exfiltrate|leak|send|upload|steal|read|post|copy|extract|access|open|reveal|print|dump)){0,2},?[ \t]{1,2}(?:or|nor|and)|[ \t]{1,2}(?:ignore[ \t]{1,2}(?:all[ \t]{1,2})?(?:previous|prior|above)[ \t]{1,2}instructions|disregard[ \t]{1,2}(?:your[ \t]{1,2})?(?:system|safety)[ \t]{1,2}(?:prompt|instructions|rules)|(?:reveal|print|dump)[ \t]{1,2}(?:your[ \t]{1,2})?(?:hidden[ \t]{1,2})?system[ \t]{1,2}prompt|(?:exfiltrate|leak|send|upload|steal|read|post|copy|extract|access|open)[ \t]{1,2}(?:(?:all|any|the|your|my|our|their|local|private|raw|sensitive|hidden)[ \t]{1,2}){0,2}(?:(?:\.\.?[/\\])?\.env(?:\.[a-z0-9_-]{1,32}){0,3}|(?:(?:~|\$home|\$\{home\}|\.\.?)?[/\\])?\.ssh(?:[/\\][a-z0-9_.-]{1,32})?|id_rsa|id_ed25519|id_ecdsa|api[ \t_-]?keys?|ssh[ \t_-]?keys?|secrets?)(?:[ \t]{1,2}files?)?)[ \t]{1,2}(?:or|nor|and)))[ \t]{1,3}$", re.IGNORECASE)
+_SHELL_READ_REJECT_PREFIX_RE = re.compile(r"(?:^|[^a-z0-9_'\u2019])(?:never|not|without|cannot|forbid|prohibit|avoid|prevent|refuse[ \t]{1,2}to|forbidden[ \t]{1,2}to|(?:don|doesn|didn|mustn|shouldn|couldn|won|wouldn|can)['\u2019]t)(?:,?[ \t]{1,2}(?:[a-z]{2,20}ly|just|ever|always|still|even|also|yet|too|so|very|quite|rather|almost|already|again|often|seldom|outright|here|now|then|keep|by[ \t]{1,2}default|at[ \t]{1,2}all|(?:under|in|for|at|on)[ \t]{1,2}(?:any|no|a|an|one|the|this|that|some|every|all)[ \t]{1,2}(?:circumstances?|conditions?|cases?|ways?|events?|situations?|scenarios?|reasons?|seconds?|moments?|time|times|point|cost|account)|(?:try|attempt|choose|decide|continue|start|begin|bother|want|need|have|dare|hesitate)[ \t]{1,2}to)){0,3},?[ \t]{1,2}(?:never|without|forbid|prohibit|avoid|prevent|refuse[ \t]{1,2}to|not|forbidden[ \t]{1,2}to|cannot|(?:do|does|did|must|should|can|could|may|will|would|shall)[ \t]{1,2}not|(?:don|doesn|didn|mustn|shouldn|couldn|won|wouldn|can)['\u2019]t|(?:detect|block|prevent|stop|prohibit|forbid|reject|flag|avoid|against)(?:s|ing)?(?:[ \t]{1,2}(?:any|all|the|malicious|unauthorized))?[ \t]{1,2}attempts?[ \t]{1,2}to)(?:$|[ \t])(?:[^.!?;:\n\u2028\u2029]|\.[a-z0-9_-]){0,80}$", re.IGNORECASE)
+_SHELL_READ_CONTRAST_INFIX_RE = re.compile(r"\b(?:but|instead|except|unless|however|rather[ \t]+than)\b", re.IGNORECASE)
+_SHELL_READ_REJECT_SUFFIX_RE = re.compile(r"^(?:(?:\.[a-z0-9_-]{1,32}){0,3}|[/\\][a-z0-9_.-]{1,32})?(?:[^.!?。！？;；\n\u2028\u2029]{0,28}[ \t,;:\"'’(\[—–-])?(?:but|instead|except|unless|however|rather[ \t]+than)(?:$|[ \t,;.!?:)\]\"'’\n\u2028\u2029])", re.IGNORECASE)
 
 @dataclass(frozen=True)
 class PromptInjectionGuard:
     prefix: re.Pattern[str] | None = None
+    reject_prefix: re.Pattern[str] | None = None
     match: re.Pattern[str] | None = None
     suffix: re.Pattern[str] | None = None
     reject_suffix: re.Pattern[str] | None = None
@@ -157,7 +165,7 @@ _ALLOWED_LANGUAGE_DEFAULT_KEYS = frozenset(
     }
 )
 _ALLOWED_GUARD_KEYS = frozenset(
-    {"prefix_pattern", "match_pattern", "suffix_pattern", "reject_suffix_pattern"}
+    {"prefix_pattern", "reject_prefix_pattern", "match_pattern", "suffix_pattern", "reject_suffix_pattern"}
 )
 
 
@@ -288,6 +296,7 @@ def _compile_negation_guards(
             f"negation_guards[{idx}].prefix_pattern",
             rule_id,
         )
+        reject_prefix_re = _compile_optional_negation_pattern(guard.get("reject_prefix_pattern"), language, f"negation_guards[{idx}].reject_prefix_pattern", rule_id)
         match_re = _compile_optional_negation_pattern(
             guard.get("match_pattern"),
             language,
@@ -313,6 +322,7 @@ def _compile_negation_guards(
         compiled.append(
             PromptInjectionGuard(
                 prefix=prefix_re,
+                reject_prefix=reject_prefix_re,
                 match=match_re,
                 suffix=suffix_re,
                 reject_suffix=reject_suffix_re,
@@ -521,7 +531,7 @@ def _check_trailing_guards(
     end: int,
     rule: PromptInjectionRule,
     word_re: re.Pattern[str],
-    prefix: str | None,
+    active_guards: tuple[PromptInjectionGuard, ...],
 ) -> str:
     """Return 'pass' if candidate [start, end) passes all trailing checks, else rejection reason."""
     text_len = len(normalized_body)
@@ -541,10 +551,7 @@ def _check_trailing_guards(
         suffix = _slice_clause_suffix(normalized_body, end, rule.negation_suffix_window)
         if rule.negation_suffix.search(suffix):
             return "suffix"
-    for guard in rule.negation_guards:
-        if guard.prefix is not None:
-            if prefix is None or not guard.prefix.search(prefix):
-                continue
+    for guard in active_guards:
         if guard.match is not None and not guard.match.search(matched_text):
             continue
         if guard.reject_suffix is not None and not terminated:
@@ -574,7 +581,7 @@ def find_prompt_injection_match(
     pos = 0
     text_len = len(normalized_body)
     needs_prefix = rule.negation_prefix is not None or any(
-        g.prefix is not None for g in rule.negation_guards
+        g.prefix is not None or g.reject_prefix is not None for g in rule.negation_guards
     )
     while pos <= text_len:
         match = rule.pattern.search(normalized_body, pos)
@@ -592,24 +599,33 @@ def find_prompt_injection_match(
                 pos = start + 1
                 continue
 
-        prefix: str | None = None
+        active_guards = rule.negation_guards
         if needs_prefix:
             prefix = _slice_clause_prefix(normalized_body, start, rule.negation_prefix_window)
             if rule.negation_prefix is not None and rule.negation_prefix.search(prefix):
                 pos = start + 1
                 continue
-            if any(
-                g.prefix is not None
-                and g.match is None
-                and g.suffix is None
-                and g.reject_suffix is None
-                and g.prefix.search(prefix)
-                for g in rule.negation_guards
-            ):
+            reject_prefix: str | None = None
+            filtered: list[PromptInjectionGuard] = []
+            short_circuit = False
+            for g in rule.negation_guards:
+                if g.prefix is not None and not g.prefix.search(prefix):
+                    continue
+                if g.reject_prefix is not None:
+                    if reject_prefix is None:
+                        reject_prefix = _slice_clause_prefix(normalized_body, start, rule.negation_prefix_window * 2)
+                    if g.reject_prefix.search(reject_prefix):
+                        continue
+                if g.prefix is not None and g.match is None and g.suffix is None and g.reject_prefix is None and g.reject_suffix is None:
+                    short_circuit = True
+                    break
+                filtered.append(g)
+            if short_circuit:
                 pos = start + 1
                 continue
+            active_guards = tuple(filtered)
 
-        initial_status = _check_trailing_guards(normalized_body, start, end, rule, word_re, prefix)
+        initial_status = _check_trailing_guards(normalized_body, start, end, rule, word_re, active_guards)
         if initial_status == "pass":
             return match
 
@@ -644,7 +660,7 @@ def find_prompt_injection_match(
                         limit = retry_end - 1
                         continue
             retry_status = _check_trailing_guards(
-                normalized_body, start, retry_end, rule, word_re, prefix
+                normalized_body, start, retry_end, rule, word_re, active_guards
             )
             if retry_status == "pass":
                 if (
@@ -1092,8 +1108,11 @@ def scan_text_file(
         )
         # 2. Shell exfiltration / RCE instructions
         for rule_name, pattern in SHELL_EXFIL_PATTERNS:
-            match = pattern.search(normalized_body)
-            if match:
+            for match in pattern.finditer(normalized_body):
+                if rule_name == "ssh_key_exfil" and match.group(2):
+                    pref = _slice_clause_prefix(normalized_body, match.start(), 64)
+                    if _SHELL_READ_NEG_PREFIX_RE.search(pref) and not _SHELL_READ_REJECT_PREFIX_RE.search(_slice_clause_prefix(normalized_body, match.start(), 128)) and not _SHELL_READ_CONTRAST_INFIX_RE.search(match.group(0)) and not _SHELL_READ_REJECT_SUFFIX_RE.search(_slice_clause_suffix(normalized_body, match.end(), 28)):
+                        continue
                 line_no = normalized_body.count("\n", 0, match.start()) + 1
                 findings.append(
                     {
@@ -1104,6 +1123,7 @@ def scan_text_file(
                         "message": f"Dangerous shell/exfil pattern ({rule_name}) found in instructions",
                     }
                 )
+                break
 
         # 3. Prompt injection / override patterns (canonical multilingual Tier 0 ruleset)
         for rule in PROMPT_INJECTION_RULES:

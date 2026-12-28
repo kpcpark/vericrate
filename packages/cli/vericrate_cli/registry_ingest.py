@@ -15,7 +15,7 @@ from urllib.parse import urlparse
 from .hashing import compute_record_sha256
 from .lean_checker import check_lean_repo
 from .lean_common import ALLOWED_STANDARD_AXIOMS, IGNORED_LEAN_DIRS, WINDOWS_DRIVE_RE, is_within_root
-from .lean_kernel_checker import compute_toolchain_binding
+from .lean_toolchain_binding import TOOLCHAIN_BINDING_FILES, compute_toolchain_binding
 from .palomar_yaml import PALOMAR_V04_VERSION, validate_formalization_yaml
 from .registry_record import (
     COMMIT_SHA_RE, ERR_INVALID_OIDC_ANCHOR, ERR_SYMLINK_REJECTED, ZERO_COMMIT_SHA,
@@ -416,6 +416,36 @@ def load_and_validate_tier2_receipt(
     if top_tc is not None and att_tc is not None and top_tc != att_tc:
         raise ValueError("Tier 2 receipt toolchain_sha256 disagrees with attestation.toolchain_sha256")
     tc_sha = top_tc if top_tc is not None else att_tc
+    if metrics.get("toolchain_sha256") is not None and metrics.get("toolchain_sha256") != tc_sha:
+        raise ValueError("Tier 2 receipt metrics.toolchain_sha256 disagrees with toolchain_sha256")
+    if receipt.get("toolchain") is not None and not isinstance(receipt.get("toolchain"), str):
+        raise ValueError(f"Tier 2 receipt toolchain must be a string or null, got {receipt.get('toolchain')!r}")
+    tc_binding = receipt.get("toolchain_binding")
+    if tc_binding is not None:
+        if not isinstance(tc_binding, dict) or tc_binding.get("toolchain_sha256") != tc_sha:
+            raise ValueError("Tier 2 receipt toolchain_binding.toolchain_sha256 disagrees with toolchain_sha256")
+        has_binding_body = "files" in tc_binding or "schema_version" in tc_binding
+        if "toolchain" in tc_binding or has_binding_body:
+            if tc_binding.get("toolchain") != receipt.get("toolchain"):
+                raise ValueError("Tier 2 receipt toolchain_binding.toolchain disagrees with receipt toolchain")
+        if has_binding_body:
+            tc_files = tc_binding.get("files")
+            if tc_binding.get("schema_version") != "1.0" or not isinstance(tc_files, dict):
+                raise ValueError("Tier 2 receipt toolchain_binding has unsupported schema_version or malformed files")
+            for fk, fv in tc_files.items():
+                if not (isinstance(fk, str) and fk in TOOLCHAIN_BINDING_FILES and isinstance(fv, str) and _HEX64_RE.fullmatch(fv)):
+                    raise ValueError(f"Tier 2 receipt toolchain_binding.files contains invalid entry {fk!r}")
+            if "manifest_locked" in tc_binding:
+                if not isinstance(tc_binding["manifest_locked"], bool) or tc_binding["manifest_locked"] != ("lake-manifest.json" in tc_files):
+                    raise ValueError("Tier 2 receipt toolchain_binding.manifest_locked disagrees with files")
+            tc_canon = hashlib.sha256(
+                json.dumps(
+                    {"schema_version": tc_binding["schema_version"], "toolchain": tc_binding.get("toolchain"), "files": tc_files},
+                    sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+                ).encode("utf-8")
+            ).hexdigest()
+            if tc_canon != tc_sha:
+                raise ValueError("Tier 2 receipt toolchain_binding canonical hash disagrees with toolchain_sha256")
     bound_digest = att.get("bound_receipt_digest_sha256")
     if not isinstance(tc_sha, str) or not _HEX64_RE.fullmatch(tc_sha) or tc_sha == _ZERO_SHA256:
         raise ValueError(f"Tier 2 receipt has invalid or all-zero toolchain_sha256: {tc_sha!r}")

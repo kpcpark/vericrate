@@ -551,6 +551,154 @@ class TestSchemaAndYaml(unittest.TestCase):
             self.assertIn("invalid_pack_kind", spoof_codes)
             self.assertIn("pack_oidc_anchor_disallowed", spoof_codes)
 
+    def test_draft2020_12_allof_if_then_else_and_bool_int_equality(self) -> None:
+        from vericrate_cli.schema_validator import validate_against_schema
+
+        # 1. JSON type-aware equality: 0 != False and 1 != True in const and enum
+        self.assertEqual(validate_against_schema(False, {"const": False}), [])
+        self.assertNotEqual(validate_against_schema(0, {"const": False}), [])
+        self.assertNotEqual(validate_against_schema(False, {"const": 0}), [])
+        self.assertNotEqual(validate_against_schema(1, {"const": True}), [])
+        self.assertNotEqual(validate_against_schema(True, {"const": 1}), [])
+        self.assertEqual(validate_against_schema(0, {"enum": [0, 1]}), [])
+        self.assertNotEqual(validate_against_schema(False, {"enum": [0, 1]}), [])
+        self.assertNotEqual(validate_against_schema(True, {"enum": [0, 1]}), [])
+        self.assertNotEqual(validate_against_schema(0, {"enum": [False]}), [])
+
+        # 2. Boolean schemas (True / False)
+        self.assertEqual(validate_against_schema({"any": 1}, True), [])
+        self.assertNotEqual(validate_against_schema({"any": 1}, False), [])
+
+        # 3. allOf evaluates ALL subschemas without short-circuiting
+        allof_schema = {
+            "type": "object",
+            "allOf": [
+                {"required": ["a"]},
+                {"required": ["b"]},
+            ],
+        }
+        allof_errs = validate_against_schema({}, allof_schema)
+        self.assertEqual(len(allof_errs), 2)
+        self.assertTrue(any("'a'" in e for e in allof_errs))
+        self.assertTrue(any("'b'" in e for e in allof_errs))
+
+        # 4. if / then / else semantics (if errors discarded; then/else ignored when if absent)
+        cond_schema = {
+            "type": "object",
+            "if": {"required": ["mode"], "properties": {"mode": {"const": "strict"}}},
+            "then": {"required": ["proof"]},
+            "else": {"required": ["note"]},
+        }
+        self.assertEqual(validate_against_schema({"mode": "strict", "proof": "ok"}, cond_schema), [])
+        then_errs = validate_against_schema({"mode": "strict"}, cond_schema)
+        self.assertEqual(len(then_errs), 1)
+        self.assertIn("'proof'", then_errs[0])
+        self.assertEqual(validate_against_schema({"mode": "loose", "note": "hi"}, cond_schema), [])
+        else_errs = validate_against_schema({"mode": "loose"}, cond_schema)
+        self.assertEqual(len(else_errs), 1)
+        self.assertIn("'note'", else_errs[0])
+        # Missing 'if' ignores 'then' and 'else'
+        self.assertEqual(validate_against_schema({}, {"then": False, "else": False}), [])
+
+        # 5. Draft 2020-12 uniqueItems uses JSON type-aware equality (1 == 1.0 duplicate; 0 != False, 1 != True distinct)
+        uniq_schema = {"type": "array", "uniqueItems": True}
+        self.assertEqual(validate_against_schema([0, False, 1, True], uniq_schema), [])
+        self.assertEqual(validate_against_schema([{"a": 0}, {"a": False}], uniq_schema), [])
+        self.assertNotEqual(validate_against_schema([1, 1.0], uniq_schema), [])
+        self.assertNotEqual(validate_against_schema([{"a": 1}, {"a": 1.0}], uniq_schema), [])
+        self.assertNotEqual(validate_against_schema([[1, 2], [1.0, 2.0]], uniq_schema), [])
+        self.assertNotEqual(validate_against_schema([False, False], uniq_schema), [])
+
+    def test_verified_item_registry_cross_branch_constraints(self) -> None:
+        import copy
+        import json
+
+        def _valid_registry_item() -> dict:
+            return {
+                "schema_version": "1.0",
+                "id": "demo-cross-branch-spec",
+                "kind": "registry",
+                "track": "formal-spec",
+                "title": "Demo Cross-Branch Formal Spec",
+                "summary": "Validates Draft 2020-12 cross-branch schema rules for kind=registry items.",
+                "languages": ["en"],
+                "version": "1.0.0",
+                "author": {"name": "Yoon-Jong Lee", "handle": "kpcpark"},
+                "license": "MIT",
+                "repository": {
+                    "url": "https://github.com/kpcpark/demo-cross-branch-spec",
+                    "commit_sha": "a" * 40,
+                },
+                "bundle_sha256": "1" * 64,
+                "pricing": {"mode": "free", "price_usd": 0},
+                "permissions": {
+                    "network": "none",
+                    "shell": "none",
+                    "filesystem": "read-only",
+                    "secrets_access": False,
+                },
+                "targets": ["lean4", "mcp"],
+                "verification": {
+                    "tier_reached": 1,
+                    "verified_at": "2026-12-27T00:00:00Z",
+                    "engine_version": "vericrate-cli/0.3.4",
+                    "checks": {"safety_gate": "pass", "schema_valid": "pass"},
+                },
+                "public_spec": {
+                    "problem": "Ensures registry records enforce formal-spec, https repository, non-gated payload, and secrets_access=false at schema level.",
+                    "failure_modes_prevented": ["Schema-level drift on kind=registry invariants"],
+                    "install_command": "git clone https://github.com/kpcpark/demo-cross-branch-spec.git",
+                },
+                "payload": {"gated": False, "entrypoint": "lakefile.toml"},
+                "tags": ["lean4", "formal-spec"],
+            }
+
+        base = _valid_registry_item()
+        self.assertEqual(validate_verified_item(base), [])
+
+        # Real-incident regressions: previously standalone validate_verified_item ACCEPTED all of these!
+        invalid_registry_cases = [
+            ("missing_repository", lambda r: r.pop("repository"), "repository"),
+            ("http_repository_url", lambda r: r["repository"].__setitem__("url", "http://github.com/kpcpark/demo"), "$.repository.url"),
+            ("newline_repository_url", lambda r: r["repository"].__setitem__("url", "https://github.com/kpcpark/demo\n"), "$.repository.url"),
+            ("whitespace_repository_url", lambda r: r["repository"].__setitem__("url", "https://github.com/kpcpark/demo extra"), "$.repository.url"),
+            ("wrong_track_sop", lambda r: r.__setitem__("track", "enterprise-sop"), "$.track"),
+            ("wrong_track_tech", lambda r: r.__setitem__("track", "technical-verification"), "$.track"),
+            ("gated_true", lambda r: r["payload"].__setitem__("gated", True), "$.payload.gated"),
+            ("gated_int_zero", lambda r: r["payload"].__setitem__("gated", 0), "$.payload.gated"),
+            ("secrets_access_true", lambda r: r["permissions"].__setitem__("secrets_access", True), "$.permissions.secrets_access"),
+            ("secrets_access_int_zero", lambda r: r["permissions"].__setitem__("secrets_access", 0), "$.permissions.secrets_access"),
+        ]
+        for label, mutate, expected_fragment in invalid_registry_cases:
+            with self.subTest(case=label):
+                bad = copy.deepcopy(base)
+                mutate(bad)
+                errs = validate_verified_item(bad)
+                self.assertTrue(
+                    any(expected_fragment in e for e in errs),
+                    f"{label}: expected error mentioning {expected_fragment!r}, got {errs}",
+                )
+
+        # Missing `kind` MUST NOT vacuously fire the registry `then` branch
+        empty_errs = validate_verified_item({})
+        self.assertFalse(
+            any("missing required property 'repository'" in e for e in empty_errs),
+            f"Empty object vacuously triggered kind==registry then-branch: {empty_errs}",
+        )
+
+        # Pack items remain unaffected (no repository required, enterprise-sop & gated=True allowed by schema)
+        pack = sample_valid_pack_manifest()
+        pack["track"] = "enterprise-sop"
+        pack["payload"]["gated"] = True
+        self.assertEqual(validate_verified_item(pack), [])
+
+        # All live /registry records pass updated VerifiedItem v1 schema cleanly
+        reg_files = sorted((ROOT / "registry").glob("*.json"))
+        self.assertGreaterEqual(len(reg_files), 29)
+        for rf in reg_files:
+            rec = json.loads(rf.read_text(encoding="utf-8-sig"))
+            self.assertEqual(validate_verified_item(rec), [], f"{rf.name} failed updated schema")
+
 
 if __name__ == "__main__":
     unittest.main()

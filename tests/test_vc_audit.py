@@ -1365,7 +1365,21 @@ class VcAuditTests(unittest.TestCase):
         self.assertIn(vc_audit.check_doc_byte_budgets(ROOT)["status"], ("PASS", "WARN"))
         self.assertEqual(vc_audit.check_release_manifest_parity(ROOT)["status"], "PASS")
         self.assertEqual(vc_audit.check_schemas_byte_parity(ROOT)["status"], "PASS")
-        self.assertEqual(vc_audit.check_mcp_fallback_parity(ROOT)["status"], "PASS")
+        fb_res = vc_audit.check_mcp_fallback_parity(ROOT)
+        if (
+            os.environ.get("GITHUB_ACTIONS") == "true"
+            and os.environ.get("GITHUB_EVENT_NAME") == "pull_request"
+        ):
+            # On external single-file N+1 PRs in GitHub Actions CI, committed
+            # catalog.fallback.json may trail live items until synced via --sync-fallbacks;
+            # still fail closed on any record/pack integrity, schema, hash, symlink, or
+            # corrupt-fallback errors.
+            if fb_res["status"] != "PASS":
+                details = fb_res.get("details") or {}
+                self.assertIn("diffs", details, f"Unexpected non-sync parity failure on PR: {fb_res}")
+                self.assertNotIn("errors", details, f"Integrity errors on PR: {fb_res}")
+        else:
+            self.assertEqual(fb_res["status"], "PASS", fb_res)
         self.assertEqual(vc_audit.check_open_core_boundary(ROOT)["status"], "PASS")
         self.assertEqual(vc_audit.check_antigravity_plugin_parity(ROOT)["status"], "PASS")
         self.assertIn(vc_audit.check_local_milestones(ROOT)["status"], ("PASS", "WARN"))

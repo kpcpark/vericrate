@@ -69,6 +69,13 @@ from .lean_kernel_replay import (
     run_lean4checker_replay,
 )
 from .lean_meta_scripts import is_scripts_module_name, validate_library_build_targets
+from .lean_toolchain_binding import (
+    TOOLCHAIN_BINDING_FILES,
+    _hash_normalized_text_file,
+    compute_toolchain_binding,
+    snapshot_toolchain_inputs,
+    verify_and_reseal_post_build_toolchain_binding,
+)
 from .lean_checker import (
     IGNORED_LEAN_DIRS,
     _LEAN_COMMAND_STARTERS,
@@ -1186,156 +1193,6 @@ def _is_unknown_option_error(res: CommandResult) -> bool:
     )
 
 
-def _hash_normalized_text_file(path: Path) -> str:
-    text = path.read_text(encoding="utf-8-sig")
-    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
-    return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
-
-
-def compute_toolchain_binding(
-    repo_dir: Path,
-    toolchain: str | None,
-) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    """Compute canonical SHA-256 hash bindings for Lean toolchain, Lakefile, and lake-manifest.json."""
-    resolved_repo = repo_dir.resolve()
-    errors: list[dict[str, Any]] = []
-    hashed_files: dict[str, str] = {}
-    dependencies: list[dict[str, Any]] = []
-    manifest_locked = False
-    declared_requires = False
-
-    if resolved_repo.is_dir():
-        for fname in ("lean-toolchain", "lakefile.toml", "lakefile.lean", "lake-manifest.json"):
-            fpath = resolved_repo / fname
-            if fpath.is_symlink() or fpath.exists():
-                if not _is_within_root(fpath, resolved_repo):
-                    errors.append(
-                        {
-                            "severity": "error",
-                            "code": "symlink_escape",
-                            "file": fname,
-                            "line": 1,
-                            "message": f"Symlink {fname!r} resolves outside repository root or forms a loop (fail-closed)",
-                        }
-                    )
-                    continue
-                if not fpath.is_file():
-                    continue
-                try:
-                    hashed_files[fname] = _hash_normalized_text_file(fpath)
-                except (OSError, UnicodeDecodeError) as exc:
-                    errors.append(
-                        {
-                            "severity": "error",
-                            "code": "toolchain_file_read_error",
-                            "file": fname,
-                            "line": 1,
-                            "message": f"Unable to hash {fname!r}: {exc}",
-                        }
-                    )
-                    continue
-
-                if fname == "lake-manifest.json":
-                    manifest_locked = True
-                    try:
-                        mdata = json.loads(fpath.read_text(encoding="utf-8-sig"))
-                    except Exception as exc:
-                        errors.append(
-                            {
-                                "severity": "error",
-                                "code": "lake_manifest_parse_error",
-                                "file": fname,
-                                "line": 1,
-                                "message": f"Malformed lake-manifest.json rejected (fail-closed): {exc}",
-                            }
-                        )
-                    else:
-                        if not isinstance(mdata, dict):
-                            errors.append(
-                                {
-                                    "severity": "error",
-                                    "code": "lake_manifest_parse_error",
-                                    "file": fname,
-                                    "line": 1,
-                                    "message": "lake-manifest.json root must be a JSON object (fail-closed)",
-                                }
-                            )
-                        else:
-                            raw_pkgs = mdata.get("packages", [])
-                            if not isinstance(raw_pkgs, list):
-                                errors.append(
-                                    {
-                                        "severity": "error",
-                                        "code": "lake_manifest_parse_error",
-                                        "file": fname,
-                                        "line": 1,
-                                        "message": "lake-manifest.json 'packages' field must be a list (fail-closed)",
-                                    }
-                                )
-                            else:
-                                for pkg in raw_pkgs:
-                                    if not isinstance(pkg, dict):
-                                        errors.append(
-                                            {
-                                                "severity": "error",
-                                                "code": "lake_manifest_parse_error",
-                                                "file": fname,
-                                                "line": 1,
-                                                "message": "lake-manifest.json 'packages' entries must be JSON objects (fail-closed)",
-                                            }
-                                        )
-                                        continue
-                                    entry: dict[str, Any] = {}
-                                    for key in ("name", "type", "rev", "url", "dir", "subDir"):
-                                        val = pkg.get(key)
-                                        if val is not None:
-                                            entry[key] = val
-                                    if entry:
-                                        dependencies.append(entry)
-                                dependencies.sort(
-                                    key=lambda item: (
-                                        str(item.get("name", "")),
-                                        str(item.get("rev", "")),
-                                    )
-                                )
-                elif fname == "lakefile.toml":
-                    try:
-                        tdata = tomllib.loads(fpath.read_text(encoding="utf-8-sig", errors="replace"))
-                        req_val = tdata.get("require")
-                        if (isinstance(req_val, list) and len(req_val) > 0) or (
-                            isinstance(req_val, dict) and len(req_val) > 0
-                        ):
-                            declared_requires = True
-                    except tomllib.TOMLDecodeError:
-                        pass
-                elif fname == "lakefile.lean":
-                    raw_lf = fpath.read_text(encoding="utf-8-sig", errors="replace")
-                    stripped_lf = strip_lean_comments_and_strings(raw_lf)
-                    if LAKE_REQUIRE_HEAD_RE.search(stripped_lf):
-                        declared_requires = True
-
-    canonical_input = {
-        "schema_version": "1.0",
-        "toolchain": toolchain,
-        "files": hashed_files,
-    }
-    toolchain_sha256 = hashlib.sha256(
-        json.dumps(canonical_input, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
-    ).hexdigest()
-
-    has_external_deps = bool(dependencies or declared_requires)
-    binding: dict[str, Any] = {
-        "schema_version": "1.0",
-        "toolchain": toolchain,
-        "toolchain_sha256": toolchain_sha256,
-        "files": hashed_files,
-        "dependencies": dependencies,
-        "has_external_dependencies": has_external_deps,
-        "manifest_locked": manifest_locked,
-    }
-    return binding, errors
-
-
 def _structural_comparator_check(
     challenge_path: Path,
     solution_path: Path,
@@ -1699,6 +1556,12 @@ def check_lean_kernel(
             comparator_source = "comparator.json"
             comparator_theorems = list(comp_config.theorem_names)
 
+    # Snapshot exact pre-build raw bytes of tracked toolchain files BEFORE `lake build`
+    pre_toolchain_snapshot, pre_snapshot_errors = snapshot_toolchain_inputs(repo_dir)
+    if pre_snapshot_errors:
+        findings.extend(pre_snapshot_errors)
+        return _finalize(False)
+
     # 2. Real `lake build`
     build_cmd = ["lake", "build", *validated_build_targets]
     build_res = exec_cmd(build_cmd, repo_dir, timeout_sec)
@@ -1744,6 +1607,21 @@ def check_lean_kernel(
         return _finalize(False)
 
     checks["lake_build"] = "pass"
+
+    # Post-`lake build` toolchain input integrity check & conditional lake-manifest.json re-sealing
+    # (runs BEFORE lean4checker replay / #print axioms / comparator so has_external_deps and receipt match post-build state)
+    post_binding, post_tc_errors, manifest_resealed = verify_and_reseal_post_build_toolchain_binding(
+        repo_dir, toolchain, pre_toolchain_snapshot, toolchain_binding
+    )
+    if post_tc_errors:
+        checks["kernel_check"] = "fail"
+        findings.extend(post_tc_errors)
+        return _finalize(False)
+    toolchain_binding = post_binding
+    toolchain_sha256 = toolchain_binding["toolchain_sha256"]
+    has_external_deps = bool(toolchain_binding["has_external_dependencies"])
+    if manifest_resealed and toolchain_binding.get("manifest_locked"):
+        findings[:] = [f for f in findings if f.get("code") != "unpinned_lake_dependencies"]
 
     # Post-`lake build` TOCTOU guard BEFORE resolving comparator paths relative to repo_dir
     if comp_config is not None:

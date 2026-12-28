@@ -15,6 +15,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up Python 3.12
         uses: actions/setup-python@v5
@@ -73,12 +75,18 @@ jobs:
       - name: Build static catalog & verify MCP fallback catalog semantic parity
         env:
           PYTHONPATH: packages/cli
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           rm -rf /tmp/vericrate-ci-catalog
           python -m vericrate_cli build-catalog --root . --out /tmp/vericrate-ci-catalog
           python - <<'PY'
           import json
+          import os
+          import subprocess
           from pathlib import Path
+          from vericrate_cli.hashing import _is_link_or_junction
 
           out_dir = Path("/tmp/vericrate-ci-catalog")
           for rel in ("catalog.json", "llms.txt", "sitemap.xml", ".well-known/vericrate.json"):
@@ -86,34 +94,113 @@ jobs:
               assert p.is_file() and p.stat().st_size > 0, f"Missing or empty build-catalog artifact: {p}"
 
           fresh = json.loads((out_dir / "catalog.json").read_text(encoding="utf-8-sig"))
+          assert isinstance(fresh.get("generated_at"), str) and fresh["generated_at"], "fresh catalog missing generated_at"
+          live_reg = len(list(Path("registry").glob("*.json")))
+          live_lib = sum(
+              1
+              for p in Path("packs").iterdir()
+              if p.is_dir() and not p.name.startswith(".") and (p / "vericrate.json").is_file()
+          )
+          assert fresh["counts"]["registry"] == live_reg, f"fresh registry count mismatch: {fresh['counts']}"
+          assert fresh["counts"]["library"] == live_lib, f"fresh library count mismatch: {fresh['counts']}"
+          assert fresh["counts"]["total"] == live_reg + live_lib == len(fresh["items"]), f"fresh total mismatch: {fresh['counts']}"
+          fresh_gated = [it.get("id") for it in fresh["items"] if (it.get("payload") or {}).get("gated")]
+          assert not fresh_gated, f"Gated items disallowed in public catalog: {fresh_gated}"
+
           mcp_fb_path = Path("packages/mcp/catalog.fallback.json")
           plugin_fb_path = Path("plugins/vericrate/scripts/catalog.fallback.json")
+          for fb_p in (mcp_fb_path, plugin_fb_path):
+              assert fb_p.is_file() and not _is_link_or_junction(fb_p), f"Invalid fallback catalog path: {fb_p}"
           mcp_fb_bytes = mcp_fb_path.read_bytes()
           plugin_fb_bytes = plugin_fb_path.read_bytes()
-          fallback = json.loads(mcp_fb_bytes.decode("utf-8-sig"))
-          assert isinstance(fresh.get("generated_at"), str) and fresh["generated_at"], "fresh catalog missing generated_at"
-          assert isinstance(fallback.get("generated_at"), str) and fallback["generated_at"], "fallback catalog missing generated_at"
-          fresh.pop("generated_at", None)
-          fallback.pop("generated_at", None)
-          assert fresh == fallback, (
-              "Committed packages/mcp/catalog.fallback.json (and plugins/vericrate/scripts/catalog.fallback.json) "
-              "is out of sync with fresh build-catalog output. "
-              "Refresh both packages/mcp/catalog.fallback.json and plugins/vericrate/scripts/catalog.fallback.json via vericrate build-catalog."
-          )
+          assert not mcp_fb_bytes.startswith(b"\xef\xbb\xbf"), "UTF-8 BOM disallowed in packages/mcp/catalog.fallback.json"
+          assert not plugin_fb_bytes.startswith(b"\xef\xbb\xbf"), "UTF-8 BOM disallowed in plugins/vericrate/scripts/catalog.fallback.json"
           assert plugin_fb_bytes == mcp_fb_bytes, (
               "Committed plugins/vericrate/scripts/catalog.fallback.json differs from packages/mcp/catalog.fallback.json. "
-              "Refresh both packages/mcp/catalog.fallback.json and plugins/vericrate/scripts/catalog.fallback.json via vericrate build-catalog."
+              "Refresh both packages/mcp/catalog.fallback.json and plugins/vericrate/scripts/catalog.fallback.json via: "
+              "python -m vericrate_cli build-catalog --root . --out tmp/ci-catalog --sync-fallbacks"
           )
-          print(
-              f"Verified build-catalog outputs and parity with packages/mcp/catalog.fallback.json "
-              f"and plugins/vericrate/scripts/catalog.fallback.json ({fresh['counts']['total']} items)."
-          )
+
+          fallback = json.loads(mcp_fb_bytes.decode("utf-8"))
+          assert isinstance(fallback.get("generated_at"), str) and fallback["generated_at"], "fallback catalog missing generated_at"
+          fb_gated = [it.get("id") for it in (fallback.get("items") or []) if (it.get("payload") or {}).get("gated")]
+          assert not fb_gated, f"Gated items disallowed in fallback catalog: {fb_gated}"
+
+          fresh_cmp = dict(fresh)
+          fallback_cmp = dict(fallback)
+          fresh_cmp.pop("generated_at", None)
+          fallback_cmp.pop("generated_at", None)
+
+          event_name = os.environ.get("GITHUB_EVENT_NAME", "")
+          strict_parity = event_name != "pull_request"
+          if not strict_parity:
+              # On pull_request, still fail closed if the PR modified either fallback file (or if git diff fails).
+              # Only treat [HEAD^1, HEAD] as the PR diff when HEAD is GitHub's synthetic PR merge commit
+              # (HEAD^2 == PR_HEAD_SHA); on non-merge checkouts (including a contributor branch whose tip
+              # merges main), diff against PR_BASE_SHA...HEAD so earlier commits cannot hide fallback edits.
+              diff_args = None
+              pr_head_sha = os.environ.get("PR_HEAD_SHA", "").strip().lower()
+              pr_base_sha = os.environ.get("PR_BASE_SHA", "").strip()
+              merge_p2 = subprocess.run(["git", "rev-parse", "--verify", "HEAD^2"], capture_output=True, text=True, check=False)
+              if (
+                  pr_head_sha
+                  and merge_p2.returncode == 0
+                  and merge_p2.stdout.strip().lower() == pr_head_sha
+              ):
+                  merge_p1 = subprocess.run(["git", "rev-parse", "--verify", "HEAD^1"], capture_output=True, text=True, check=False)
+                  if merge_p1.returncode == 0 and merge_p1.stdout.strip():
+                      diff_args = [merge_p1.stdout.strip(), "HEAD"]
+              elif pr_base_sha:
+                  diff_args = [f"{pr_base_sha}...HEAD"]
+              if not diff_args:
+                  strict_parity = True
+              else:
+                  diff_proc = subprocess.run(
+                      ["git", "-c", "core.quotepath=false", "diff", "--name-only", "--no-renames", *diff_args],
+                      capture_output=True,
+                      text=True,
+                      check=False,
+                  )
+                  if diff_proc.returncode != 0:
+                      strict_parity = True
+                  else:
+                      changed = {line.strip().replace("\\", "/") for line in diff_proc.stdout.splitlines() if line.strip()}
+                      if changed & {
+                          "packages/mcp/catalog.fallback.json",
+                          "plugins/vericrate/scripts/catalog.fallback.json",
+                      }:
+                          strict_parity = True
+
+          if strict_parity:
+              assert fresh_cmp == fallback_cmp, (
+                  "Committed packages/mcp/catalog.fallback.json (and plugins/vericrate/scripts/catalog.fallback.json) "
+                  "is out of sync with fresh build-catalog output. "
+                  "Refresh both packages/mcp/catalog.fallback.json and plugins/vericrate/scripts/catalog.fallback.json via: "
+                  "python -m vericrate_cli build-catalog --root . --out tmp/ci-catalog --sync-fallbacks"
+              )
+              print(
+                  f"Verified build-catalog outputs and strict parity with packages/mcp/catalog.fallback.json "
+                  f"and plugins/vericrate/scripts/catalog.fallback.json ({fresh['counts']['total']} items)."
+              )
+          elif fresh_cmp == fallback_cmp:
+              print(
+                  f"Verified PR build-catalog outputs and parity with packages/mcp/catalog.fallback.json "
+                  f"and plugins/vericrate/scripts/catalog.fallback.json ({fresh['counts']['total']} items)."
+              )
+          else:
+              print(
+                  "::notice::Committed packages/mcp/catalog.fallback.json and plugins/vericrate/scripts/catalog.fallback.json "
+                  f"are not yet refreshed for this pull_request (temporary build-catalog validated all {fresh['counts']['total']} live items cleanly). "
+                  "Sync both fallback snapshots via: python -m vericrate_cli build-catalog --root . --out tmp/ci-catalog --sync-fallbacks"
+              )
           PY
 
       - name: Run PreToolUse agent guard & clean-room boundary tests
         run: node --test tests/test_agent_guard.mjs
 
       - name: Run MCP discovery server stdio & boundary tests
+        env:
+          VERICRATE_CI_CATALOG_PATH: /tmp/vericrate-ci-catalog/catalog.json
         run: node --test tests/test_mcp_server.mjs
 
       - name: Test reusable 3-in-1 GitHub Action against pack (zero-error-financial-reconciler)

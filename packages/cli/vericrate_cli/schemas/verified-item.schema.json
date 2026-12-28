@@ -289,5 +289,56 @@
         "pattern": "^[a-z0-9][a-z0-9-]{1,31}$"
       }
     }
-  }
+  },
+  "allOf": [
+    {
+      "if": {
+        "type": "object",
+        "required": ["kind"],
+        "properties": {
+          "kind": { "const": "registry" }
+        }
+      },
+      "then": {
+        "required": ["repository", "track", "payload", "permissions"],
+        "properties": {
+          "track": {
+            "type": "string",
+            "const": "formal-spec"
+          },
+          "repository": {
+            "type": "object",
+            "required": ["url", "commit_sha"],
+            "properties": {
+              "url": {
+                "type": "string",
+                "format": "uri",
+                "pattern": "^https://[^\\s]+$"
+              }
+            }
+          },
+          "payload": {
+            "type": "object",
+            "required": ["gated"],
+            "properties": {
+              "gated": {
+                "type": "boolean",
+                "const": false
+              }
+            }
+          },
+          "permissions": {
+            "type": "object",
+            "required": ["secrets_access"],
+            "properties": {
+              "secrets_access": {
+                "type": "boolean",
+                "const": false
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
 }

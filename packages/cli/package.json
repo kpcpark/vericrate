@@ -1,6 +1,6 @@
 {
   "name": "vericrate",
-  "version": "0.3.5",
+  "version": "0.3.6",
   "description": "VeriCrate 5-mode verification CLI (pack, citations, lean, lean-kernel, semantic), 5-target AI agent pack installer, and catalog builder.",
   "type": "module",
   "license": "MIT",

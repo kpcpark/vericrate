@@ -71,7 +71,7 @@
 
 | 필요 시점 | 정본 경로 |
 | :--- | :--- |
-| `v0.3.5` 현황·마일스톤·우선순위·변경 이력 | [`ROADMAP.md`](ROADMAP.md) |
+| `v0.3.6` 현황·마일스톤·우선순위·변경 이력 | [`ROADMAP.md`](ROADMAP.md) |
 | 세션 3축 매트릭스·핸드오프·7단계 E2E 상세 참조 | [`.agents/refs/session-and-release-ops.md`](.agents/refs/session-and-release-ops.md) |
 | 정규화·Tier 0 기술 규범 (공개 `docs/` 유일 정본) | [`docs/CANONICALIZATION.md`](docs/CANONICALIZATION.md) |
 | 오프라인 거버넌스 감사 & 라이브 CI/릴리스 점검 | [`scripts/vc_audit.py`](scripts/vc_audit.py), [`scripts/check_release_live.py`](scripts/check_release_live.py) |

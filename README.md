@@ -128,7 +128,18 @@ uvx vericrate remove zero-error-financial-reconciler --target claude
 
 # Offline cryptographic drift re-verification against .vericrate/receipt.json (optional --catalog-sha256 / --catalog-pubkey pinning)
 uvx vericrate verify --dest .
+
+# Recommended: Ed25519-signed install & anti-rollback verification pinned to the official catalog public key (key_id: a62f1cf39e884465)
+uvx vericrate add <slug> --target <target> --catalog-pubkey "ed25519-pub:GQN7rph8oqqN2PGjci/YTXbAT1WNGmdX7QyJB/hn8a8=" --min-catalog-seq 1
+uvx vericrate verify --dest . --catalog-pubkey "ed25519-pub:GQN7rph8oqqN2PGjci/YTXbAT1WNGmdX7QyJB/hn8a8=" --min-catalog-seq 1
 ```
+
+**Official Production Catalog Ed25519 Public Key (3-Channel Out-of-Band Pin):**
+- **Public key:** `ed25519-pub:GQN7rph8oqqN2PGjci/YTXbAT1WNGmdX7QyJB/hn8a8=` (`key_id`: `a62f1cf39e884465`)
+- **Independent 3-channel cross-check:**
+  1. **Channel 1 (open-core repository):** [`vericrate-catalog-keyring.json`](vericrate-catalog-keyring.json), this `README.md`, and [`docs/CANONICALIZATION.md`](docs/CANONICALIZATION.md) §6.3 in `kpcpark/vericrate`.
+  2. **Channel 2 (dual-served hosting metadata):** `https://vericrate.dev/.well-known/vericrate.json` and `https://vericrate.pages.dev/.well-known/vericrate.json` (`catalog_signing`).
+  3. **Channel 3 (DNS TXT):** `_vericrate-catalog-key.vericrate.dev` (`v=vc1; alg=ed25519; kid=a62f1cf39e884465; pub=ed25519-pub:GQN7rph8oqqN2PGjci/YTXbAT1WNGmdX7QyJB/hn8a8=`).
 
 Target mount layouts:
 - **Claude Code:** `.claude/skills/<slug>/SKILL.md` + `verify.py` + `examples/`
@@ -150,11 +161,13 @@ PYTHONPATH=packages/cli python -m vericrate_cli build-catalog --root . --out tmp
 PYTHONPATH=packages/cli python -m vericrate_cli init ./my-lean-repo --kind registry --slug my-spec --output registry/my-spec.json
 PYTHONPATH=packages/cli python -m vericrate_cli registry seal registry/my-spec.json
 
-# Optional: merge additional local pack directories via repeatable --extra-packs-dir or sign catalog.json offline (Ed25519 via `build-catalog --sign-key` or `catalog sign`)
+# Optional: merge additional local pack directories via repeatable --extra-packs-dir or sign/verify catalog.json offline (Ed25519 via `build-catalog --sign-key` or `catalog sign`)
 PYTHONPATH=packages/cli python -m vericrate_cli build-catalog --root . --extra-packs-dir ./my-extra-packs --out dist/public
 PYTHONPATH=packages/cli python -m vericrate_cli catalog keygen --out-private tmp/catalog.key.json --out-public tmp/catalog.pub.json
 PYTHONPATH=packages/cli python -m vericrate_cli build-catalog --root . --sign-key tmp/catalog.key.json --out dist/public
 PYTHONPATH=packages/cli python -m vericrate_cli catalog verify dist/public/catalog.json --pubkey tmp/catalog.pub.json
+# Verify a production catalog.json + catalog.json.sig against the official pinned keyring (key_id: a62f1cf39e884465)
+PYTHONPATH=packages/cli python -m vericrate_cli catalog verify catalog.json --pubkey vericrate-catalog-keyring.json --min-catalog-seq 1
 ```
 
 The hosted web catalog & browser Tier 0 linter is served at https://vericrate.dev (coexisting with legacy https://vericrate.pages.dev without 301 redirects, deployed separately from this minimal MIT open-core repository). After updating `/registry` or `/library`, run `build-catalog --sync-fallbacks` to refresh both bundled offline snapshots (`packages/mcp/catalog.fallback.json` and `plugins/vericrate/scripts/catalog.fallback.json`) atomically with identical UTF-8 LF bytes so CI semantic and byte-exact parity checks stay green. See [`CONTRIBUTING.md`](CONTRIBUTING.md) for the full `/registry` and `/library` submission workflow.
@@ -205,6 +218,7 @@ vericrate/
 ├── AGENTS.md                         # Standalone clean-room rules & safety invariants
 ├── CONTRIBUTING.md                   # Contributor guide for /registry Lean 4 specs & /library packs
 ├── action.yml                        # Reusable composite GitHub Action (kpcpark/vericrate@v0.3.6)
+├── vericrate-catalog-keyring.json    # Official production Ed25519 catalog verification keyring (key_id: a62f1cf39e884465)
 ├── server.json                       # Official MCP Registry manifest (io.github.kpcpark/vericrate)
 ├── glama.json                        # Glama MCP directory ownership manifest
 ├── smithery.yaml                     # Smithery stdio MCP manifest

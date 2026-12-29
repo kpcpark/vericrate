@@ -1,0 +1,12 @@
+{
+  "schema_version": "1.0",
+  "keyring_type": "vericrate-catalog-keyring-v1",
+  "keys": [
+    {
+      "key_id": "a62f1cf39e884465",
+      "algorithm": "ed25519",
+      "public_key": "ed25519-pub:GQN7rph8oqqN2PGjci/YTXbAT1WNGmdX7QyJB/hn8a8=",
+      "status": "active"
+    }
+  ]
+}

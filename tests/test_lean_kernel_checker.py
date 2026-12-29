@@ -3898,8 +3898,8 @@ class TestLeanKernelChecker(unittest.TestCase):
             self.assertIsNone(rv_boom["lake"])
             validate_runtime_versions(rv_boom)
 
-            # 5. Multi-batch (>24 KiB CLI chunking) run_export_replay captures batch-0 meta & replaces stale dict
-            many_theorems = [f"Demo.long_theorem_name_{i:04d}_{'x' * 80}" for i in range(320)]
+            # 5. Multi-batch (>128 KiB POSIX & >24 KiB Windows CLI chunking) run_export_replay captures batch-0 meta & replaces stale dict
+            many_theorems = [f"Demo.long_theorem_name_{i:04d}_{'x' * 200}" for i in range(700)]
             batch_calls = 0
 
             def multi_batch_runner(cmd: list[str], cwd: Path, timeout_sec: int) -> CommandResult:

@@ -30,9 +30,11 @@ Exit codes:
 from __future__ import annotations
 
 import argparse
+import contextlib
 import fnmatch
 import hashlib
 import hmac
+import io
 import json
 import re
 import stat
@@ -848,12 +850,65 @@ def _lower_headers(headers: dict[str, str] | None) -> dict[str, str]:
     return {str(k).lower(): str(v) for k, v in (headers or {}).items()}
 
 
+def _load_catalog_sig_helpers() -> tuple[Any, Any, Any, Any, Any, int]:
+    """Lazily load pure-stdlib Ed25519 catalog verification helpers from packages/cli."""
+    cli_dir = Path(__file__).resolve().parents[1] / "packages" / "cli"
+    cli_str = str(cli_dir)
+    if cli_dir.is_dir() and cli_str not in sys.path:
+        sys.path.insert(0, cli_str)
+    from vericrate_cli.catalog_signing import load_ed25519_keyring, verify_catalog_signature
+    from vericrate_cli.catalog_state import (
+        DEFAULT_MAX_FUTURE_SKEW_SECONDS,
+        check_catalog_timestamp_skew,
+        loads_strict_json,
+        validate_catalog_seq,
+    )
+    return (
+        load_ed25519_keyring,
+        verify_catalog_signature,
+        loads_strict_json,
+        check_catalog_timestamp_skew,
+        validate_catalog_seq,
+        DEFAULT_MAX_FUTURE_SKEW_SECONDS,
+    )
+
+
+def _validate_stage6_sig_options(
+    catalog_pubkey: Any,
+    min_catalog_seq: int | None,
+) -> tuple[Any | None, int | None]:
+    """Fail-fast validation of opt-in Stage 6 `--catalog-pubkey` and `--min-catalog-seq` BEFORE network I/O."""
+    if min_catalog_seq is not None and catalog_pubkey is None:
+        raise ValueError("--min-catalog-seq requires --catalog-pubkey (fail-closed)")
+    if catalog_pubkey is None:
+        return None, None
+    (
+        load_ed25519_keyring,
+        _,
+        _,
+        _,
+        validate_catalog_seq,
+        _,
+    ) = _load_catalog_sig_helpers()
+    validated_seq: int | None = None
+    if min_catalog_seq is not None:
+        validated_seq = validate_catalog_seq(min_catalog_seq, field_name="min_catalog_seq")
+    try:
+        keyring = load_ed25519_keyring(catalog_pubkey)
+    except Exception as exc:
+        raise ValueError(f"Invalid --catalog-pubkey: {exc}") from exc
+    return keyring, validated_seq
+
+
 def _inspect_web_origin(
     origin: str,
     expected_engine: str,
     local_fb: dict[str, Any] | None,
     do_fetch: FetchFn,
-) -> tuple[dict[str, Any], dict[str, Any] | None, dict[str, Any]]:
+    *,
+    sig_keyring: Any | None = None,
+    min_catalog_seq: int | None = None,
+) -> tuple[dict[str, Any], dict[str, Any] | None, dict[str, Any], dict[str, Any] | None]:
     root_url = f"{origin}/"
     cat_url = f"{origin}/catalog.json"
     og_url = f"{origin}/og-card.png"
@@ -871,12 +926,27 @@ def _inspect_web_origin(
     cat_headers_low = _lower_headers(cat_res.headers)
     og_headers_low = _lower_headers(og_res.headers)
 
+    sig_url = f"{origin}/catalog.json.sig"
+    sig_res: HttpResult | None = None
+    sig_headers_low: dict[str, str] = {}
+    if sig_keyring is not None:
+        sig_res = _call_fetch(
+            do_fetch,
+            sig_url,
+            {"Accept": "application/json", "Accept-Encoding": "identity"},
+            allow_redirects=False,
+        )
+        sig_headers_low = _lower_headers(sig_res.headers)
+
     redirect_issues: list[str] = []
-    for label, res, hlow in (
+    redirect_checks: list[tuple[str, HttpResult, dict[str, str]]] = [
         ("/", root_res, root_headers_low),
         ("/catalog.json", cat_res, cat_headers_low),
         ("/og-card.png", og_res, og_headers_low),
-    ):
+    ]
+    if sig_res is not None:
+        redirect_checks.append(("/catalog.json.sig", sig_res, sig_headers_low))
+    for label, res, hlow in redirect_checks:
         if res.status is not None and 300 <= res.status < 400:
             loc = hlow.get("location", "")
             redirect_issues.append(f"{origin}{label} returned forbidden HTTP {res.status} redirect -> {loc!r}")
@@ -985,8 +1055,90 @@ def _inspect_web_origin(
         if og_res.error:
             og_info["error"] = og_res.error
 
+    sig_info: dict[str, Any] | None = None
+    sig_hard_fail = False
+    sig_encoding = ""
+    if sig_keyring is not None and sig_res is not None:
+        (
+            _,
+            verify_catalog_signature,
+            loads_strict_json,
+            check_catalog_timestamp_skew,
+            _,
+            max_future_skew_seconds,
+        ) = _load_catalog_sig_helpers()
+        sig_info = {"url": sig_url, "http_status": sig_res.status, "verified": False}
+        sig_encoding = sig_headers_low.get("content-encoding", "").strip().lower()
+        if sig_res.status == 200:
+            if sig_encoding not in ("", "identity"):
+                sig_info["error"] = (
+                    f"Unexpected Content-Encoding {sig_encoding!r} on /catalog.json.sig "
+                    "(expected identity for raw-byte SHA-256 parity)"
+                )
+                sig_hard_fail = True
+            elif sig_res.error is not None:
+                sig_info["error"] = sig_res.error
+                sig_hard_fail = True
+            elif len(sig_res.body) == 0:
+                sig_info["error"] = "Empty /catalog.json.sig response body"
+                sig_hard_fail = True
+            else:
+                sig_info["raw_sha256"] = hashlib.sha256(sig_res.body).hexdigest()
+                sig_info["bytes"] = len(sig_res.body)
+                try:
+                    sig_text = sig_res.body.decode("utf-8-sig")
+                    sig_head = sig_text.lstrip(" \t\r\n").lower()
+                    if sig_head.startswith(("<!doctype", "<html")):
+                        raise ValueError("HTML SPA fallback returned instead of JSON for /catalog.json.sig")
+                    sig_doc = loads_strict_json(sig_text)
+                    if not isinstance(sig_doc, dict):
+                        raise ValueError("Catalog signature JSON root must be a JSON object")
+                    if not (
+                        cat_res.status == 200
+                        and cat_res.error is None
+                        and len(cat_res.body) > 0
+                        and cat_encoding in ("", "identity")
+                    ):
+                        raise ValueError("Cannot verify /catalog.json.sig without valid raw /catalog.json bytes")
+                    sig_verified = verify_catalog_signature(
+                        cat_res.body, sig_doc, trusted_pubkey=sig_keyring
+                    )
+                    with contextlib.redirect_stderr(io.StringIO()):
+                        check_catalog_timestamp_skew(
+                            signed_at=sig_verified["signed_at"],
+                            generated_at=sig_verified["generated_at"],
+                            signature_verified=True,
+                            max_future_skew_seconds=max_future_skew_seconds,
+                        )
+                    verified_seq = sig_verified.get("catalog_seq")
+                    if min_catalog_seq is not None:
+                        if verified_seq is None:
+                            raise ValueError(
+                                f"Signed catalog omits catalog_seq, violating --min-catalog-seq={min_catalog_seq} (fail-closed)"
+                            )
+                        if verified_seq < min_catalog_seq:
+                            raise ValueError(
+                                f"Signed catalog catalog_seq={verified_seq} is below --min-catalog-seq={min_catalog_seq} (rollback rejected)"
+                            )
+                    sig_info["verified"] = True
+                    sig_info["key_id"] = sig_verified["key_id"]
+                    sig_info["key_status"] = sig_verified["key_status"]
+                    sig_info["signed_at"] = sig_verified["signed_at"]
+                    sig_info["catalog_sha256"] = sig_verified["catalog_sha256"]
+                    if verified_seq is not None:
+                        sig_info["catalog_seq"] = verified_seq
+                except Exception as exc:
+                    sig_info["verified"] = False
+                    sig_info["error"] = str(exc)
+                    sig_hard_fail = True
+        else:
+            if sig_res.status is not None and 300 <= sig_res.status < 400:
+                sig_info["location"] = sig_headers_low.get("location")
+            sig_info["error"] = sig_res.error or f"HTTP {sig_res.status}"
+            sig_hard_fail = True
+
     no_301 = len(redirect_issues) == 0
-    if redirect_issues or not root_info["ok"] or cat_hard_fail or not og_ok:
+    if redirect_issues or not root_info["ok"] or cat_hard_fail or sig_hard_fail or not og_ok:
         origin_status = "FAIL"
     elif stale_engine:
         origin_status = "PENDING"
@@ -1006,19 +1158,34 @@ def _inspect_web_origin(
         "bytes": cat_info.get("bytes"),
     }
 
-    return (
-        {
-            "origin": origin,
-            "status": origin_status,
-            "no_301": no_301,
-            "redirect_issues": redirect_issues,
-            "root": root_info,
-            "catalog": cat_info,
-            "og_card": og_info,
-        },
-        parsed_cat,
-        raw_cat_meta,
-    )
+    raw_sig_meta: dict[str, Any] | None = None
+    if sig_keyring is not None and sig_res is not None and sig_info is not None:
+        raw_sig_meta = {
+            "eligible": bool(
+                sig_res.status == 200
+                and no_301
+                and sig_res.error is None
+                and len(sig_res.body) > 0
+                and sig_encoding in ("", "identity")
+                and sig_info.get("verified") is True
+            ),
+            "sha256": sig_info.get("raw_sha256"),
+            "bytes": sig_info.get("bytes"),
+        }
+
+    origin_rep: dict[str, Any] = {
+        "origin": origin,
+        "status": origin_status,
+        "no_301": no_301,
+        "redirect_issues": redirect_issues,
+        "root": root_info,
+        "catalog": cat_info,
+        "og_card": og_info,
+    }
+    if sig_info is not None:
+        origin_rep["catalog_sig"] = sig_info
+
+    return origin_rep, parsed_cat, raw_cat_meta, raw_sig_meta
 
 
 def _inspect_gate_origin(origin: str, do_fetch: FetchFn) -> dict[str, Any]:
@@ -1071,7 +1238,10 @@ def _check_stage6_hosted_web(
     do_fetch: FetchFn,
     *,
     skip_fallback_parity: bool = False,
+    catalog_pubkey: Any = None,
+    min_catalog_seq: int | None = None,
 ) -> dict[str, Any]:
+    sig_keyring, validated_min_seq = _validate_stage6_sig_options(catalog_pubkey, min_catalog_seq)
     expected_engine = f"vericrate-cli/{version}"
     local_fb: dict[str, Any] | None = None
     fallback_load_error: str | None = None
@@ -1096,10 +1266,20 @@ def _check_stage6_hosted_web(
     origins_report: dict[str, dict[str, Any]] = {}
     parsed_catalogs: dict[str, dict[str, Any]] = {}
     raw_catalogs: dict[str, dict[str, Any]] = {}
+    raw_sigs: dict[str, dict[str, Any]] = {}
     for origin in WEB_ORIGINS:
-        rep, parsed, raw_meta = _inspect_web_origin(origin, expected_engine, local_fb, do_fetch)
+        rep, parsed, raw_meta, raw_sig_meta = _inspect_web_origin(
+            origin,
+            expected_engine,
+            local_fb,
+            do_fetch,
+            sig_keyring=sig_keyring,
+            min_catalog_seq=validated_min_seq,
+        )
         origins_report[origin] = rep
         raw_catalogs[origin] = raw_meta
+        if raw_sig_meta is not None:
+            raw_sigs[origin] = raw_sig_meta
         if parsed is not None:
             parsed_catalogs[origin] = parsed
 
@@ -1144,6 +1324,44 @@ def _check_stage6_hosted_web(
         else:
             cross_origin_issue = f"Catalog divergence or invalid response between {PRIMARY_WEB_ORIGIN} and {LEGACY_WEB_ORIGIN}"
 
+    cross_origin_sig_raw_sha256_parity: bool | None = None
+    cross_origin_sig_issue: str | None = None
+    if sig_keyring is not None:
+        sig_a = raw_sigs.get(PRIMARY_WEB_ORIGIN)
+        sig_b = raw_sigs.get(LEGACY_WEB_ORIGIN)
+        if (
+            sig_a is not None
+            and sig_b is not None
+            and sig_a["eligible"]
+            and sig_b["eligible"]
+            and isinstance(sig_a.get("sha256"), str)
+            and isinstance(sig_b.get("sha256"), str)
+        ):
+            cross_origin_sig_raw_sha256_parity = bool(
+                sig_a["bytes"] == sig_b["bytes"]
+                and hmac.compare_digest(sig_a["sha256"], sig_b["sha256"])
+            )
+        else:
+            cross_origin_sig_raw_sha256_parity = False
+
+        if not cross_origin_sig_raw_sha256_parity:
+            if (
+                sig_a is not None
+                and sig_b is not None
+                and sig_a["eligible"]
+                and sig_b["eligible"]
+            ):
+                cross_origin_sig_issue = (
+                    f"/catalog.json.sig raw-byte SHA-256 mismatch between {PRIMARY_WEB_ORIGIN} "
+                    f"({str(sig_a.get('sha256') or '')[:16]}..., {sig_a.get('bytes')}B) and {LEGACY_WEB_ORIGIN} "
+                    f"({str(sig_b.get('sha256') or '')[:16]}..., {sig_b.get('bytes')}B)"
+                )
+            else:
+                cross_origin_sig_issue = (
+                    f"Catalog signature verification or response failed between "
+                    f"{PRIMARY_WEB_ORIGIN} and {LEGACY_WEB_ORIGIN}"
+                )
+
     gate_report: dict[str, dict[str, Any]] = {
         origin: _inspect_gate_origin(origin, do_fetch) for origin in GATE_ORIGINS
     }
@@ -1182,6 +1400,7 @@ def _check_stage6_hosted_web(
         fallback_load_error
         or not cross_origin_raw_sha256_parity
         or not cross_origin_parity
+        or (sig_keyring is not None and not cross_origin_sig_raw_sha256_parity)
         or not gate_cross_origin_parity
         or any(s == "FAIL" for s in web_statuses)
         or any(s == "FAIL" for s in gate_statuses)
@@ -1205,6 +1424,17 @@ def _check_stage6_hosted_web(
         "origins": origins_report,
         "gate": gate_report,
     }
+    if sig_keyring is not None:
+        out["catalog_sig_verification_enabled"] = True
+        out["catalog_sig_trusted_key_ids"] = list(sig_keyring.verifying_keys.keys())
+        if sig_keyring.revoked_keys:
+            out["catalog_sig_revoked_key_ids"] = list(sig_keyring.revoked_keys.keys())
+        out["cross_origin_sig_raw_sha256_parity"] = cross_origin_sig_raw_sha256_parity
+        out["catalog_sig"] = primary_rep["catalog_sig"]
+        if validated_min_seq is not None:
+            out["min_catalog_seq"] = validated_min_seq
+        if cross_origin_sig_issue:
+            out["cross_origin_sig_issue"] = cross_origin_sig_issue
     if fallback_load_error:
         out["fallback_load_error"] = fallback_load_error
     if cross_origin_issue:
@@ -1834,11 +2064,14 @@ def inspect_release_live(
     repo_root: Path | None = None,
     fetch_fn: FetchFn | None = None,
     skip_fallback_parity: bool = False,
+    catalog_pubkey: Any = None,
+    min_catalog_seq: int | None = None,
 ) -> dict[str, Any]:
     clean_ver = version.removeprefix("v").strip()
     if not VERSION_RE.fullmatch(clean_ver):
         raise ValueError(f"Invalid SemVer version {version!r}")
     validate_repo_slug(repo)
+    sig_keyring, validated_min_seq = _validate_stage6_sig_options(catalog_pubkey, min_catalog_seq)
 
     do_fetch = fetch_fn or fetch_https_get
 
@@ -1865,6 +2098,8 @@ def inspect_release_live(
         repo_root,
         do_fetch,
         skip_fallback_parity=skip_fallback_parity,
+        catalog_pubkey=sig_keyring,
+        min_catalog_seq=validated_min_seq,
     )
 
     stages = {
@@ -1960,6 +2195,24 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Skip Stage 6 local catalog.fallback.json parity comparison (for historical version queries).",
     )
+    parser.add_argument(
+        "--catalog-pubkey",
+        action="append",
+        default=None,
+        help=(
+            "Opt-in Ed25519 public key or keyring (repeatable; inline ed25519-pub:/hex/base64/PEM/JSON or file path, "
+            "explicit CLI flag only) to enforce Stage 6 /catalog.json.sig verification & cross-origin .sig parity."
+        ),
+    )
+    parser.add_argument(
+        "--min-catalog-seq",
+        type=int,
+        default=None,
+        help=(
+            "Opt-in minimum monotonic catalog_seq floor for Stage 6 signed catalog verification "
+            "(requires --catalog-pubkey; explicit CLI flag only)."
+        ),
+    )
     parser.add_argument("--repo", default=DEFAULT_REPO, help=f"GitHub owner/repo (default: {DEFAULT_REPO}).")
     parser.add_argument(
         "--root",
@@ -1977,6 +2230,10 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--include-ignored requires --check-registry-candidates.")
     if args.fail_on_candidates and not args.check_registry_candidates:
         parser.error("--fail-on-candidates requires --check-registry-candidates.")
+    if args.min_catalog_seq is not None and not args.catalog_pubkey:
+        parser.error("--min-catalog-seq requires --catalog-pubkey.")
+    if args.catalog_pubkey and not args.version:
+        parser.error("--catalog-pubkey requires --version.")
 
     try:
         # Validate all CLI option values BEFORE executing any network request
@@ -1988,6 +2245,9 @@ def main(argv: list[str] | None = None) -> int:
             raise ValueError(f"Invalid SemVer version {args.version!r}")
         if args.check_registry_candidates and (not isinstance(args.owner, str) or not OWNER_RE.fullmatch(args.owner)):
             raise ValueError(f"Invalid GitHub owner {args.owner!r}")
+        sig_keyring, validated_min_seq = _validate_stage6_sig_options(
+            args.catalog_pubkey, args.min_catalog_seq
+        )
 
         inbox_report: dict[str, Any] | None = None
         inbox_exit = 0
@@ -2020,6 +2280,8 @@ def main(argv: list[str] | None = None) -> int:
                 repo=args.repo,
                 repo_root=args.root,
                 skip_fallback_parity=args.skip_fallback_parity,
+                catalog_pubkey=sig_keyring,
+                min_catalog_seq=validated_min_seq,
             )
             if inbox_report is not None:
                 report["inbox"] = inbox_report

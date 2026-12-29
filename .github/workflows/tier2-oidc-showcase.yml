@@ -184,6 +184,16 @@ jobs:
               os.environ["TOOLCHAIN_SHA256"],
               toolchain_sha,
           )
+          tc_binding = receipt.get("toolchain_binding")
+          assert isinstance(tc_binding, dict), tc_binding
+          rv = tc_binding.get("runtime_versions")
+          assert isinstance(rv, dict), tc_binding
+          assert isinstance(rv.get("lean"), str) and "4.36.0" in rv["lean"], rv
+          assert isinstance(rv.get("lake"), str) and "lake" in rv["lake"].lower(), rv
+          assert isinstance(rv.get("leanexport_meta"), dict) and len(rv["leanexport_meta"]) > 0, rv
+          assert isinstance(rv.get("leanchecker"), dict), rv
+          assert rv["leanchecker"].get("mode") == "lake-env-leanchecker-export", rv
+          assert rv["leanchecker"].get("lean_version") == rv["lean"], rv
           recomputed_bound_digest = hashlib.sha256(
               json.dumps(
                   {

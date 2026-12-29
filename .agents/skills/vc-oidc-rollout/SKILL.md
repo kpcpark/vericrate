@@ -271,14 +271,18 @@ build provenance workflow (`.github/workflows/vericrate-tier2-oidc.yml`).
 
 1. After explicit approval, push, PR merge, and completion of the default-branch workflow run:
    - Verify the run status is `success` and `gh attestation verify` passed with `--predicate-type https://slsa.dev/provenance/v1 --deny-self-hosted-runners`.
-2. Only then update `registry/<slug>.json` in `kpcpark/vericrate` using exact `VerifiedItem` v1 schema paths:
+2. Only then absorb the verified Tier 2 CI receipt into `registry/<slug>.json` in `kpcpark/vericrate` via `vericrate init <repo-dir-or-github-url> --kind registry --slug <slug> --receipt <tier2-receipt.json> --attestation-url <attestation-url> --signer-workflow <owner>/<repo>/.github/workflows/<workflow>.yml --output registry/<slug>.json` (pass `--force` when overwriting an existing record, or update the existing record in place and seal canonically via `vericrate registry seal registry/<slug>.json`), populating exact `VerifiedItem` v1 schema paths including the v0.3.4 OIDC anchor 4-tuple:
    - `repository.commit_sha` (merged 40-hex commit SHA)
    - `verification.tier_reached: 2`
    - `verification.checks.kernel_check: "pass"`
    - `verification.checks.oidc_attested: true`
-   - `verification.verified_at` (ISO-8601 UTC timestamp of the verified CI run)
-   - `verification.engine_version` (exact engine version from the CI receipt)
-   Then refresh `packages/mcp/catalog.fallback.json` and run [`vc-verify-all`](../vc-verify-all/SKILL.md).
+   - `verification.verified_at` (ISO-8601 UTC timestamp of the verified CI run; note that `vericrate init --receipt` stamps local `now_iso`, so sync from the verified CI receipt and re-seal via `vericrate registry seal registry/<slug>.json` when exact CI run metadata is required)
+   - `verification.engine_version` (exact engine version from the CI receipt; note that `vericrate init --receipt` stamps local `ENGINE_VERSION`, so sync from the verified CI receipt before `vericrate registry seal registry/<slug>.json` when exact CI run metadata is required)
+   - `verification.toolchain_sha256` (64-hex canonical toolchain hash from CI receipt)
+   - `verification.bound_receipt_digest_sha256` (64-hex toolchain-bound receipt digest from CI receipt)
+   - `verification.signer_workflow` (`<owner>/<repo>/.github/workflows/<workflow>.yml`)
+   - `verification.attestation_url` (`https://github.com/<owner>/<repo>/attestations/<id>`)
+3. Atomically refresh both bundled offline fallback catalogs (`packages/mcp/catalog.fallback.json` and `plugins/vericrate/scripts/catalog.fallback.json`) with `vericrate build-catalog --root . --out tmp/ci-catalog --sync-fallbacks`, then run [`vc-verify-all`](../vc-verify-all/SKILL.md).
 
 ---
 

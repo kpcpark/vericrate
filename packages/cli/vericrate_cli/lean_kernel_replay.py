@@ -52,6 +52,7 @@ class ReplayOutcome:
     findings: tuple[dict[str, Any], ...]
     exported_axioms: tuple[str, ...] = ()
     export_disallowed_axioms: tuple[str, ...] = ()
+    export_meta: dict[str, Any] | None = None
 
 
 def resolve_fresh_policy(
@@ -140,6 +141,7 @@ def run_lean4checker_replay(
     fresh_policy_error = False
     exported_axioms_set: set[str] = set()
     export_disallowed_set: set[str] = set()
+    export_meta_captured: dict[str, Any] = {}
 
     if norm_policy not in VALID_LEAN4CHECKER_FRESH_POLICIES:
         fresh_policy_error = True
@@ -252,6 +254,7 @@ def run_lean4checker_replay(
                 timeout_sec=timeout_sec,
                 exported_axioms_out=exported_axioms_set,
                 disallowed_axioms_out=export_disallowed_set,
+                export_meta_out=export_meta_captured,
             )
             if export_status in ("passed", "failed"):
                 commands.extend(export_cmds)
@@ -264,6 +267,7 @@ def run_lean4checker_replay(
             else:
                 exported_axioms_set.clear()
                 export_disallowed_set.clear()
+                export_meta_captured.clear()
 
         # Step C (Priority 3b-4): Legacy Lean 4.28-4.34 `.olean` `leanchecker` & bare `lean4checker`
         if not handled:
@@ -403,4 +407,5 @@ def run_lean4checker_replay(
         findings=tuple(findings),
         exported_axioms=tuple(sorted(exported_axioms_set)),
         export_disallowed_axioms=tuple(sorted(export_disallowed_set)),
+        export_meta=dict(export_meta_captured) if export_meta_captured else None,
     )

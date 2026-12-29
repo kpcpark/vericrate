@@ -764,6 +764,88 @@ class TestActionRunner(unittest.TestCase):
                 self.assertTrue(blk.startswith("input\n"), blk)
                 self.assertNotIn("options:", blk)
 
+    def test_lean_kernel_step_summary_renders_and_escapes_runtime_versions(self) -> None:
+        base_res = {
+            "ok": True,
+            "tier_reached": 2,
+            "toolchain_sha256": "b" * 64,
+            "toolchain_binding": {
+                "schema_version": "1.0",
+                "toolchain": "leanprover/lean4:v4.36.0",
+                "toolchain_sha256": "b" * 64,
+                "files": {},
+                "runtime_versions": {
+                    "lean": "Lean (version 4.36.0, x86_64-unknown-linux-gnu)",
+                    "lake": "Lake version 5.0.0 (Lean version 4.36.0)",
+                    "leanexport_meta": {"format": {"version": "3.2.0"}},
+                    "leanchecker": {
+                        "mode": "lake-env-leanchecker-export",
+                        "lean_version": "Lean (version 4.36.0, x86_64-unknown-linux-gnu)",
+                    },
+                },
+            },
+            "checks": {
+                "static_preflight": "pass",
+                "lake_build": "pass",
+                "kernel_check": "pass",
+                "axiom_audit": "pass",
+                "comparator_check": "not_applicable",
+                "oidc_attested": False,
+            },
+            "axioms_by_theorem": {"Demo.thm": ["propext"]},
+            "metrics": {"theorems_audited": 1, "lean4checker_mode": "lake-env-leanchecker-export"},
+            "attestation": {
+                "oidc_available": False,
+                "oidc_attested": False,
+                "receipt_digest_sha256": "a" * 64,
+                "toolchain_sha256": "b" * 64,
+                "bound_receipt_digest_sha256": "c" * 64,
+            },
+            "findings": [],
+        }
+        md = render_step_summary("lean-kernel", "examples/lean-tier2-showcase", base_res, 0)
+        self.assertIn("| **Runtime Versions** |", md)
+        self.assertIn("lean=`Lean (version 4.36.0, x86_64-unknown-linux-gnu)`", md)
+        self.assertIn("lake=`Lake version 5.0.0 (Lean version 4.36.0)`", md)
+        self.assertIn("leanchecker=`lake-env-leanchecker-export`", md)
+        self.assertIn("leanexport_format=`3.2.0`", md)
+
+        # Adversarial markdown injection (pipes, backticks, newlines, VT/FF/NEL, U+2028/U+2029, bidi, hidden-only) stays safely on one row
+        evil_res = json.loads(json.dumps(base_res))
+        evil_res["toolchain_binding"]["runtime_versions"] = {
+            "lean": "Lean `4.36` | <img src=x>\n## Forged\u2028Line2\u2029Line3\x0bVT\x0cFF\x85NEL\u202e",
+            "lake": " \u200b \u202e ",
+            "leanchecker": {"mode": "mode|pipe`bt"},
+            "leanexport_meta": {"custom": "meta|val"},
+        }
+        evil_md = render_step_summary("lean-kernel", "examples/lean-tier2-showcase", evil_res, 0)
+        table_md, details_md = evil_md.split("<details>", 1)
+        rv_lines = [line for line in table_md.splitlines() if line.startswith("| **Runtime Versions** |")]
+        self.assertEqual(len(rv_lines), 1)
+        self.assertNotIn("\u202e", evil_md)
+        self.assertNotIn("\u2028", evil_md)
+        self.assertNotIn("\u2029", evil_md)
+        self.assertNotIn("\x0b", evil_md)
+        self.assertNotIn("\x0c", evil_md)
+        self.assertNotIn("\x85", evil_md)
+        self.assertIn("\\u2028", details_md)
+        self.assertIn("\\u2029", details_md)
+        self.assertIn("\\u202e", details_md)
+        json_block = details_md.split("json\n", 1)[1].rsplit("\n```", 1)[0]
+        parsed_details = json.loads(json_block)
+        self.assertEqual(parsed_details["toolchain_binding"]["runtime_versions"]["lean"], evil_res["toolchain_binding"]["runtime_versions"]["lean"])
+        self.assertNotIn("## Forged", table_md.replace(rv_lines[0], ""))
+        self.assertNotIn("Line2", table_md.replace(rv_lines[0], ""))
+        self.assertNotIn("lake=", rv_lines[0])
+        self.assertIn("\\|", rv_lines[0])
+        self.assertIn("``Lean `4.36` \\| <img src=x> ## Forged Line2 Line3 VT FF NEL``", rv_lines[0])
+
+        # Legacy receipt without runtime_versions omits the row cleanly
+        legacy_res = json.loads(json.dumps(base_res))
+        del legacy_res["toolchain_binding"]["runtime_versions"]
+        legacy_md = render_step_summary("lean-kernel", "examples/lean-tier2-showcase", legacy_res, 0)
+        self.assertNotIn("| **Runtime Versions** |", legacy_md)
+
 
 if __name__ == "__main__":
     unittest.main()

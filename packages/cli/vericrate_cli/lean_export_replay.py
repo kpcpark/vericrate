@@ -14,6 +14,7 @@ Mitigates:
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import re
@@ -349,6 +350,7 @@ def validate_ndjson_export(
     allowed_axioms: frozenset[str] = ALLOWED_STANDARD_AXIOMS,
     exported_axioms_out: set[str] | None = None,
     disallowed_axioms_out: set[str] | None = None,
+    export_meta_out: dict[str, Any] | None = None,
 ) -> tuple[bool, str | None, int]:
     """Stream-validate Lean 4 NDJSON export integrity, axiom allowlist, safety, and theorem coverage.
 
@@ -369,6 +371,7 @@ def validate_ndjson_export(
         tuple(ax.split(".")) for ax in allowed_axioms
     )
     has_meta = False
+    captured_meta: dict[str, Any] | None = None
     decl_count = 0
     name_map: dict[int, str] = {0: ""}
     name_parts: dict[int, tuple[str | int, ...]] = {0: ()}
@@ -411,6 +414,7 @@ def validate_ndjson_export(
                     ):
                         return False, "leanexport NDJSON line 1 must contain strictly a single `meta` object header (fail-closed)", 0
                     has_meta = True
+                    captured_meta = header["meta"]
                     continue
 
                 if not stripped:
@@ -594,6 +598,9 @@ def validate_ndjson_export(
                 f"leanexport NDJSON output missing audited theorem(s): {preview} (fail-closed)",
                 decl_count,
             )
+    if export_meta_out is not None and captured_meta is not None:
+        export_meta_out.clear()
+        export_meta_out.update(copy.deepcopy(captured_meta))
     return True, None, decl_count
 
 
@@ -639,6 +646,7 @@ def run_export_replay(
     allowed_axioms: frozenset[str] = ALLOWED_STANDARD_AXIOMS,
     exported_axioms_out: set[str] | None = None,
     disallowed_axioms_out: set[str] | None = None,
+    export_meta_out: dict[str, Any] | None = None,
 ) -> tuple[str, list[dict[str, Any]], list[dict[str, Any]]]:
     """Run Lean 4.35+ `lake env leanexport` + `lake env leanchecker --from-export` replay.
 
@@ -679,6 +687,7 @@ def run_export_replay(
 
     commands: list[dict[str, Any]] = []
     findings: list[dict[str, Any]] = []
+    meta_captured = False
 
     try:
         with tempfile.TemporaryDirectory(prefix="vericrate-leanexport-") as tmp_dir:
@@ -750,12 +759,14 @@ def run_export_replay(
 
                     batch_exported: set[str] = set()
                     batch_disallowed: set[str] = set()
+                    batch_meta: dict[str, Any] = {}
                     valid_export, validation_err, _ = validate_ndjson_export(
                         export_path,
                         expected_theorems=batch_theorems,
                         allowed_axioms=allowed_axioms,
                         exported_axioms_out=batch_exported,
                         disallowed_axioms_out=batch_disallowed,
+                        export_meta_out=batch_meta,
                     )
                     if not valid_export:
                         if exported_axioms_out is not None:
@@ -788,6 +799,10 @@ def run_export_replay(
                         exported_axioms_out.update(batch_exported)
                     if disallowed_axioms_out is not None:
                         disallowed_axioms_out.update(batch_disallowed)
+                    if export_meta_out is not None and not meta_captured:
+                        export_meta_out.clear()
+                        export_meta_out.update(batch_meta)
+                        meta_captured = True
                     commands.append(record_command("lean4checker", check_res))
 
                     if check_res.not_found or check_res.timed_out or check_res.returncode != 0:

@@ -73,6 +73,7 @@ from .lean_toolchain_binding import (
     TOOLCHAIN_BINDING_FILES,
     _hash_normalized_text_file,
     compute_toolchain_binding,
+    probe_lean_runtime_versions,
     snapshot_toolchain_inputs,
     verify_and_reseal_post_build_toolchain_binding,
 )
@@ -1972,4 +1973,12 @@ def check_lean_kernel(
         and not has_error
     )
     checks["kernel_check"] = "pass" if kernel_verified else "fail"
+    toolchain_binding = dict(toolchain_binding)
+    toolchain_binding["runtime_versions"] = probe_lean_runtime_versions(
+        repo_dir,
+        exec_cmd=exec_cmd,
+        timeout_sec=timeout_sec,
+        lean4checker_mode=lean4checker_mode,
+        export_meta=replay.export_meta,
+    )
     return _finalize(kernel_verified)

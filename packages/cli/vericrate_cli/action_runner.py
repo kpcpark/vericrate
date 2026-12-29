@@ -47,7 +47,18 @@ def _parse_bool(raw: str | None, default: bool) -> bool:
 
 
 def _strip_md_controls(val: Any) -> str:
-    text = str(val).replace("\r\n", " ").replace("\r", " ").replace("\n", " ").replace("\t", " ")
+    text = (
+        str(val)
+        .replace("\r\n", " ")
+        .replace("\r", " ")
+        .replace("\n", " ")
+        .replace("\t", " ")
+        .replace("\x0b", " ")
+        .replace("\x0c", " ")
+        .replace("\x85", " ")
+        .replace("\u2028", " ")
+        .replace("\u2029", " ")
+    )
     out: list[str] = []
     for ch in text:
         cp = ord(ch)
@@ -92,13 +103,18 @@ def _escape_md_code(val: Any) -> str:
 
 
 def _escape_json_controls(pretty_json: str) -> str:
-    """Escape non-whitespace Unicode control, Bidi, and Variation Selector chars as JSON \\uXXXX escapes."""
+    """Escape non-whitespace Unicode control, line/paragraph separator, Bidi, and Variation Selector chars as JSON \\uXXXX escapes."""
     out: list[str] = []
     for ch in pretty_json:
         cp = ord(ch)
         if ch in ("\n", "\r", "\t"):
             out.append(ch)
-        elif unicodedata.category(ch)[0] == "C" or (0xFE00 <= cp <= 0xFE0F) or (0xE0100 <= cp <= 0xE01EF):
+        elif (
+            unicodedata.category(ch)[0] == "C"
+            or unicodedata.category(ch) in ("Zl", "Zp")
+            or (0xFE00 <= cp <= 0xFE0F)
+            or (0xE0100 <= cp <= 0xE01EF)
+        ):
             if cp <= 0xFFFF:
                 out.append(f"\\u{cp:04x}")
             else:
@@ -387,6 +403,35 @@ def render_step_summary(
             lines.append(
                 f"| **Toolchain-Bound Receipt SHA-256** | {_escape_md_code(att['bound_receipt_digest_sha256'])} |"
             )
+        tc_binding = result.get("toolchain_binding")
+        rv = tc_binding.get("runtime_versions") if isinstance(tc_binding, dict) else None
+        if isinstance(rv, dict) and rv:
+            rv_parts: list[str] = []
+            for label, raw_val in (("lean", rv.get("lean")), ("lake", rv.get("lake"))):
+                if isinstance(raw_val, str):
+                    clean = _strip_md_controls(raw_val).strip()
+                    if clean:
+                        rv_parts.append(f"{label}={_escape_md_code(clean)}")
+            lchk = rv.get("leanchecker")
+            if isinstance(lchk, dict) and isinstance(lchk.get("mode"), str):
+                clean_mode = _strip_md_controls(lchk["mode"]).strip()
+                if clean_mode:
+                    rv_parts.append(f"leanchecker={_escape_md_code(clean_mode)}")
+            exp_meta = rv.get("leanexport_meta")
+            if isinstance(exp_meta, dict) and exp_meta:
+                fmt = exp_meta.get("format")
+                fmt_ver = fmt.get("version") if isinstance(fmt, dict) else None
+                clean_fmt = _strip_md_controls(fmt_ver).strip() if isinstance(fmt_ver, str) else ""
+                if clean_fmt:
+                    rv_parts.append(f"leanexport_format={_escape_md_code(clean_fmt)}")
+                else:
+                    clean_meta = _strip_md_controls(
+                        json.dumps(exp_meta, sort_keys=True, separators=(",", ":"), default=str)[:120]
+                    ).strip()
+                    if clean_meta:
+                        rv_parts.append(f"leanexport_meta={_escape_md_code(clean_meta)}")
+            if rv_parts:
+                lines.append(f"| **Runtime Versions** | {', '.join(rv_parts)} |")
         if receipt_path:
             lines.append(f"| **Receipt Artifact Path** | {_escape_md_code(receipt_path)} |")
         if receipt_file_sha256:

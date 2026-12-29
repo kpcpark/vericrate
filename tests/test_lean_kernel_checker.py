@@ -3509,6 +3509,488 @@ class TestLeanKernelChecker(unittest.TestCase):
             self.assertEqual(res_sym["checks"]["kernel_check"], "fail")
             self.assertIn("symlink_escape", {f["code"] for f in res_sym["findings"]})
 
+    def test_runtime_versions_recording_non_retroactive_hashes_and_post_build_gating(self) -> None:
+        import copy
+
+        from vericrate_cli.lean_export_replay import validate_ndjson_export
+        from vericrate_cli.lean_toolchain_binding import compute_toolchain_binding
+        from vericrate_cli.registry_ingest import load_and_validate_tier2_receipt
+
+        ndjson_v1 = (
+            '{"meta":{"format":{"version":"3.2.0"}}}\n'
+            '{"in":1,"str":{"pre":0,"str":"Demo"}}\n'
+            '{"in":2,"str":{"pre":1,"str":"main_thm"}}\n'
+            '{"in":3,"str":{"pre":0,"str":"propext"}}\n'
+            '{"ie":0,"const":{"name":2,"us":[]}}\n'
+            '{"axiom":{"name":3,"levelParams":[],"type":0,"isUnsafe":false}}\n'
+            '{"thm":{"name":2,"levelParams":[],"type":0,"value":0,"all":[2]}}\n'
+        )
+        ndjson_v2 = ndjson_v1.replace('"3.2.0"', '"3.3.0"')
+
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            repo = _create_lean_project(t)
+
+            # 0. validate_ndjson_export 3-tuple backward compat + export_meta_out clean failure semantics
+            ok_ndjson = t / "good.ndjson"
+            ok_ndjson.write_text(ndjson_v1, encoding="utf-8")
+            bad_ndjson = t / "bad.ndjson"
+            bad_ndjson.write_text(
+                '{"meta":{"format":{"version":"3.2.0"}}}\n'
+                '{"in":1,"str":{"pre":0,"str":"sorryAx"}}\n'
+                '{"axiom":{"name":1,"levelParams":[],"type":0,"isUnsafe":false}}\n',
+                encoding="utf-8",
+            )
+            ok3, err3, cnt3 = validate_ndjson_export(ok_ndjson, expected_theorems=["Demo.main_thm"])
+            self.assertTrue(ok3, err3)
+            self.assertEqual(cnt3, 2)
+            captured_meta: dict = {}
+            ok3m, err3m, cnt3m = validate_ndjson_export(
+                ok_ndjson, expected_theorems=["Demo.main_thm"], export_meta_out=captured_meta
+            )
+            self.assertTrue(ok3m, err3m)
+            self.assertEqual(cnt3m, 2)
+            self.assertEqual(captured_meta, {"format": {"version": "3.2.0"}})
+
+            untouched_meta: dict = {}
+            ok_bad, _, _ = validate_ndjson_export(
+                bad_ndjson, expected_theorems=["Demo.main_thm"], export_meta_out=untouched_meta
+            )
+            self.assertFalse(ok_bad)
+            self.assertEqual(untouched_meta, {})
+
+            # 1. Success run captures lean/lake/leanexport_meta/leanchecker without changing commands or digests
+            probe_timeouts: list[tuple[list[str], int]] = []
+
+            def make_runner(lean_out: str, lake_out: str, export_payload: str, *, probe_fail: bool = False):
+                def _runner(cmd: list[str], cwd: Path, timeout_sec: int) -> CommandResult:
+                    if cmd in (["lean", "--version"], ["lake", "--version"]):
+                        probe_timeouts.append((list(cmd), timeout_sec))
+                        if probe_fail:
+                            return CommandResult(cmd, 127, "", "not found", not_found=True)
+                        return CommandResult(cmd, 0, lean_out if cmd[0] == "lean" else lake_out, "")
+                    if any(a == "--version" for a in cmd):
+                        raise AssertionError(f"Must not invoke fragile --version subprocess: {cmd}")
+                    if cmd[:2] == ["lake", "build"]:
+                        return CommandResult(cmd, 0, "ok", "")
+                    if cmd[:3] in (["lake", "exe", "lean4checker"], ["lake", "env", "lean4checker"]):
+                        return CommandResult(cmd, 127, "", "unknown executable lean4checker", not_found=True)
+                    if cmd[:3] == ["lake", "env", "leanexport"]:
+                        return CommandResult(cmd, 0, export_payload, "")
+                    if cmd[:4] == ["lake", "env", "leanchecker", "--from-export"]:
+                        return CommandResult(cmd, 0, "checked", "")
+                    if cmd[:3] == ["lake", "env", "lean"]:
+                        return CommandResult(cmd, 0, "'Demo.main_thm' depends on axioms: [propext]\n", "")
+                    return CommandResult(cmd, 127, "", "not found", not_found=True)
+
+                return _runner
+
+            r1 = check_lean_kernel(
+                repo,
+                runner=make_runner(
+                    "\x1b[32mLean (version 4.36.0, x86_64-unknown-linux-gnu, commit abc123, Release)\x1b[0m\nextra line\n",
+                    "Lake version 5.0.0-src+abc (Lean version 4.36.0)\nsecond line\n",
+                    ndjson_v1,
+                ),
+                timeout_sec=600,
+                commit_sha="a" * 40,
+                oidc_env={},
+            )
+            self.assertTrue(r1["ok"], r1)
+            rv1 = r1["toolchain_binding"]["runtime_versions"]
+            self.assertEqual(
+                rv1["lean"],
+                "Lean (version 4.36.0, x86_64-unknown-linux-gnu, commit abc123, Release)",
+            )
+            self.assertEqual(rv1["lake"], "Lake version 5.0.0-src+abc (Lean version 4.36.0)")
+            self.assertEqual(rv1["leanexport_meta"], {"format": {"version": "3.2.0"}})
+            self.assertEqual(
+                rv1["leanchecker"],
+                {"mode": "lake-env-leanchecker-export", "lean_version": rv1["lean"]},
+            )
+            # Bounded probe timeout min(600, 15) == 15, and never recorded in receipt["commands"]
+            self.assertEqual(probe_timeouts, [(["lean", "--version"], 15), (["lake", "--version"], 15)])
+            self.assertFalse(any(c["cmd"] in (["lean", "--version"], ["lake", "--version"]) for c in r1["commands"]))
+
+            # Smaller timeout_sec=7 bounds probe timeout to 7; different runtime strings keep hashes identical!
+            probe_timeouts.clear()
+            r2 = check_lean_kernel(
+                repo,
+                runner=make_runner(
+                    "Lean (version 4.36.0, aarch64-apple-darwin, commit def456, Release)\n",
+                    "Lake version 5.0.0-src+def (Lean version 4.36.0)\n",
+                    ndjson_v2,
+                ),
+                timeout_sec=7,
+                commit_sha="a" * 40,
+                oidc_env={},
+            )
+            self.assertTrue(r2["ok"], r2)
+            self.assertEqual(probe_timeouts, [(["lean", "--version"], 7), (["lake", "--version"], 7)])
+            base_binding, _ = compute_toolchain_binding(repo, r1["toolchain"])
+            self.assertEqual(r1["toolchain_sha256"], base_binding["toolchain_sha256"])
+            self.assertEqual(r1["toolchain_sha256"], r2["toolchain_sha256"])
+            self.assertEqual(
+                r1["attestation"]["receipt_digest_sha256"],
+                r2["attestation"]["receipt_digest_sha256"],
+            )
+            self.assertEqual(
+                r1["attestation"]["bound_receipt_digest_sha256"],
+                r2["attestation"]["bound_receipt_digest_sha256"],
+            )
+            # Full receipt file SHA-256 differs (OIDC artifact binds runtime_versions)
+            sha1 = hashlib.sha256(json.dumps(r1, sort_keys=True).encode("utf-8")).hexdigest()
+            sha2 = hashlib.sha256(json.dumps(r2, sort_keys=True).encode("utf-8")).hexdigest()
+            self.assertNotEqual(sha1, sha2)
+
+            # Best-effort probe failure still passes cleanly with lean=None, lake=None
+            r_probe_fail = check_lean_kernel(
+                repo,
+                runner=make_runner("", "", ndjson_v1, probe_fail=True),
+                commit_sha="a" * 40,
+                oidc_env={},
+            )
+            self.assertTrue(r_probe_fail["ok"], r_probe_fail)
+            self.assertIsNone(r_probe_fail["toolchain_binding"]["runtime_versions"]["lean"])
+            self.assertIsNone(r_probe_fail["toolchain_binding"]["runtime_versions"]["lake"])
+            self.assertEqual(
+                r_probe_fail["toolchain_binding"]["runtime_versions"]["leanchecker"],
+                {"mode": "lake-env-leanchecker-export", "lean_version": None},
+            )
+
+            # 2. Build failure & post-build tamper NEVER invoke lean/lake --version probes
+            def fail_build_runner(cmd: list[str], cwd: Path, timeout_sec: int) -> CommandResult:
+                if cmd[:2] == ["lake", "build"]:
+                    return CommandResult(cmd, 1, "", "build error")
+                raise AssertionError(f"Probe or replay must not run after lake build failure: {cmd}")
+
+            r_fail = check_lean_kernel(repo, runner=fail_build_runner, commit_sha="a" * 40, oidc_env={})
+            self.assertFalse(r_fail["ok"])
+            self.assertNotIn("runtime_versions", r_fail["toolchain_binding"])
+
+            def tamper_runner(cmd: list[str], cwd: Path, timeout_sec: int) -> CommandResult:
+                if cmd[:2] == ["lake", "build"]:
+                    (cwd / "lean-toolchain").write_text("leanprover/lean4:v4.99.0\n", encoding="utf-8")
+                    return CommandResult(cmd, 0, "ok", "")
+                raise AssertionError(f"Probe must not run after post-build toolchain tamper: {cmd}")
+
+            r_tamper = check_lean_kernel(repo, runner=tamper_runner, commit_sha="a" * 40, oidc_env={})
+            self.assertFalse(r_tamper["ok"])
+            self.assertNotIn("runtime_versions", r_tamper["toolchain_binding"])
+            # Restore lean-toolchain
+            (repo / "lean-toolchain").write_text("leanprover/lean4:v4.36.0\n", encoding="utf-8")
+
+            # 3. registry_ingest.load_and_validate_tier2_receipt: legacy absent PASS, valid PASS, malformed FAIL
+            valid_path = t / "valid-rv.json"
+            valid_path.write_text(json.dumps(r1), encoding="utf-8")
+            parsed_valid = load_and_validate_tier2_receipt(valid_path, expected_commit_sha="a" * 40)
+            self.assertEqual(parsed_valid["toolchain_sha256"], r1["toolchain_sha256"])
+
+            legacy_doc = copy.deepcopy(r1)
+            del legacy_doc["toolchain_binding"]["runtime_versions"]
+            legacy_path = t / "legacy-no-rv.json"
+            legacy_path.write_text(json.dumps(legacy_doc), encoding="utf-8")
+            parsed_legacy = load_and_validate_tier2_receipt(legacy_path, expected_commit_sha="a" * 40)
+            self.assertEqual(parsed_legacy["toolchain_sha256"], r1["toolchain_sha256"])
+
+            bad_rvs: list[tuple[str, object]] = [
+                ("null", None),
+                ("list", ["4.36.0"]),
+                ("str", "4.36.0"),
+                ("too_many_keys", {f"k{i}": "v" for i in range(17)}),
+                ("overlong_key", {"k" * 65: "v"}),
+                ("empty_key", {"": "v"}),
+                ("ctrl_key", {"lean\nbad": "v"}),
+                ("overlong_lean", {"lean": "x" * 257}),
+                ("empty_lean", {"lean": ""}),
+                ("blank_lake", {"lake": "   "}),
+                ("ctrl_lean", {"lean": "Lean 4.36.0\nInjected"}),
+                ("u2028_lean", {"lean": "Lean 4.36.0\u2028Injected"}),
+                ("u2029_lake", {"lake": "Lake 5.0\u2029Injected"}),
+                ("bidi_lake", {"lake": "Lake \u202e5.0"}),
+                ("non_str_lean", {"lean": 436}),
+                ("non_dict_leanchecker", {"leanchecker": "lake-env-leanchecker-export"}),
+                ("empty_leanchecker_dict", {"leanchecker": {}}),
+                ("missing_leanchecker_mode", {"leanchecker": {"lean_version": "4.36.0"}}),
+                ("nested_leanchecker", {"leanchecker": {"mode": "ok", "nested": {"x": 1}}}),
+                ("empty_leanchecker_mode", {"leanchecker": {"mode": "   "}}),
+                (
+                    "blank_leanchecker_lean_version",
+                    {"leanchecker": {"mode": "lake-env-leanchecker-export", "lean_version": "   "}},
+                ),
+                (
+                    "empty_leanchecker_extra",
+                    {"leanchecker": {"mode": "lake-env-leanchecker-export", "extra": ""}},
+                ),
+                ("non_dict_export_meta", {"leanexport_meta": ["3.2.0"]}),
+                ("deep_export_meta", {"leanexport_meta": {"a": {"b": {"c": {"d": 1}}}}}),
+                ("wide_export_meta", {"leanexport_meta": {f"k{i}": "v" for i in range(17)}}),
+                (
+                    "node_flood_export_meta",
+                    {"leanexport_meta": {f"g{i}": [1, 2, 3, 4, 5, 6, 7, 8] for i in range(9)}},
+                ),
+                (
+                    "exact_65_node_overflow",
+                    {
+                        "lean": "4.36.0",
+                        "lake": "5.0.0",
+                        "leanchecker": {"mode": "lake-env-leanchecker-export", "lean_version": "4.36.0"},
+                        "leanexport_meta": {
+                            "a": list(range(15)),
+                            "b": list(range(15)),
+                            "c": list(range(15)),
+                            "d": list(range(10)),
+                        },
+                    },
+                ),
+            ]
+            for label, bad_rv in bad_rvs:
+                with self.subTest(bad_runtime_versions=label):
+                    bad_doc = copy.deepcopy(r1)
+                    bad_doc["toolchain_binding"]["runtime_versions"] = bad_rv
+                    bad_path = t / f"bad-rv-{label}.json"
+                    bad_path.write_text(json.dumps(bad_doc), encoding="utf-8")
+                    with self.assertRaises(ValueError, msg=f"Expected rejection for {label}"):
+                        load_and_validate_tier2_receipt(bad_path, expected_commit_sha="a" * 40)
+
+            # Structurally valid runtime_versions whose leanchecker.mode disagrees with bound metrics.lean4checker_mode -> FAIL
+            tampered_mode_rv = {
+                "lean": "4.36.0",
+                "lake": "5.0.0",
+                "leanchecker": {"mode": "lake-exe-lean4checker", "lean_version": "4.36.0"},
+            }
+            tampered_mode_doc = copy.deepcopy(r1)
+            tampered_mode_doc["toolchain_binding"]["runtime_versions"] = tampered_mode_rv
+            tampered_mode_path = t / "bad-rv-mode-mismatch.json"
+            tampered_mode_path.write_text(json.dumps(tampered_mode_doc), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "lean4checker_mode"):
+                load_and_validate_tier2_receipt(tampered_mode_path, expected_commit_sha="a" * 40)
+
+            # Fail-closed when runtime_versions.leanchecker is present alongside omitted/None/blank/non-string metrics.lean4checker_mode
+            from vericrate_cli.registry_ingest import recompute_tier2_receipt_digests
+
+            for m_label, m_val in (("omitted", ...), ("none", None), ("blank", "   "), ("non_str", 123)):
+                with self.subTest(unbound_metrics_mode=m_label):
+                    ub_doc = copy.deepcopy(r1)
+                    if m_val is ...:
+                        ub_doc["metrics"].pop("lean4checker_mode", None)
+                    else:
+                        ub_doc["metrics"]["lean4checker_mode"] = m_val
+                    ub_d1, ub_d2 = recompute_tier2_receipt_digests(ub_doc)
+                    ub_doc["attestation"]["receipt_digest_sha256"] = ub_d1
+                    ub_doc["attestation"]["bound_receipt_digest_sha256"] = ub_d2
+                    ub_path = t / f"bad-rv-unbound-{m_label}.json"
+                    ub_path.write_text(json.dumps(ub_doc), encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, "lean4checker_mode"):
+                        load_and_validate_tier2_receipt(ub_path, expected_commit_sha="a" * 40)
+
+            # 4. Direct sanitizer/validator parity: oversized/whitespace-key/ANSI/OSC/exception/NaN/Inf/64-bit bounds
+            from vericrate_cli.lean_export_replay import run_export_replay
+            from vericrate_cli.lean_kernel_checker import (
+                _is_missing_lake_executable,
+                _is_unknown_option_error,
+                _record_command,
+            )
+            from vericrate_cli.lean_toolchain_binding import (
+                probe_lean_runtime_versions,
+                validate_runtime_versions,
+            )
+
+            validate_runtime_versions(tampered_mode_rv)
+
+            # Exact 64-node boundary PASS (5 fixed + 59 meta nodes = 64)
+            exact_64_rv = {
+                "lean": "4.36.0",
+                "lake": "5.0.0",
+                "leanchecker": {"mode": "lake-env-leanchecker-export", "lean_version": "4.36.0"},
+                "leanexport_meta": {
+                    "a": list(range(15)),
+                    "b": list(range(15)),
+                    "c": list(range(15)),
+                    "d": list(range(9)),
+                },
+            }
+            validate_runtime_versions(exact_64_rv)
+
+            # Direct Python NaN, Infinity, >64-bit int, and blank leanchecker.* values rejected
+            for bad_py_label, bad_py_rv in (
+                ("py_nan", {"leanexport_meta": {"x": float("nan")}}),
+                ("py_inf", {"leanexport_meta": {"x": float("inf")}}),
+                ("py_bigint", {"leanexport_meta": {"x": 1 << 65}}),
+                ("blank_lc_ver", {"leanchecker": {"mode": "lake-env-leanchecker-export", "lean_version": "  "}}),
+            ):
+                with self.subTest(bad_py_rv=bad_py_label):
+                    with self.assertRaises(ValueError):
+                        validate_runtime_versions(bad_py_rv)
+
+            # probe_lean_runtime_versions self-consistency: tabs/newlines, huge >14000-bit int, large meta + space-at-64 key + CSI/OSC ANSI
+            def ansi_exec(cmd: list[str], cwd: Path, timeout_sec: int) -> CommandResult:
+                if cmd[0] == "lean":
+                    return CommandResult(cmd, 0, "\x1b[?25h\x1b]0;WinTitle\x07\x1b[32mLean\t(version 4.36.0)\x1b[0m\n", "")
+                return CommandResult(cmd, 0, "\x1b[?2004lLake\tversion 5.0.0\n", "")
+
+            oversized_meta = {
+                "a" * 63 + " tail": "val",
+                "ws\tkey": "tok1\ttok2\r\ntok3\u2028tok4\u2029tok5",
+                "vt\x0bkey": "p1\x0bp2\x0cp3\x85p4",
+                "g1": list(range(15)),
+                "g2": list(range(15)),
+                "g3": list(range(15)),
+                "g4": list(range(15)),
+                "nan_val": float("nan"),
+                "huge_int": 1 << 80,
+                "enormous_int": 1 << 20_000,
+            }
+            rv_sanitized = probe_lean_runtime_versions(
+                repo,
+                exec_cmd=ansi_exec,
+                timeout_sec=30,
+                lean4checker_mode="lake-env-leanchecker-export",
+                export_meta=oversized_meta,
+            )
+            self.assertEqual(rv_sanitized["lean"], "Lean (version 4.36.0)")
+            self.assertEqual(rv_sanitized["lake"], "Lake version 5.0.0")
+            self.assertIn("a" * 63, rv_sanitized["leanexport_meta"])
+            self.assertEqual(rv_sanitized["leanexport_meta"]["ws key"], "tok1 tok2 tok3 tok4 tok5")
+            self.assertEqual(rv_sanitized["leanexport_meta"]["vt key"], "p1 p2 p3 p4")
+            self.assertNotIn("nan_val", rv_sanitized["leanexport_meta"])
+            self.assertNotIn("enormous_int", rv_sanitized["leanexport_meta"])
+            # MUST pass own validator without exception
+            validate_runtime_versions(rv_sanitized)
+
+            # Direct huge >14000-bit int AND lowered sys.set_int_max_str_digits(640) degrade cleanly without ValueError
+            rv_enormous = probe_lean_runtime_versions(
+                repo,
+                exec_cmd=ansi_exec,
+                timeout_sec=30,
+                lean4checker_mode="lake-env-leanchecker-export",
+                export_meta={"enormous_int": 1 << 20_000, "ok_key": "ok\tval"},
+            )
+            self.assertEqual(rv_enormous["leanexport_meta"], {"ok_key": "ok val"})
+            validate_runtime_versions(rv_enormous)
+
+            orig_int_limit = sys.get_int_max_str_digits()
+            try:
+                sys.set_int_max_str_digits(640)
+                rv_low_limit = probe_lean_runtime_versions(
+                    repo,
+                    exec_cmd=ansi_exec,
+                    timeout_sec=30,
+                    lean4checker_mode="lake-env-leanchecker-export",
+                    export_meta={"mid_big_int": 1 << 5000, "small_big_int": 1 << 80},
+                )
+            finally:
+                sys.set_int_max_str_digits(orig_int_limit)
+            self.assertEqual(rv_low_limit["leanexport_meta"], {"small_big_int": str(1 << 80)})
+            validate_runtime_versions(rv_low_limit)
+
+            # Unexpected exec_cmd exception degrades gracefully (best-effort None)
+            def boom_exec(cmd: list[str], cwd: Path, timeout_sec: int) -> CommandResult:
+                raise RuntimeError("subprocess spawn failure")
+
+            rv_boom = probe_lean_runtime_versions(
+                repo,
+                exec_cmd=boom_exec,
+                timeout_sec=30,
+                lean4checker_mode="lake-env-leanchecker-export",
+            )
+            self.assertIsNone(rv_boom["lean"])
+            self.assertIsNone(rv_boom["lake"])
+            validate_runtime_versions(rv_boom)
+
+            # 5. Multi-batch (>24 KiB CLI chunking) run_export_replay captures batch-0 meta & replaces stale dict
+            many_theorems = [f"Demo.long_theorem_name_{i:04d}_{'x' * 80}" for i in range(320)]
+            batch_calls = 0
+
+            def multi_batch_runner(cmd: list[str], cwd: Path, timeout_sec: int) -> CommandResult:
+                nonlocal batch_calls
+                if cmd[:3] == ["lake", "env", "leanexport"]:
+                    sep = cmd.index("--")
+                    thms = cmd[sep + 1 :]
+                    ver_tag = f"3.{batch_calls}.0"
+                    batch_calls += 1
+                    lines = [
+                        json.dumps({"meta": {"format": {"version": ver_tag}}}, separators=(",", ":")),
+                        json.dumps({"in": 1, "str": {"pre": 0, "str": "Demo"}}, separators=(",", ":")),
+                        json.dumps({"ie": 0, "sort": 0}, separators=(",", ":")),
+                    ]
+                    for idx, fq in enumerate(thms, start=2):
+                        short = fq.split(".", 1)[1]
+                        lines.append(json.dumps({"in": idx, "str": {"pre": 1, "str": short}}, separators=(",", ":")))
+                        lines.append(
+                            json.dumps(
+                                {"thm": {"name": idx, "levelParams": [], "type": 0, "value": 0, "all": [idx]}},
+                                separators=(",", ":"),
+                            )
+                        )
+                    return CommandResult(cmd, 0, "\n".join(lines) + "\n", "")
+                if cmd[:4] == ["lake", "env", "leanchecker", "--from-export"]:
+                    return CommandResult(cmd, 0, "checked", "")
+                return CommandResult(cmd, 127, "", "not found", not_found=True)
+
+            stale_meta_out: dict = {"stale": "should_be_replaced"}
+            mb_status, _, mb_findings = run_export_replay(
+                repo,
+                exec_cmd=multi_batch_runner,
+                exec_cmd_to_file=None,
+                record_command=_record_command,
+                is_missing_exe=_is_missing_lake_executable,
+                is_unknown_opt=_is_unknown_option_error,
+                export_modules=["Demo"],
+                export_theorems=many_theorems,
+                timeout_sec=30,
+                export_meta_out=stale_meta_out,
+            )
+            self.assertEqual(mb_status, "passed", mb_findings)
+            self.assertGreaterEqual(batch_calls, 2)
+            self.assertEqual(stale_meta_out, {"format": {"version": "3.0.0"}})
+
+            # Empty batch-0 `{"meta": {}}` still clears stale caller dict and locks capture against batch-1
+            empty_b0_calls = 0
+
+            def empty_batch0_runner(cmd: list[str], cwd: Path, timeout_sec: int) -> CommandResult:
+                nonlocal empty_b0_calls
+                if cmd[:3] == ["lake", "env", "leanexport"]:
+                    sep = cmd.index("--")
+                    thms = cmd[sep + 1 :]
+                    meta_obj = {} if empty_b0_calls == 0 else {"format": {"version": "3.9.0"}}
+                    empty_b0_calls += 1
+                    lines = [
+                        json.dumps({"meta": meta_obj}, separators=(",", ":")),
+                        json.dumps({"in": 1, "str": {"pre": 0, "str": "Demo"}}, separators=(",", ":")),
+                        json.dumps({"ie": 0, "sort": 0}, separators=(",", ":")),
+                    ]
+                    for idx, fq in enumerate(thms, start=2):
+                        short = fq.split(".", 1)[1]
+                        lines.append(json.dumps({"in": idx, "str": {"pre": 1, "str": short}}, separators=(",", ":")))
+                        lines.append(
+                            json.dumps(
+                                {"thm": {"name": idx, "levelParams": [], "type": 0, "value": 0, "all": [idx]}},
+                                separators=(",", ":"),
+                            )
+                        )
+                    return CommandResult(cmd, 0, "\n".join(lines) + "\n", "")
+                if cmd[:4] == ["lake", "env", "leanchecker", "--from-export"]:
+                    return CommandResult(cmd, 0, "checked", "")
+                return CommandResult(cmd, 127, "", "not found", not_found=True)
+
+            stale_empty_out: dict = {"stale": "must_be_cleared"}
+            eb_status, _, eb_findings = run_export_replay(
+                repo,
+                exec_cmd=empty_batch0_runner,
+                exec_cmd_to_file=None,
+                record_command=_record_command,
+                is_missing_exe=_is_missing_lake_executable,
+                is_unknown_opt=_is_unknown_option_error,
+                export_modules=["Demo"],
+                export_theorems=many_theorems,
+                timeout_sec=30,
+                export_meta_out=stale_empty_out,
+            )
+            self.assertEqual(eb_status, "passed", eb_findings)
+            self.assertGreaterEqual(empty_b0_calls, 2)
+            self.assertEqual(stale_empty_out, {})
+
 
 if __name__ == "__main__":
     unittest.main()

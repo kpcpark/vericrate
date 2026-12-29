@@ -1597,6 +1597,347 @@ class CheckReleaseLiveSecurityAndOfflineTests(unittest.TestCase):
         self.assertIn("registry-spec-submission", by_other[303]["labels"])
         self.assertEqual(len(by_other[303]["labels"]), crl.MAX_INBOX_LABELS)
 
+    def test_stage6_opt_in_catalog_sig_verification_keyring_min_seq_and_hard_fail_paths(self) -> None:
+        from datetime import datetime, timedelta, timezone
+
+        cli_dir = str(ROOT / "packages" / "cli")
+        if cli_dir not in sys.path:
+            sys.path.insert(0, cli_dir)
+        from vericrate_cli.catalog_signing import (
+            CATALOG_KEYRING_TYPE,
+            compute_key_id,
+            ed25519_generate_keypair,
+            encode_public_key,
+            sign_catalog_bytes,
+        )
+
+        ver = "0.3.5"
+        seed1, pub1 = ed25519_generate_keypair()
+        seed2, pub2 = ed25519_generate_keypair()
+        seed3, pub3 = ed25519_generate_keypair()
+        pub1_str = encode_public_key(pub1)
+        pub2_str = encode_public_key(pub2)
+        pub3_str = encode_public_key(pub3)
+        kid1 = compute_key_id(pub1)
+        kid2 = compute_key_id(pub2)
+        kid3 = compute_key_id(pub3)
+
+        now_utc = datetime.now(timezone.utc)
+        now_iso = now_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
+        future_iso = (now_utc + timedelta(seconds=600)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            fb_dir = ws / "packages" / "mcp"
+            fb_dir.mkdir(parents=True)
+
+            base_cat = {
+                "schema_version": "1.0",
+                "generated_at": now_iso,
+                "engine_version": f"vericrate-cli/{ver}",
+                "base_url": "https://vericrate.dev",
+                "gate_url": "https://gate.vericrate.dev",
+                "catalog_seq": 5,
+                "counts": {
+                    "total": 1,
+                    "registry": 0,
+                    "library": 1,
+                    "formal_spec": 0,
+                    "enterprise_sop": 1,
+                    "technical_verification": 0,
+                },
+                "items": [
+                    {
+                        "id": "demo-pack",
+                        "kind": "pack",
+                        "track": "enterprise-sop",
+                        "payload": {"gated": False, "entrypoint": "SKILL.md"},
+                    }
+                ],
+            }
+            cat_bytes = (json.dumps(base_cat, indent=2) + "\n").encode("utf-8")
+            (fb_dir / "catalog.fallback.json").write_bytes(cat_bytes)
+            sig1_doc = sign_catalog_bytes(cat_bytes, seed1, signed_at=now_iso, catalog_seq=5)
+            sig1_bytes = (json.dumps(sig1_doc, indent=2) + "\n").encode("utf-8")
+            sig2_doc = sign_catalog_bytes(cat_bytes, seed2, signed_at=now_iso, catalog_seq=5)
+            sig2_bytes = (json.dumps(sig2_doc, indent=2) + "\n").encode("utf-8")
+            sig3_doc = sign_catalog_bytes(cat_bytes, seed3, signed_at=now_iso, catalog_seq=5)
+            sig3_bytes = (json.dumps(sig3_doc, indent=2) + "\n").encode("utf-8")
+
+            keyring_file = ws / "catalog.keyring.json"
+            keyring_file.write_text(
+                json.dumps(
+                    {
+                        "schema_version": "1.0",
+                        "keyring_type": CATALOG_KEYRING_TYPE,
+                        "keys": [
+                            {"key_id": kid1, "public_key": pub1_str, "status": "active"},
+                            {"key_id": kid2, "public_key": pub2_str, "status": "next"},
+                            {"key_id": kid3, "public_key": pub3_str, "status": "revoked"},
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            png_bytes = _make_png_bytes(1200, 630)
+            gate_body = json.dumps(
+                {
+                    "ok": True,
+                    "service": "vericrate-gate",
+                    "version": ver,
+                    "catalog_base_url": "https://vericrate.dev",
+                    "kv_bound": True,
+                    "signing_configured": True,
+                    "email_delivery_configured": True,
+                }
+            ).encode("utf-8")
+
+            seen_urls: list[str] = []
+
+            def _make_fetcher(
+                *,
+                dev_cat: bytes = cat_bytes,
+                pages_cat: bytes = cat_bytes,
+                dev_sig: crl.HttpResult | bytes | None = sig1_bytes,
+                pages_sig: crl.HttpResult | bytes | None = sig1_bytes,
+            ):
+                def _fetch(url: str, headers: dict[str, str] | None = None, **kw: object) -> crl.HttpResult:
+                    seen_urls.append(url)
+                    if url == "https://vericrate.dev/catalog.json":
+                        return crl.HttpResult(url=url, status=200, headers={"Content-Type": "application/json"}, body=dev_cat)
+                    if url == "https://vericrate.pages.dev/catalog.json":
+                        return crl.HttpResult(url=url, status=200, headers={"Content-Type": "application/json"}, body=pages_cat)
+                    if url == "https://vericrate.dev/catalog.json.sig":
+                        if isinstance(dev_sig, crl.HttpResult):
+                            return dev_sig
+                        assert dev_sig is not None
+                        return crl.HttpResult(url=url, status=200, headers={"Content-Type": "application/json"}, body=dev_sig)
+                    if url == "https://vericrate.pages.dev/catalog.json.sig":
+                        if isinstance(pages_sig, crl.HttpResult):
+                            return pages_sig
+                        assert pages_sig is not None
+                        return crl.HttpResult(url=url, status=200, headers={"Content-Type": "application/json"}, body=pages_sig)
+                    if url.endswith("/og-card.png"):
+                        return crl.HttpResult(url=url, status=200, headers={"Content-Type": "image/png"}, body=png_bytes)
+                    if url.endswith("/health"):
+                        return crl.HttpResult(url=url, status=200, headers={"Content-Type": "application/json"}, body=gate_body)
+                    return crl.HttpResult(url=url, status=200, headers={"Content-Type": "text/html"}, body=b"<html></html>")
+
+                return _fetch
+
+            # (a) Omitted flags: identical existing behavior, zero /catalog.json.sig fetches, ignores env vars
+            import os as _test_os
+
+            with mock.patch.dict(
+                _test_os.environ,
+                {"VERICRATE_CATALOG_PUBKEY": pub1_str, "VERICRATE_MIN_CATALOG_SEQ": "999"},
+                clear=False,
+            ):
+                seen_urls.clear()
+                s6_default = crl._check_stage6_hosted_web(ver, ws, _make_fetcher())
+                self.assertEqual(s6_default["status"], "LIVE", s6_default)
+                self.assertNotIn("catalog_sig_verification_enabled", s6_default)
+                self.assertFalse(any(u.endswith("/catalog.json.sig") for u in seen_urls), seen_urls)
+
+            # (b) Valid single key, 2-key overlap keyring (repeated list + keyring JSON file), and --min-catalog-seq PASS
+            s6_single = crl._check_stage6_hosted_web(
+                ver, ws, _make_fetcher(), catalog_pubkey=[pub1_str], min_catalog_seq=5
+            )
+            self.assertEqual(s6_single["status"], "LIVE", s6_single)
+            self.assertTrue(s6_single["catalog_sig_verification_enabled"])
+            self.assertEqual(s6_single["catalog_sig_trusted_key_ids"], [kid1])
+            self.assertNotIn("catalog_sig_revoked_key_ids", s6_single)
+            self.assertTrue(s6_single["cross_origin_sig_raw_sha256_parity"])
+            self.assertTrue(s6_single["catalog_sig"]["verified"])
+            self.assertEqual(s6_single["catalog_sig"]["key_id"], kid1)
+            self.assertEqual(s6_single["catalog_sig"]["catalog_seq"], 5)
+            self.assertEqual(s6_single["min_catalog_seq"], 5)
+
+            s6_overlap_k2 = crl._check_stage6_hosted_web(
+                ver,
+                ws,
+                _make_fetcher(dev_sig=sig2_bytes, pages_sig=sig2_bytes),
+                catalog_pubkey=[pub1_str, pub2_str],
+                min_catalog_seq=4,
+            )
+            self.assertEqual(s6_overlap_k2["status"], "LIVE", s6_overlap_k2)
+            self.assertEqual(s6_overlap_k2["catalog_sig"]["key_id"], kid2)
+
+            s6_keyring_file = crl._check_stage6_hosted_web(
+                ver,
+                ws,
+                _make_fetcher(dev_sig=sig2_bytes, pages_sig=sig2_bytes),
+                catalog_pubkey=[str(keyring_file)],
+                min_catalog_seq=5,
+            )
+            self.assertEqual(s6_keyring_file["status"], "LIVE", s6_keyring_file)
+            self.assertEqual(s6_keyring_file["catalog_sig"]["key_status"], "next")
+            self.assertEqual(s6_keyring_file["catalog_sig_trusted_key_ids"], [kid1, kid2])
+            self.assertNotIn(kid3, s6_keyring_file["catalog_sig_trusted_key_ids"])
+            self.assertEqual(s6_keyring_file["catalog_sig_revoked_key_ids"], [kid3])
+
+            # Revoked key in keyring -> hard FAIL
+            s6_revoked = crl._check_stage6_hosted_web(
+                ver,
+                ws,
+                _make_fetcher(dev_sig=sig3_bytes, pages_sig=sig3_bytes),
+                catalog_pubkey=[str(keyring_file)],
+            )
+            self.assertEqual(s6_revoked["status"], "FAIL")
+            self.assertFalse(s6_revoked["catalog_sig"]["verified"])
+            self.assertIn("revoked", s6_revoked["catalog_sig"]["error"].lower())
+            self.assertEqual(s6_revoked["catalog_sig_trusted_key_ids"], [kid1, kid2])
+            self.assertNotIn(kid3, s6_revoked["catalog_sig_trusted_key_ids"])
+            self.assertEqual(s6_revoked["catalog_sig_revoked_key_ids"], [kid3])
+
+            # (c) Hard FAIL cases (every single one must FAIL, never PENDING)
+            tampered_doc = dict(sig1_doc, signature=("A" * 86) + "==")
+            tampered_bytes = json.dumps(tampered_doc).encode("utf-8")
+            dup_key_sig = sig1_bytes[:-2] + b', "key_id": "' + kid1.encode("ascii") + b'"}\n'
+
+            future_sig_doc = sign_catalog_bytes(cat_bytes, seed1, signed_at=future_iso, catalog_seq=5)
+            future_sig_bytes = json.dumps(future_sig_doc).encode("utf-8")
+
+            future_cat = dict(base_cat, generated_at=future_iso)
+            future_cat_bytes = (json.dumps(future_cat, indent=2) + "\n").encode("utf-8")
+            future_gen_sig = json.dumps(
+                sign_catalog_bytes(future_cat_bytes, seed1, signed_at=now_iso, catalog_seq=5)
+            ).encode("utf-8")
+
+            no_seq_cat = {k: v for k, v in base_cat.items() if k != "catalog_seq"}
+            no_seq_cat_bytes = (json.dumps(no_seq_cat, indent=2) + "\n").encode("utf-8")
+            no_seq_sig = json.dumps(sign_catalog_bytes(no_seq_cat_bytes, seed1, signed_at=now_iso)).encode("utf-8")
+
+            stale_cat = dict(base_cat, engine_version="vericrate-cli/0.3.4")
+            stale_cat_bytes = (json.dumps(stale_cat, indent=2) + "\n").encode("utf-8")
+            stale_sig1 = (json.dumps(sign_catalog_bytes(stale_cat_bytes, seed1, signed_at=now_iso, catalog_seq=5)) + "\n").encode("utf-8")
+            stale_sig2 = (json.dumps(sign_catalog_bytes(stale_cat_bytes, seed2, signed_at=now_iso, catalog_seq=5)) + "\n").encode("utf-8")
+
+            fail_cases: list[tuple[str, dict[str, object], object, int | None]] = [
+                ("tampered_sig", {"dev_sig": tampered_bytes, "pages_sig": tampered_bytes}, [pub1_str], None),
+                ("html_spa_fallback", {"dev_sig": b"<!DOCTYPE html><html><body>SPA</body></html>", "pages_sig": b"<!DOCTYPE html><html><body>SPA</body></html>"}, [pub1_str], None),
+                ("http_404", {"dev_sig": crl.HttpResult("https://vericrate.dev/catalog.json.sig", 404, {}, b"", error="HTTP 404"), "pages_sig": sig1_bytes}, [pub1_str], None),
+                ("http_301_redirect", {"dev_sig": crl.HttpResult("https://vericrate.dev/catalog.json.sig", 301, {"Location": "https://vericrate.pages.dev/catalog.json.sig"}, b""), "pages_sig": sig1_bytes}, [pub1_str], None),
+                ("non_identity_gzip", {"dev_sig": crl.HttpResult("https://vericrate.dev/catalog.json.sig", 200, {"Content-Encoding": "gzip"}, sig1_bytes), "pages_sig": sig1_bytes}, [pub1_str], None),
+                ("empty_sig_body", {"dev_sig": b"", "pages_sig": sig1_bytes}, [pub1_str], None),
+                ("duplicate_json_key", {"dev_sig": dup_key_sig, "pages_sig": dup_key_sig}, [pub1_str], None),
+                ("future_signed_at", {"dev_sig": future_sig_bytes, "pages_sig": future_sig_bytes}, [pub1_str], None),
+                ("future_generated_at", {"dev_cat": future_cat_bytes, "pages_cat": future_cat_bytes, "dev_sig": future_gen_sig, "pages_sig": future_gen_sig}, [pub1_str], None),
+                ("min_seq_shortfall", {"dev_sig": sig1_bytes, "pages_sig": sig1_bytes}, [pub1_str], 6),
+                ("missing_seq_with_min_seq", {"dev_cat": no_seq_cat_bytes, "pages_cat": no_seq_cat_bytes, "dev_sig": no_seq_sig, "pages_sig": no_seq_sig}, [pub1_str], 1),
+                ("cross_origin_sig_mismatch_both_valid", {"dev_sig": sig1_bytes, "pages_sig": sig2_bytes}, [pub1_str, pub2_str], 5),
+                ("cross_origin_sig_whitespace_mismatch", {"dev_sig": sig1_bytes, "pages_sig": sig1_bytes + b" "}, [pub1_str], 5),
+                ("stale_engine_plus_bad_sig", {"dev_cat": stale_cat_bytes, "pages_cat": stale_cat_bytes, "dev_sig": tampered_bytes, "pages_sig": tampered_bytes}, [pub1_str], None),
+                ("stale_engine_plus_html_spa", {"dev_cat": stale_cat_bytes, "pages_cat": stale_cat_bytes, "dev_sig": b"<html>SPA</html>", "pages_sig": b"<html>SPA</html>"}, [pub1_str], None),
+                ("stale_engine_plus_cross_origin_sig_mismatch", {"dev_cat": stale_cat_bytes, "pages_cat": stale_cat_bytes, "dev_sig": stale_sig1, "pages_sig": stale_sig2}, [pub1_str, pub2_str], 5),
+            ]
+            for label, fkw, pkey, mseq in fail_cases:
+                with self.subTest(sig_fail_case=label):
+                    err_buf = io.StringIO()
+                    with redirect_stderr(err_buf):
+                        s6_f = crl._check_stage6_hosted_web(
+                            ver, ws, _make_fetcher(**fkw), catalog_pubkey=pkey, min_catalog_seq=mseq
+                        )
+                    self.assertEqual(s6_f["status"], "FAIL", f"{label} must be hard FAIL: {s6_f}")
+                    self.assertEqual(err_buf.getvalue(), "", f"{label} must not leak diagnostics to stderr")
+                    if label == "http_301_redirect":
+                        self.assertFalse(s6_f["dual_domain_no_301"])
+                    if "cross_origin_sig" in label:
+                        self.assertFalse(s6_f["cross_origin_sig_raw_sha256_parity"])
+                        self.assertIn("raw-byte SHA-256 mismatch", s6_f["cross_origin_sig_issue"])
+
+            # Keyring JSON file with UTF-8 BOM passes cleanly
+            bom_keyring_file = ws / "catalog.keyring.bom.json"
+            bom_keyring_file.write_bytes(b"\xef\xbb\xbf" + keyring_file.read_bytes())
+            s6_bom_kr = crl._check_stage6_hosted_web(
+                ver,
+                ws,
+                _make_fetcher(dev_sig=sig2_bytes, pages_sig=sig2_bytes),
+                catalog_pubkey=[str(bom_keyring_file)],
+                min_catalog_seq=5,
+            )
+            self.assertEqual(s6_bom_kr["status"], "LIVE", s6_bom_kr)
+
+            # Stale engine + valid matching .sig on both origins -> PENDING (not LIVE, not FAIL)
+            s6_stale_valid = crl._check_stage6_hosted_web(
+                ver,
+                ws,
+                _make_fetcher(dev_cat=stale_cat_bytes, pages_cat=stale_cat_bytes, dev_sig=stale_sig1, pages_sig=stale_sig1),
+                catalog_pubkey=[pub1_str],
+                min_catalog_seq=5,
+            )
+            self.assertEqual(s6_stale_valid["status"], "PENDING", s6_stale_valid)
+            self.assertTrue(s6_stale_valid["cross_origin_sig_raw_sha256_parity"])
+
+            # (d) Fail-fast BEFORE network I/O on bad options, standalone --min-catalog-seq, and symlinked key path
+            def _never_fetch(url: str, headers: dict[str, str] | None = None, **kw: object) -> crl.HttpResult:
+                raise AssertionError(f"Network must NOT be called before option validation: {url}")
+
+            with self.assertRaises(ValueError):
+                crl.inspect_release_live(ver, repo_root=ws, fetch_fn=_never_fetch, min_catalog_seq=1)
+            with self.assertRaises(ValueError):
+                crl.inspect_release_live(ver, repo_root=ws, fetch_fn=_never_fetch, catalog_pubkey=["not-a-valid-key"])
+            with self.assertRaises(ValueError):
+                crl.inspect_release_live(ver, repo_root=ws, fetch_fn=_never_fetch, catalog_pubkey=[str(ws / "missing.pub.json")])
+            with self.assertRaises(ValueError):
+                crl.inspect_release_live(ver, repo_root=ws, fetch_fn=_never_fetch, catalog_pubkey=[pub1_str], min_catalog_seq=0)
+
+            # Real OS NTFS junction (Windows mklink /J) or POSIX symlink parent dir rejected BEFORE any network call
+            import subprocess as _test_subprocess
+
+            real_key_dir = ws / "real-key-dir"
+            real_key_dir.mkdir()
+            (real_key_dir / "keyring.json").write_bytes(keyring_file.read_bytes())
+            linked_key_dir = ws / "linked-key-dir"
+            if _test_os.name == "nt":
+                _test_subprocess.run(
+                    ["cmd", "/c", "mklink", "/J", str(linked_key_dir), str(real_key_dir)],
+                    check=True,
+                    capture_output=True,
+                )
+            else:
+                _test_os.symlink(real_key_dir, linked_key_dir, target_is_directory=True)
+            try:
+                with self.assertRaises(ValueError):
+                    crl.inspect_release_live(
+                        ver,
+                        repo_root=ws,
+                        fetch_fn=_never_fetch,
+                        catalog_pubkey=[str(linked_key_dir / "keyring.json")],
+                    )
+            finally:
+                if _test_os.name == "nt":
+                    _test_os.rmdir(linked_key_dir)
+                else:
+                    linked_key_dir.unlink()
+
+            # Leaf symlinked key file rejected fail-closed BEFORE any network call
+            with mock.patch("vericrate_cli.catalog_signing._is_link_or_junction", return_value=True):
+                with self.assertRaises(ValueError):
+                    crl.inspect_release_live(
+                        ver, repo_root=ws, fetch_fn=_never_fetch, catalog_pubkey=[str(keyring_file)]
+                    )
+
+            # CLI main() rejects --min-catalog-seq without --catalog-pubkey (exit 2) and invalid key (exit 1)
+            with redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit) as cm_min:
+                    crl.main(["--version", ver, "--min-catalog-seq", "1"])
+                self.assertEqual(cm_min.exception.code, 2)
+                with self.assertRaises(SystemExit) as cm_nover:
+                    crl.main(["--sha", "a" * 40, "--catalog-pubkey", pub1_str])
+                self.assertEqual(cm_nover.exception.code, 2)
+
+            # Fail-fast precedes --check-inbox API requests when combined with --version + invalid --catalog-pubkey
+            out_buf = io.StringIO()
+            with mock.patch.object(
+                crl, "inspect_repo_inbox", side_effect=AssertionError("Inbox must not run before --catalog-pubkey validation")
+            ):
+                with redirect_stdout(out_buf):
+                    rc_bad_key = crl.main(["--version", ver, "--check-inbox", "--catalog-pubkey", "bad-inline-key"])
+            self.assertEqual(rc_bad_key, 1)
+            self.assertFalse(json.loads(out_buf.getvalue())["ok"])
+
 
 if __name__ == "__main__":
     unittest.main()

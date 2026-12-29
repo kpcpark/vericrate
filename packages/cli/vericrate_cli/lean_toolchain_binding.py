@@ -12,11 +12,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
+import re
 import stat
 import tomllib
+import unicodedata
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from .lake_policy import LAKE_REQUIRE_HEAD_RE
 from .lean_checker import strip_lean_comments_and_strings
@@ -30,6 +33,14 @@ TOOLCHAIN_BINDING_FILES: tuple[str, ...] = (
     "lake-manifest.json",
 )
 MAX_TOOLCHAIN_FILE_BYTES: int = 5 * 1024 * 1024  # 5 MiB
+MAX_RUNTIME_VERSION_KEYS: int = 16
+MAX_RUNTIME_KEY_CHARS: int = 64
+MAX_RUNTIME_VERSION_STR_CHARS: int = 256
+MAX_RUNTIME_META_KEYS: int = 16
+MAX_RUNTIME_META_DEPTH: int = 3
+MAX_RUNTIME_TOTAL_NODES: int = 64
+_RUNTIME_FIXED_NODE_COUNT: int = 5  # lean (1) + lake (1) + leanchecker dict (1) + mode/lean_version (2)
+_ANSI_ESCAPE_RE = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))")
 
 
 def _no_dup_pairs_hook(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -432,3 +443,251 @@ def verify_and_reseal_post_build_toolchain_binding(
             )
 
     return post_binding, [], True
+
+
+def _is_hidden_or_control(ch: str) -> bool:
+    cp = ord(ch)
+    cat = unicodedata.category(ch)
+    return (
+        cat[0] == "C"
+        or cat in ("Zl", "Zp")
+        or (0xFE00 <= cp <= 0xFE0F)
+        or (0xE0100 <= cp <= 0xE01EF)
+    )
+
+
+def _strip_control_chars(text: str) -> str:
+    return "".join(ch for ch in text if not _is_hidden_or_control(ch))
+
+
+def _has_control_chars(text: str) -> bool:
+    return any(_is_hidden_or_control(ch) for ch in text)
+
+
+def _replace_ws_controls(text: str) -> str:
+    return (
+        text.replace("\r\n", " ")
+        .replace("\r", " ")
+        .replace("\n", " ")
+        .replace("\t", " ")
+        .replace("\x0b", " ")
+        .replace("\x0c", " ")
+        .replace("\x85", " ")
+        .replace("\u2028", " ")
+        .replace("\u2029", " ")
+    )
+
+
+def _normalize_probe_first_line(raw: Any) -> str | None:
+    if not isinstance(raw, str) or not raw:
+        return None
+    cleaned = _ANSI_ESCAPE_RE.sub("", raw)
+    for line in cleaned.splitlines():
+        candidate = " ".join(_strip_control_chars(_replace_ws_controls(line)).split()).strip()
+        if candidate:
+            return candidate[:MAX_RUNTIME_VERSION_STR_CHARS].rstrip()
+    return None
+
+
+def _sanitize_export_meta(
+    value: Any,
+    *,
+    depth: int = 0,
+    budget: list[int] | None = None,
+) -> Any:
+    if budget is None:
+        budget = [MAX_RUNTIME_TOTAL_NODES]
+    if budget[0] <= 0:
+        return None
+    budget[0] -= 1
+
+    if value is None or isinstance(value, bool):
+        return value
+    if isinstance(value, int):
+        if value.bit_length() <= 64:
+            return value
+        if value.bit_length() > 14_000:
+            return None
+        try:
+            return str(value)[:MAX_RUNTIME_VERSION_STR_CHARS]
+        except ValueError:
+            return None
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, str):
+        norm = " ".join(_strip_control_chars(_replace_ws_controls(value)).split()).strip()
+        return norm[:MAX_RUNTIME_VERSION_STR_CHARS].rstrip()
+    if isinstance(value, dict):
+        if depth >= MAX_RUNTIME_META_DEPTH:
+            return None
+        out: dict[str, Any] = {}
+        for k, v in value.items():
+            if len(out) >= MAX_RUNTIME_META_KEYS or budget[0] <= 0:
+                break
+            if not isinstance(k, str):
+                continue
+            ck = " ".join(_strip_control_chars(_replace_ws_controls(k)).split()).strip()[:MAX_RUNTIME_KEY_CHARS].rstrip()
+            if not ck or ck in out:
+                continue
+            sv = _sanitize_export_meta(v, depth=depth + 1, budget=budget)
+            if sv is not None or v is None:
+                out[ck] = sv
+        return out
+    if isinstance(value, list):
+        if depth >= MAX_RUNTIME_META_DEPTH:
+            return None
+        out_list: list[Any] = []
+        for item in value:
+            if len(out_list) >= MAX_RUNTIME_META_KEYS or budget[0] <= 0:
+                break
+            sv = _sanitize_export_meta(item, depth=depth + 1, budget=budget)
+            if sv is not None or item is None:
+                out_list.append(sv)
+        return out_list
+    return None
+
+
+def probe_lean_runtime_versions(
+    repo_dir: Path,
+    *,
+    exec_cmd: Callable[[list[str], Path, int], Any],
+    timeout_sec: int,
+    lean4checker_mode: str,
+    export_meta: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Best-effort probe of active `lean`/`lake` versions plus replay metadata (never mutates receipt commands).
+
+    MUST ONLY be called after `lake build` succeeds and `verify_and_reseal_post_build_toolchain_binding`
+    passes. Does NOT participate in `toolchain_sha256` or `bound_receipt_digest_sha256` (non-retroactive).
+    """
+    probe_timeout = max(1, min(int(timeout_sec), 15))
+
+    def _probe(cmd: list[str]) -> str | None:
+        try:
+            res = exec_cmd(cmd, repo_dir, probe_timeout)
+        except Exception:
+            return None
+        if (
+            res is None
+            or getattr(res, "not_found", False)
+            or getattr(res, "timed_out", False)
+            or getattr(res, "returncode", 1) != 0
+        ):
+            return None
+        return _normalize_probe_first_line(getattr(res, "stdout", ""))
+
+    lean_version = _probe(["lean", "--version"])
+    lake_version = _probe(["lake", "--version"])
+    mode_norm = _normalize_probe_first_line(str(lean4checker_mode or "not_run")) or "not_run"
+
+    runtime_versions: dict[str, Any] = {
+        "lean": lean_version,
+        "lake": lake_version,
+        "leanchecker": {
+            "mode": mode_norm,
+            "lean_version": lean_version,
+        },
+    }
+    if isinstance(export_meta, dict) and export_meta:
+        meta_budget = max(0, MAX_RUNTIME_TOTAL_NODES - _RUNTIME_FIXED_NODE_COUNT)
+        sanitized_meta = _sanitize_export_meta(export_meta, depth=0, budget=[meta_budget])
+        if isinstance(sanitized_meta, dict) and sanitized_meta:
+            runtime_versions["leanexport_meta"] = sanitized_meta
+    return runtime_versions
+
+
+def validate_runtime_versions(rv: Any) -> None:
+    """Validate optional `toolchain_binding.runtime_versions` fail-closed (bounded types, lengths, and depth)."""
+    ctx = "Tier 2 receipt toolchain_binding.runtime_versions"
+    if not isinstance(rv, dict):
+        raise ValueError(f"{ctx} must be a JSON object, got {type(rv).__name__}")
+    if len(rv) > MAX_RUNTIME_VERSION_KEYS:
+        raise ValueError(f"{ctx} exceeds maximum {MAX_RUNTIME_VERSION_KEYS} keys (got {len(rv)})")
+
+    budget = [MAX_RUNTIME_TOTAL_NODES]
+
+    def _check_key(key: Any, label: str) -> None:
+        if (
+            not isinstance(key, str)
+            or not key
+            or len(key) > MAX_RUNTIME_KEY_CHARS
+            or key != key.strip()
+            or _has_control_chars(key)
+        ):
+            raise ValueError(f"{label} contains invalid key {key!r}")
+
+    def _check_str(val: Any, label: str) -> None:
+        if not isinstance(val, str) or len(val) > MAX_RUNTIME_VERSION_STR_CHARS or _has_control_chars(val):
+            raise ValueError(f"{label} must be a clean string <= {MAX_RUNTIME_VERSION_STR_CHARS} chars")
+
+    def _check_bounded(val: Any, label: str, *, depth: int, max_depth: int) -> None:
+        budget[0] -= 1
+        if budget[0] < 0:
+            raise ValueError(f"{ctx} exceeds maximum allowed node count ({MAX_RUNTIME_TOTAL_NODES})")
+        if val is None or isinstance(val, bool):
+            return
+        if isinstance(val, int):
+            if val.bit_length() > 64:
+                raise ValueError(f"{label} integer exceeds 64-bit bound")
+            return
+        if isinstance(val, float):
+            if not math.isfinite(val):
+                raise ValueError(f"{label} contains non-finite float")
+            return
+        if isinstance(val, str):
+            _check_str(val, label)
+            return
+        if isinstance(val, dict):
+            if depth >= max_depth:
+                raise ValueError(f"{label} exceeds maximum nesting depth ({max_depth})")
+            if len(val) > MAX_RUNTIME_META_KEYS:
+                raise ValueError(f"{label} exceeds maximum {MAX_RUNTIME_META_KEYS} keys")
+            for sk, sv in val.items():
+                _check_key(sk, label)
+                _check_bounded(sv, f"{label}.{sk}", depth=depth + 1, max_depth=max_depth)
+            return
+        if isinstance(val, list):
+            if depth >= max_depth:
+                raise ValueError(f"{label} exceeds maximum nesting depth ({max_depth})")
+            if len(val) > MAX_RUNTIME_META_KEYS:
+                raise ValueError(f"{label} exceeds maximum {MAX_RUNTIME_META_KEYS} list entries")
+            for idx, item in enumerate(val):
+                _check_bounded(item, f"{label}[{idx}]", depth=depth + 1, max_depth=max_depth)
+            return
+        raise ValueError(f"{label} has unsupported value type {type(val).__name__}")
+
+    for k, v in rv.items():
+        _check_key(k, ctx)
+        if k in ("lean", "lake"):
+            budget[0] -= 1
+            if budget[0] < 0:
+                raise ValueError(f"{ctx} exceeds maximum allowed node count ({MAX_RUNTIME_TOTAL_NODES})")
+            if v is not None:
+                _check_str(v, f"{ctx}.{k}")
+                if not v.strip():
+                    raise ValueError(f"{ctx}.{k} must be non-empty when not null")
+        elif k == "leanchecker":
+            if not isinstance(v, dict) or len(v) > 8 or "mode" not in v:
+                raise ValueError(f"{ctx}.leanchecker must be a flat JSON object with required 'mode' and <= 8 keys")
+            budget[0] -= 1
+            if budget[0] < 0:
+                raise ValueError(f"{ctx} exceeds maximum allowed node count ({MAX_RUNTIME_TOTAL_NODES})")
+            for ck, cv in v.items():
+                _check_key(ck, f"{ctx}.leanchecker")
+                budget[0] -= 1
+                if budget[0] < 0:
+                    raise ValueError(f"{ctx} exceeds maximum allowed node count ({MAX_RUNTIME_TOTAL_NODES})")
+                if ck == "mode":
+                    _check_str(cv, f"{ctx}.leanchecker.mode")
+                    if not cv.strip():
+                        raise ValueError(f"{ctx}.leanchecker.mode must be non-empty")
+                elif cv is not None:
+                    _check_str(cv, f"{ctx}.leanchecker.{ck}")
+                    if not cv.strip():
+                        raise ValueError(f"{ctx}.leanchecker.{ck} must be non-empty when not null")
+        elif k == "leanexport_meta":
+            if not isinstance(v, dict):
+                raise ValueError(f"{ctx}.leanexport_meta must be a JSON object")
+            _check_bounded(v, f"{ctx}.leanexport_meta", depth=0, max_depth=MAX_RUNTIME_META_DEPTH)
+        else:
+            _check_bounded(v, f"{ctx}.{k}", depth=0, max_depth=2)

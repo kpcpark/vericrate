@@ -15,7 +15,7 @@ from urllib.parse import urlparse
 from .hashing import compute_record_sha256
 from .lean_checker import check_lean_repo
 from .lean_common import ALLOWED_STANDARD_AXIOMS, IGNORED_LEAN_DIRS, WINDOWS_DRIVE_RE, is_within_root
-from .lean_toolchain_binding import TOOLCHAIN_BINDING_FILES, compute_toolchain_binding
+from .lean_toolchain_binding import TOOLCHAIN_BINDING_FILES, compute_toolchain_binding, validate_runtime_versions
 from .palomar_yaml import PALOMAR_V04_VERSION, validate_formalization_yaml
 from .registry_record import (
     COMMIT_SHA_RE, ERR_INVALID_OIDC_ANCHOR, ERR_SYMLINK_REJECTED, ZERO_COMMIT_SHA,
@@ -446,6 +446,23 @@ def load_and_validate_tier2_receipt(
             ).hexdigest()
             if tc_canon != tc_sha:
                 raise ValueError("Tier 2 receipt toolchain_binding canonical hash disagrees with toolchain_sha256")
+        if "runtime_versions" in tc_binding:
+            rv = tc_binding["runtime_versions"]
+            validate_runtime_versions(rv)
+            rv_lchk = rv.get("leanchecker")
+            m_mode = metrics.get("lean4checker_mode")
+            if isinstance(rv_lchk, dict):
+                if not isinstance(m_mode, str) or not m_mode.strip():
+                    raise ValueError(
+                        f"Tier 2 receipt toolchain_binding.runtime_versions.leanchecker.mode "
+                        f"({rv_lchk.get('mode')!r}) requires a matching non-empty string "
+                        f"metrics.lean4checker_mode (got {m_mode!r})"
+                    )
+                if rv_lchk.get("mode") != m_mode.strip():
+                    raise ValueError(
+                        f"Tier 2 receipt toolchain_binding.runtime_versions.leanchecker.mode "
+                        f"({rv_lchk.get('mode')!r}) disagrees with metrics.lean4checker_mode ({m_mode.strip()!r})"
+                    )
     bound_digest = att.get("bound_receipt_digest_sha256")
     if not isinstance(tc_sha, str) or not _HEX64_RE.fullmatch(tc_sha) or tc_sha == _ZERO_SHA256:
         raise ValueError(f"Tier 2 receipt has invalid or all-zero toolchain_sha256: {tc_sha!r}")

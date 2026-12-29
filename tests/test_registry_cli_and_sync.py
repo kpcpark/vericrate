@@ -146,6 +146,25 @@ def _remove_dir_link(link_path: Path) -> None:
 
 
 class TestRegistryInitSealAndSyncFallbacks(unittest.TestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self._state_tmp = tempfile.TemporaryDirectory(prefix="vc-test-state-")
+        self.addCleanup(self._state_tmp.cleanup)
+        state_root = Path(self._state_tmp.name).resolve()
+        env_patch = mock.patch.dict(
+            os.environ,
+            {
+                "LOCALAPPDATA": str(state_root / "localappdata"),
+                "XDG_STATE_HOME": str(state_root / "xdg-state"),
+                "HOME": str(state_root / "home"),
+                "USERPROFILE": str(state_root / "home"),
+            },
+            clear=False,
+        )
+        env_patch.start()
+        self.addCleanup(env_patch.stop)
+        os.environ.pop("VERICRATE_CATALOG_STATE_PATH", None)
+
     def test_git_remote_normalization_strips_credentials_query_fragment_and_converts_ssh(self) -> None:
         secret = "SYNTHETIC_CRED_SECRET_987654"
         cases = [

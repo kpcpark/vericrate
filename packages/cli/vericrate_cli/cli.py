@@ -423,7 +423,8 @@ def build_parser() -> argparse.ArgumentParser:
         )
         state_help = (
             "Override anti-rollback catalog state file path "
-            "(default: <dest>/.vericrate/catalog-state.json or VERICRATE_CATALOG_STATE_PATH)"
+            "(default: user state dir %%LOCALAPPDATA%%\\vericrate\\catalog-state.json on Windows or "
+            "$XDG_STATE_HOME/vericrate/catalog-state.json on POSIX; or VERICRATE_CATALOG_STATE_PATH)"
             if has_dest
             else "Optional anti-rollback catalog state file path for read-only sequence check "
             "(enforced only when --catalog-state/--state-file or VERICRATE_CATALOG_STATE_PATH is explicitly set)"
@@ -728,7 +729,11 @@ def build_parser() -> argparse.ArgumentParser:
         dest="catalog_state",
         type=Path,
         default=None,
-        help="Optional anti-rollback catalog state file path for read-only sequence check (or env VERICRATE_CATALOG_STATE_PATH)",
+        help=(
+            "Optional anti-rollback catalog state file path for read-only sequence check "
+            "(stateless by default; enforced only when --catalog-state/--state-file or "
+            "VERICRATE_CATALOG_STATE_PATH is explicitly set)"
+        ),
     )
     p_cat_ver.add_argument(
         "--scope",
@@ -1020,7 +1025,7 @@ def main(argv: list[str] | None = None) -> int:
             if isinstance(exc, RegistryRecordError) and exc.findings:
                 err_payload["findings"] = list(exc.findings)
             print(json.dumps(err_payload, indent=2, ensure_ascii=False))
-        else:
+        elif not getattr(exc, "stderr_emitted", False):
             print(f"[VeriCrate ERROR] {exc}", file=sys.stderr)
         return 1
 

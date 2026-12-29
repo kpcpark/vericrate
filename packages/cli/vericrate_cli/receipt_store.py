@@ -18,14 +18,18 @@ from urllib.parse import urlparse
 from . import ENGINE_VERSION
 from .catalog_state import (
     CATALOG_STATE_REL_PATH,
+    CatalogRollbackError,
     CatalogStateError,
+    guard_path_no_symlink_ancestors,
     load_catalog_state,
     loads_strict_json,
     parse_min_catalog_seq,
-    resolve_catalog_state_path,
+    resolve_workspace_state_context,
     validate_catalog_seq,
+    validate_merged_workspace_states,
+    validate_receipt_state_consistency,
 )
-from .hashing import compute_bundle_sha256, compute_bundle_sha256_with_overrides
+from .hashing import _is_link_or_junction, compute_bundle_sha256, compute_bundle_sha256_with_overrides
 
 RECEIPT_REL_PATH = ".vericrate/receipt.json"
 RECEIPT_TYPE = "vericrate-install-receipt"
@@ -439,8 +443,9 @@ def verify_installed_drift(
     from . import installer as _installer
 
     started = time.monotonic()
-    dest = (dest_dir or Path.cwd()).resolve()
+    raw_dest = Path(dest_dir) if dest_dir is not None else Path.cwd()
     now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    dest = raw_dest
     receipt_path = dest / ".vericrate" / "receipt.json"
     findings: list[dict[str, Any]] = []
     results: list[dict[str, Any]] = []
@@ -484,6 +489,19 @@ def verify_installed_drift(
         if catalog_meta is not None:
             out["catalog_verification"] = catalog_meta
         return out
+
+    try:
+        guard_path_no_symlink_ancestors(
+            raw_dest,
+            label="workspace root",
+            is_link_fn=_is_link_or_junction,
+            error_code="symlink_detected",
+        )
+    except CatalogStateError as exc:
+        _add_finding(exc.code, RECEIPT_REL_PATH, str(exc))
+        return _finish(False)
+    dest = raw_dest.resolve()
+    receipt_path = dest / ".vericrate" / "receipt.json"
 
     if slug is not None and not SLUG_RE.fullmatch(slug):
         _add_finding("invalid_slug", RECEIPT_REL_PATH, f"Invalid slug filter: {slug!r}")
@@ -536,20 +554,67 @@ def verify_installed_drift(
         )
         return _finish(False)
 
-    # Validate `.vericrate/catalog-state.json` integrity if present (or symlinked)
-    eff_state_path = resolve_catalog_state_path(dest_dir=dest, state_path=catalog_state_path)
-    state_base_dir = (
-        dest if (catalog_state_path is None and not (os.environ.get("VERICRATE_CATALOG_STATE_PATH") or "").strip()) else None
-    )
-    if eff_state_path is not None:
+    # Validate user-level (or explicit) catalog-state.json and legacy `.vericrate/catalog-state.json` integrity
+    state_ctx = resolve_workspace_state_context(dest_dir=raw_dest, state_path=catalog_state_path)
+
+    raw_dest_abs = Path(os.path.abspath(raw_dest))
+
+    def _state_finding_file(path: Path) -> str:
+        abs_path = Path(os.path.abspath(path))
+        for root_cand in (dest, raw_dest_abs):
+            try:
+                return abs_path.relative_to(root_cand).as_posix()
+            except ValueError:
+                continue
+        return str(path)
+
+    loaded_user_scopes: dict[str, dict[str, Any]] = {}
+    loaded_legacy_scopes: dict[str, dict[str, Any]] = {}
+    state_checks: list[tuple[str, Path, Path | None]] = []
+    if state_ctx.state_path is not None:
+        state_checks.append(("user", state_ctx.state_path, state_ctx.state_base_dir))
+    if state_ctx.legacy_state_path is not None:
+        state_checks.append(("legacy", state_ctx.legacy_state_path, state_ctx.legacy_base_dir))
+    for role, check_path, check_base in state_checks:
         try:
-            load_catalog_state(eff_state_path, base_dir=state_base_dir)
+            loaded_scopes, _ = load_catalog_state(check_path, base_dir=check_base)
         except CatalogStateError as exc:
-            _add_finding(exc.code, CATALOG_STATE_REL_PATH, str(exc))
+            _add_finding(exc.code, _state_finding_file(check_path), str(exc))
             return _finish(False)
         except ValueError as exc:
-            _add_finding("catalog_state_invalid", CATALOG_STATE_REL_PATH, str(exc))
+            _add_finding("catalog_state_invalid", _state_finding_file(check_path), str(exc))
             return _finish(False)
+        if role == "user":
+            loaded_user_scopes = loaded_scopes
+        else:
+            loaded_legacy_scopes = loaded_scopes
+    if loaded_user_scopes and state_ctx.state_path is not None:
+        try:
+            validate_merged_workspace_states(loaded_user_scopes, {})
+        except CatalogRollbackError as exc:
+            _add_finding(exc.code, _state_finding_file(state_ctx.state_path), str(exc))
+            return _finish(False)
+    if loaded_legacy_scopes:
+        try:
+            validate_merged_workspace_states(
+                loaded_user_scopes,
+                loaded_legacy_scopes,
+                scope_workspace_dir=state_ctx.scope_workspace_dir,
+            )
+        except CatalogRollbackError as exc:
+            _add_finding(exc.code, CATALOG_STATE_REL_PATH, str(exc))
+            return _finish(False)
+    try:
+        validate_receipt_state_consistency(
+            dest,
+            installs,
+            loaded_user_scopes,
+            loaded_legacy_scopes,
+            scope_workspace_dir=state_ctx.scope_workspace_dir,
+        )
+    except CatalogRollbackError as exc:
+        _add_finding(exc.code, RECEIPT_REL_PATH, str(exc))
+        return _finish(False)
 
     # Optional catalog cross-check (honoring CLI flags AND VERICRATE_CATALOG_* env vars)
     eff_catalog_sha256 = (
@@ -587,8 +652,11 @@ def verify_installed_drift(
                 catalog_pubkey=eff_catalog_pubkey,
                 catalog_sig_url=eff_catalog_sig_url,
                 min_catalog_seq=eff_min_catalog_seq,
-                catalog_state_path=eff_state_path,
-                state_base_dir=state_base_dir,
+                catalog_state_path=state_ctx.state_path,
+                state_base_dir=state_ctx.state_base_dir,
+                legacy_state_path=state_ctx.legacy_state_path,
+                legacy_base_dir=state_ctx.legacy_base_dir,
+                scope_workspace_dir=state_ctx.scope_workspace_dir,
                 receipt_dest=dest,
                 timeout=timeout,
             )

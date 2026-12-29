@@ -20,14 +20,46 @@ sys.path.insert(0, str(ROOT / "packages" / "cli"))
 
 from vericrate_cli.catalog_builder import build_catalog
 from vericrate_cli.catalog_signing import generate_catalog_keypair_files
+from vericrate_cli.catalog_state import (
+    CATALOG_STATE_REL_PATH,
+    compute_state_sha256,
+    resolve_catalog_state_path,
+    resolve_legacy_workspace_state_path,
+)
 from vericrate_cli.cli import main as cli_main
 from vericrate_cli.installer import SUPPORTED_TARGETS, install_pack, remove_pack
-from vericrate_cli.receipt_store import RECEIPT_TYPE, validate_existing_receipt, verify_installed_drift
+from vericrate_cli.receipt_store import (
+    RECEIPT_REL_PATH,
+    RECEIPT_TYPE,
+    _compute_entry_sha256,
+    _compute_receipt_sha256,
+    validate_existing_receipt,
+    verify_installed_drift,
+)
 
 from test_init_installer_catalog import _create_clean_pack_with_examples, _start_static_server
 
 
 class TestInstallReceiptAndSessionDrift(unittest.TestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self._state_tmp = tempfile.TemporaryDirectory(prefix="vc-test-state-")
+        self.addCleanup(self._state_tmp.cleanup)
+        state_root = Path(self._state_tmp.name).resolve()
+        env_patch = mock.patch.dict(
+            os.environ,
+            {
+                "LOCALAPPDATA": str(state_root / "localappdata"),
+                "XDG_STATE_HOME": str(state_root / "xdg-state"),
+                "HOME": str(state_root / "home"),
+                "USERPROFILE": str(state_root / "home"),
+            },
+            clear=False,
+        )
+        env_patch.start()
+        self.addCleanup(env_patch.stop)
+        os.environ.pop("VERICRATE_CATALOG_STATE_PATH", None)
+
     def test_install_records_receipt_across_all_5_targets_and_fast_verify_passes(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             src_root = Path(tmp) / "src"
@@ -666,17 +698,20 @@ class TestInstallReceiptAndSessionDrift(unittest.TestCase):
                 )
                 self.assertTrue(res["ok"])
 
-                # Receipt records catalog_seq=2 covered by entry_sha256, and catalog-state.json exists
+                # Receipt records catalog_seq=2 covered by entry_sha256, and out-of-worktree user catalog-state.json exists
                 rdoc = json.loads((ws / ".vericrate" / "receipt.json").read_text(encoding="utf-8"))
                 self.assertEqual(rdoc["installs"][0]["catalog_seq"], 2)
-                state_path = ws / ".vericrate" / "catalog-state.json"
+                state_path = resolve_catalog_state_path(dest_dir=ws)
+                assert state_path is not None
+                legacy_state_path = resolve_legacy_workspace_state_path(ws)
+                self.assertFalse(legacy_state_path.exists())
                 self.assertTrue(state_path.is_file())
 
                 # Clean drift verify passes offline and with catalog cross-check
                 self.assertTrue(verify_installed_drift(ws)["ok"])
                 self.assertTrue(verify_installed_drift(ws, catalog_url=cat_url, catalog_pubkey=str(pub))["ok"])
 
-                # Tampering catalog-state.json -> catalog_state_tampered fail-closed!
+                # Tampering user catalog-state.json -> catalog_state_tampered fail-closed with user state path reported!
                 orig_state_bytes = state_path.read_bytes()
                 sdoc = json.loads(orig_state_bytes.decode("utf-8"))
                 scope_key = next(iter(sdoc["scopes"]))
@@ -685,14 +720,16 @@ class TestInstallReceiptAndSessionDrift(unittest.TestCase):
                 r_tampered = verify_installed_drift(ws)
                 self.assertFalse(r_tampered["ok"])
                 self.assertIn("catalog_state_tampered", {f["code"] for f in r_tampered["findings"]})
+                self.assertEqual(r_tampered["findings"][0]["file"], str(state_path))
 
-                # Corrupted JSON in catalog-state.json -> catalog_state_invalid fail-closed!
+                # Corrupted JSON in user catalog-state.json -> catalog_state_invalid fail-closed!
                 state_path.write_text("{CORRUPT", encoding="utf-8")
                 r_corrupt = verify_installed_drift(ws)
                 self.assertFalse(r_corrupt["ok"])
                 self.assertIn("catalog_state_invalid", {f["code"] for f in r_corrupt["findings"]})
+                self.assertEqual(r_corrupt["findings"][0]["file"], str(state_path))
 
-                # Symlink on catalog-state.json -> symlink_detected fail-closed!
+                # Symlink on user catalog-state.json -> symlink_detected fail-closed!
                 state_path.write_bytes(orig_state_bytes)
                 with mock.patch(
                     "vericrate_cli.catalog_state._is_link_or_junction",
@@ -701,6 +738,167 @@ class TestInstallReceiptAndSessionDrift(unittest.TestCase):
                     r_sym = verify_installed_drift(ws)
                 self.assertFalse(r_sym["ok"])
                 self.assertIn("symlink_detected", {f["code"] for f in r_sym["findings"]})
+                self.assertEqual(r_sym["findings"][0]["file"], str(state_path))
+
+                # Tampered / symlinked LEGACY `<dest>/.vericrate/catalog-state.json` fails closed with `.vericrate/catalog-state.json`
+                legacy_state_path.write_text("{CORRUPT_LEGACY", encoding="utf-8")
+                r_leg_bad = verify_installed_drift(ws)
+                self.assertFalse(r_leg_bad["ok"])
+                self.assertEqual(r_leg_bad["findings"][0]["code"], "catalog_state_invalid")
+                self.assertEqual(r_leg_bad["findings"][0]["file"], CATALOG_STATE_REL_PATH)
+                legacy_state_path.write_text(
+                    json.dumps(
+                        {
+                            "schema_version": "1.0",
+                            "state_type": "vericrate-catalog-state",
+                            "scopes": {},
+                            "state_sha256": "0" * 64,
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                r_leg_tampered = verify_installed_drift(ws)
+                self.assertFalse(r_leg_tampered["ok"])
+                self.assertEqual(r_leg_tampered["findings"][0]["code"], "catalog_state_tampered")
+                self.assertEqual(r_leg_tampered["findings"][0]["file"], CATALOG_STATE_REL_PATH)
+                legacy_state_path.write_text(
+                    json.dumps(
+                        {
+                            "schema_version": "1.0",
+                            "state_type": "vericrate-catalog-state",
+                            "scopes": {},
+                            "state_sha256": compute_state_sha256({}),
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                with mock.patch(
+                    "vericrate_cli.catalog_state._is_link_or_junction",
+                    side_effect=lambda p: p == legacy_state_path,
+                ):
+                    r_leg_sym = verify_installed_drift(ws)
+                self.assertFalse(r_leg_sym["ok"])
+                self.assertEqual(r_leg_sym["findings"][0]["code"], "symlink_detected")
+                self.assertEqual(r_leg_sym["findings"][0]["file"], CATALOG_STATE_REL_PATH)
+
+                # Offline verify_installed_drift ALSO catches cross-file same-seq equivocation between user state & legacy state
+                # (including ws:<dest_hash>|loopback vs legacy bare loopback URL) without false-colliding across workspaces!
+                orig_user_rec = json.loads(orig_state_bytes.decode("utf-8"))["scopes"][scope_key]
+                leg_eq_scopes = {
+                    cat_url: dict(orig_user_rec, last_catalog_sha256="f" * 64),
+                }
+                legacy_state_path.write_text(
+                    json.dumps(
+                        {
+                            "schema_version": "1.0",
+                            "state_type": "vericrate-catalog-state",
+                            "scopes": leg_eq_scopes,
+                            "state_sha256": compute_state_sha256(leg_eq_scopes),
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                r_leg_eq = verify_installed_drift(ws)
+                self.assertFalse(r_leg_eq["ok"])
+                self.assertEqual(r_leg_eq["findings"][0]["code"], "catalog_equivocation_detected")
+                self.assertEqual(r_leg_eq["findings"][0]["file"], CATALOG_STATE_REL_PATH)
+                # Matching digest at same seq in legacy state passes cleanly offline
+                leg_ok_scopes = {cat_url: dict(orig_user_rec)}
+                legacy_state_path.write_text(
+                    json.dumps(
+                        {
+                            "schema_version": "1.0",
+                            "state_type": "vericrate-catalog-state",
+                            "scopes": leg_ok_scopes,
+                            "state_sha256": compute_state_sha256(leg_ok_scopes),
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                self.assertTrue(verify_installed_drift(ws)["ok"])
+                legacy_state_path.unlink()
+
+                # Offline verify_installed_drift ALSO catches internal alias equivocation inside user_state alone (no legacy file)
+                user_alias_eq_scopes = {
+                    scope_key: dict(orig_user_rec),
+                    "https://vericrate.dev/catalog.json": dict(orig_user_rec, last_catalog_sha256="1" * 64),
+                    "https://vericrate.pages.dev/catalog.json": dict(orig_user_rec, last_catalog_sha256="2" * 64),
+                }
+                state_path.write_text(
+                    json.dumps(
+                        {
+                            "schema_version": "1.0",
+                            "state_type": "vericrate-catalog-state",
+                            "scopes": user_alias_eq_scopes,
+                            "state_sha256": compute_state_sha256(user_alias_eq_scopes),
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                r_user_alias_eq = verify_installed_drift(ws)
+                self.assertFalse(r_user_alias_eq["ok"])
+                self.assertEqual(r_user_alias_eq["findings"][0]["code"], "catalog_equivocation_detected")
+                self.assertEqual(r_user_alias_eq["findings"][0]["file"], str(state_path))
+                state_path.write_bytes(orig_state_bytes)
+
+                # Offline verify_installed_drift ALSO catches receipt-vs-user_state same-seq equivocation
+                orig_receipt_bytes = (ws / ".vericrate" / "receipt.json").read_bytes()
+                eq_rdoc = json.loads(orig_receipt_bytes.decode("utf-8"))
+                eq_rdoc["installs"][0]["catalog_sha256"] = "e" * 64
+                eq_rdoc["installs"][0]["entry_sha256"] = _compute_entry_sha256(eq_rdoc["installs"][0])
+                eq_rdoc["receipt_sha256"] = _compute_receipt_sha256(eq_rdoc["installs"])
+                (ws / ".vericrate" / "receipt.json").write_text(json.dumps(eq_rdoc), encoding="utf-8")
+                r_rec_vs_state_eq = verify_installed_drift(ws)
+                self.assertFalse(r_rec_vs_state_eq["ok"])
+                self.assertEqual(r_rec_vs_state_eq["findings"][0]["code"], "catalog_equivocation_detected")
+                self.assertEqual(r_rec_vs_state_eq["findings"][0]["file"], RECEIPT_REL_PATH)
+
+                # Offline verify_installed_drift ALSO catches intra-receipt same-seq equivocation
+                intra_rdoc = json.loads(orig_receipt_bytes.decode("utf-8"))
+                intra_e2 = dict(intra_rdoc["installs"][0], target="cursor", catalog_sha256="d" * 64)
+                intra_e2["entry_sha256"] = _compute_entry_sha256(intra_e2)
+                intra_rdoc["installs"].append(intra_e2)
+                intra_rdoc["receipt_sha256"] = _compute_receipt_sha256(intra_rdoc["installs"])
+                (ws / ".vericrate" / "receipt.json").write_text(json.dumps(intra_rdoc), encoding="utf-8")
+                r_intra_rec_eq = verify_installed_drift(ws)
+                self.assertFalse(r_intra_rec_eq["ok"])
+                self.assertEqual(r_intra_rec_eq["findings"][0]["code"], "catalog_equivocation_detected")
+                self.assertEqual(r_intra_rec_eq["findings"][0]["file"], RECEIPT_REL_PATH)
+                (ws / ".vericrate" / "receipt.json").write_bytes(orig_receipt_bytes)
+
+                # Out-of-range ISO-8601 timezone overflow in state file -> catalog_state_invalid (never unhandled OverflowError)
+                overflow_scopes = {
+                    scope_key: dict(orig_user_rec, last_signed_at="9999-12-31T23:59:59-01:00"),
+                }
+                state_path.write_text(
+                    json.dumps(
+                        {
+                            "schema_version": "1.0",
+                            "state_type": "vericrate-catalog-state",
+                            "scopes": overflow_scopes,
+                            "state_sha256": compute_state_sha256(overflow_scopes),
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                r_overflow = verify_installed_drift(ws)
+                self.assertFalse(r_overflow["ok"])
+                self.assertEqual(r_overflow["findings"][0]["code"], "catalog_state_invalid")
+                self.assertEqual(r_overflow["findings"][0]["file"], str(state_path))
+                state_path.write_bytes(orig_state_bytes)
+
+                # Relative explicit catalog_state_path inside workspace normalizes lexically to `.vericrate/catalog-state.json`
+                legacy_state_path.write_text("{CORRUPT", encoding="utf-8")
+                old_cwd = os.getcwd()
+                try:
+                    os.chdir(ws)
+                    r_rel_state = verify_installed_drift(ws, catalog_state_path=Path(".vericrate/catalog-state.json"))
+                finally:
+                    os.chdir(old_cwd)
+                self.assertFalse(r_rel_state["ok"])
+                self.assertEqual(r_rel_state["findings"][0]["code"], "catalog_state_invalid")
+                self.assertEqual(r_rel_state["findings"][0]["file"], CATALOG_STATE_REL_PATH)
+                legacy_state_path.unlink()
 
                 # Cross-checking against rolled-back catalog (seq=1 < floor=2) fails closed
                 (out1 / "catalog.json").write_bytes((out2 / "catalog.json").read_bytes())

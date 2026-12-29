@@ -18,11 +18,11 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
-from urllib.parse import urlparse
+from urllib.parse import urlsplit
 
 from . import ENGINE_VERSION
 from .catalog_state import (
-    check_catalog_rollback,
+    check_catalog_meta_rollback,
     guard_path_no_symlink_ancestors,
     loads_strict_json,
     normalize_catalog_scope,
@@ -950,7 +950,7 @@ def load_signature_doc(
     raw_sig: bytes
     sig_origin: str
     if catalog_sig_url:
-        parsed_sig = urlparse(catalog_sig_url)
+        parsed_sig = urlsplit(catalog_sig_url)
         if parsed_sig.scheme in ("http", "https") and parsed_sig.netloc:
             if fetch_bytes is None:
                 raise ValueError("HTTP fetch callback is required to fetch remote catalog_sig_url")
@@ -977,7 +977,7 @@ def load_signature_doc(
         sig_origin = str(sig_path)
         raw_sig = sig_path.read_bytes()
     else:
-        parsed_cat = urlparse(origin)
+        parsed_cat = urlsplit(origin)
         if not parsed_cat.path or parsed_cat.path.endswith("/"):
             raise ValueError(
                 f"Cannot derive default .sig URL from catalog URL {origin!r} (path is empty or directory); "
@@ -1245,19 +1245,12 @@ def verify_catalog_file(
 
     eff_min_seq = parse_min_catalog_seq(min_catalog_seq)
     eff_state_path = resolve_catalog_state_path(state_path=state_path)
-    if eff_state_path is not None or eff_min_seq is not None:
-        eff_scope = normalized_scope if normalized_scope is not None else normalize_catalog_scope(cat_path)
-        check_catalog_rollback(
-            scope=eff_scope,
-            catalog_sha256=meta["catalog_sha256"],
-            catalog_seq=meta["catalog_seq"],
-            generated_at=meta["generated_at"],
-            signed_at=meta["signed_at"],
-            key_id=meta["key_id"],
-            signature_verified=meta["signature_verified"],
-            state_path=eff_state_path,
-            min_catalog_seq=eff_min_seq,
-        )
+    eff_scope = normalized_scope if normalized_scope is not None else normalize_catalog_scope(cat_path)
+    check_catalog_meta_rollback(
+        {**meta, "catalog_scope": eff_scope},
+        state_path=eff_state_path,
+        min_catalog_seq=eff_min_seq,
+    )
 
     out: dict[str, Any] = {
         "ok": True,

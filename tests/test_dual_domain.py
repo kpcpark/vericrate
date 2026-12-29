@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 CLI_DIR = ROOT / "packages" / "cli"
@@ -18,6 +20,25 @@ from vericrate_cli import catalog_builder, installer, receipt_store  # noqa: E40
 
 
 class DualDomainCoexistenceTests(unittest.TestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self._state_tmp = tempfile.TemporaryDirectory(prefix="vc-test-state-")
+        self.addCleanup(self._state_tmp.cleanup)
+        state_root = Path(self._state_tmp.name).resolve()
+        env_patch = mock.patch.dict(
+            os.environ,
+            {
+                "LOCALAPPDATA": str(state_root / "localappdata"),
+                "XDG_STATE_HOME": str(state_root / "xdg-state"),
+                "HOME": str(state_root / "home"),
+                "USERPROFILE": str(state_root / "home"),
+            },
+            clear=False,
+        )
+        env_patch.start()
+        self.addCleanup(env_patch.stop)
+        os.environ.pop("VERICRATE_CATALOG_STATE_PATH", None)
+
     def test_official_catalog_and_trusted_gate_url_sets(self) -> None:
         self.assertEqual(catalog_builder.DEFAULT_BASE_URL, "https://vericrate.dev")
         self.assertEqual(catalog_builder.DEFAULT_GATE_URL, "https://gate.vericrate.dev")

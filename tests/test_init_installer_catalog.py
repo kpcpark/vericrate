@@ -171,6 +171,25 @@ def _create_clean_pack_with_examples(parent: Path, slug: str = "demo-safety-pack
 
 
 class TestInitInstallerAndCatalog(unittest.TestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self._state_tmp = tempfile.TemporaryDirectory(prefix="vc-test-state-")
+        self.addCleanup(self._state_tmp.cleanup)
+        state_root = Path(self._state_tmp.name).resolve()
+        env_patch = mock.patch.dict(
+            os.environ,
+            {
+                "LOCALAPPDATA": str(state_root / "localappdata"),
+                "XDG_STATE_HOME": str(state_root / "xdg-state"),
+                "HOME": str(state_root / "home"),
+                "USERPROFILE": str(state_root / "home"),
+            },
+            clear=False,
+        )
+        env_patch.start()
+        self.addCleanup(env_patch.stop)
+        os.environ.pop("VERICRATE_CATALOG_STATE_PATH", None)
+
     def test_init_auto_detects_skill_and_produces_valid_manifest(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             d = Path(tmp) / "my-audit-skill"

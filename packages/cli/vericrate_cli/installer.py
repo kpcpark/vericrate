@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import base64
 import contextlib
-import hashlib
 import json
 import os
 import re
@@ -39,6 +38,7 @@ from .catalog_state import (
     parse_min_catalog_seq,
     persist_catalog_meta_state,
     resolve_catalog_state_path,
+    resolve_workspace_state_context,
 )
 from .hashing import (
     CANONICAL_PACK_MANIFEST,
@@ -456,6 +456,7 @@ def _fetch_remote_catalog_with_meta(
     catalog_sha256: str | None = None,
     catalog_pubkey: Any = None,
     catalog_sig_url: str | None = None,
+    scope_workspace_dir: Path | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     raw, _ = _http_get_bytes(
         catalog_url,
@@ -474,7 +475,7 @@ def _fetch_remote_catalog_with_meta(
         catalog_pubkey=catalog_pubkey, catalog_sig_url=catalog_sig_url,
         local_catalog_path=None, timeout=timeout,
     )
-    meta["catalog_scope"] = normalize_catalog_scope(catalog_url)
+    meta["catalog_scope"] = normalize_catalog_scope(catalog_url, workspace_dir=scope_workspace_dir)
     return doc, meta
 
 
@@ -939,7 +940,14 @@ def install_pack(
             f"Unsupported target {target!r}; choose from {', '.join(SUPPORTED_TARGETS)}"
         )
 
-    dest = (dest_dir or Path.cwd()).resolve()
+    raw_dest = Path(dest_dir) if dest_dir is not None else Path.cwd()
+    guard_path_no_symlink_ancestors(
+        raw_dest,
+        label="workspace root",
+        is_link_fn=_is_link_or_junction,
+        error_code="symlink_detected",
+    )
+    dest = raw_dest.resolve()
     resolved_token = license_token or os.environ.get("VERICRATE_LICENSE_TOKEN") or None
     env_catalog_url = os.environ.get("VERICRATE_CATALOG_URL") or None
     explicit_remote_url = catalog_url or env_catalog_url
@@ -952,9 +960,11 @@ def install_pack(
     )
     effective_catalog_sig_url = catalog_sig_url or os.environ.get("VERICRATE_CATALOG_SIG_URL") or None
     eff_min_seq = parse_min_catalog_seq(min_catalog_seq)
-    eff_state_path = resolve_catalog_state_path(dest_dir=dest, state_path=catalog_state_path)
-    state_base_dir = (
-        dest if (catalog_state_path is None and not (os.environ.get("VERICRATE_CATALOG_STATE_PATH") or "").strip()) else None
+    state_ctx = resolve_workspace_state_context(dest_dir=raw_dest, state_path=catalog_state_path)
+    state_kw = dict(
+        state_path=state_ctx.state_path, base_dir=state_ctx.state_base_dir,
+        legacy_state_path=state_ctx.legacy_state_path, legacy_base_dir=state_ctx.legacy_base_dir,
+        receipt_dest=dest, min_catalog_seq=eff_min_seq,
     )
     if effective_catalog_sig_url and effective_catalog_pubkey is None:
         raise ValueError(
@@ -978,8 +988,10 @@ def install_pack(
             catalog_doc, _, catalog_meta = _load_catalog_with_meta(
                 source_root=source_root, catalog_sha256=effective_catalog_sha256,
                 catalog_pubkey=effective_catalog_pubkey, catalog_sig_url=effective_catalog_sig_url,
-                min_catalog_seq=eff_min_seq, catalog_state_path=eff_state_path,
-                state_base_dir=state_base_dir, receipt_dest=dest, timeout=timeout,
+                min_catalog_seq=eff_min_seq, catalog_state_path=state_ctx.state_path,
+                state_base_dir=state_ctx.state_base_dir, legacy_state_path=state_ctx.legacy_state_path,
+                legacy_base_dir=state_ctx.legacy_base_dir, scope_workspace_dir=state_ctx.scope_workspace_dir,
+                receipt_dest=dest, timeout=timeout,
             )
             verified_catalog_item = next(
                 (entry for entry in catalog_doc["items"] if entry.get("id") == slug),
@@ -1033,10 +1045,7 @@ def install_pack(
                         if sr_local.is_file()
                         else _guarded_local_scopes(sr_local, include_ancestors=True)
                     )
-                    guard_unsigned_local_scopes(
-                        local_scopes, state_path=eff_state_path, base_dir=state_base_dir,
-                        receipt_dest=dest, min_catalog_seq=eff_min_seq,
-                    )
+                    guard_unsigned_local_scopes(local_scopes, **state_kw)
                     for cand in local_cands:
                         if cand.is_file():
                             _load_local_catalog_file(cand, timeout=timeout)
@@ -1047,10 +1056,7 @@ def install_pack(
                     repo_scopes = [OFFICIAL_CANONICAL_SCOPE]
                     if repo_root is not None:
                         repo_scopes.extend(_guarded_local_scopes(repo_root)[1])
-                    guard_unsigned_local_scopes(
-                        repo_scopes, state_path=eff_state_path, base_dir=state_base_dir,
-                        receipt_dest=dest, min_catalog_seq=eff_min_seq,
-                    )
+                    guard_unsigned_local_scopes(repo_scopes, **state_kw)
                 local = _try_resolve_local_source(slug, source_root=local_base)
                 if local is not None:
                     pack_dir, manifest, manifest_path = local
@@ -1064,11 +1070,9 @@ def install_pack(
             catalog_doc, catalog_meta = _fetch_remote_catalog_with_meta(
                 effective_catalog_url, timeout=timeout, catalog_sha256=effective_catalog_sha256,
                 catalog_pubkey=effective_catalog_pubkey, catalog_sig_url=effective_catalog_sig_url,
+                scope_workspace_dir=state_ctx.scope_workspace_dir,
             )
-            check_catalog_meta_rollback(
-                catalog_meta, state_path=eff_state_path, base_dir=state_base_dir,
-                receipt_dest=dest, min_catalog_seq=eff_min_seq,
-            )
+            check_catalog_meta_rollback(catalog_meta, **state_kw)
             item = next(
                 (entry for entry in catalog_doc["items"] if entry.get("id") == slug),
                 None,
@@ -1195,9 +1199,7 @@ def install_pack(
                     newline="\n",
                 )
                 written_mcp.append(str(out_file))
-                persist_catalog_meta_state(
-                    catalog_meta, state_path=eff_state_path, base_dir=state_base_dir, receipt_dest=dest, min_catalog_seq=eff_min_seq
-                )
+                persist_catalog_meta_state(catalog_meta, **state_kw)
                 rpath = record_install_receipt(
                     dest, slug=slug, target="mcp", version=mcp_ver, source=source_mode,
                     bundle_sha256=mcp_sha, mount_root=None, tracked_files=[out_file],
@@ -1393,9 +1395,7 @@ def install_pack(
 
         written_receipt_path: str | None = None
         if not dry_run:
-            persist_catalog_meta_state(
-                catalog_meta, state_path=eff_state_path, base_dir=state_base_dir, receipt_dest=dest, min_catalog_seq=eff_min_seq
-            )
+            persist_catalog_meta_state(catalog_meta, **state_kw)
             rpath = record_install_receipt(
                 dest, slug=slug, target=target, version=manifest["version"], source=source_mode,
                 bundle_sha256=manifest["bundle_sha256"], mount_root=mount_root_rel,
@@ -1605,6 +1605,9 @@ def _load_catalog_with_meta(
     min_catalog_seq: int | None = None,
     catalog_state_path: Path | None = None,
     state_base_dir: Path | None = None,
+    legacy_state_path: Path | None = None,
+    legacy_base_dir: Path | None = None,
+    scope_workspace_dir: Path | None = None,
     receipt_dest: Path | None = None,
     timeout: int = 20,
 ) -> tuple[dict[str, Any], str, dict[str, Any]]:
@@ -1627,13 +1630,17 @@ def _load_catalog_with_meta(
 
     def _finish(doc: dict[str, Any], src: str, meta: dict[str, Any]) -> tuple[dict[str, Any], str, dict[str, Any]]:
         check_catalog_meta_rollback(
-            meta, state_path=eff_state_path, base_dir=state_base_dir, receipt_dest=receipt_dest, min_catalog_seq=eff_min_seq
+            meta, state_path=eff_state_path, base_dir=state_base_dir,
+            legacy_state_path=legacy_state_path, legacy_base_dir=legacy_base_dir,
+            receipt_dest=receipt_dest, min_catalog_seq=eff_min_seq,
         )
         return doc, src, meta
 
     def _guard_unsigned(scopes: list[str]) -> None:
         guard_unsigned_local_scopes(
-            scopes, state_path=eff_state_path, base_dir=state_base_dir, receipt_dest=receipt_dest, min_catalog_seq=eff_min_seq
+            scopes, state_path=eff_state_path, base_dir=state_base_dir,
+            legacy_state_path=legacy_state_path, legacy_base_dir=legacy_base_dir,
+            receipt_dest=receipt_dest, min_catalog_seq=eff_min_seq,
         )
 
     if source_root is not None:
@@ -1698,6 +1705,7 @@ def _load_catalog_with_meta(
     doc, meta = _fetch_remote_catalog_with_meta(
         effective_catalog_url, timeout=timeout, catalog_sha256=effective_sha256,
         catalog_pubkey=effective_pubkey, catalog_sig_url=effective_sig_url,
+        scope_workspace_dir=scope_workspace_dir,
     )
     return _finish(doc, "remote", meta)
 

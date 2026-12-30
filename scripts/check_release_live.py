@@ -326,7 +326,10 @@ def _rate_limit_fallback_note(web_url: str, reset_epoch: int | None) -> str:
     reset_part = f" (reset epoch {reset_epoch})" if reset_epoch is not None else ""
     return (
         f"GitHub unauthenticated API rate limit reached{reset_part}. "
-        f"Fallback: inspect {web_url} directly via the `browser` subagent (never ask the user for manual checks)."
+        f"Primary fallback: query read-only via the authenticated GitHub plugin `gh` CLI "
+        f"(never chain `gh` with `git`, never print tokens, honor surface-specific read-only limits); "
+        f"if `gh` is unavailable or blocked, fall back to inspecting {web_url} directly via the "
+        f"`browser` subagent (never ask the user for manual checks)."
     )
 
 
@@ -557,7 +560,10 @@ def inspect_commit_ci(
     }
     if overall == "failure":
         result["fallback_note"] = (
-            f"One or more CI jobs failed. Use the `browser` subagent to read verbatim failing step logs at {web_checks_url}."
+            f"One or more CI jobs failed. Primary fallback: read verbatim failing step logs via the "
+            f"GitHub plugin `gh` CLI (`gh run view <run-id> -R {repo} --log-failed`; never chain `gh` with `git`); "
+            f"if `gh` is unavailable or blocked (e.g. OAuth expiry or `blob.core.windows.net` sandbox block), "
+            f"fall back to the `browser` subagent at {web_checks_url} (never ask the user for manual checks)."
         )
     return result
 

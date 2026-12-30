@@ -160,7 +160,7 @@ class CheckReleaseLiveSecurityAndOfflineTests(unittest.TestCase):
         self.assertTrue(ok["all_passed"])
         self.assertEqual(ok["runs"][0]["jobs"][0]["name"], "verify-and-build")
 
-        # 2. Failed job surfaces failed step names + browser fallback note
+        # 2. Failed job surfaces failed step names + 1st `gh` -> 2nd `browser` fallback note
         def fetch_fail(url: str, headers: dict[str, str] | None = None) -> crl.HttpResult:
             if "/actions/runs?" in url:
                 body = json.dumps(
@@ -199,9 +199,21 @@ class CheckReleaseLiveSecurityAndOfflineTests(unittest.TestCase):
         self.assertEqual(fail["status"], "failure")
         self.assertFalse(fail["all_passed"])
         self.assertEqual(fail["runs"][0]["jobs"][0]["failed_steps"], ["Run CLI tests"])
+        self.assertIn("gh run view", fail["fallback_note"])
+        self.assertIn("-R kpcpark/vericrate", fail["fallback_note"])
+        self.assertIn("--log-failed", fail["fallback_note"])
+        self.assertIn("blob.core.windows.net", fail["fallback_note"])
         self.assertIn("browser", fail["fallback_note"])
+        self.assertIn(f"https://github.com/kpcpark/vericrate/commit/{sha}/checks", fail["fallback_note"])
+        self.assertLess(fail["fallback_note"].index("gh run view"), fail["fallback_note"].index("browser"))
 
-        # 3. GitHub API rate limit (HTTP 403 remaining=0) returns clean browser fallback note
+        fail_other = crl.inspect_commit_ci(sha, repo="other-org/lean-spec", fetch_fn=fetch_fail)
+        self.assertEqual(fail_other["status"], "failure")
+        self.assertIn("-R other-org/lean-spec", fail_other["fallback_note"])
+        self.assertNotIn("kpcpark/vericrate", fail_other["fallback_note"])
+        self.assertIn(f"https://github.com/other-org/lean-spec/commit/{sha}/checks", fail_other["fallback_note"])
+
+        # 3. GitHub API rate limit (HTTP 403 remaining=0) returns 1st `gh` -> 2nd `browser` fallback note
         def fetch_rl(url: str, headers: dict[str, str] | None = None) -> crl.HttpResult:
             return crl.HttpResult(
                 url=url,
@@ -216,7 +228,9 @@ class CheckReleaseLiveSecurityAndOfflineTests(unittest.TestCase):
         rl = crl.inspect_commit_ci(sha, fetch_fn=fetch_rl)
         self.assertEqual(rl["status"], "rate_limited")
         self.assertTrue(rl["rate_limited"])
+        self.assertIn("`gh`", rl["fallback_note"])
         self.assertIn("browser", rl["fallback_note"])
+        self.assertLess(rl["fallback_note"].index("`gh`"), rl["fallback_note"].index("browser"))
         self.assertIn(f"https://github.com/kpcpark/vericrate/commit/{sha}/checks", rl["fallback_note"])
 
         # 4. Short SHA resolves via /commits/<short_sha> to 40-char SHA before querying /actions/runs
@@ -563,7 +577,7 @@ class CheckReleaseLiveSecurityAndOfflineTests(unittest.TestCase):
             self.assertTrue(trunc["truncated"])
             self.assertEqual(trunc["public_repos_scanned"], 200)
 
-            # Rate-limit returns browser fallback note cleanly
+            # Rate-limit returns 1st `gh` -> 2nd `browser` fallback note cleanly
             rl = crl.inspect_registry_candidates(
                 ws,
                 owner="kpcpark",
@@ -577,7 +591,10 @@ class CheckReleaseLiveSecurityAndOfflineTests(unittest.TestCase):
                 ),
             )
             self.assertEqual(rl["status"], "rate_limited")
+            self.assertIn("`gh`", rl["fallback_note"])
             self.assertIn("browser", rl["fallback_note"])
+            self.assertLess(rl["fallback_note"].index("`gh`"), rl["fallback_note"].index("browser"))
+            self.assertIn("https://github.com/kpcpark?tab=repositories", rl["fallback_note"])
 
             # Invalid owner rejected before any network call
             with self.assertRaises(ValueError):
@@ -929,6 +946,9 @@ class CheckReleaseLiveSecurityAndOfflineTests(unittest.TestCase):
         rl = crl.inspect_repo_inbox(repo="kpcpark/vericrate", fetch_fn=fetch_partial_rl)
         self.assertEqual(rl["status"], "rate_limited")
         self.assertTrue(rl["rate_limited"])
+        self.assertIn("`gh`", rl["fallback_note"])
+        self.assertIn("browser", rl["fallback_note"])
+        self.assertLess(rl["fallback_note"].index("`gh`"), rl["fallback_note"].index("browser"))
         self.assertIn("https://github.com/kpcpark/vericrate/issues", rl["fallback_note"])
         self.assertIn("https://github.com/kpcpark/vericrate/pulls", rl["fallback_note"])
 

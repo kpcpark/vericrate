@@ -265,11 +265,18 @@ build provenance workflow (`.github/workflows/vericrate-tier2-oidc.yml`).
 > Asynchronous review only; feedback welcome directly on this PR.
 ```
 
+- **PR Creation & `gh` Plugin Safety Boundary (Explicit Approval Required):**
+  - Creating, commenting on, or merging a rollout PR via the GitHub plugin `gh` CLI (e.g., `gh pr create -R <owner>/<repo> --base <defaultBranch> --head ci/vericrate-tier2-oidc --title "..." --body-file <temp-body.md>`, falling back to `gh api -X POST repos/<owner>/<repo>/pulls` if GraphQL writes return HTTP 403) is an irreversible external **write** requiring explicit prior user approval.
+  - On Windows desktop, invoke via the `github` plugin skill launcher (`& "<github-skill-dir>\scripts\gh.cmd"`, resolved dynamically without hardcoding personal local paths; `gh` on remote agents) and pass multiline Markdown via `--body-file <temp-file>` (staged in conversation `scratch/` or `%TEMP%`, never left untracked in the repo) rather than inline `--body "..."`.
+  - **Hard `gh` Hygiene:** Never chain `gh` and plain `git` commands on a single shell line (keep `git commit` / `git push` completely separate from `gh` calls), never run `gh auth setup-git`, never print/echo/log `gh auth token` or `GH_TOKEN`, and never use `gh release create` to bypass a 2-stage release tag gate.
+
 ---
 
 ## Step 6 — Post-Merge Verification & `/registry` Sync
 
-1. After explicit approval, push, PR merge, and completion of the default-branch workflow run:
+1. After explicit user approval for any remote write (`gh pr merge`, `gh workflow run`, `gh run rerun`), push, PR merge, and completion of the default-branch workflow run:
+   - Query public workflow run/job status first via `uv run --no-project python scripts/check_release_live.py --sha <40-hex-SHA> --repo <owner>/<repo>` (strict 8-host allowlist, zero secrets). On GitHub API rate-limit, CI failure verbatim logs (`gh run view <run-id> -R <owner>/<repo> --log-failed | Select-Object -Last 200`), or live attestation metadata lookup, use **1st fallback** read-only GitHub plugin `gh` CLI (`gh run list -R <owner>/<repo> --commit <40-hex-SHA>`, `gh run view`, or `gh api` with URL query params / explicit `-X GET` — never pass `-f`/`-F` without `-X GET` on reads, and never chain `gh` with plain `git` on one shell line).
+   - If `gh` is unavailable or blocked (e.g., OAuth expiry/401 or `blob.core.windows.net` sandbox block on Actions logs/artifacts), fall back directly to **2nd fallback** `browser` subagent to inspect the public GitHub Actions run/attestation page verbatim (never ask the user for manual checks or log copy-paste).
    - Verify the run status is `success` and `gh attestation verify` passed with `--predicate-type https://slsa.dev/provenance/v1 --deny-self-hosted-runners`.
 2. Only then absorb the verified Tier 2 CI receipt into `registry/<slug>.json` in `kpcpark/vericrate` via `vericrate init <repo-dir-or-github-url> --kind registry --slug <slug> --receipt <tier2-receipt.json> --attestation-url <attestation-url> --signer-workflow <owner>/<repo>/.github/workflows/<workflow>.yml --output registry/<slug>.json` (pass `--force` when overwriting an existing record, or update the existing record in place and seal canonically via `vericrate registry seal registry/<slug>.json`), populating exact `VerifiedItem` v1 schema paths including the v0.3.4 OIDC anchor 4-tuple:
    - `repository.commit_sha` (merged 40-hex commit SHA)

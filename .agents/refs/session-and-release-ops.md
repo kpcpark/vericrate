@@ -82,13 +82,22 @@
 ## 4. 원격 CI · 2단계 조건부 태그 게이트 & 7단계 E2E 배포 현황표
 
 1. **단일 조건부 승인 2단계 태그 게이트 (`main` Linux CI 통과 후 태그):**
-   - `vX.Y.Z` 릴리스 시 `main`과 `vX.Y.Z` 태그를 동시 푸시하지 않는다.
+   - `vX.Y.Z` 릴리스 시 `main`과 `vX.Y.Z` 태그를 동시 푸시하지 않으며, **`gh release create`로 2단계 태그 게이트(또는 `.github/workflows/release.yml` 자동 릴리스 파이프라인)를 우회하는 행위를 금지**한다.
    - 로컬 검증 완료 후 사용자에게 **단일 조건부 승인 1회**만 요청한다: *"`git commit` 및 `git push origin main` 후 원격 Ubuntu Linux CI(`VeriCrate CI` 및 변경 해당 시 `VeriCrate Tier 2 Lean 4 & OIDC Showcase`) 전 잡이 `success`로 확인된 경우에만 `vX.Y.Z` 태그를 생성·푸시"*.
    - **Stage A:** 승인 수령 후 먼저 `git commit` + `git push origin main`만 실행(태그 미생성).
-   - **Stage B:** 원격 `main` Linux CI 전 잡 통과를 직접 확인한 직후 추가 재승인 없이 `git tag vX.Y.Z` + `git push origin vX.Y.Z` 실행. 하나라도 실패하면 태그 생성·푸시를 즉시 중단(Fail-Closed)하고 `browser` 서브에이전트로 실패 로그 원문을 확보·진단·수정한다.
-2. **`schedule` + `scripts/check_release_live.py` 기반 원격 완료 확인:**
+   - **Stage B:** 원격 `main` Linux CI 전 잡 통과를 직접 확인한 직후 추가 재승인 없이 `git tag vX.Y.Z` + `git push origin vX.Y.Z` 실행. 하나라도 실패하면 태그 생성·푸시를 즉시 중단(Fail-Closed)하고 **1차 GitHub 플러그인 `gh` CLI**(`gh run view <run-id> -R kpcpark/vericrate --log-failed | Select-Object -Last 200`, 일반 `git`과 별도 명령 실행)로 실패 로그 원문을 확보하며, `gh` 사용 불가(OAuth 만료, `blob.core.windows.net` 로그 스토리지 샌드박스 차단 등) 시 즉시 **2차 `browser` 서브에이전트**로 폴백해 진단·수정한다.
+2. **`schedule` + `scripts/check_release_live.py` 기반 원격 완료 확인 & 도구 폴백/진단 규율:**
    - `git push origin main` 또는 `git push origin vX.Y.Z` 직후 셸 `sleep` 폴링 대신 `schedule` 1회성 타이머(`main` CI 90~180초, 릴리스 4채널 180~300초)를 예약하고 턴을 종료한다.
-   - 타이머 기상 시 먼저 `uv run --no-project python scripts/check_release_live.py --sha <SHA>` (또는 `--version X.Y.Z`)로 읽기 전용 공개 API 상태를 조회한다. GitHub API 403/429 rate-limit 또는 실패 잡 로그 확인이 필요하면 즉시 `browser` 서브에이전트로 자동 폴백한다(`queued`/`in_progress`이면 짧은 추가 `schedule` 재확인 최대 4회).
+   - 타이머 기상 시 먼저 `uv run --no-project python scripts/check_release_live.py --sha <SHA>` (또는 `--version X.Y.Z`)로 읽기 전용 공개 API 상태(8-호스트 화이트리스트·제로 시크릿)를 조회한다(`queued`/`in_progress`이면 짧은 추가 `schedule` 재확인 최대 4회).
+   - **채널별 폴백 · 진단 레인 분리:**
+     - **GitHub 표면 (Stage 2 CI · Stage 3 Release · `--check-inbox` · `--check-registry-candidates`):** GitHub API 403/429 rate-limit 또는 실패 잡 로그(`--log-failed`) 확인 시 **1차 폴백**으로 인증된 GitHub 플러그인 `gh` CLI(읽기 전용: 예: `gh run list -R <owner>/<repo> --commit <40-hex-SHA>`, `gh run view <run-id> -R <owner>/<repo> --log-failed | Select-Object -Last 200`, `gh release view vX.Y.Z -R kpcpark/vericrate`)를 사용한다(데스크톱 Windows에서는 `github` 스킬 안내에 따라 플러그인 런처 `& "<github-skill-dir>\scripts\gh.cmd"`를 동적 경로로 호출하며 추적 파일에 개인 절대경로 하드코딩 금지; 원격 에이전트는 `gh` 직접 실행; `gh run list --commit`은 40자리 전체 SHA 필요; 읽기 전용 `gh api`는 `-f`/`-F` 전달 시 `-X GET` 미지정으로 인한 암묵적 `POST` 전환을 막기 위해 URL 쿼리 또는 명시적 `-X GET`만 사용; `--check-inbox`는 `body` 제외·`gh issue/pr view` 금지, `--check-registry-candidates`는 `--visibility public --source --no-archived --limit 500` + 로컬 `isPrivate is False` fail-closed 필터 필수 — 상세 `vc-ops-check/SKILL.md` Step 2). `gh` 사용 불가(OAuth 만료/401, `blob.core.windows.net` 샌드박스 차단 등) 시 즉시 **2차 폴백**으로 `browser` 서브에이전트를 사용한다.
+     - **비-GitHub 레지스트리 · DEV.to 표면 (Stage 4 PyPI/npm · Stage 5 Official MCP Registry · Surface ② DEV.to):** 장애·차단 시 `browser` 서브에이전트로 직접 폴백한다(`check_release_live.py` 8-호스트 화이트리스트 불변).
+     - **Stage 6 · Surface ⑤ 듀얼 도메인 웹·게이트 표면:** 정상 HTTP 200 비-301 공존 · `/catalog.json` 원시 바이트·공개 부분집합 패리티 · `/og-card.png` · Gate `/health` 검증은 **`scripts/check_release_live.py`를 유지**한다. 비정상 301/302 리디렉션 · DNS 불일치 · Pages/Workers 5xx 또는 라우팅 장애 진단 시에만 **Cloudflare MCP(`cloudflare_cloudflare`) 읽기 전용**을 다음 4원칙으로 활용한다: (1) 전용 읽기 도구 `dns_records` 우선 호출, (2) `execute`는 `cloudflare.request({ method: "GET", ... })`만 허용(`POST`/`PUT`/`PATCH`/`DELETE`·변경 `fetch()`·미승인 GraphQL `POST` 금지)하며 `truncate: true`와 최소 필드 프로젝션(`source.config.repo_name`·`env_vars`·토큰·이메일 제거) 강제, (3) 민감·비공개·PII 조회 엔드포인트(Pages `upload-token`, `pages/projects/{name}` 원시 `source`/`env_vars`, Workers 스크립트 소스 다운로드, KV/R2 값 조회, Email Routing 포워딩 주소) 호출 금지, (4) Cloudflare `account_id`, `zone_id`, 비공개 저장소/프로젝트명, Worker 소스, 포워딩 이메일의 추적 파일·커밋·PR·DEV.to 초안 영속화 금지.
+   - **`gh` · Cloudflare MCP 보안 및 승인 불변 규칙:**
+     - `gh`와 일반 `git` 명령을 단일 셸 줄에서 체이닝(`;`, `&&`, `||`, `|`) 금지 — 반드시 별도 명령으로 분리 실행한다.
+     - `gh auth setup-git` 실행 및 `gh auth token` / `GH_TOKEN` 출력·로깅 금지.
+     - `gh release create`로 2단계 태그 게이트 우회 금지.
+     - 모든 `gh` 쓰기 명령(PR·이슈 작성/댓글/머지/라벨, 릴리스 생성, 워크플로우 재실행 등)과 Cloudflare MCP `execute` 쓰기(`POST`/`PUT`/`PATCH`/`DELETE`)는 실행 전 **사용자 명시적 사전 승인 필수**.
 3. **릴리스 7단계 E2E 배포 현황표 (필수 보고 형식):**
    - 모든 릴리스 준비·진행·완료 보고에 아래 7단계 표를 포함하며, 에이전트가 직접 확인한 실측 근거만 기록한다(미확인 추측 금지):
 
